@@ -43,9 +43,15 @@ const RETURN_URL_DOMAIN = '4irl.app';
  * origin + path ~40, `app` 63, `user` 18, `name` 64 four-byte code points percent-encoded
  * (12 chars each = 768), labels ~25, total ~915. searchParams.set encodes each character
  * of the carried URL to at most 3 characters, so 400 adds at most 1200 (~2115 total,
- * under 2331 with margin). The 3x bound holds only for the normalized href.
+ * under 2331 with margin). The 3x bound holds only for the normalized href. Extra
+ * channels are excluded from this guarantee: twenty labelled channels can exceed the
+ * ceiling, so QrHandoff measures the final href against QR_LINK_MAX_BYTES and leaves the
+ * channels out when it does not fit.
  */
 const RETURN_URL_MAX_LENGTH = 400;
+
+/** Byte-mode capacity of a QR code at error-correction level M, version 40. */
+export const QR_LINK_MAX_BYTES = 2331;
 
 const USER_PREFIX_LENGTH = 'u_'.length;
 

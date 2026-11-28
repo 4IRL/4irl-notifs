@@ -83,6 +83,7 @@ export default function App({
           user={user}
           name={nameIsFallback ? null : displayName}
           returnUrl={returnUrl}
+          extraChannels={extraChannels}
         />
       )}
       {/* Static: the same three stores whatever the detected phone or selected tab. */}

@@ -4,7 +4,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import App from './App';
 import { channelQuery } from './extraChannels.test-support';
+import { GOLDEN_SETUP_LINK } from './goldenLink.test-support';
 import { APP_STORE_URL, F_DROID_URL, GOOGLE_PLAY_URL } from './ntfyLinks';
+import { parseSetupParams } from './params';
 import { strings } from './strings';
 
 const qrProps = vi.hoisted(() => ({ calls: [] as Array<{ value: string }> }));
@@ -433,6 +435,21 @@ describe('per-platform steps and the one-tap rule', () => {
 
       const link = new URL(qrProps.calls.at(-1)?.value ?? '');
       expect(link.searchParams.get('return')).toBe(RETURN);
+    });
+
+    it('round-trips the golden link channels through the desktop QR link', () => {
+      renderApp({ search: new URL(GOLDEN_SETUP_LINK).search, userAgent: DESKTOP_UA });
+
+      const value = qrProps.calls.at(-1)?.value ?? '';
+      expect(new URL(value).searchParams.getAll('channel')).toEqual([
+        'k12:Anniversary',
+        'k3:Other kinds',
+      ]);
+      const reparsed = parseSetupParams(new URL(value).search);
+      const original = parseSetupParams(new URL(GOLDEN_SETUP_LINK).search);
+      expect(original.ok).toBe(true);
+      expect(reparsed.ok).toBe(true);
+      expect(reparsed.ok && reparsed.extraChannels).toEqual(original.ok && original.extraChannels);
     });
 
     it('leaves a hostile return out of the desktop QR link', () => {

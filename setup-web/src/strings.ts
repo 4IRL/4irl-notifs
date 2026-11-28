@@ -20,6 +20,8 @@ export const strings = {
   hintPickPhone: 'Which phone do you have? Pick one to see its steps. Copy buttons work here too.',
   qrHeading: 'Continue on your phone',
   qrAriaLabel: 'QR code that opens this setup page on your phone',
+  qrChannelsOmitted:
+    'This code leaves out your extra channels. To see them all on your phone, open the setup link there, or follow the steps here.',
   qrCaption: "Scan with your phone's camera. Copy buttons and one-tap links work best there.",
   stepsHere: 'Follow the steps here instead',
   footer: 'This page never sees your password and sends nothing anywhere.',
