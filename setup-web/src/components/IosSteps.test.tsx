@@ -1,6 +1,7 @@
 import { render, screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
+import { channelsFrom } from '../extraChannels.test-support';
 import { screenshots } from '../screenshots';
 import { strings } from '../strings';
 import { expectCopyButtonsCopy } from './copyAssertions';
@@ -15,9 +16,112 @@ const PROPS = {
 
 const RETURN_URL = 'https://chores.4irl.app/home';
 
-function renderSteps({ returnUrl = null }: { returnUrl?: string | null } = {}) {
-  return render(<IosSteps {...PROPS} returnUrl={returnUrl} />);
+function renderSteps({
+  returnUrl = null,
+  channels = [],
+}: { returnUrl?: string | null; channels?: string[] } = {}) {
+  return render(
+    <IosSteps {...PROPS} returnUrl={returnUrl} extraChannels={channelsFrom(channels)} />,
+  );
 }
+
+describe('IosSteps extra channels', () => {
+  it('renders nothing extra without channels', () => {
+    const { container } = renderSteps();
+    expect(container.querySelector('details')).toBeNull();
+    expect(screen.getAllByRole('button')).toHaveLength(4);
+  });
+
+  it('opens the disclosure for 2 channels with 2 rows', () => {
+    const { container } = renderSteps({ channels: ['k1:A', 'k2:B'] });
+    const details = container.querySelector('details') as HTMLElement;
+    expect(details).toHaveAttribute('open');
+    expect(within(details).getAllByRole('listitem')).toHaveLength(2);
+  });
+
+  it('opens the disclosure for 3 channels and closes it for 4, with the count', () => {
+    const three = renderSteps({ channels: ['k1:A', 'k2:B', 'k3:C'] });
+    const openDetails = three.container.querySelector('details');
+    expect(openDetails).toHaveAttribute('open');
+    expect(within(openDetails as HTMLElement).getAllByRole('listitem')).toHaveLength(3);
+    three.unmount();
+
+    const four = renderSteps({ channels: ['k1:A', 'k2:B', 'k3:C', 'k4:D'] });
+    const closedDetails = four.container.querySelector('details');
+    expect(closedDetails).not.toHaveAttribute('open');
+    expect(closedDetails?.querySelector('summary')).toHaveTextContent(
+      'More notification channels (4)',
+    );
+  });
+
+  it('has Copy buttons named per label and no ntfy:// links', () => {
+    const { container } = renderSteps({ channels: ['k12:Anniversary'] });
+    expect(screen.getByRole('button', { name: 'Copy Anniversary topic' })).toBeVisible();
+    expect(container.querySelectorAll('a[href^="ntfy://"]')).toHaveLength(0);
+    expect(screen.getAllByRole('button')).toHaveLength(5);
+  });
+
+  it('suffixes the id on repeated labels only', () => {
+    renderSteps({ channels: ['k1:Birthday', 'k2:Birthday', 'k3:Unique'] });
+    expect(screen.getByRole('button', { name: 'Copy Birthday (k1) topic' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Copy Birthday (k2) topic' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Copy Unique topic' })).toBeVisible();
+  });
+
+  it('keeps channel names distinct from the fixed fields', () => {
+    renderSteps({ channels: ['k1:Announcements', 'k2:Your notifications'] });
+    expect(screen.getByRole('button', { name: 'Copy Announcements (k1) topic' })).toBeVisible();
+    expect(
+      screen.getByRole('button', { name: 'Copy Your notifications (k2) topic' }),
+    ).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Copy Announcements topic' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Copy Your notifications topic' })).toBeVisible();
+  });
+
+  it('renders a hostile label as text only', () => {
+    const { container } = renderSteps({ channels: ['k1:<img onerror=x>'] });
+    expect(container.querySelector('img[onerror]')).toBeNull();
+    expect(screen.getByText('<img onerror=x> topic')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Copy <img onerror=x> topic' })).toBeVisible();
+  });
+
+  it('keeps four distinct Copy button names for the crafted counter-example', () => {
+    renderSteps({
+      channels: ['k1:Birthday', 'k2:Birthday', 'k3:Birthday (k2)', 'k4:Birthday (k2) (k2)'],
+    });
+    [
+      'Birthday (k1)',
+      'Birthday (k2) (k2) (k2)',
+      'Birthday (k2) (k3)',
+      'Birthday (k2) (k2) (k4)',
+    ].forEach((label) => {
+      // Four channels leave the disclosure closed, so assert presence, not visibility.
+      expect(
+        screen.getByRole('button', { name: `Copy ${label} topic`, hidden: true }),
+      ).toBeInTheDocument();
+    });
+  });
+
+  it('renders the intro with a bold + and never names the app', () => {
+    const { container } = renderSteps({ channels: ['k1:A'] });
+    const details = container.querySelector('details') as HTMLElement;
+    const intro = details.querySelector('p') as HTMLElement;
+    expect(intro).toHaveTextContent(
+      strings.iosChannelsIntroBefore + strings.iosChannelsIntroBold + strings.iosChannelsIntroAfter,
+    );
+    expect(intro.querySelector('b')).toHaveTextContent('+');
+    expect(details).not.toHaveTextContent('Chore Reaper');
+  });
+
+  it('places the disclosure inside step 3', () => {
+    const { container } = renderSteps({ channels: ['k1:A'] });
+    const details = container.querySelector('details') as HTMLElement;
+    const step = details.closest('li') as HTMLElement;
+    expect(
+      within(step).getByRole('heading', { level: 2, name: strings.iosPersonalTitle }),
+    ).toBeVisible();
+  });
+});
 
 describe('IosSteps', () => {
   it('renders the five steps in order with their headings', () => {

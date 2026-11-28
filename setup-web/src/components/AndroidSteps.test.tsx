@@ -2,6 +2,7 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 
+import { channelsFrom } from '../extraChannels.test-support';
 import { screenshots } from '../screenshots';
 import { strings } from '../strings';
 import { AndroidSteps } from './AndroidSteps';
@@ -15,9 +16,132 @@ const PROPS = {
 
 const RETURN_URL = 'https://chores.4irl.app/home';
 
-function renderSteps({ oneTap, returnUrl = null }: { oneTap: boolean; returnUrl?: string | null }) {
-  return render(<AndroidSteps {...PROPS} oneTap={oneTap} returnUrl={returnUrl} />);
+function renderSteps({
+  oneTap,
+  returnUrl = null,
+  channels = [],
+}: {
+  oneTap: boolean;
+  returnUrl?: string | null;
+  channels?: string[];
+}) {
+  return render(
+    <AndroidSteps
+      {...PROPS}
+      oneTap={oneTap}
+      returnUrl={returnUrl}
+      extraChannels={channelsFrom(channels)}
+    />,
+  );
 }
+
+describe('AndroidSteps extra channels', () => {
+  it('renders nothing extra without channels', () => {
+    const oneTap = renderSteps({ oneTap: true });
+    expect(oneTap.container.querySelector('details')).toBeNull();
+    expect(screen.getAllByRole('button')).toHaveLength(5);
+    expect(oneTap.container.querySelectorAll('a[href^="ntfy://"]')).toHaveLength(2);
+  });
+
+  it('adds one ntfy:// link per channel in one-tap only', () => {
+    const oneTap = renderSteps({ oneTap: true, channels: ['k12:Anniversary', 'k3:Other'] });
+    const links = oneTap.container.querySelectorAll('a[href^="ntfy://"]');
+    expect(links).toHaveLength(4);
+    expect(screen.getByRole('link', { name: 'Subscribe to Anniversary' })).toHaveAttribute(
+      'href',
+      expect.stringContaining('chores4irl-abcdefghijklmnop-k12'),
+    );
+    expect(screen.getByRole('button', { name: 'Copy Anniversary topic' })).toBeVisible();
+    oneTap.unmount();
+
+    const copyOnly = renderSteps({ oneTap: false, channels: ['k12:Anniversary', 'k3:Other'] });
+    expect(copyOnly.container.querySelectorAll('a[href^="ntfy://"]')).toHaveLength(0);
+    expect(screen.getByRole('button', { name: 'Copy Anniversary topic' })).toBeVisible();
+  });
+
+  it.each([true, false])('opens for 2 and 3 channels and closes for 4 (oneTap=%s)', (oneTap) => {
+    const two = renderSteps({ oneTap, channels: ['k1:A', 'k2:B'] });
+    const twoDetails = two.container.querySelector('details') as HTMLElement;
+    expect(twoDetails).toHaveAttribute('open');
+    expect(within(twoDetails).getAllByRole('listitem')).toHaveLength(2);
+    two.unmount();
+
+    const three = renderSteps({ oneTap, channels: ['k1:A', 'k2:B', 'k3:C'] });
+    const threeDetails = three.container.querySelector('details') as HTMLElement;
+    expect(threeDetails).toHaveAttribute('open');
+    expect(within(threeDetails).getAllByRole('listitem')).toHaveLength(3);
+    three.unmount();
+
+    const four = renderSteps({ oneTap, channels: ['k1:A', 'k2:B', 'k3:C', 'k4:D'] });
+    const details = four.container.querySelector('details');
+    expect(details).not.toHaveAttribute('open');
+    expect(details?.querySelector('summary')).toHaveTextContent('More notification channels (4)');
+  });
+
+  it('gives repeated labels distinct names in both the link and the Copy button', () => {
+    renderSteps({ oneTap: true, channels: ['k1:Birthday', 'k2:Birthday'] });
+    expect(screen.getByRole('link', { name: 'Subscribe to Birthday (k1)' })).toBeVisible();
+    expect(screen.getByRole('link', { name: 'Subscribe to Birthday (k2)' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Copy Birthday (k1) topic' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Copy Birthday (k2) topic' })).toBeVisible();
+  });
+
+  it('separates a channel from the fixed field labels', () => {
+    renderSteps({ oneTap: false, channels: ['k1:Announcements', 'k2:Your notifications'] });
+    expect(screen.getByRole('button', { name: 'Copy Announcements (k1) topic' })).toBeVisible();
+    expect(
+      screen.getByRole('button', { name: 'Copy Your notifications (k2) topic' }),
+    ).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Copy Announcements topic' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Copy Your notifications topic' })).toBeVisible();
+  });
+
+  it('separates a channel from the fixed field labels in one-tap links too', () => {
+    renderSteps({ oneTap: true, channels: ['k1:Announcements', 'k2:Your notifications'] });
+    expect(screen.getByRole('link', { name: 'Subscribe to Announcements (k1)' })).toBeVisible();
+    expect(
+      screen.getByRole('link', { name: 'Subscribe to Your notifications (k2)' }),
+    ).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Copy Your notifications topic' })).toBeVisible();
+  });
+
+  it('renders a hostile label as text only', () => {
+    const { container } = renderSteps({ oneTap: true, channels: ['k1:<img onerror=x>'] });
+    expect(container.querySelector('img[onerror]')).toBeNull();
+    expect(screen.getByRole('link', { name: 'Subscribe to <img onerror=x>' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Copy <img onerror=x> topic' })).toBeVisible();
+  });
+
+  it('renders the copy-only intro and never names the app', () => {
+    const { container } = renderSteps({ oneTap: false, channels: ['k1:A'] });
+    const details = container.querySelector('details') as HTMLElement;
+    expect(details.querySelector('p')).toHaveTextContent(strings.androidChannelsIntro);
+    expect(details).not.toHaveTextContent('Chore Reaper');
+  });
+
+  it('renders the one-tap intro, which says a button may not open ntfy', () => {
+    const { container } = renderSteps({ oneTap: true, channels: ['k1:A'] });
+    const details = container.querySelector('details') as HTMLElement;
+    expect(details.querySelector('p')).toHaveTextContent(strings.androidOneTapChannelsIntro);
+    expect(details).toHaveTextContent('does not open ntfy');
+    expect(details).not.toHaveTextContent('Chore Reaper');
+  });
+
+  it('places the copy-only disclosure before the on-your-phone note', () => {
+    const { container } = renderSteps({ oneTap: false, channels: ['k1:A'] });
+    const details = container.querySelector('details') as HTMLElement;
+    const note = screen.getByText(strings.androidCopyOnPhoneNote);
+    expect(follows({ earlier: details, later: note })).toBe(true);
+  });
+
+  it('places the one-tap disclosure after both subscribe groups', () => {
+    const { container } = renderSteps({ oneTap: true, channels: ['k1:A'] });
+    const details = container.querySelector('details') as HTMLElement;
+    const groups = container.querySelectorAll('.setup-page__subscribe-group');
+    expect(groups).toHaveLength(2);
+    groups.forEach((group) => expect(follows({ earlier: group, later: details })).toBe(true));
+  });
+});
 
 // Step 1 and step 2 both carry a "Service URL" field, so lookups for step 2's field go
 // through the step heading, never a page-wide label query.

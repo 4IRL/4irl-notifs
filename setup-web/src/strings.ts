@@ -102,4 +102,18 @@ export const strings = {
   androidCopyAfter: ', turn on ',
   androidCopyEnd: ', paste the server address, then paste each topic:',
   androidCopyOnPhoneNote: 'On your phone, this step is a one-tap button instead.',
+  channelsSummary: (count: number) => `More notification channels (${count})`,
+  channelTopicLabel: (label: string) => `${label} topic`,
+  channelOneTap: (label: string) => `Subscribe to ${label}`,
+  channelFallbackLabel: (channel: string) => `Channel ${channel}`,
+  channelLabelWithId: ({ label, channel }: { label: string; channel: string }) =>
+    `${label} (${channel})`,
+  iosChannelsIntroBefore:
+    'You can also subscribe to some notifications on their own topics. Subscribe to the ones you want: tap ',
+  iosChannelsIntroBold: '+',
+  iosChannelsIntroAfter: ' again and paste each topic the same way.',
+  androidChannelsIntro:
+    'You can also subscribe to some notifications on their own topics. Subscribe to the ones you want the same way:',
+  androidOneTapChannelsIntro:
+    'You can also subscribe to some notifications on their own topics. Tap the ones you want. If a button does not open ntfy, add the topic shown below it the same way as above.',
 } as const;
