@@ -23,7 +23,7 @@ const RESERVED_EVERYONE = 'everyone';
 /** Maximum length of the optional `name` display value, after trimming. */
 export const NAME_MAX_LENGTH = 64;
 
-/** Unicode control (Cc) and format (Cf) characters, rejected in `name`. */
+/** Unicode control (Cc) and format (Cf) characters, rejected in `name` and channel labels. */
 const INVISIBLE_CHARACTERS = /[\p{Cc}\p{Cf}]/u;
 
 /**
@@ -49,6 +49,28 @@ const RETURN_URL_MAX_LENGTH = 400;
 
 const USER_PREFIX_LENGTH = 'u_'.length;
 
+/** Mirrors delivery-api/internal/message/validate.go `channelPattern`. */
+export const CHANNEL_PATTERN = /^[a-z0-9][a-z0-9_]{0,31}$/;
+
+/** Mirrors delivery-api/internal/message/service.go `maxNtfyTopicLength`. */
+export const NTFY_TOPIC_MAX_LENGTH = 64;
+
+/** Maximum length of an extra channel's label, in code points (page-only rule). */
+export const CHANNEL_LABEL_MAX_LENGTH = 32;
+
+/** Maximum number of extra channels kept from a link (page-only rule). */
+export const EXTRA_CHANNELS_MAX = 20;
+
+/** The channel id already shown as the personal `-all` topic; never an extra channel. */
+export const RESERVED_CHANNEL = 'all';
+
+export type ExtraChannel = {
+  channel: string;
+  label: string;
+  labelIsFallback: boolean;
+  topic: string;
+};
+
 export type SetupParams =
   | {
       ok: true;
@@ -59,15 +81,48 @@ export type SetupParams =
       returnUrl: string | null;
       personalTopic: string;
       broadcastTopic: string;
+      extraChannels: ReadonlyArray<ExtraChannel>;
     }
   | { ok: false };
 
 /**
- * Mirrors ntfycli `PersonChannelTopic`: `{app}-{hash}-all`, where hash is the
- * user id without its `u_` prefix.
+ * Mirrors ntfycli `PersonChannelTopic` (and `personhash.PersonChannelTopic`):
+ * `{app}-{hash}-{channel}`, where hash is the user id without its `u_` prefix.
  */
+function personalChannelTopicFor({
+  app,
+  user,
+  channel,
+}: {
+  app: string;
+  user: string;
+  channel: string;
+}): string {
+  return `${app}-${user.slice(USER_PREFIX_LENGTH)}-${channel}`;
+}
+
+/** The personal `{app}-{hash}-all` topic. */
 function personalTopicFor({ app, user }: { app: string; user: string }): string {
-  return `${app}-${user.slice(USER_PREFIX_LENGTH)}-all`;
+  return personalChannelTopicFor({ app, user, channel: RESERVED_CHANNEL });
+}
+
+/**
+ * Shared display-text validation for `name` and channel labels: trimmed, 1..maxLength
+ * code points, no control (Cc) or format (Cf, incl. bidi overrides such as U+202E)
+ * characters, which could spoof the page's text. Returns null when invalid or missing.
+ */
+function validatedLabel({
+  raw,
+  maxLength,
+}: {
+  raw: string | null;
+  maxLength: number;
+}): string | null {
+  const label = (raw ?? '').trim();
+  if (label.length === 0 || [...label].length > maxLength || INVISIBLE_CHARACTERS.test(label)) {
+    return null;
+  }
+  return label;
 }
 
 /** Mirrors ntfycli `BroadcastTopicPattern`: `{app}-broadcast`. */
@@ -105,8 +160,9 @@ function validatedReturnUrl(raw: string | null): string | null {
 }
 
 /**
- * Parses and validates the setup link's query string. Only the first
- * occurrence of a repeated param is considered. Returns `{ ok: false }` when
+ * Parses and validates the setup link's query string. `channel` is the one repeated
+ * param (`channel=<id>:<label>`, see parseExtraChannels); for every other param only the
+ * first occurrence is considered. Returns `{ ok: false }` when
  * `app` or `user` is missing or invalid; no raw param value is ever returned
  * in that case. `name` is optional and falls back to `app`.
  */
@@ -122,20 +178,58 @@ export function parseSetupParams(search: string): SetupParams {
     return { ok: false };
   }
 
-  const name = (query.get('name') ?? '').trim();
-  // Control (Cc) and format (Cf, incl. bidi overrides such as U+202E) characters could
-  // spoof the page's text, so such a name is invalid and falls back to `app`.
-  const nameIsFallback =
-    name.length === 0 || [...name].length > NAME_MAX_LENGTH || INVISIBLE_CHARACTERS.test(name);
+  const name = validatedLabel({ raw: query.get('name'), maxLength: NAME_MAX_LENGTH });
 
   return {
     ok: true,
     app,
     user,
-    displayName: nameIsFallback ? app : name,
-    nameIsFallback,
+    displayName: name ?? app,
+    nameIsFallback: name === null,
     returnUrl: validatedReturnUrl(query.get('return')),
     personalTopic: personalTopicFor({ app, user }),
     broadcastTopic: broadcastTopicFor(app),
+    extraChannels: parseExtraChannels({ values: query.getAll('channel'), app, user }),
   };
+}
+
+/**
+ * Parses each `channel=<id>:<label>` value (split on the first `:`), dropping invalid
+ * entries individually and keeping at most EXTRA_CHANNELS_MAX valid ones in URL order.
+ */
+function parseExtraChannels({
+  values,
+  app,
+  user,
+}: {
+  values: string[];
+  app: string;
+  user: string;
+}): ExtraChannel[] {
+  const kept: ExtraChannel[] = [];
+  const seen = new Set<string>();
+  for (const value of values) {
+    if (kept.length >= EXTRA_CHANNELS_MAX) {
+      break;
+    }
+    const separator = value.indexOf(':');
+    const channel = separator === -1 ? value : value.slice(0, separator);
+    const rawLabel = separator === -1 ? null : value.slice(separator + 1);
+    if (!CHANNEL_PATTERN.test(channel) || channel === RESERVED_CHANNEL || seen.has(channel)) {
+      continue;
+    }
+    const topic = personalChannelTopicFor({ app, user, channel });
+    if (topic.length > NTFY_TOPIC_MAX_LENGTH) {
+      continue;
+    }
+    seen.add(channel);
+    const label = validatedLabel({ raw: rawLabel, maxLength: CHANNEL_LABEL_MAX_LENGTH });
+    kept.push({
+      channel,
+      label: label ?? channel,
+      labelIsFallback: label === null,
+      topic,
+    });
+  }
+  return kept;
 }

@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
-import { NAME_MAX_LENGTH, NTFY_SERVER, parseSetupParams } from './params';
+import { GOLDEN_SETUP_LINK } from './goldenLink.test-support';
+import {
+  CHANNEL_LABEL_MAX_LENGTH,
+  EXTRA_CHANNELS_MAX,
+  NAME_MAX_LENGTH,
+  NTFY_SERVER,
+  NTFY_TOPIC_MAX_LENGTH,
+  parseSetupParams,
+} from './params';
 
 const VALID_USER = 'u_v4sf4e5teivpe3zi';
 
@@ -15,6 +23,7 @@ describe('parseSetupParams', () => {
       returnUrl: null,
       personalTopic: 'tasktracker-v4sf4e5teivpe3zi-all',
       broadcastTopic: 'tasktracker-broadcast',
+      extraChannels: [],
     });
   });
 
@@ -209,6 +218,168 @@ describe('parseSetupParams', () => {
         `${base}&return=https%3A%2F%2Fevil.com%2F&return=https%3A%2F%2Fb.4irl.app%2F`,
       );
       expect(result).toMatchObject({ returnUrl: null });
+    });
+  });
+
+  describe('channel handling', () => {
+    const base = `?app=tasktracker&user=${VALID_USER}`;
+    const hash = 'v4sf4e5teivpe3zi';
+
+    function channelsOf(search: string) {
+      const result = parseSetupParams(search);
+      if (!result.ok) {
+        throw new Error('expected ok');
+      }
+      return result.extraChannels;
+    }
+
+    function link(...values: string[]): string {
+      return base + values.map((value) => `&channel=${encodeURIComponent(value)}`).join('');
+    }
+
+    it('keeps two valid channels in URL order with composed topics', () => {
+      expect(channelsOf(link('k2:Two', 'k1:One'))).toEqual([
+        {
+          channel: 'k2',
+          label: 'Two',
+          labelIsFallback: false,
+          topic: `tasktracker-${hash}-k2`,
+        },
+        {
+          channel: 'k1',
+          label: 'One',
+          labelIsFallback: false,
+          topic: `tasktracker-${hash}-k1`,
+        },
+      ]);
+    });
+
+    it.each([
+      ['hyphen', 'k-1:X'],
+      ['uppercase', 'K1:X'],
+      ['leading underscore', '_k1:X'],
+      ['33 characters', `${'a'.repeat(33)}:X`],
+      ['reserved all', 'all:X'],
+      ['empty value', ''],
+      ['empty id', ':X'],
+    ])('drops an entry with %s and keeps the others', (_name, bad) => {
+      const channels = channelsOf(link(bad, 'k1:One'));
+      expect(channels.map((entry) => entry.channel)).toEqual(['k1']);
+    });
+
+    it('keeps a 32 character id', () => {
+      const id = 'a'.repeat(32);
+      expect(channelsOf(link(`${id}:X`)).map((entry) => entry.channel)).toEqual([id]);
+    });
+
+    it('keeps the first entry of a repeated id even with a fallback label', () => {
+      expect(channelsOf(link('k1', 'k1:Valid'))).toMatchObject([
+        { channel: 'k1', label: 'k1', labelIsFallback: true },
+      ]);
+    });
+
+    it('drops an id that makes the topic 65 characters and keeps 64', () => {
+      const app = 'a'.repeat(40);
+      const prefixLength = `${app}-${hash}-`.length;
+      const fits = 'b'.repeat(NTFY_TOPIC_MAX_LENGTH - prefixLength);
+      const tooLong = 'b'.repeat(NTFY_TOPIC_MAX_LENGTH - prefixLength + 1);
+      const search = `?app=${app}&user=${VALID_USER}&channel=${fits}%3AOk&channel=${tooLong}%3ANo`;
+      const result = parseSetupParams(search);
+      expect(result).toMatchObject({ ok: true });
+      if (result.ok) {
+        expect(result.extraChannels.map((entry) => entry.topic.length)).toEqual([
+          NTFY_TOPIC_MAX_LENGTH,
+        ]);
+      }
+    });
+
+    it('splits on the first colon only', () => {
+      expect(channelsOf(link('k1:Time: 7pm'))).toMatchObject([
+        { channel: 'k1', label: 'Time: 7pm', labelIsFallback: false },
+      ]);
+    });
+
+    it('trims the label', () => {
+      expect(channelsOf(link('k1:  Padded  '))).toMatchObject([{ label: 'Padded' }]);
+    });
+
+    it.each([
+      ['33 code points', `k1:${'x'.repeat(CHANNEL_LABEL_MAX_LENGTH + 1)}`],
+      ['whitespace only', 'k1:   '],
+      ['zero-width character', 'k1:A\u200BB'],
+      ['bidi override', 'k1:A\u202EB'],
+      ['control character', 'k1:A\tB'],
+      ['33 emoji code points', `k1:${'\u{1F600}'.repeat(CHANNEL_LABEL_MAX_LENGTH + 1)}`],
+      ['no label', 'k1'],
+      ['empty label', 'k1:'],
+      ['ZWJ emoji sequence', 'k1:\u{1F468}‍\u{1F469}‍\u{1F467}'],
+    ])('falls back to the id for a label with %s', (_name, value) => {
+      expect(channelsOf(link(value))).toEqual([
+        {
+          channel: 'k1',
+          label: 'k1',
+          labelIsFallback: true,
+          topic: `tasktracker-${hash}-k1`,
+        },
+      ]);
+    });
+
+    it('counts a label of 32 emoji as 32 code points', () => {
+      const label = '\u{1F600}'.repeat(CHANNEL_LABEL_MAX_LENGTH);
+      expect(channelsOf(link(`k1:${label}`))).toMatchObject([{ label, labelIsFallback: false }]);
+    });
+
+    it('keeps only the first EXTRA_CHANNELS_MAX valid entries', () => {
+      const values = Array.from(
+        { length: EXTRA_CHANNELS_MAX + 5 },
+        (_, index) => `k${index}:L${index}`,
+      );
+      const channels = channelsOf(link(...values));
+      expect(channels).toHaveLength(EXTRA_CHANNELS_MAX);
+      expect(channels[EXTRA_CHANNELS_MAX - 1].channel).toBe(`k${EXTRA_CHANNELS_MAX - 1}`);
+    });
+
+    it('does not count invalid entries toward the cap', () => {
+      const invalid = Array.from({ length: 5 }, (_, index) => `BAD${index}:X`);
+      const valid = Array.from(
+        { length: EXTRA_CHANNELS_MAX + 5 },
+        (_, index) => `k${index}:L${index}`,
+      );
+      const channels = channelsOf(link(...invalid, ...valid));
+      expect(channels).toHaveLength(EXTRA_CHANNELS_MAX);
+      expect(channels[0].channel).toBe('k0');
+    });
+
+    it('still returns ok false for invalid app or user with channels present', () => {
+      expect(parseSetupParams(`?app=BAD&user=${VALID_USER}&channel=k1%3AOne`)).toEqual({
+        ok: false,
+      });
+      expect(parseSetupParams('?app=tasktracker&user=nope&channel=k1%3AOne')).toEqual({
+        ok: false,
+      });
+    });
+
+    it('parses the golden link', () => {
+      const search = new URL(GOLDEN_SETUP_LINK).search;
+      expect(parseSetupParams(search)).toMatchObject({
+        ok: true,
+        displayName: 'Dates',
+        returnUrl: 'https://dates.4irl.app/',
+        extraChannels: [
+          {
+            channel: 'k12',
+            label: 'Anniversary',
+            labelIsFallback: false,
+            topic: 'apps_birthdays-v4sf4e5teivpe3zi-k12',
+          },
+          {
+            channel: 'k3',
+            label: 'Other kinds',
+            labelIsFallback: false,
+            topic: 'apps_birthdays-v4sf4e5teivpe3zi-k3',
+          },
+        ],
+      });
     });
   });
 
