@@ -282,7 +282,7 @@ export const TARGETS: readonly Target[] = [
   // Handler: `urls4irl` repo `backend/system/routes.py`, `health_deep()`; it answers within 7 s,
   // under `PROBE_TIMEOUT_MS`.
   deepHealthTarget({
-    id: 'urls4irl',
+    id: 'urls4irl-site',
     url: 'https://urls.4irl.app/health/deep',
     tokenSecret: 'HEALTH_TOKEN_URLS4IRL',
     requiredComponents: ['postgres', 'session_redis', 'metrics_redis'],

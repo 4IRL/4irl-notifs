@@ -100,6 +100,6 @@ describe('deepHealthTarget', () => {
   it('gives each token-protected target its own secret', () => {
     const secrets = TARGETS.flatMap((target) => (target.tokenSecret === undefined ? [] : [target.tokenSecret]));
     expect(new Set(secrets).size).toBe(secrets.length);
-    expect(TARGETS.find((target) => target.id === 'urls4irl')?.tokenSecret).toBe('HEALTH_TOKEN_URLS4IRL');
+    expect(TARGETS.find((target) => target.id === 'urls4irl-site')?.tokenSecret).toBe('HEALTH_TOKEN_URLS4IRL');
   });
 });
