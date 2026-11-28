@@ -2172,7 +2172,7 @@ https://notifs-setup.4irl.app/?app=chores4irl&user=u_v4sf4e5teivpe3zi&name=Chore
 | `app`  | yes      | Your `app_id`: `^[a-z0-9][a-z0-9_]{0,62}$`, and not the reserved word `everyone`.                                                                                                                                        |
 | `user` | yes      | The `user_id` from `POST /v1/apps/{app_id}/provision`: `^u_[a-z2-7]{16}$`. This is the user's ntfy **username**.                                                                                                                       |
 | `name` | no       | Display name shown on the page, URL-encoded. After trimming, 1-64 characters with no control or format characters (such as bidi overrides); otherwise (missing, blank, too long or containing any) the page shows `app`. |
-| `return` | no     | Where the app name links back to, URL-encoded. Must be `https://` on `4irl.app` or a `*.4irl.app` subdomain, with no credentials or port, and at most 400 characters. Anything else is ignored and the name shows as plain text. The person returns in the same tab. |
+| `return` | no     | Where the app name links back to, URL-encoded. Must be `https://` on `4irl.app`, `propersi.app`, or a `*.4irl.app` / `*.propersi.app` subdomain, with no credentials or port, and at most 400 characters. Anything else is ignored and the name shows as plain text. The person returns in the same tab. |
 | `channel` | no    | Repeatable: one `channel=<id>:<label>` per extra personal channel (see "Extra channels" below). |
 
 - The page derives all topics itself from `app`, `user` and each `channel` id: `{app}-{hash}-all` (where

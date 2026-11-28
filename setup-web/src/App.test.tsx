@@ -437,6 +437,30 @@ describe('per-platform steps and the one-tap rule', () => {
       expect(link.searchParams.get('return')).toBe(RETURN);
     });
 
+    it('links the app name for a valid propersi.app return on iPhone', () => {
+      const propersiReturn = 'https://birthdays.propersi.app/';
+      renderApp({
+        search: `${VALID_SEARCH}&return=${encodeURIComponent(propersiReturn)}`,
+        userAgent: IPHONE_UA,
+      });
+
+      const panel = screen.getByRole('tabpanel', { name: strings.tabIphone });
+      const links = within(panel).getAllByRole('link', { name: 'Chore Reaper' });
+      expect(links).toHaveLength(2);
+      links.forEach((link) => expect(link).toHaveAttribute('href', propersiReturn));
+    });
+
+    it('hands a valid propersi.app return to the desktop QR link', () => {
+      const propersiReturn = 'https://birthdays.propersi.app/';
+      renderApp({
+        search: `${VALID_SEARCH}&return=${encodeURIComponent(propersiReturn)}`,
+        userAgent: DESKTOP_UA,
+      });
+
+      const link = new URL(qrProps.calls.at(-1)?.value ?? '');
+      expect(link.searchParams.get('return')).toBe(propersiReturn);
+    });
+
     it('round-trips the golden link channels through the desktop QR link', () => {
       renderApp({ search: new URL(GOLDEN_SETUP_LINK).search, userAgent: DESKTOP_UA });
 

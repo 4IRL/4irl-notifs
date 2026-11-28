@@ -1,6 +1,6 @@
 interface AppNameProps {
   displayName: string;
-  // Only ever a validated https 4irl.app URL (params.ts), or null.
+  // Only ever a validated https URL on an allowlisted domain (params.ts), or null.
   returnUrl: string | null;
 }
 
