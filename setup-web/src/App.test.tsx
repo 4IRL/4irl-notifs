@@ -3,7 +3,10 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import App from './App';
+import { channelQuery } from './extraChannels.test-support';
+import { GOLDEN_SETUP_LINK } from './goldenLink.test-support';
 import { APP_STORE_URL, F_DROID_URL, GOOGLE_PLAY_URL } from './ntfyLinks';
+import { parseSetupParams } from './params';
 import { strings } from './strings';
 
 const qrProps = vi.hoisted(() => ({ calls: [] as Array<{ value: string }> }));
@@ -434,6 +437,21 @@ describe('per-platform steps and the one-tap rule', () => {
       expect(link.searchParams.get('return')).toBe(RETURN);
     });
 
+    it('round-trips the golden link channels through the desktop QR link', () => {
+      renderApp({ search: new URL(GOLDEN_SETUP_LINK).search, userAgent: DESKTOP_UA });
+
+      const value = qrProps.calls.at(-1)?.value ?? '';
+      expect(new URL(value).searchParams.getAll('channel')).toEqual([
+        'k12:Anniversary',
+        'k3:Other kinds',
+      ]);
+      const reparsed = parseSetupParams(new URL(value).search);
+      const original = parseSetupParams(new URL(GOLDEN_SETUP_LINK).search);
+      expect(original.ok).toBe(true);
+      expect(reparsed.ok).toBe(true);
+      expect(reparsed.ok && reparsed.extraChannels).toEqual(original.ok && original.extraChannels);
+    });
+
     it('leaves a hostile return out of the desktop QR link', () => {
       renderApp({
         search: `${VALID_SEARCH}&return=${encodeURIComponent('https://evil.com/steal')}`,
@@ -494,6 +512,67 @@ describe('per-platform steps and the one-tap rule', () => {
     await user.click(screen.getByRole('tab', { name: strings.tabAndroid }));
 
     expect(container.querySelector('input, textarea, form')).toBeNull();
+  });
+});
+
+describe('App extra channels', () => {
+  const FOUR = ['k1:A', 'k2:B', 'k3:C', 'k4:D'];
+
+  it('renders no disclosure with no channel params', () => {
+    const { container } = renderApp({ userAgent: IPHONE_UA });
+    expect(container.querySelector('details')).toBeNull();
+  });
+
+  it('passes the channels to both panels with the open/closed rule', () => {
+    const three = renderApp({
+      search: `${VALID_SEARCH}${channelQuery(['k1:A', 'k2:B', 'k3:C'])}`,
+      userAgent: IPHONE_UA,
+    });
+    const openDetails = three.container.querySelectorAll('details');
+    expect(openDetails).toHaveLength(2);
+    openDetails.forEach((details) => expect(details).toHaveAttribute('open'));
+    three.unmount();
+
+    const four = renderApp({
+      search: `${VALID_SEARCH}${channelQuery(FOUR)}`,
+      userAgent: IPHONE_UA,
+    });
+    const closedDetails = four.container.querySelectorAll('details');
+    expect(closedDetails).toHaveLength(2);
+    closedDetails.forEach((details) => {
+      expect(details).not.toHaveAttribute('open');
+      expect(details.querySelector('summary')).toHaveTextContent('More notification channels (4)');
+    });
+  });
+
+  it('shows ntfy:// channel links only on an Android phone', () => {
+    const search = `${VALID_SEARCH}${channelQuery(['k12:Anniversary'])}`;
+    const android = renderApp({ search, userAgent: ANDROID_UA, maxTouchPoints: 5 });
+    expect(
+      android.container.querySelectorAll('a[href*="chores4irl-abcdefghijklmnop-k12"]'),
+    ).toHaveLength(1);
+    android.unmount();
+
+    const desktop = renderApp({ search, userAgent: DESKTOP_UA });
+    expect(desktop.container.querySelectorAll('a[href^="ntfy://"]')).toHaveLength(0);
+  });
+
+  it('echoes nothing from channels when app is invalid', () => {
+    const { container } = renderApp({
+      search: `?app=Bad&user=u_abcdefghijklmnop${channelQuery(['k1:SecretLabel'])}`,
+    });
+    expect(container.querySelector('details')).toBeNull();
+    expect(container).not.toHaveTextContent('SecretLabel');
+  });
+
+  it('positive control: the same link with a valid app renders the label', () => {
+    const { container } = renderApp({
+      search: `?app=chores4irl&user=u_abcdefghijklmnop${channelQuery(['k1:SecretLabel'])}`,
+      userAgent: IPHONE_UA,
+    });
+    // Both panels mount at once, so the label appears in each.
+    expect(container).toHaveTextContent('SecretLabel');
+    expect(container.querySelectorAll('details')).toHaveLength(2);
   });
 });
 

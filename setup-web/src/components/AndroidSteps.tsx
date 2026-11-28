@@ -1,8 +1,10 @@
 import { subscribeHref } from '../ntfyLinks';
 import { NTFY_SERVER } from '../params';
+import type { ExtraChannel } from '../params';
 import { strings } from '../strings';
 import { AppName } from './AppName';
 import { CopyField } from './CopyField';
+import { ExtraChannels } from './ExtraChannels';
 import { Screenshot } from './Screenshot';
 import { Step } from './Step';
 import './Steps.css';
@@ -17,6 +19,7 @@ interface AndroidStepsProps {
   // for a desktop visitor or an iPhone user who switched tabs.
   oneTap: boolean;
   returnUrl: string | null;
+  extraChannels: ReadonlyArray<ExtraChannel>;
 }
 
 // The three Android steps (the install card above the tabs covers getting the app). Both
@@ -28,6 +31,7 @@ export function AndroidSteps({
   broadcastTopic,
   oneTap,
   returnUrl,
+  extraChannels,
 }: AndroidStepsProps) {
   return (
     <ol className="setup-page__steps" role="list">
@@ -78,6 +82,11 @@ export function AndroidSteps({
             </p>
             <CopyField label={strings.labelBroadcastTopic} value={broadcastTopic} />
           </div>
+          <ExtraChannels
+            channels={extraChannels}
+            oneTap
+            intro={strings.androidOneTapChannelsIntro}
+          />
         </Step>
       ) : (
         <Step number={2} title={strings.androidCopyTitle}>
@@ -91,6 +100,11 @@ export function AndroidSteps({
           <CopyField label={strings.labelServiceUrl} value={NTFY_SERVER} />
           <CopyField label={strings.labelPersonalTopic} value={personalTopic} />
           <CopyField label={strings.labelBroadcastTopic} value={broadcastTopic} />
+          <ExtraChannels
+            channels={extraChannels}
+            oneTap={false}
+            intro={strings.androidChannelsIntro}
+          />
           <p className="setup-page__fallback">{strings.androidCopyOnPhoneNote}</p>
         </Step>
       )}

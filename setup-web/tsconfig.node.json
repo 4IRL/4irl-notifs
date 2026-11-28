@@ -27,6 +27,8 @@
     "pages-headers.test.ts",
     "src/screenshots.ts",
     "src/screenshots.test.ts",
-    "src/headers.test.ts"
+    "src/headers.test.ts",
+    "src/docs-golden.test.ts",
+    "e2e/channelsLink.ts"
   ]
 }

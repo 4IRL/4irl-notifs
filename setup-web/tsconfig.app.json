@@ -25,5 +25,5 @@
   },
   "include": ["src"],
   // These tests read files with node:fs, so they type-check under tsconfig.node.json.
-  "exclude": ["src/screenshots.test.ts", "src/headers.test.ts"]
+  "exclude": ["src/screenshots.test.ts", "src/headers.test.ts", "src/docs-golden.test.ts"]
 }

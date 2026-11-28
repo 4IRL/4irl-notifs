@@ -1,7 +1,9 @@
 import { NTFY_SERVER } from '../params';
+import type { ExtraChannel } from '../params';
 import { strings } from '../strings';
 import { AppName } from './AppName';
 import { CopyField } from './CopyField';
+import { ExtraChannels } from './ExtraChannels';
 import { Screenshot } from './Screenshot';
 import { Step } from './Step';
 import './Steps.css';
@@ -12,6 +14,7 @@ interface IosStepsProps {
   personalTopic: string;
   broadcastTopic: string;
   returnUrl: string | null;
+  extraChannels: ReadonlyArray<ExtraChannel>;
 }
 
 // The five iPhone steps (the install card above the tabs covers getting the app). The iOS
@@ -23,6 +26,7 @@ export function IosSteps({
   personalTopic,
   broadcastTopic,
   returnUrl,
+  extraChannels,
 }: IosStepsProps) {
   return (
     // role="list" restores list semantics that WebKit drops under `list-style: none`.
@@ -64,6 +68,17 @@ export function IosSteps({
         <CopyField label={strings.labelPersonalTopic} value={personalTopic} />
         <Screenshot name="iosSubscribeButton" />
         <Screenshot name="iosSubscribeTopic" />
+        <ExtraChannels
+          channels={extraChannels}
+          oneTap={false}
+          intro={
+            <>
+              {strings.iosChannelsIntroBefore}
+              <b>{strings.iosChannelsIntroBold}</b>
+              {strings.iosChannelsIntroAfter}
+            </>
+          }
+        />
       </Step>
       <Step number={4} title={strings.iosBroadcastTitle}>
         <p>

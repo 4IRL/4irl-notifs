@@ -679,7 +679,11 @@ installing and configuring the ntfy app (iPhone: ordered steps with copy buttons
 `ntfy://` subscribe buttons; desktop: a QR handoff plus a phone picker). Every view starts with an
 install card of three equal buttons (Google Play, F-Droid, App Store) that never changes with the
 detected phone; it uses generic icons and plain store names, not the stores' badges or logos.
-Consuming apps link to it as `?app=<app_id>&user=u_<hash>&name=<display name>&return=<app URL>`. The
+Consuming apps link to it as `?app=<app_id>&user=u_<hash>&name=<display name>&return=<app URL>`, plus an optional repeatable
+`&channel=<id>:<label>` for each extra personal channel (the page derives the topic
+`{app}-{hash}-{channel}` and shows it with its label; the subscriber ACL `{app}-{hash}-*` already covers
+it). The QR handoff carries the channels only when the full link fits the QR ceiling (2331 bytes);
+otherwise it leaves them out and a note says so. The
 optional `return` makes the app name a link back to the app; it is accepted only as an `https:` URL on
 `4irl.app` or a `*.4irl.app` subdomain (no credentials or port, at most 400 characters), is silently
 dropped otherwise, and is carried into the QR handoff link. The URL contract is in

@@ -44,8 +44,16 @@ export default function App({
     );
   }
 
-  const { app, displayName, nameIsFallback, user, personalTopic, broadcastTopic, returnUrl } =
-    params;
+  const {
+    app,
+    displayName,
+    nameIsFallback,
+    user,
+    personalTopic,
+    broadcastTopic,
+    returnUrl,
+    extraChannels,
+  } = params;
   // ntfy:// links only work with the ntfy app on this very device, so they render
   // only when the browser itself is Android and Android is the shown tab.
   const oneTap = selected === 'android' && detected === 'android';
@@ -75,6 +83,7 @@ export default function App({
           user={user}
           name={nameIsFallback ? null : displayName}
           returnUrl={returnUrl}
+          extraChannels={extraChannels}
         />
       )}
       {/* Static: the same three stores whatever the detected phone or selected tab. */}
@@ -91,6 +100,7 @@ export default function App({
             personalTopic={personalTopic}
             broadcastTopic={broadcastTopic}
             returnUrl={returnUrl}
+            extraChannels={extraChannels}
           />
         }
         androidPanel={
@@ -101,6 +111,7 @@ export default function App({
             broadcastTopic={broadcastTopic}
             oneTap={oneTap}
             returnUrl={returnUrl}
+            extraChannels={extraChannels}
           />
         }
       />

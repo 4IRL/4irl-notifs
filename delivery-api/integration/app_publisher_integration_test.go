@@ -144,18 +144,156 @@ func requireRecipientDelivery(testInstance *testing.T, appID, email string, subs
 		testInstance.Fatalf("recipient delivery not delivered (body: %s)", body)
 	}
 	topic := personhash.PersonChannelTopic(appID, subscriber.PersonHash, sinkChannel)
+	requireTitleOnTopic(testInstance, topic, subscriber.Token, title)
+}
+
+// extraChannel is a per-kind channel (dates master: k<id>) used to prove delivery beyond "all".
+const extraChannel = "k12"
+
+// requireTitleOnTopic polls the topic with the subscriber's token until an event with title appears.
+func requireTitleOnTopic(testInstance *testing.T, topic, token, title string) {
+	testInstance.Helper()
 	deadline := time.Now().Add(ntfyPollTimeout)
 	for {
-		for _, event := range readNtfyTopic(testInstance, topic, subscriber.Token) {
+		matches := 0
+		for _, event := range readNtfyTopic(testInstance, topic, token) {
 			if event.Title == title {
-				return
+				matches++
 			}
+		}
+		if matches == 1 {
+			return
+		}
+		if matches > 1 {
+			testInstance.Fatalf("ntfy topic %s holds %d messages titled %q, want 1", topic, matches, title)
 		}
 		if time.Now().After(deadline) {
 			testInstance.Fatalf("ntfy topic %s never held a message titled %q", topic, title)
 		}
 		time.Sleep(ntfyPollInterval)
 	}
+}
+
+// requireTitleAbsentFromTopic requires that no event on the topic carries title. Call it only after
+// the title has been read from the intended topic, so the absence is not vacuous.
+func requireTitleAbsentFromTopic(testInstance *testing.T, topic, token, title string) {
+	testInstance.Helper()
+	for _, event := range readNtfyTopic(testInstance, topic, token) {
+		if event.Title == title {
+			testInstance.Fatalf("ntfy topic %s holds a message titled %q, want none (channel dropped from topic)", topic, title)
+		}
+	}
+}
+
+// extraChannelBody is a routed to.recipient submit on extraChannel with a unique title.
+func extraChannelBody(appID, email, title, via string, ids []int64) map[string]any {
+	submit := routedRecipientBody(appID, email, "it-"+title, via, ids)
+	submit["channel"] = extraChannel
+	submit["display"] = map[string]any{"title": title, "body": sinkMessageBody}
+	return submit
+}
+
+// bothDeliveryRowCount is the rows a via=both message with one personal destination produces: ntfy and the webhook.
+const bothDeliveryRowCount = 2
+
+// requireNtfyRowDelivered polls the message view until its ntfy row (the one that is not
+// webhookName) is delivered. It requires both rows to exist and never asserts the webhook row's state.
+func requireNtfyRowDelivered(testInstance *testing.T, appID, messageID, webhookName string) {
+	testInstance.Helper()
+	messagePath := fmt.Sprintf("%s/%s?app_id=%s", messagesPath, messageID, appID)
+	deadline := time.Now().Add(ntfyPollTimeout)
+	for {
+		status, body := apiRequest(testInstance, http.MethodGet, messagePath, nil)
+		requireStatus(testInstance, "GET message", status, http.StatusOK, body)
+		var view messageResponse
+		decodeBody(testInstance, "GET message", body, &view)
+		ntfyDelivered, webhookSeen := false, false
+		for _, delivery := range view.Message.Deliveries {
+			if delivery.Destination == webhookName {
+				webhookSeen = true
+			} else if delivery.State == sinkDeliveredState {
+				ntfyDelivered = true
+			}
+		}
+		if len(view.Message.Deliveries) == bothDeliveryRowCount && webhookSeen && ntfyDelivered {
+			return
+		}
+		if time.Now().After(deadline) {
+			testInstance.Fatalf("want %d rows (ntfy delivered plus %s), got %+v (body: %s)",
+				bothDeliveryRowCount, webhookName, view.Message.Deliveries, body)
+		}
+		time.Sleep(ntfyPollInterval)
+	}
+}
+
+func TestRecipientDeliveryOnExtraChannel(testInstance *testing.T) {
+	appID, key := newPublisherApp(testInstance)
+	email := "it-extra-" + randomSuffix(testInstance) + "@example.test"
+	subscriber := provisionSubscriber(testInstance, appID, key, email)
+
+	status, _, body := mintJSON(testInstance, key, appID, map[string]any{})
+	requireStatus(testInstance, "mint", status, http.StatusOK, body)
+
+	title := "extra-channel-it-" + randomSuffix(testInstance)
+	status, body = apiRequest(testInstance, http.MethodPost,
+		fmt.Sprintf("%s?wait=%d", messagesPath, submitWaitSeconds),
+		extraChannelBody(appID, email, title, "ntfy", nil))
+	requireStatus(testInstance, "POST recipient message on "+extraChannel, status, http.StatusAccepted, body)
+	var submitted submitResponse
+	decodeBody(testInstance, "POST recipient message", body, &submitted)
+	// A to.recipient message is never held, so the status must not be the held "unrouted" status.
+	if submitted.Message.Status == statusUnroutedName {
+		testInstance.Fatalf("message status = %q, want a routed status (body: %s)", submitted.Message.Status, body)
+	}
+	if len(submitted.Message.Deliveries) != 1 || submitted.Message.Deliveries[0].State != sinkDeliveredState {
+		testInstance.Fatalf("deliveries = %+v, want one %q (body: %s)", submitted.Message.Deliveries, sinkDeliveredState, body)
+	}
+
+	kindTopic := personhash.PersonChannelTopic(appID, subscriber.PersonHash, extraChannel)
+	requireTitleOnTopic(testInstance, kindTopic, subscriber.Token, title)
+	allTopic := personhash.PersonChannelTopic(appID, subscriber.PersonHash, sinkChannel)
+	requireTitleAbsentFromTopic(testInstance, allTopic, subscriber.Token, title)
+}
+
+func TestRecipientBothOnExtraChannel(testInstance *testing.T) {
+	appID, key := newPublisherApp(testInstance)
+	email := "it-extraboth-" + randomSuffix(testInstance) + "@example.test"
+	subscriber := provisionSubscriber(testInstance, appID, key, email)
+	testInstance.Cleanup(func() {
+		psql(testInstance, fmt.Sprintf("delete from personal_destinations where person_hash = '%s'", subscriber.PersonHash))
+	})
+
+	status, _, body := mintJSON(testInstance, key, appID, map[string]any{})
+	requireStatus(testInstance, "mint", status, http.StatusOK, body)
+
+	status, body = personalRequest(testInstance, appID, http.MethodPost, "", map[string]any{
+		"email": email, "label": "Phone", "type": "webhook",
+		"secrets": map[string]string{
+			"url":            publicWebhookURL,
+			"signing_secret": ("sign" + strings.Repeat("q", signingSecretLength))[:signingSecretLength],
+		},
+	})
+	requireStatus(testInstance, "register personal destination", status, http.StatusCreated, body)
+	var created personalEnvelopeJSON
+	decodeBody(testInstance, "created personal destination", body, &created)
+	destinationID := created.PersonalDestination.ID
+
+	// The webhook row may dial and retry a public IP literal and hold ?wait to its budget, so its
+	// state is never asserted and the ntfy row is polled from the message view instead.
+	title := "extra-both-it-" + randomSuffix(testInstance)
+	status, body = apiRequest(testInstance, http.MethodPost,
+		fmt.Sprintf("%s?wait=%d", messagesPath, submitWaitSeconds),
+		extraChannelBody(appID, email, title, "both", []int64{destinationID}))
+	requireStatus(testInstance, "POST via=both on "+extraChannel, status, http.StatusAccepted, body)
+	var submitted submitResponse
+	decodeBody(testInstance, "POST via=both", body, &submitted)
+
+	requireNtfyRowDelivered(testInstance, appID, submitted.Message.MessageID, fmt.Sprintf("@personal_%d", destinationID))
+
+	requireTitleOnTopic(testInstance, personhash.PersonChannelTopic(appID, subscriber.PersonHash, extraChannel),
+		subscriber.Token, title)
+	requireTitleAbsentFromTopic(testInstance, personhash.PersonChannelTopic(appID, subscriber.PersonHash, sinkChannel),
+		subscriber.Token, title)
 }
 
 func decodeMintView(testInstance *testing.T, label string, body []byte) publisherMintView {

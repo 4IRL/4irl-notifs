@@ -18,6 +18,11 @@
   margin: var(--space-1) 0 0;
 }
 
+.setup-page__qr-card p.setup-page__qr-note {
+  font-size: 12px;
+  color: var(--text);
+}
+
 .setup-page__qr {
   width: 168px;
   height: 168px;

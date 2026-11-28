@@ -20,6 +20,8 @@ export const strings = {
   hintPickPhone: 'Which phone do you have? Pick one to see its steps. Copy buttons work here too.',
   qrHeading: 'Continue on your phone',
   qrAriaLabel: 'QR code that opens this setup page on your phone',
+  qrChannelsOmitted:
+    'This code leaves out your extra channels. To see them all on your phone, open the setup link there, or follow the steps here.',
   qrCaption: "Scan with your phone's camera. Copy buttons and one-tap links work best there.",
   stepsHere: 'Follow the steps here instead',
   footer: 'This page never sees your password and sends nothing anywhere.',
@@ -102,4 +104,18 @@ export const strings = {
   androidCopyAfter: ', turn on ',
   androidCopyEnd: ', paste the server address, then paste each topic:',
   androidCopyOnPhoneNote: 'On your phone, this step is a one-tap button instead.',
+  channelsSummary: (count: number) => `More notification channels (${count})`,
+  channelTopicLabel: (label: string) => `${label} topic`,
+  channelOneTap: (label: string) => `Subscribe to ${label}`,
+  channelFallbackLabel: (channel: string) => `Channel ${channel}`,
+  channelLabelWithId: ({ label, channel }: { label: string; channel: string }) =>
+    `${label} (${channel})`,
+  iosChannelsIntroBefore:
+    'You can also subscribe to some notifications on their own topics. Subscribe to the ones you want: tap ',
+  iosChannelsIntroBold: '+',
+  iosChannelsIntroAfter: ' again and paste each topic the same way.',
+  androidChannelsIntro:
+    'You can also subscribe to some notifications on their own topics. Subscribe to the ones you want the same way:',
+  androidOneTapChannelsIntro:
+    'You can also subscribe to some notifications on their own topics. Tap the ones you want. If a button does not open ntfy, add the topic shown below it the same way as above.',
 } as const;
