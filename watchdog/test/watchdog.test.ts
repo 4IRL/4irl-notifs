@@ -86,7 +86,7 @@ describe('quiet runs', () => {
     expect(first.kv.get).toHaveBeenCalledTimes(1);
     expect(first.kv.put).toHaveBeenCalledTimes(1);
     const stored = await readStoredState();
-    expect(Object.keys(stored?.targets ?? {})).toEqual(['delivery-api', 'provisioning-api', 'ntfy', 'urls4irl']);
+    expect(Object.keys(stored?.targets ?? {})).toEqual(['delivery-api', 'provisioning-api', 'ntfy', 'urls4irl-site']);
     expect(stored?.targets['delivery-api']?.status).toBe('up');
 
     const second = await run({ at: MORNING + 5 * MINUTE, routes: healthyRoutes(MORNING + 5 * MINUTE) });
@@ -140,23 +140,23 @@ describe('state transitions', () => {
     expect(stored?.targets['delivery-api']?.status).toBe('up');
   });
 
-  it('posts urls4irl down on first run and recovered after a later healthy run', async () => {
+  it('posts urls4irl-site down on first run and recovered after a later healthy run', async () => {
     const down = await run({
       at: MORNING,
       routes: { ...healthyRoutes(MORNING), urls4irl: () => new Response('x', { status: 503 }) },
     });
-    expect(down.stub.discordPosts().map((post) => post.content)).toEqual(['🔴 **DOWN** `urls4irl`: HTTP 503']);
+    expect(down.stub.discordPosts().map((post) => post.content)).toEqual(['🔴 **DOWN** `urls4irl-site`: HTTP 503']);
     const recoveredAt = MORNING + 10 * MINUTE;
     const recovered = await run({ at: recoveredAt, routes: healthyRoutes(recoveredAt) });
     expect(recovered.stub.discordPosts().map((post) => post.content)).toEqual([
-      '🟢 **RECOVERED** `urls4irl` after 10 min',
+      '🟢 **RECOVERED** `urls4irl-site` after 10 min',
     ]);
   });
 
-  it('records a healthy urls4irl silently on first run', async () => {
+  it('records a healthy urls4irl-site silently on first run', async () => {
     const result = await run({ at: MORNING, routes: healthyRoutes(MORNING) });
     expect(result.stub.discordPosts()).toHaveLength(0);
-    expect((await readStoredState())?.targets['urls4irl']?.status).toBe('up');
+    expect((await readStoredState())?.targets['urls4irl-site']?.status).toBe('up');
   });
 
   it('groups several transitions of one run into a single message', async () => {
@@ -439,8 +439,8 @@ describe('probe verdicts', () => {
     ['301', () => new Response(null, { status: 301 }), 'unexpected redirect (HTTP 301)'],
   ])('treats urls4irl %s as down', async (_label, urls4irl, expectedDetail) => {
     const routes = { ...healthyRoutes(MORNING), urls4irl };
-    expect(await firstDetail(routes, 'urls4irl')).toBe(expectedDetail);
-    expect((await readStoredState())?.targets['urls4irl']?.status).toBe('down');
+    expect(await firstDetail(routes, 'urls4irl-site')).toBe(expectedDetail);
+    expect((await readStoredState())?.targets['urls4irl-site']?.status).toBe('down');
   });
 
   it('treats a network error as down without leaking the error message', async () => {
@@ -545,10 +545,10 @@ describe('Access headers and secrets', () => {
     await runScheduled({ at: MORNING, workerEnv: buildEnv({ kv: kv.kv, HEALTH_TOKEN_URLS4IRL: undefined }) });
     expect(new Headers(stub.callsTo(URLS4IRL_URL)[0]?.init.headers).get('X-Health-Token')).toBeNull();
     expect(warnLines()).toContain(
-      'watchdog: HEALTH_TOKEN_URLS4IRL is not configured; target urls4irl will fail',
+      'watchdog: HEALTH_TOKEN_URLS4IRL is not configured; target urls4irl-site will fail',
     );
     expect(warnLines().filter((line) => line.includes('is not configured'))).toHaveLength(1);
-    expect((await readStoredState())?.targets['urls4irl']?.detail).toBe('unauthorized: check HEALTH_TOKEN_URLS4IRL');
+    expect((await readStoredState())?.targets['urls4irl-site']?.detail).toBe('unauthorized: check HEALTH_TOKEN_URLS4IRL');
   });
 
   it('never posts or logs the secrets or the webhook URL, even when everything fails', async () => {
@@ -914,7 +914,7 @@ describe('daily summary', () => {
         '🟢 `delivery-api` up since 10-19 09:00\n' +
         '🟢 `provisioning-api` up since 10-19 09:00\n' +
         '🟢 `ntfy` up since 10-19 09:00\n' +
-        '🟢 `urls4irl` up since 10-19 09:00',
+        '🟢 `urls4irl-site` up since 10-19 09:00',
     ]);
     expect(due.kv.put).toHaveBeenCalledTimes(1);
     expect((await readStoredState())?.last_summary_date).toBe('2026-10-19');
@@ -959,7 +959,7 @@ describe('daily summary', () => {
         '🟢 `delivery-api` up since 10-19 09:00\n' +
         '🟢 `provisioning-api` up since 10-19 09:00\n' +
         '🔴 `ntfy` down since 10-19 16:00: HTTP 500\n' +
-        '🟢 `urls4irl` up since 10-19 09:00',
+        '🟢 `urls4irl-site` up since 10-19 09:00',
     );
   });
 });
@@ -975,7 +975,7 @@ describe('held messages', () => {
     '🟢 `delivery-api` up since 10-19 09:00\n' +
     '🟢 `provisioning-api` up since 10-19 09:00\n' +
     '🟢 `ntfy` up since 10-19 09:00\n' +
-    '🟢 `urls4irl` up since 10-19 09:00';
+    '🟢 `urls4irl-site` up since 10-19 09:00';
 
   function zeroBlock(overrides: Record<string, unknown> = {}): Record<string, unknown> {
     return heldBlock({
