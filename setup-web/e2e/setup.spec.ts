@@ -3,6 +3,8 @@ import type { Page } from '@playwright/test';
 
 import { strings } from '../src/strings.ts';
 import {
+  CHANNELS_LINK,
+  CHANNEL_FIXTURE,
   FIXTURE,
   NAMELESS_LINK,
   PAGE_TITLE,
@@ -246,6 +248,118 @@ test.describe('desktop', { tag: '@desktop' }, () => {
   });
 });
 
+const CHANNEL_FIELDS = [
+  {
+    label: strings.channelTopicLabel(CHANNEL_FIXTURE.firstLabel),
+    value: CHANNEL_FIXTURE.firstTopic,
+  },
+  {
+    label: strings.channelTopicLabel(CHANNEL_FIXTURE.secondLabel),
+    value: CHANNEL_FIXTURE.secondTopic,
+  },
+];
+
+test.describe('extra channels on iPhone', { tag: '@iphone' }, () => {
+  test('the disclosure is open and both channel topics copy', async ({ page }) => {
+    await page.goto(CHANNELS_LINK);
+    const iphone = panelFor({ page, platform: 'iphone' });
+
+    await expect(iphone.locator('details.setup-page__channels')).toHaveAttribute('open', '');
+    await expect(iphone.getByText(strings.channelsSummary(2))).toBeVisible();
+    for (const { label, value } of CHANNEL_FIELDS) {
+      await expectFieldCopies({ page, field: copyFieldFor({ scope: iphone, label }), value });
+    }
+  });
+});
+
+test.describe('extra channels on Android', { tag: '@android' }, () => {
+  test('the one-tap variant has an ntfy:// link for each channel', async ({ page }) => {
+    await page.goto(CHANNELS_LINK);
+    const android = panelFor({ page, platform: 'android' });
+
+    await expect(ntfyLinks({ page })).toHaveCount(4);
+    await expect(android.locator('a[href^="ntfy://"]')).toHaveCount(4);
+    await expect(
+      android.getByRole('link', { name: strings.channelOneTap(CHANNEL_FIXTURE.firstLabel) }),
+    ).toHaveAttribute('href', CHANNEL_FIXTURE.firstHref);
+    await expect(
+      android.getByRole('link', { name: strings.channelOneTap(CHANNEL_FIXTURE.secondLabel) }),
+    ).toHaveAttribute('href', CHANNEL_FIXTURE.secondHref);
+    for (const { label, value } of CHANNEL_FIELDS) {
+      await expectFieldCopies({ page, field: copyFieldFor({ scope: android, label }), value });
+    }
+  });
+});
+
+test.describe('extra channels on desktop', { tag: '@desktop' }, () => {
+  test('the QR card is present with no overflow note', async ({ page }) => {
+    await page.goto(CHANNELS_LINK);
+
+    await expect(page.getByRole('img', { name: strings.qrAriaLabel })).toBeVisible();
+    await expect(page.getByText(strings.qrChannelsOmitted)).toHaveCount(0);
+    await tabFor({ page, platform: 'android' }).click();
+    for (const { label, value } of CHANNEL_FIELDS) {
+      const field = copyFieldFor({ scope: panelFor({ page, platform: 'android' }), label });
+      await expect(fieldValue({ field })).toHaveText(value);
+    }
+  });
+});
+
+test.describe('channels', { tag: '@all' }, () => {
+  const FOUR_CHANNELS = `/?app=tasktracker&user=${FIXTURE.user}&channel=k1%3AOne&channel=k2%3ATwo&channel=k3%3AThree&channel=k4%3AFour`;
+
+  test('a 4-channel link starts collapsed and the summary opens with the keyboard', async ({
+    page,
+  }) => {
+    await page.goto(FOUR_CHANNELS);
+    await tabFor({ page, platform: 'android' }).click();
+    const details = panelFor({ page, platform: 'android' }).locator('details.setup-page__channels');
+    const summary = details.locator('summary');
+
+    await expect(details).not.toHaveAttribute('open', '');
+    await expect(summary).toHaveText(strings.channelsSummary(4));
+    const box = await summary.boundingBox();
+    expect(box).not.toBeNull();
+    expect(box?.height).toBeGreaterThanOrEqual(44);
+
+    await summary.focus();
+    await page.keyboard.press('Enter');
+
+    await expect(details).toHaveAttribute('open', '');
+    await expect(summary).toBeFocused();
+    // The Enter keydown makes the focus a keyboard focus, so :focus-visible must match.
+    expect(await summary.evaluate((element) => element.matches(':focus-visible'))).toBe(true);
+    const outline = await summary.evaluate((element) => {
+      const style = getComputedStyle(element);
+      return { style: style.outlineStyle, width: parseFloat(style.outlineWidth) };
+    });
+    expect(outline.style).not.toBe('none');
+    expect(outline.width).toBeGreaterThanOrEqual(2);
+  });
+
+  test('a 32-character label does not overflow a 390px viewport', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`/?app=tasktracker&user=${FIXTURE.user}&channel=k1%3A${'W'.repeat(32)}`);
+    await tabFor({ page, platform: 'android' }).click();
+    const panel = panelFor({ page, platform: 'android' });
+    await expect(panel.locator('details.setup-page__channels')).toHaveAttribute('open', '');
+
+    const pageFits = await page.evaluate(
+      () => document.documentElement.scrollWidth <= document.documentElement.clientWidth,
+    );
+    expect(pageFits).toBe(true);
+    const row = panel.locator('.setup-page__channel');
+    // The label and (in the one-tap variant) the anchor wrap instead of overflowing.
+    const parts = row.locator('.setup-page__label, a.setup-page__primary');
+    expect(await parts.count()).toBeGreaterThan(0);
+    for (const part of await parts.all()) {
+      expect(await part.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(
+        true,
+      );
+    }
+  });
+});
+
 test.describe('invalid link', { tag: '@all' }, () => {
   // `leaked` lists every raw parameter value the page must not echo anywhere in its markup,
   // including a valid value paired with an invalid one.
@@ -427,6 +541,31 @@ test.describe('content security policy', { tag: '@all' }, () => {
       }
     }
     await expect(page.locator('#root')).not.toBeEmpty();
+
+    expect(await readCspViolations({ page })).toEqual([]);
+    expect(problems).toEqual([]);
+  });
+
+  test('a link with channels produces no CSP violation or console error in either tab', async ({
+    page,
+    baseURL,
+  }) => {
+    if (baseURL === undefined) throw new Error('baseURL is not configured');
+    await serveWithShippedHeaders({ page, baseURL });
+    await recordCspViolations({ page });
+    const problems = collectConsoleProblems({ page });
+
+    await page.goto(CHANNELS_LINK);
+    for (const platform of ['iphone', 'android'] as const) {
+      await tabFor({ page, platform }).click();
+      const panel = panelFor({ page, platform });
+      await expect(panel).toBeVisible();
+      await expect(panel.locator('details.setup-page__channels')).toHaveAttribute('open', '');
+      for (const button of await panel.locator('.setup-page__copy').all()) {
+        await button.click();
+        await expect(button).toHaveText(strings.copiedButton);
+      }
+    }
 
     expect(await readCspViolations({ page })).toEqual([]);
     expect(problems).toEqual([]);

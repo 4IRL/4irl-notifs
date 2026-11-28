@@ -7,6 +7,8 @@ import type { Locator, Page } from '@playwright/test';
 import { parseHeadersFile } from '../pages-headers.ts';
 import { strings } from '../src/strings.ts';
 
+export { CHANNELS_LINK } from './channelsLink.ts';
+
 // The valid fixture every spec uses, plus the values the page must derive from it.
 // Written out literally on purpose: these are the URL contract, so they must not be
 // computed with the same helpers the page uses.
@@ -26,6 +28,17 @@ export const FIXTURE = {
   broadcastTopic: 'tasktracker-broadcast',
   personalHref: 'ntfy://notifs.4irl.app/tasktracker-v4sf4e5teivpe3zi-all',
   broadcastHref: 'ntfy://notifs.4irl.app/tasktracker-broadcast',
+} as const;
+
+// The golden link's extra channels, literal like FIXTURE; the hrefs are what one-tap anchors carry.
+export const CHANNEL_FIXTURE = {
+  server: 'https://notifs.4irl.app',
+  firstLabel: 'Anniversary',
+  firstTopic: 'apps_birthdays-v4sf4e5teivpe3zi-k12',
+  firstHref: 'ntfy://notifs.4irl.app/apps_birthdays-v4sf4e5teivpe3zi-k12',
+  secondLabel: 'Other kinds',
+  secondTopic: 'apps_birthdays-v4sf4e5teivpe3zi-k3',
+  secondHref: 'ntfy://notifs.4irl.app/apps_birthdays-v4sf4e5teivpe3zi-k3',
 } as const;
 
 type PlatformName = 'iphone' | 'android';

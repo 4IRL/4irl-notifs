@@ -2173,10 +2173,12 @@ https://notifs-setup.4irl.app/?app=chores4irl&user=u_v4sf4e5teivpe3zi&name=Chore
 | `user` | yes      | The `user_id` from `POST /v1/apps/{app_id}/provision`: `^u_[a-z2-7]{16}$`. This is the user's ntfy **username**.                                                                                                                       |
 | `name` | no       | Display name shown on the page, URL-encoded. After trimming, 1-64 characters with no control or format characters (such as bidi overrides); otherwise (missing, blank, too long or containing any) the page shows `app`. |
 | `return` | no     | Where the app name links back to, URL-encoded. Must be `https://` on `4irl.app` or a `*.4irl.app` subdomain, with no credentials or port, and at most 400 characters. Anything else is ignored and the name shows as plain text. The person returns in the same tab. |
+| `channel` | no    | Repeatable: one `channel=<id>:<label>` per extra personal channel (see "Extra channels" below). |
 
-- The page derives the topics itself from `app` and `user`: `{app}-{hash}-all` (where `hash` is `user`
-  without its `u_` prefix) and `{app}-broadcast`, on the constant server `https://notifs.4irl.app`.
-  Never put topics or a server in the link; unknown parameters are ignored.
+- The page derives all topics itself from `app`, `user` and each `channel` id: `{app}-{hash}-all` (where
+  `hash` is `user` without its `u_` prefix), `{app}-{hash}-{channel}` for each kept channel, and
+  `{app}-broadcast`, on the constant server `https://notifs.4irl.app`. A link never carries a full topic
+  or a server; unknown parameters other than `channel` are ignored.
 - If `app` or `user` is missing or invalid, the page shows an "incomplete link" message and nothing
   else. It never echoes the bad value.
 - **The password is never in the URL.** The page shows the username and tells the user to type the
@@ -2187,6 +2189,41 @@ https://notifs-setup.4irl.app/?app=chores4irl&user=u_v4sf4e5teivpe3zi&name=Chore
 - Pass the `user_id` from `POST /v1/apps/{app_id}/provision` as the `user` parameter (it is the ntfy username), so
   the username the page shows is the one your user logs in with.
 - The page requires JavaScript.
+
+### Extra channels (`channel=<id>:<label>`)
+
+An app that sends to more than the default personal channel (for example a dates app with an
+"Anniversary" channel) lists each extra channel in the link. The page shows each one as the topic
+`{app}-{hash}-{channel}` with a readable label, so the person can subscribe to it. The subscriber ACL
+`{app}-{hash}-*` already covers these topics.
+
+- **Split:** `channel` is the one repeated param. Each value splits on the **first** `:` into `<id>` and
+  `<label>`; an id cannot contain `:`, a label may. `channel=<id>` with no colon is valid (the label falls
+  back to the id).
+- **Id:** must match `^[a-z0-9][a-z0-9_]{0,31}$`, must not be `all` (already shown), and
+  `{app}-{hash}-{id}` must be at most 64 characters. The hash is 16 characters, so the id budget is
+  `46 - len(app_id)` (for `apps_birthdays` an id of up to 32 characters fits). A repeated id is dropped:
+  the first one wins.
+- **Label:** trimmed, 1-32 code points, no control or format characters (the same invisible-character
+  rule as `name`). A missing or invalid label falls back to the id. ZWJ (U+200D) emoji sequences are
+  rejected as invisible characters and fall back to the id, so use single-code-point emoji or plain
+  text. A label shown twice, or one that matches a fixed page field name such as "Announcements", is
+  shown with its channel id appended.
+- **Cap:** at most 20 valid entries are kept, in URL order; invalid entries do not use a slot and later
+  ones are ignored.
+- **Invalid entries are dropped one by one, silently.** The page shows no error for a dropped or capped
+  entry, so validate your own ids and count before building the link. The rest of the page still renders.
+- **Old pages** ignore the unknown `channel` param and show only the `-all` and broadcast topics.
+- **QR overflow:** on desktop the QR code carries the full link when it fits (2331 bytes). If twenty
+  long labels do not fit, the QR leaves out every `channel` param and a note under the code says so; the
+  channels still show in the steps on the page.
+
+Golden example. This is exactly the form Go's `url.Values.Encode()` produces (keys sorted, a space as
+`+`, `:` as `%3A`), so an app can assert it byte for byte:
+
+```
+https://notifs-setup.4irl.app/?app=apps_birthdays&channel=k12%3AAnniversary&channel=k3%3AOther+kinds&name=Dates&return=https%3A%2F%2Fdates.4irl.app%2F&user=u_v4sf4e5teivpe3zi
+```
 
 ---
 
@@ -2311,7 +2348,8 @@ Notes:
 - [ ] Once the person has their password (iPhone and Android users both type it into the ntfy app), link
       them to the shared setup page (see "Link your users to the setup page"); do not write your own
       Default server instructions.
-- [ ] Link users to `https://notifs-setup.4irl.app/?app=<app_id>&user=<user_id>&name=<display name>&return=<app URL>` instead of
+- [ ] Link users to `https://notifs-setup.4irl.app/?app=<app_id>&user=<user_id>&name=<display name>&return=<app URL>` (plus one
+      `&channel=<id>:<label>` per extra personal channel) instead of
       writing your own ntfy install instructions.
 - [ ] Capture the provision response (`token`) on first response — it is never re-shown.
 
