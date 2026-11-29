@@ -3,6 +3,7 @@ import type { JSX } from 'react';
 import type { HeldCounts } from '../heldCounts';
 import { strings } from '../strings';
 import { revealFocusedControl } from './adminTableFocus';
+import { AppLabel } from './AppLabel';
 import { HeldCount } from './HeldCount';
 import './adminTable.css';
 import './UnregisteredApps.css';
@@ -74,7 +75,9 @@ export function UnregisteredApps({
             <tbody>
               {appIds.map((appId) => (
                 <tr key={appId}>
-                  <td className="admin-table__lead unregistered-apps__id">{appId}</td>
+                  <td className="admin-table__lead unregistered-apps__id">
+                    <AppLabel appId={appId} />
+                  </td>
                   <td className={held === undefined ? 'admin-table__fill' : undefined}>
                     {subscriberCountByApp.get(appId) ?? 0}
                   </td>

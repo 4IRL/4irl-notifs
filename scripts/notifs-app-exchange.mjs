@@ -21,7 +21,7 @@
  * Environment (the action maps its inputs onto these):
  *   exactly one of NOTIFS_APP_ID (normal) or NOTIFS_APP_NAME (registrar: the server derives the app
  *   id and the 200 outputs `app_id`), NOTIFS_DELIVERY_URL, NOTIFS_ACCESS_CLIENT_ID, NOTIFS_ACCESS_CLIENT_SECRET,
- *   optional NOTIFS_APP_DISPLAY_NAME (registrar mode only; stored on first registration),
+ *   optional NOTIFS_APP_DISPLAY_NAME (registrar mode only; stored on create and updated by later exchanges),
  *   NOTIFS_AUDIENCE (default `notifs-delivery`, matching DELIVERY_OIDC_AUDIENCE's server default),
  *   plus the runner's ACTIONS_ID_TOKEN_REQUEST_URL / ACTIONS_ID_TOKEN_REQUEST_TOKEN / GITHUB_OUTPUT.
  *

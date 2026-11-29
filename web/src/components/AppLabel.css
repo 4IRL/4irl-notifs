@@ -1,0 +1,30 @@
+.app-label__id {
+  font-family: var(--mono);
+  overflow-wrap: anywhere;
+}
+
+/* A name beside its id; the name wraps in chips and table cells. */
+.app-label__name {
+  overflow-wrap: anywhere;
+  margin-right: 0.4em;
+}
+
+.app-label--stacked .app-label__name,
+.app-label--stacked .app-label__id {
+  display: block;
+  margin-right: 0;
+}
+
+/* Inside an owner-badge pill (never wraps) a long name ellipsizes; the id never does. */
+.owner-badge .app-label__name {
+  display: inline-block;
+  max-width: 16ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+
+.owner-badge .app-label__id {
+  white-space: nowrap;
+}

@@ -6,6 +6,7 @@ import { useCompactTable } from '../hooks/useCompactTable';
 import { useResetPassword } from '../hooks/useResetPassword';
 import { strings } from '../strings';
 import { revealFocusedControl } from './adminTableFocus';
+import { AppLabel, useAppText } from './AppLabel';
 import { ConfirmButton } from './ConfirmButton';
 import { ResetPasswordDialog } from './ResetPasswordDialog';
 import { RowActionsMenu } from './RowActionsMenu';
@@ -47,6 +48,7 @@ export function UsersTable({
   onResetPassword,
 }: UsersTableProps): JSX.Element {
   const compact = useCompactTable();
+  const formatApp = useAppText();
   const headingRef = useRef<HTMLHeadingElement | null>(null);
   const triggerByUserIdRef = useRef(new Map<string, HTMLButtonElement>());
   const reset = useResetPassword({
@@ -116,7 +118,7 @@ export function UsersTable({
                 const deleteLabel = `${strings.deleteAction} ${displayName}`;
                 const appChips = apps.map((app) => (
                   <span key={app} className="users-table__chip">
-                    {app}
+                    <AppLabel appId={app} stacked={compact} />
                   </span>
                 ));
                 return (
@@ -167,15 +169,18 @@ export function UsersTable({
                               : []),
                             ...apps.map((app) => ({
                               id: `deprovision:${app}`,
-                              label: `${strings.deprovisionAction} ${app}`,
-                              ariaLabel: strings.deprovisionAppForUser({ app, user: displayName }),
+                              label: `${strings.deprovisionAction} ${formatApp(app)}`,
+                              ariaLabel: strings.deprovisionAppForUser({
+                                app: formatApp(app),
+                                user: displayName,
+                              }),
                               confirm: {
                                 confirmLabel: strings.confirmDeprovisionAction,
-                                confirmAriaLabel: `${strings.confirmDeprovisionAction} ${app}`,
+                                confirmAriaLabel: `${strings.confirmDeprovisionAction} ${formatApp(app)}`,
                                 cancelLabel: strings.cancelAction,
                                 cancelAriaLabel: strings.cancelActionNamed({
                                   subject: strings.deprovisionAppForUser({
-                                    app,
+                                    app: formatApp(app),
                                     user: displayName,
                                   }),
                                 }),
@@ -183,7 +188,10 @@ export function UsersTable({
                                 dialogTitle: strings.deprovisionDialogTitle,
                                 dialogItem: {
                                   label: strings.dialogItemUserApp,
-                                  value: strings.dialogUserApp({ user: displayName, app }),
+                                  value: strings.dialogUserApp({
+                                    user: displayName,
+                                    app: formatApp(app),
+                                  }),
                                 },
                                 onConfirm: () => onDeprovision({ userId, appId: app }),
                               },
@@ -238,15 +246,21 @@ export function UsersTable({
                           {apps.map((app) => (
                             <ConfirmButton
                               key={app}
-                              triggerLabel={`${strings.deprovisionAction} ${app}`}
-                              confirmLabel={`${strings.confirmDeprovisionAction} ${app}`}
+                              triggerLabel={`${strings.deprovisionAction} ${formatApp(app)}`}
+                              confirmLabel={`${strings.confirmDeprovisionAction} ${formatApp(app)}`}
                               dismissAriaLabel={strings.cancelActionNamed({
-                                subject: strings.deprovisionAppForUser({ app, user: displayName }),
+                                subject: strings.deprovisionAppForUser({
+                                  app: formatApp(app),
+                                  user: displayName,
+                                }),
                               })}
                               dialogTitle={strings.deprovisionDialogTitle}
                               dialogItem={{
                                 label: strings.dialogItemUserApp,
-                                value: strings.dialogUserApp({ user: displayName, app }),
+                                value: strings.dialogUserApp({
+                                  user: displayName,
+                                  app: formatApp(app),
+                                }),
                               }}
                               confirmNotice={strings.deprovisionNotice}
                               className="users-table__button users-table__button--secondary"

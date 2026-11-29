@@ -1,7 +1,8 @@
-import type { JSX } from 'react';
+import type { JSX, ReactNode } from 'react';
 
 import type { OwnerFields } from '../api/deliveryClient';
 import { strings } from '../strings';
+import { AppLabel } from './AppLabel';
 import { classifyOwner } from './ownership';
 import './OwnerBadge.css';
 import './visuallyHidden.css';
@@ -14,13 +15,19 @@ import './visuallyHidden.css';
  */
 export function OwnerBadge(owner: OwnerFields): JSX.Element {
   const classified = classifyOwner(owner);
-  let label: string;
+  let label: ReactNode;
   switch (classified.kind) {
     case 'operator':
       label = strings.ownerOperator;
       break;
     case 'app':
-      label = strings.ownerApp({ appId: classified.appId });
+      // With no known name this reads exactly strings.ownerAppLead plus the id.
+      label = (
+        <>
+          {strings.ownerAppLead}
+          <AppLabel appId={classified.appId} />
+        </>
+      );
       break;
     default:
       label = strings.ownerUnknown;

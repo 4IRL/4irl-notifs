@@ -7,6 +7,7 @@ import type { DeliveryApiClient, PersonalDestinationSummary } from '../api/deliv
 import { strings } from '../strings';
 import { accessibleNameOf, labelInNameViolations } from '../test-labels';
 import { setCompactViewport } from '../test-viewport';
+import { AppNamesContext } from './AppLabel';
 import { PersonalDestinations } from './PersonalDestinations';
 
 afterEach(() => {
@@ -693,7 +694,7 @@ describe('PersonalDestinations, narrow layout', () => {
     expect(within(rowOf(1)).getByText('https://discord.com/****')).toBeVisible();
     // The registrar badge and the opted-in chip both show the app.
     const badges = within(rowOf(1)).getAllByText('urls4irl', {
-      selector: '.owner-badge',
+      selector: '.owner-badge .app-label__id',
       exact: false,
     });
     expect(badges).toHaveLength(2);
@@ -852,5 +853,67 @@ describe('PersonalDestinations, narrow layout', () => {
       screen.getByRole('menuitem', { name: strings.deletePersonal({ row: name(lonely) }) }),
     );
     expect(screen.getByRole('dialog')).toHaveTextContent(strings.deletePersonalNoAppsNotice);
+  });
+});
+
+describe('PersonalDestinations with display names', () => {
+  const names = new Map([['urls4irl', 'URLs4IRL']]);
+
+  function renderNamed(rows: PersonalDestinationSummary[]) {
+    return render(
+      <AppNamesContext.Provider value={names}>
+        <PersonalDestinations
+          client={buildClient({
+            listPersonalDestinations: vi.fn().mockResolvedValue(listOf(rows)),
+          })}
+        />
+      </AppNamesContext.Provider>,
+    );
+  }
+
+  it('shows the name beside the id in the registered-by badge, keeping its hidden prefix', async () => {
+    renderNamed([ROW_1]);
+    await screen.findByText('Alpha');
+
+    const badge = within(rowOf(1))
+      .getAllByText('urls4irl', { selector: '.owner-badge .app-label__id' })[0]
+      .closest('.owner-badge');
+    expect(badge).toHaveTextContent(`${strings.personalRegisteredByPrefix}URLs4IRL urls4irl`);
+    expect(badge).toHaveClass('owner-badge--app');
+  });
+
+  it('lists the opted-in badges as a list of items, each with name and id', async () => {
+    renderNamed([buildRow({ id: 1, label: 'Alpha', optedInAppIds: ['urls4irl', 'chores4irl'] })]);
+    await screen.findByText('Alpha');
+
+    const list = within(rowOf(1)).getByRole('list');
+    const items = within(list).getAllByRole('listitem');
+    expect(items).toHaveLength(2);
+    expect(items[0]).toHaveTextContent('URLs4IRL urls4irl');
+    expect(items[1]).toHaveTextContent(/^chores4irl$/);
+    // The registered-by badge is a single item, not part of the list.
+    expect(within(rowOf(1)).getAllByRole('listitem')).toHaveLength(2);
+  });
+
+  it('names each opted-in app as Name (app_id) in the delete notice', async () => {
+    const user = userEvent.setup();
+    renderNamed([buildRow({ id: 1, label: 'Alpha', optedInAppIds: ['urls4irl', 'chores4irl'] })]);
+    await screen.findByText('Alpha');
+
+    await user.click(
+      screen.getByRole('button', { name: strings.deletePersonal({ row: name(ROW_1) }) }),
+    );
+    expect(screen.getByRole('dialog')).toHaveTextContent(
+      strings.deletePersonalNotice({ apps: ['URLs4IRL (urls4irl)', 'chores4irl'] }),
+    );
+  });
+
+  it('keeps the bare id for a removed registrar app', async () => {
+    renderNamed([buildRow({ id: 1, label: 'Alpha', registrarRemoved: true })]);
+    await screen.findByText('Alpha');
+
+    const sub = within(rowOf(1)).getByText('urls4irl', { selector: '.personal__sub' });
+    expect(sub).toHaveTextContent(/^urls4irl$/);
+    expect(sub.querySelector('.app-label__name')).toBeNull();
   });
 });

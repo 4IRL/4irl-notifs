@@ -20,8 +20,9 @@ inputs:
     default: ''
   display_name:
     description: >-
-      Human-readable app name stored on first registration (registrar `name` mode only). Ignored
-      when the app already exists in the directory. 1-64 characters, no control characters.
+      Human-readable app name (registrar `name` mode only). Stored when the app is created and
+      updated by each later exchange for an app the registrar owns; a blank value leaves the stored
+      name alone. 1-64 characters, no control characters.
     required: false
     default: ''
   delivery_url:

@@ -91,6 +91,12 @@
   display: inline;
 }
 
+/* Compact layout: the check name wraps onto its own line under the app label. */
+.heartbeats__check .heartbeats__name--own-line {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
 .heartbeats__sub {
   display: block;
   color: var(--text);

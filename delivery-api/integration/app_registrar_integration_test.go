@@ -431,7 +431,7 @@ func TestRegistrarRefusals(testInstance *testing.T) {
 	}
 }
 
-func TestRegistrarExchangeStoresTheDisplayNameOnFirstCreateOnly(testInstance *testing.T) {
+func TestRegistrarExchangeUpdatesTheDisplayNameOnLaterExchange(testInstance *testing.T) {
 	rig := newRegistrarRig(testInstance)
 	rig.approve(testInstance)
 
@@ -445,10 +445,15 @@ func TestRegistrarExchangeStoresTheDisplayNameOnFirstCreateOnly(testInstance *te
 		testInstance.Errorf("display_name = %q (found %v), want the app id", got, found)
 	}
 
-	// A later exchange never renames an existing app.
+	// A later exchange renames the existing app (same app_id), and a blank name leaves it alone.
 	rig.issueWithDisplayName(testInstance, "named", "Renamed")
-	if got, _ := personServiceDisplayName(testInstance, rig.prefix+"named"); got != "My Blog" {
-		testInstance.Errorf("display_name after re-exchange = %q, want My Blog", got)
+	if got, found := personServiceDisplayName(testInstance, rig.prefix+"named"); !found || got != "Renamed" {
+		testInstance.Errorf("display_name after re-exchange = %q (found %v), want Renamed", got, found)
+	}
+	// rig.issue asserts the answered app_id is still prefix+name.
+	rig.issue(testInstance, "named")
+	if got, found := personServiceDisplayName(testInstance, rig.prefix+"named"); !found || got != "Renamed" {
+		testInstance.Errorf("display_name after a blank re-exchange = %q (found %v), want Renamed", got, found)
 	}
 }
 
