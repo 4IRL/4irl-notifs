@@ -5,7 +5,8 @@ import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { strings } from '../strings';
-import { AppTabs, tabButtonId, tabPanelId } from './AppTabs';
+import { tabButtonId, tabPanelId } from '../tabIds';
+import { AppTabs } from './AppTabs';
 import type { TabId, TabPanelApi, TabSpec } from './AppTabs';
 
 interface FixtureOptions {

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
 
 import { strings } from '../strings';
+import { tabButtonId, tabPanelId } from '../tabIds';
 import './AppTabs.css';
 
 export type TabId = 'apps' | 'people' | 'routing' | 'heartbeats' | 'activity';
@@ -32,18 +33,6 @@ interface AppTabsProps {
 }
 
 const NO_LEGACY_HASHES: Readonly<Record<string, TabId>> = {};
-
-// Pure id helpers colocated with the component that renders the ids; fast refresh of this file
-// at worst falls back to a full reload.
-// eslint-disable-next-line react-refresh/only-export-components
-export function tabButtonId(tabId: TabId): string {
-  return `app-tab-${tabId}`;
-}
-
-// eslint-disable-next-line react-refresh/only-export-components
-export function tabPanelId(tabId: TabId): string {
-  return `app-panel-${tabId}`;
-}
 
 /**
  * The visible tab whose id equals the hash (after mapping a legacy alias), else the first visible

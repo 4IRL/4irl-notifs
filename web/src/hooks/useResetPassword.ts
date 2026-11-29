@@ -3,7 +3,7 @@ import type { RefObject } from 'react';
 
 import { ApiError } from '../api/client';
 import type { ResetPasswordParams, ResetPasswordResult, UserSummary } from '../api/client';
-import { tabButtonId } from '../components/AppTabs';
+import { tabButtonId } from '../tabIds';
 import { strings } from '../strings';
 import { useCopyStatus } from './useCopyStatus';
 

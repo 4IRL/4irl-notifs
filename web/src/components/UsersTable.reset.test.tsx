@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../api/client';
 import type { ResetPasswordResult, UserSummary } from '../api/client';
 import { strings } from '../strings';
-import { tabButtonId } from './AppTabs';
+import { tabButtonId } from '../tabIds';
 import { UsersTable } from './UsersTable';
 
 const PASSWORD = 'abcd-efgh-ijkm-npqr';
