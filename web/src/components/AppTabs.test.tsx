@@ -73,6 +73,8 @@ beforeEach(() => {
 afterEach(() => {
   window.history.replaceState(null, '', '/');
   vi.restoreAllMocks();
+  // jsdom has no scrollIntoView; a test that stubs one must not leak it into later tests.
+  Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
 });
 
 describe('AppTabs', () => {
@@ -467,6 +469,494 @@ describe('AppTabs', () => {
       await user.click(deliveryTab());
 
       expect(onVisit.mock.calls).toEqual([['provisioning'], ['delivery']]);
+    });
+  });
+
+  describe('scrolling row', () => {
+    interface Geometry {
+      clientWidth: number;
+      scrollWidth: number;
+      scrollLeft: number;
+    }
+
+    const TAB_BOXES: Record<string, { offsetLeft: number; offsetWidth: number }> = {
+      [strings.tabProvisioning]: { offsetLeft: 16, offsetWidth: 100 },
+      [strings.tabDelivery]: { offsetLeft: 120, offsetWidth: 100 },
+      [strings.tabHeartbeats]: { offsetLeft: 500, offsetWidth: 100 },
+    };
+
+    const DEFAULT_PADDING = { start: '32px', end: '32px' };
+
+    function tabBox(label: string | null): { offsetLeft: number; offsetWidth: number } {
+      const box = label === null ? undefined : TAB_BOXES[label];
+      if (box === undefined) {
+        throw new Error(`no fake box for tab "${label ?? ''}"`);
+      }
+      return box;
+    }
+
+    function isTablist(element: Element): boolean {
+      return element.getAttribute('role') === 'tablist';
+    }
+
+    function tablist() {
+      return screen.getByRole('tablist');
+    }
+
+    function scroller() {
+      const element = tablist().parentElement;
+      if (element === null) {
+        throw new Error('tablist has no scroller');
+      }
+      return element;
+    }
+
+    /** jsdom has no layout: give the tablist and tab buttons measurable boxes. */
+    function mockLayout({
+      geometry,
+      padding = DEFAULT_PADDING,
+    }: {
+      geometry: Geometry;
+      padding?: { start: string; end: string };
+    }) {
+      const list = tablist();
+      for (const key of ['clientWidth', 'scrollWidth'] as const) {
+        Object.defineProperty(list, key, { configurable: true, get: () => geometry[key] });
+      }
+      Object.defineProperty(list, 'scrollLeft', {
+        configurable: true,
+        get: () => geometry.scrollLeft,
+        set: (value: number) => {
+          geometry.scrollLeft = value;
+        },
+      });
+      for (const tab of screen.getAllByRole('tab')) {
+        const box = tabBox(tab.textContent);
+        Object.defineProperty(tab, 'offsetLeft', { configurable: true, value: box.offsetLeft });
+        Object.defineProperty(tab, 'offsetWidth', { configurable: true, value: box.offsetWidth });
+      }
+      mockPadding(padding);
+    }
+
+    /** Only the tablist's scroll padding is faked; every other element gets the real style. */
+    function mockPadding({ start, end }: { start: string; end: string }) {
+      const realGetComputedStyle = window.getComputedStyle.bind(window);
+      vi.spyOn(window, 'getComputedStyle').mockImplementation((element, pseudo) => {
+        const real = realGetComputedStyle(element, pseudo);
+        if (!isTablist(element)) {
+          return real;
+        }
+        return new Proxy(real, {
+          get(target, property) {
+            if (property === 'scrollPaddingInlineStart') {
+              return start;
+            }
+            if (property === 'scrollPaddingInlineEnd') {
+              return end;
+            }
+            const value: unknown = Reflect.get(target, property);
+            return typeof value === 'function' ? value.bind(target) : value;
+          },
+        });
+      });
+    }
+
+    /**
+     * Fakes layout on the prototypes so it is in place before the first render (the mount effect
+     * reads it). Returns a restore function; call it in a finally.
+     */
+    function stubPrototypeLayout(geometry: Geometry): () => void {
+      const targets = [
+        { proto: Element.prototype, key: 'clientWidth' },
+        { proto: Element.prototype, key: 'scrollWidth' },
+        { proto: Element.prototype, key: 'scrollLeft' },
+        { proto: HTMLElement.prototype, key: 'offsetLeft' },
+        { proto: HTMLElement.prototype, key: 'offsetWidth' },
+      ] as const;
+      const saved = targets.map(({ proto, key }) => ({
+        proto,
+        key,
+        descriptor: Object.getOwnPropertyDescriptor(proto, key),
+      }));
+      Object.defineProperty(Element.prototype, 'clientWidth', {
+        configurable: true,
+        get(this: Element) {
+          return isTablist(this) ? geometry.clientWidth : 0;
+        },
+      });
+      Object.defineProperty(Element.prototype, 'scrollWidth', {
+        configurable: true,
+        get(this: Element) {
+          return isTablist(this) ? geometry.scrollWidth : 0;
+        },
+      });
+      Object.defineProperty(Element.prototype, 'scrollLeft', {
+        configurable: true,
+        get(this: Element) {
+          return isTablist(this) ? geometry.scrollLeft : 0;
+        },
+        set(this: Element, value: number) {
+          if (isTablist(this)) {
+            geometry.scrollLeft = value;
+          }
+        },
+      });
+      Object.defineProperty(HTMLElement.prototype, 'offsetLeft', {
+        configurable: true,
+        get(this: HTMLElement) {
+          return this.getAttribute('role') === 'tab' ? tabBox(this.textContent).offsetLeft : 0;
+        },
+      });
+      Object.defineProperty(HTMLElement.prototype, 'offsetWidth', {
+        configurable: true,
+        get(this: HTMLElement) {
+          return this.getAttribute('role') === 'tab' ? tabBox(this.textContent).offsetWidth : 0;
+        },
+      });
+      return () => {
+        for (const { proto, key, descriptor } of saved) {
+          if (descriptor === undefined) {
+            Reflect.deleteProperty(proto, key);
+          } else {
+            Object.defineProperty(proto, key, descriptor);
+          }
+        }
+      };
+    }
+
+    function fade() {
+      const element = scroller();
+      return { start: element.dataset.fadeStart, end: element.dataset.fadeEnd };
+    }
+
+    function fireScroll() {
+      act(() => {
+        tablist().dispatchEvent(new Event('scroll'));
+      });
+    }
+
+    function fireResize() {
+      act(() => {
+        window.dispatchEvent(new Event('resize'));
+      });
+    }
+
+    it('renders decorative aria-hidden fades after the tablist', () => {
+      renderTabs();
+
+      const fades = scroller().querySelectorAll('.app-tabs__fade');
+      expect(fades).toHaveLength(2);
+      for (const element of fades) {
+        expect(element.getAttribute('aria-hidden')).toBe('true');
+      }
+      expect(scroller().firstElementChild).toBe(tablist());
+    });
+
+    it('sets fade attributes for no overflow, start, middle and end', () => {
+      const geometry = { clientWidth: 300, scrollWidth: 300, scrollLeft: 0 };
+      renderTabs();
+      mockLayout({ geometry });
+
+      fireScroll();
+      expect(fade()).toEqual({ start: 'false', end: 'false' });
+
+      geometry.scrollWidth = 616;
+      fireScroll();
+      expect(fade()).toEqual({ start: 'false', end: 'true' });
+
+      geometry.scrollLeft = 100;
+      fireScroll();
+      expect(fade()).toEqual({ start: 'true', end: 'true' });
+
+      geometry.scrollLeft = 316;
+      fireScroll();
+      expect(fade()).toEqual({ start: 'true', end: 'false' });
+    });
+
+    it('clears both fades when a resize stops the row overflowing', () => {
+      const geometry = { clientWidth: 300, scrollWidth: 616, scrollLeft: 0 };
+      renderTabs();
+      mockLayout({ geometry });
+      fireResize();
+      expect(fade()).toEqual({ start: 'false', end: 'true' });
+
+      geometry.clientWidth = 700;
+      fireResize();
+
+      expect(fade()).toEqual({ start: 'false', end: 'false' });
+    });
+
+    it('pins the fade thresholds at the +1 / -1 boundaries', () => {
+      const geometry = { clientWidth: 300, scrollWidth: 301, scrollLeft: 0 };
+      renderTabs();
+      mockLayout({ geometry });
+
+      fireScroll();
+      expect(fade()).toEqual({ start: 'false', end: 'false' });
+
+      geometry.scrollWidth = 302;
+      fireScroll();
+      expect(fade()).toEqual({ start: 'false', end: 'true' });
+
+      geometry.scrollWidth = 616;
+      geometry.scrollLeft = 1;
+      fireScroll();
+      expect(fade().start).toBe('false');
+
+      geometry.scrollLeft = 2;
+      fireScroll();
+      expect(fade().start).toBe('true');
+
+      geometry.scrollLeft = 315;
+      fireScroll();
+      expect(fade().end).toBe('false');
+
+      geometry.scrollLeft = 314;
+      fireScroll();
+      expect(fade().end).toBe('true');
+    });
+
+    it('removes the same scroll and resize handlers it added, and goes quiet after unmount', () => {
+      const addSpy = vi.spyOn(EventTarget.prototype, 'addEventListener');
+      const removeSpy = vi.spyOn(EventTarget.prototype, 'removeEventListener');
+      // jsdom's window carries its own listener methods, so it needs its own spies.
+      const windowAddSpy = vi.spyOn(window, 'addEventListener');
+      const windowRemoveSpy = vi.spyOn(window, 'removeEventListener');
+      const geometry = { clientWidth: 300, scrollWidth: 616, scrollLeft: 0 };
+      const view = renderTabs();
+      mockLayout({ geometry });
+      const list = tablist();
+      const element = scroller();
+      fireResize();
+      expect(fade()).toEqual({ start: 'false', end: 'true' });
+
+      function handlerFor({
+        spy,
+        type,
+        target,
+      }: {
+        spy: { mock: { calls: unknown[][]; contexts: unknown[] } };
+        type: string;
+        target: EventTarget;
+      }) {
+        const index = spy.mock.calls.findIndex(
+          (call, callIndex) => call[0] === type && spy.mock.contexts[callIndex] === target,
+        );
+        return index === -1 ? undefined : spy.mock.calls[index][1];
+      }
+
+      const scrollHandler = handlerFor({ spy: addSpy, type: 'scroll', target: list });
+      const resizeHandler = handlerFor({ spy: windowAddSpy, type: 'resize', target: window });
+      expect(scrollHandler).toBeDefined();
+      expect(resizeHandler).toBeDefined();
+
+      view.unmount();
+
+      expect(handlerFor({ spy: removeSpy, type: 'scroll', target: list })).toBe(scrollHandler);
+      expect(handlerFor({ spy: windowRemoveSpy, type: 'resize', target: window })).toBe(
+        resizeHandler,
+      );
+
+      geometry.scrollLeft = 100;
+      geometry.clientWidth = 700;
+      list.dispatchEvent(new Event('scroll'));
+      window.dispatchEvent(new Event('resize'));
+      expect(element.dataset.fadeStart).toBe('false');
+      expect(element.dataset.fadeEnd).toBe('true');
+    });
+
+    it('scrolls to the selected tab on the initial mount', () => {
+      const geometry = { clientWidth: 300, scrollWidth: 616, scrollLeft: 0 };
+      window.history.replaceState(null, '', '/#heartbeats');
+      const restore = stubPrototypeLayout(geometry);
+      try {
+        mockPadding(DEFAULT_PADDING);
+        renderTabs();
+
+        expect(geometry.scrollLeft).toBe(316);
+        expect(fade()).toEqual({ start: 'true', end: 'false' });
+
+        // The mount stored the width, so a same-width resize does not re-scroll.
+        geometry.scrollLeft = 0;
+        fireResize();
+        expect(geometry.scrollLeft).toBe(0);
+      } finally {
+        restore();
+      }
+    });
+
+    it('scrolls a selected tab past the end clear of the fade inset', async () => {
+      const user = userEvent.setup();
+      const geometry = { clientWidth: 300, scrollWidth: 616, scrollLeft: 0 };
+      renderTabs();
+      mockLayout({ geometry });
+
+      await user.click(heartbeatsTab());
+
+      // right edge 600 - 300 + 32 = 332, clamped to scrollWidth - clientWidth = 316.
+      expect(geometry.scrollLeft).toBe(316);
+      expect(fade()).toEqual({ start: 'true', end: 'false' });
+    });
+
+    it('scrolls to clear the end inset when the tab is not at the very end', async () => {
+      const user = userEvent.setup();
+      const geometry = { clientWidth: 300, scrollWidth: 1000, scrollLeft: 0 };
+      renderTabs();
+      mockLayout({ geometry });
+
+      await user.click(heartbeatsTab());
+
+      expect(geometry.scrollLeft).toBe(600 - 300 + 32);
+    });
+
+    it('leaves scrollLeft alone for a tab already inside the inset', async () => {
+      const user = userEvent.setup();
+      const geometry = { clientWidth: 300, scrollWidth: 616, scrollLeft: 0 };
+      renderTabs();
+      mockLayout({ geometry });
+
+      await user.click(deliveryTab());
+
+      expect(geometry.scrollLeft).toBe(0);
+    });
+
+    it('clamps the first tab to 0 and scrolls back to it', async () => {
+      const user = userEvent.setup();
+      const geometry = { clientWidth: 300, scrollWidth: 616, scrollLeft: 0 };
+      renderTabs();
+      mockLayout({ geometry });
+      await user.click(heartbeatsTab());
+      expect(geometry.scrollLeft).toBe(316);
+
+      await user.click(provisioningTab());
+
+      expect(geometry.scrollLeft).toBe(0);
+    });
+
+    it('falls back to a 0 inset for an unparsable padding value', async () => {
+      const user = userEvent.setup();
+      const geometry = { clientWidth: 300, scrollWidth: 1000, scrollLeft: 0 };
+      renderTabs();
+      mockLayout({ geometry, padding: { start: '', end: 'auto' } });
+
+      await user.click(heartbeatsTab());
+
+      expect(geometry.scrollLeft).toBe(600 - 300);
+    });
+
+    it('falls back to a 0 start inset for an unparsable padding value', async () => {
+      const user = userEvent.setup();
+      const geometry = { clientWidth: 300, scrollWidth: 1000, scrollLeft: 300 };
+      renderTabs();
+      mockLayout({ geometry, padding: { start: '', end: '32px' } });
+
+      await user.click(deliveryTab());
+
+      expect(geometry.scrollLeft).toBe(120);
+    });
+
+    it('scrolls back by the start inset for a tab left of the visible start', async () => {
+      const user = userEvent.setup();
+      const geometry = { clientWidth: 300, scrollWidth: 1000, scrollLeft: 300 };
+      renderTabs();
+      mockLayout({ geometry });
+
+      await user.click(deliveryTab());
+
+      expect(geometry.scrollLeft).toBe(120 - 32);
+    });
+
+    it('never calls scrollIntoView on mount, hashchange, click or keyboard', async () => {
+      const user = userEvent.setup();
+      const scrollIntoView = vi.fn();
+      Element.prototype.scrollIntoView = scrollIntoView;
+      const geometry = { clientWidth: 300, scrollWidth: 616, scrollLeft: 0 };
+      window.history.replaceState(null, '', '/#delivery');
+      renderTabs();
+      mockLayout({ geometry });
+
+      fireHashChange('#heartbeats');
+      expect(heartbeatsTab()).toHaveAttribute('aria-selected', 'true');
+      await user.click(provisioningTab());
+      await user.click(heartbeatsTab());
+      await user.keyboard('{Home}');
+
+      expect(scrollIntoView).not.toHaveBeenCalled();
+    });
+
+    describe('resize', () => {
+      it('re-scrolls a clipped selected tab when the width changes', async () => {
+        const user = userEvent.setup();
+        const geometry = { clientWidth: 700, scrollWidth: 700, scrollLeft: 0 };
+        renderTabs();
+        mockLayout({ geometry });
+        await user.click(heartbeatsTab());
+        expect(geometry.scrollLeft).toBe(0);
+
+        geometry.clientWidth = 300;
+        geometry.scrollWidth = 616;
+        fireResize();
+
+        expect(geometry.scrollLeft).toBe(316);
+      });
+
+      it('re-scrolls a selected tab that sits under the start fade when the width changes', async () => {
+        const user = userEvent.setup();
+        const geometry = { clientWidth: 700, scrollWidth: 700, scrollLeft: 0 };
+        renderTabs();
+        mockLayout({ geometry });
+        await user.click(deliveryTab());
+
+        // Inside the box (left 120 >= 100) but under the 32px fade (visible start 132).
+        geometry.scrollLeft = 100;
+        geometry.clientWidth = 300;
+        geometry.scrollWidth = 616;
+        fireResize();
+
+        expect(geometry.scrollLeft).toBe(88);
+      });
+
+      it('leaves scrollLeft when a width change keeps the tab fully visible', async () => {
+        const user = userEvent.setup();
+        const geometry = { clientWidth: 700, scrollWidth: 700, scrollLeft: 0 };
+        renderTabs();
+        mockLayout({ geometry });
+        await user.click(deliveryTab());
+
+        geometry.clientWidth = 400;
+        fireResize();
+
+        expect(geometry.scrollLeft).toBe(0);
+      });
+
+      it('ignores a height-only resize even when the selected tab is clipped', async () => {
+        const user = userEvent.setup();
+        const geometry = { clientWidth: 300, scrollWidth: 616, scrollLeft: 0 };
+        renderTabs();
+        mockLayout({ geometry });
+        await user.click(heartbeatsTab());
+        geometry.scrollLeft = 0;
+
+        fireResize();
+
+        expect(geometry.scrollLeft).toBe(0);
+      });
+
+      it('stores the width on selection so a following same-width resize does not re-scroll', async () => {
+        const user = userEvent.setup();
+        const geometry = { clientWidth: 700, scrollWidth: 700, scrollLeft: 0 };
+        renderTabs();
+        mockLayout({ geometry });
+
+        geometry.clientWidth = 300;
+        geometry.scrollWidth = 616;
+        await user.click(heartbeatsTab());
+        expect(geometry.scrollLeft).toBe(316);
+        geometry.scrollLeft = 0;
+        fireResize();
+
+        expect(geometry.scrollLeft).toBe(0);
+      });
     });
   });
 });

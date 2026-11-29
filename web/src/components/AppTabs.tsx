@@ -36,6 +36,12 @@ function resolveTab({
   return named ?? visibleIds[0];
 }
 
+/** A computed scroll-padding length in px; an unparsable value (empty, `auto`) is a 0 inset. */
+function parseInset(value: string): number {
+  const parsed = Number.parseFloat(value);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
 function writeHash(tab: TabId) {
   const { pathname, search } = window.location;
   window.history.replaceState(null, '', `${pathname}${search}#${tab}`);
@@ -67,6 +73,9 @@ export function AppTabs({ tabs, onVisit }: AppTabsProps) {
     seq: 0,
   });
   const tabRefs = useRef<Partial<Record<TabId, HTMLButtonElement | null>>>({});
+  const scrollerRef = useRef<HTMLDivElement | null>(null);
+  const tablistRef = useRef<HTMLDivElement | null>(null);
+  const lastWidthRef = useRef<number | null>(null);
 
   // Reports each visited tab once; the ref guard survives StrictMode double effects and a
   // callback supplied after the visit.
@@ -126,6 +135,71 @@ export function AppTabs({ tabs, onVisit }: AppTabsProps) {
     }
   }, [focusRequest]);
 
+  // Fade state and selected-tab visibility. Only the tablist's own scrollLeft is ever written
+  // (never scrollIntoView), so the page never scrolls. The last seen tablist width gates the
+  // resize re-scroll: a height-only resize (soft keyboard) keeps the same width and is ignored.
+  useEffect(() => {
+    const tablist = tablistRef.current;
+    const scroller = scrollerRef.current;
+    if (tablist === null || scroller === null) {
+      return;
+    }
+
+    function updateFade() {
+      if (tablist === null || scroller === null) {
+        return;
+      }
+      const overflow = tablist.scrollWidth > tablist.clientWidth + 1;
+      const start = overflow && tablist.scrollLeft > 1;
+      const end = overflow && tablist.scrollLeft + tablist.clientWidth < tablist.scrollWidth - 1;
+      scroller.dataset.fadeStart = String(start);
+      scroller.dataset.fadeEnd = String(end);
+    }
+
+    function ensureSelectedVisible({ onlyIfWidthChanged }: { onlyIfWidthChanged: boolean }) {
+      if (tablist === null) {
+        return;
+      }
+      const width = tablist.clientWidth;
+      const widthChanged = lastWidthRef.current !== width;
+      lastWidthRef.current = width;
+      if (onlyIfWidthChanged && !widthChanged) {
+        return;
+      }
+      const button = selected === undefined ? null : tabRefs.current[selected];
+      if (button === null || button === undefined) {
+        return;
+      }
+      const style = window.getComputedStyle(tablist);
+      const insetStart = parseInset(style.scrollPaddingInlineStart);
+      const insetEnd = parseInset(style.scrollPaddingInlineEnd);
+      const left = button.offsetLeft;
+      const right = left + button.offsetWidth;
+      const visibleStart = tablist.scrollLeft + insetStart;
+      const visibleEnd = tablist.scrollLeft + width - insetEnd;
+      if (left >= visibleStart && right <= visibleEnd) {
+        return;
+      }
+      const target = left < visibleStart ? left - insetStart : right - width + insetEnd;
+      const maxScroll = Math.max(0, tablist.scrollWidth - width);
+      tablist.scrollLeft = Math.min(Math.max(0, target), maxScroll);
+    }
+
+    function onResize() {
+      ensureSelectedVisible({ onlyIfWidthChanged: true });
+      updateFade();
+    }
+
+    ensureSelectedVisible({ onlyIfWidthChanged: false });
+    updateFade();
+    tablist.addEventListener('scroll', updateFade, { passive: true });
+    window.addEventListener('resize', onResize);
+    return () => {
+      tablist.removeEventListener('scroll', updateFade);
+      window.removeEventListener('resize', onResize);
+    };
+  }, [selected, visibleKey]);
+
   function handleKeyDown({ event, tab }: { event: KeyboardEvent<HTMLButtonElement>; tab: TabId }) {
     const index = visibleIds.indexOf(tab);
     let nextIndex: number;
@@ -155,30 +229,44 @@ export function AppTabs({ tabs, onVisit }: AppTabsProps) {
 
   return (
     <>
-      <div role="tablist" aria-label={strings.tabsAriaLabel} className="app-tabs">
-        {visibleTabs.map((tab) => (
-          <button
-            key={tab.id}
-            ref={(element) => {
-              tabRefs.current[tab.id] = element;
-            }}
-            type="button"
-            role="tab"
-            id={`app-tab-${tab.id}`}
-            aria-selected={selected === tab.id}
-            aria-controls={`app-panel-${tab.id}`}
-            tabIndex={selected === tab.id ? 0 : -1}
-            className="app-tabs__tab"
-            onClick={() => {
-              activate(tab.id, { focus: false });
-            }}
-            onKeyDown={(event) => {
-              handleKeyDown({ event, tab: tab.id });
-            }}
-          >
-            {tab.label}
-          </button>
-        ))}
+      <div
+        ref={scrollerRef}
+        className="app-tabs-scroller"
+        data-fade-start="false"
+        data-fade-end="false"
+      >
+        <div
+          ref={tablistRef}
+          role="tablist"
+          aria-label={strings.tabsAriaLabel}
+          className="app-tabs"
+        >
+          {visibleTabs.map((tab) => (
+            <button
+              key={tab.id}
+              ref={(element) => {
+                tabRefs.current[tab.id] = element;
+              }}
+              type="button"
+              role="tab"
+              id={`app-tab-${tab.id}`}
+              aria-selected={selected === tab.id}
+              aria-controls={`app-panel-${tab.id}`}
+              tabIndex={selected === tab.id ? 0 : -1}
+              className="app-tabs__tab"
+              onClick={() => {
+                activate(tab.id, { focus: false });
+              }}
+              onKeyDown={(event) => {
+                handleKeyDown({ event, tab: tab.id });
+              }}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+        <div className="app-tabs__fade app-tabs__fade--start" aria-hidden="true" />
+        <div className="app-tabs__fade app-tabs__fade--end" aria-hidden="true" />
       </div>
       <main className="app__main">
         {visibleTabs.map((tab) => (
