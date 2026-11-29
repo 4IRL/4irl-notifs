@@ -5,7 +5,7 @@ import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { strings } from '../strings';
-import { AppTabs } from './AppTabs';
+import { AppTabs, tabButtonId, tabPanelId } from './AppTabs';
 import type { TabId, TabPanelApi, TabSpec } from './AppTabs';
 
 interface FixtureOptions {
@@ -237,6 +237,108 @@ describe('AppTabs', () => {
 
       expect(document.getElementById('app-panel-delivery')).toBeNull();
       expect(document.getElementById('app-tab-delivery')).toBeNull();
+    });
+  });
+
+  describe('tab id helpers', () => {
+    it('returns the ids the rendered tabs and panels use', () => {
+      renderTabs();
+
+      expect(tabButtonId('heartbeats')).toBe('app-tab-heartbeats');
+      expect(tabPanelId('heartbeats')).toBe('app-panel-heartbeats');
+      expect(heartbeatsTab()).toHaveAttribute('id', tabButtonId('heartbeats'));
+      expect(heartbeatsTab()).toHaveAttribute('aria-controls', tabPanelId('heartbeats'));
+      const panel = document.getElementById(tabPanelId('heartbeats'));
+      expect(panel).not.toBeNull();
+      expect(panel?.getAttribute('aria-labelledby')).toBe(tabButtonId('heartbeats'));
+    });
+  });
+
+  describe('banner slot', () => {
+    function renderWithBanner() {
+      return render(<AppTabs tabs={makeTabs()} banner={<div role="alert">boom</div>} />);
+    }
+
+    it('renders the banner once, first in main, outside every tabpanel', () => {
+      renderWithBanner();
+
+      const alerts = screen.getAllByRole('alert');
+      expect(alerts).toHaveLength(1);
+      const main = screen.getByRole('main');
+      expect(main.firstElementChild).toBe(alerts[0]);
+      expect(alerts[0].closest('[role="tabpanel"]')).toBeNull();
+    });
+
+    it('keeps the banner visible across a tab switch', async () => {
+      renderWithBanner();
+      await userEvent.click(heartbeatsTab());
+
+      expect(screen.getAllByRole('alert')).toHaveLength(1);
+      expect(screen.getByRole('main').firstElementChild).toBe(screen.getByRole('alert'));
+    });
+
+    it('renders no extra wrapper without a banner', () => {
+      renderTabs();
+
+      expect(screen.getByRole('main').firstElementChild).toHaveAttribute('role', 'tabpanel');
+    });
+  });
+
+  describe('legacy hash aliases', () => {
+    const aliases = { old: 'delivery' } as const;
+
+    function renderAliased({
+      deliveryVisible = true,
+      onVisit,
+    }: { deliveryVisible?: boolean; onVisit?: (tabId: TabId) => void } = {}) {
+      return render(
+        <AppTabs tabs={makeTabs({ deliveryVisible })} legacyHashes={aliases} onVisit={onVisit} />,
+      );
+    }
+
+    it('selects the target on load, rewrites the hash and mounts only the target panel', () => {
+      window.history.replaceState(null, '', '/#old');
+      const lengthBefore = window.history.length;
+      const onVisit = vi.fn();
+      renderAliased({ onVisit });
+
+      expect(deliveryTab()).toHaveAttribute('aria-selected', 'true');
+      expect(window.location.hash).toBe('#delivery');
+      expect(window.history.length).toBe(lengthBefore);
+      expect(document.body).toHaveFocus();
+      expect(onVisit.mock.calls).toEqual([['delivery']]);
+      expect(screen.getByText('delivery body')).toBeInTheDocument();
+      expect(screen.queryByLabelText('draft')).not.toBeInTheDocument();
+    });
+
+    it('resolves an alias on hashchange without moving focus', () => {
+      const onVisit = vi.fn();
+      renderAliased({ onVisit });
+      const lengthBefore = window.history.length;
+
+      fireHashChange('#old');
+
+      expect(deliveryTab()).toHaveAttribute('aria-selected', 'true');
+      expect(window.location.hash).toBe('#delivery');
+      expect(window.history.length).toBe(lengthBefore);
+      expect(document.body).toHaveFocus();
+      expect(onVisit.mock.calls).toEqual([['provisioning'], ['delivery']]);
+    });
+
+    it('falls to the first visible tab when the alias target is hidden', () => {
+      window.history.replaceState(null, '', '/#old');
+      renderAliased({ deliveryVisible: false });
+
+      expect(provisioningTab()).toHaveAttribute('aria-selected', 'true');
+      expect(window.location.hash).toBe('#provisioning');
+    });
+
+    it('does not treat an inherited object key as an alias', () => {
+      window.history.replaceState(null, '', '/#constructor');
+      renderAliased();
+
+      expect(provisioningTab()).toHaveAttribute('aria-selected', 'true');
+      expect(window.location.hash).toBe('#provisioning');
     });
   });
 

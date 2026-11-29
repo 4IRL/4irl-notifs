@@ -22,17 +22,45 @@ interface AppTabsProps {
   tabs: TabSpec[];
   /** Called once per tab, the first time it is active (including a load on its hash). */
   onVisit?: (tabId: TabId) => void;
+  /** Rendered once as the first child of `<main>`, above and outside every tabpanel. */
+  banner?: ReactNode;
+  /**
+   * Old hash name -> current tab id. Must be a stable reference (pass a module-level constant):
+   * the hash effect depends on it, so a fresh object per render would re-run the effect.
+   */
+  legacyHashes?: Readonly<Record<string, TabId>>;
 }
 
-/** The visible tab whose id equals the hash, else the first visible tab (undefined if none). */
+const NO_LEGACY_HASHES: Readonly<Record<string, TabId>> = {};
+
+// Pure id helpers colocated with the component that renders the ids; fast refresh of this file
+// at worst falls back to a full reload.
+// eslint-disable-next-line react-refresh/only-export-components
+export function tabButtonId(tabId: TabId): string {
+  return `app-tab-${tabId}`;
+}
+
+// eslint-disable-next-line react-refresh/only-export-components
+export function tabPanelId(tabId: TabId): string {
+  return `app-panel-${tabId}`;
+}
+
+/**
+ * The visible tab whose id equals the hash (after mapping a legacy alias), else the first visible
+ * tab (undefined if none).
+ */
 function resolveTab({
   hash,
   visibleIds,
+  legacyHashes = NO_LEGACY_HASHES,
 }: {
   hash: string;
   visibleIds: TabId[];
+  legacyHashes?: Readonly<Record<string, TabId>>;
 }): TabId | undefined {
-  const named = visibleIds.find((id) => id === hash.slice(1));
+  const key = hash.slice(1);
+  const name = Object.hasOwn(legacyHashes, key) ? legacyHashes[key] : key;
+  const named = visibleIds.find((id) => id === name);
   return named ?? visibleIds[0];
 }
 
@@ -54,13 +82,13 @@ function writeHash(tab: TabId) {
  * mirrors `location.hash`; a click replaces the history entry (no Back/Forward per tab), and an
  * unknown, empty or hidden-tab hash is rewritten (replaceState) to the first visible tab.
  */
-export function AppTabs({ tabs, onVisit }: AppTabsProps) {
+export function AppTabs({ tabs, onVisit, banner, legacyHashes }: AppTabsProps) {
   const visibleTabs = tabs.filter((tab) => tab.visible);
   const visibleIds = visibleTabs.map((tab) => tab.id);
   const visibleKey = visibleIds.join(',');
 
   const [requested, setRequested] = useState<TabId | undefined>(() =>
-    resolveTab({ hash: window.location.hash, visibleIds }),
+    resolveTab({ hash: window.location.hash, visibleIds, legacyHashes }),
   );
   const selected: TabId | undefined =
     requested !== undefined && visibleIds.includes(requested) ? requested : visibleIds[0];
@@ -96,7 +124,7 @@ export function AppTabs({ tabs, onVisit }: AppTabsProps) {
   useEffect(() => {
     function syncFromHash() {
       const ids = visibleKey === '' ? [] : (visibleKey.split(',') as TabId[]);
-      const resolved = resolveTab({ hash: window.location.hash, visibleIds: ids });
+      const resolved = resolveTab({ hash: window.location.hash, visibleIds: ids, legacyHashes });
       if (resolved === undefined) {
         return;
       }
@@ -113,7 +141,7 @@ export function AppTabs({ tabs, onVisit }: AppTabsProps) {
     return () => {
       window.removeEventListener('hashchange', syncFromHash);
     };
-  }, [visibleKey]);
+  }, [visibleKey, legacyHashes]);
 
   function activate(tab: TabId, { focus }: { focus: boolean }) {
     if (!visibleIds.includes(tab)) {
@@ -249,9 +277,9 @@ export function AppTabs({ tabs, onVisit }: AppTabsProps) {
               }}
               type="button"
               role="tab"
-              id={`app-tab-${tab.id}`}
+              id={tabButtonId(tab.id)}
               aria-selected={selected === tab.id}
-              aria-controls={`app-panel-${tab.id}`}
+              aria-controls={tabPanelId(tab.id)}
               tabIndex={selected === tab.id ? 0 : -1}
               className="app-tabs__tab"
               onClick={() => {
@@ -269,12 +297,13 @@ export function AppTabs({ tabs, onVisit }: AppTabsProps) {
         <div className="app-tabs__fade app-tabs__fade--end" aria-hidden="true" />
       </div>
       <main className="app__main">
+        {banner}
         {visibleTabs.map((tab) => (
           <div
             key={tab.id}
             role="tabpanel"
-            id={`app-panel-${tab.id}`}
-            aria-labelledby={`app-tab-${tab.id}`}
+            id={tabPanelId(tab.id)}
+            aria-labelledby={tabButtonId(tab.id)}
             hidden={selected !== tab.id}
             className={`app-tabs__panel app-tabs__panel--${tab.id}`}
           >
