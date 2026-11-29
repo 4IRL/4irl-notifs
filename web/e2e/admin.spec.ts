@@ -35,6 +35,7 @@ const NO_DESTINATION_WARNING = "No enabled destination is selected; this check's
 
 test.describe('admin UI critical flows', () => {
   test('lists users loaded from the API on page load', async ({ page }) => {
+    await mockDelivery(page);
     await page.route('**/delivery/v1/admin/users', async (route) => {
       await route.fulfill({
         status: 200,
@@ -76,6 +77,7 @@ test.describe('admin UI critical flows', () => {
       page,
     }) => {
       let usersReturned = 0;
+      await mockDelivery(page);
       await page.route('**/delivery/v1/admin/users', async (route) => {
         // Empty before provisioning, one user afterwards. The mobile-layout
         // case keeps the list empty: a user row widens the unrelated Send-test
@@ -167,6 +169,7 @@ test.describe('admin UI critical flows', () => {
     const EMAIL = 'alice@example.com';
 
     async function mockUsersWithEmail(page: Page): Promise<void> {
+      await mockDelivery(page);
       await page.route('**/delivery/v1/admin/users', async (route) => {
         await route.fulfill({
           status: 200,
@@ -360,6 +363,7 @@ test.describe('admin UI critical flows', () => {
   });
 
   test('lists people from the person service', async ({ page }) => {
+    await mockDelivery(page);
     await page.route('**/delivery/v1/admin/users', async (route) => {
       await route.fulfill({
         status: 200,
@@ -395,6 +399,7 @@ test.describe('admin UI critical flows', () => {
   });
 
   test('adding an app mints first, registers it and never shows a token', async ({ page }) => {
+    await mockDelivery(page);
     const mock = await mockProvisioning(page);
 
     await page.goto('/');
@@ -442,6 +447,7 @@ test.describe('admin UI critical flows', () => {
   test('adding an app with no approved delivery key shows the not-bound alert and registers nothing', async ({
     page,
   }) => {
+    await mockDelivery(page);
     const mock = await mockProvisioning(page, { unboundAppIds: ['tasktracker'] });
 
     await page.goto('/');
@@ -463,6 +469,7 @@ test.describe('admin UI critical flows', () => {
   });
 
   test('removing an app cascades after confirming', async ({ page }) => {
+    await mockDelivery(page);
     await page.route('**/delivery/v1/admin/users', async (route) => {
       await route.fulfill({
         status: 200,
@@ -534,6 +541,7 @@ test.describe('admin UI critical flows', () => {
   });
 
   test('re-mint dialog Escape closes only the dialog', async ({ page }) => {
+    await mockDelivery(page);
     await page.route('**/delivery/v1/admin/users', async (route) => {
       await route.fulfill({
         status: 200,
@@ -599,6 +607,7 @@ test.describe('admin UI critical flows', () => {
 
   test('remove app dialog is full screen at 390px', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
+    await mockDelivery(page);
     await page.route('**/delivery/v1/admin/users', async (route) => {
       await route.fulfill({
         status: 200,
@@ -653,6 +662,7 @@ test.describe('admin UI critical flows', () => {
   }) => {
     // A user is provisioned into urls4irl (unregistered); tasktracker is the
     // only registered app.
+    await mockDelivery(page);
     await page.route('**/delivery/v1/admin/users', async (route) => {
       await route.fulfill({
         status: 200,
@@ -714,6 +724,7 @@ test.describe('admin UI critical flows', () => {
 
   test('sends a test notification and shows a delivered result', async ({ page }) => {
     // Two subscribers on one app so the Send-test section has scoped rows.
+    await mockDelivery(page);
     await page.route('**/delivery/v1/admin/users', async (route) => {
       await route.fulfill({
         status: 200,
