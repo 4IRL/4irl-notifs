@@ -44,6 +44,13 @@ import { strings } from './strings';
 import { tabVisibility } from './tabVisibility';
 import './App.css';
 
+// Old bookmarks: the retired Provisioning and Delivery tabs map to the tabs that now hold their
+// sections (PR 3 sends `delivery` to Overview).
+const LEGACY_TAB_HASHES: Readonly<Record<string, TabId>> = {
+  provisioning: 'people',
+  delivery: 'routing',
+};
+
 /**
  * Maps the delivery-api "app has no approved binding" 404 to the neutral
  * not-bound copy; any other rejection (including any other 404) is returned
@@ -82,7 +89,7 @@ interface AppProps {
   client: ApiClient;
   personClient?: PersonApiClient;
   appsEnabled?: boolean;
-  /** delivery-api client; the Delivery tab renders only with it AND a flag on. */
+  /** delivery-api client; the tabs render only with it AND a delivery flag on. */
   deliveryClient?: DeliveryApiClient;
   /** VITE_DESTINATIONS_ENABLED: status card, Destinations and Routes. */
   destinationsEnabled?: boolean;
@@ -246,12 +253,12 @@ function App({
   }, [refreshApps]);
 
   // Held-message snapshot, fetched once here and shared by the Apps tables and the status card.
-  // Gate: a delivery client AND (the Apps section, or the Destinations section once the Delivery
-  // tab has been visited), so a Delivery-only build stays lazy until the tab opens.
+  // Gate: a delivery client AND (the Apps section, or the Destinations section once the Routing
+  // tab has been visited), so a Routing-only build stays lazy until the tab opens.
   const [visitedTabs, setVisitedTabs] = useState<ReadonlySet<TabId>>(new Set());
   const gateOpen =
     deliveryClient !== undefined &&
-    (appsSectionEnabled || (destinationsEnabled && visitedTabs.has('delivery')));
+    (appsSectionEnabled || (destinationsEnabled && visitedTabs.has('routing')));
   // undefined until the first fetch settles; a re-fetch keeps the previous value until it settles.
   const [held, setHeld] = useState<HeldCounts | undefined>(undefined);
   // True from a mutation/Refresh until the newest held re-fetch settles (Unprovisioned union only).
@@ -301,10 +308,10 @@ function App({
     return refreshApps();
   }, [startHeldRefresh, refreshApps]);
 
-  // The one shared destinations load for Delivery (Destinations, Routes) and Heartbeats; it starts
+  // The one shared destinations load for Routing (Destinations, Routes) and Heartbeats; it starts
   // once either tab is first visited and reloads when an app removal may have cascaded.
   const sharedLoadsStarted =
-    visitedTabs.has('delivery') || (heartbeatsSectionEnabled && visitedTabs.has('heartbeats'));
+    visitedTabs.has('routing') || (heartbeatsSectionEnabled && visitedTabs.has('heartbeats'));
   const destinations = useDestinations({
     client: deliveryClient,
     enabled: destinationsEnabled,
@@ -313,7 +320,7 @@ function App({
   });
 
   // The one shared readiness load for the status card and the checker status; it starts once the
-  // Delivery or Heartbeats tab is first visited. Only the card's Refresh reloads it for now.
+  // Routing or Heartbeats tab is first visited. Only the card's Refresh reloads it for now.
   const readiness = useReadiness({
     client: deliveryClient,
     enabled: destinationsEnabled || heartbeatsSectionEnabled,
@@ -609,9 +616,9 @@ function App({
     </p>
   );
 
-  // The Provisioning content. With tabs it is the Provisioning panel's body; without tabs it is
-  // the page's <main> content, after the banner.
-  const provisioningContent = (
+  // The no-tabs page: today's single page in today's order, after the banner. With tabs the same
+  // sections are split across the Apps, People and Activity panels below.
+  const singlePageContent = (
     <>
       <div className="app__forms">
         <ProvisionForm onProvision={handleProvision} apps={apps} />
@@ -676,6 +683,7 @@ function App({
 
   const visibleTabs = tabVisibility({
     destinationsEnabled,
+    appsSectionEnabled,
     appIdentitiesEnabled,
     personalDestinationsEnabled,
     pendingSendsEnabled,
@@ -692,18 +700,92 @@ function App({
       {tabsEnabled ? (
         <AppTabs
           onVisit={handleTabVisit}
+          legacyHashes={LEGACY_TAB_HASHES}
           banner={banner}
           tabs={[
             {
-              id: 'provisioning',
-              label: strings.tabProvisioning,
-              visible: true,
-              render: () => provisioningContent,
+              id: 'apps',
+              label: strings.tabApps,
+              visible: visibleTabs.apps,
+              render: () => (
+                <>
+                  {appIdentitiesEnabled && (
+                    <AppIdentities
+                      client={deliveryClient}
+                      refreshSignal={appRemovedSignal}
+                      onBindingApproved={() => {
+                        void refreshAppsAndHeld();
+                      }}
+                    />
+                  )}
+                  {appsSectionEnabled && (
+                    <div className="app__forms">
+                      <AddAppForm onAddApp={handleAddApp} />
+                    </div>
+                  )}
+                  {appsSectionEnabled && (
+                    <AppsTable
+                      apps={apps}
+                      subscriberCountByApp={subscriberCountByApp}
+                      loading={appsLoading}
+                      error={appsError}
+                      onUpdateApp={handleUpdateApp}
+                      onRemintToken={handleRemintToken}
+                      onRemoveApp={handleRemoveApp}
+                      removingAppIds={removingAppIds}
+                      held={heldForView}
+                    />
+                  )}
+                  {appsSectionEnabled && (
+                    <UnregisteredApps
+                      appIds={unregisteredAppIds}
+                      subscriberCountByApp={subscriberCountByApp}
+                      loading={loading || appsLoading || heldForView?.status === 'loading'}
+                      held={heldForView}
+                      unionEvaluated={unionEvaluated}
+                    />
+                  )}
+                </>
+              ),
             },
             {
-              id: 'delivery',
-              label: strings.tabDelivery,
-              visible: visibleTabs.delivery,
+              id: 'people',
+              label: strings.tabPeople,
+              visible: visibleTabs.people,
+              render: () => (
+                <>
+                  <div className="app__forms">
+                    <ProvisionForm onProvision={handleProvision} apps={apps} />
+                  </div>
+                  <UsersTable
+                    users={users}
+                    loading={loading}
+                    emailByPersonHash={emailByPersonHash}
+                    onDeprovision={handleDeprovision}
+                    onDelete={handleDelete}
+                    onResetPassword={handleResetPassword}
+                  />
+                  {personClient !== undefined && (
+                    <PeopleTable
+                      people={people}
+                      loading={peopleLoading}
+                      error={peopleError}
+                      onDelete={handleDeletePerson}
+                    />
+                  )}
+                  {personalDestinationsEnabled && (
+                    <PersonalDestinations
+                      client={deliveryClient}
+                      refreshSignal={appRemovedSignal + personDeletedSignal}
+                    />
+                  )}
+                </>
+              ),
+            },
+            {
+              id: 'routing',
+              label: strings.tabRouting,
+              visible: visibleTabs.routing,
               render: () => (
                 <>
                   {destinationsEnabled && (
@@ -712,15 +794,6 @@ function App({
                       onReload={handleStatusCardReload}
                       held={cardHeld}
                       onRefreshHeld={startHeldRefresh}
-                    />
-                  )}
-                  {appIdentitiesEnabled && (
-                    <AppIdentities
-                      client={deliveryClient}
-                      refreshSignal={appRemovedSignal}
-                      onBindingApproved={() => {
-                        void refreshAppsAndHeld();
-                      }}
                     />
                   )}
                   {destinationsEnabled && (
@@ -733,14 +806,6 @@ function App({
                       refreshSignal={appRemovedSignal}
                     />
                   )}
-                  {personalDestinationsEnabled && (
-                    <PersonalDestinations
-                      client={deliveryClient}
-                      refreshSignal={appRemovedSignal + personDeletedSignal}
-                    />
-                  )}
-                  {pendingSendsEnabled && <PendingSends client={deliveryClient} />}
-                  {deliveryLogEnabled && <DeliveryLog client={deliveryClient} />}
                 </>
               ),
             },
@@ -764,12 +829,30 @@ function App({
                 </>
               ),
             },
+            {
+              id: 'activity',
+              label: strings.tabActivity,
+              visible: visibleTabs.activity,
+              render: () => (
+                <>
+                  <SendTestNotification
+                    users={users}
+                    loading={loading}
+                    emailByPersonHash={emailByPersonHash}
+                    displayNameByAppId={displayNameByAppId}
+                    onSendTest={handleTestNotify}
+                  />
+                  {pendingSendsEnabled && <PendingSends client={deliveryClient} />}
+                  {deliveryLogEnabled && <DeliveryLog client={deliveryClient} />}
+                </>
+              ),
+            },
           ]}
         />
       ) : (
         <main className="app__main">
           {banner}
-          {provisioningContent}
+          {singlePageContent}
         </main>
       )}
     </div>

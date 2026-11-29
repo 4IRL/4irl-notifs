@@ -18,7 +18,7 @@ interface RefreshButtonProps {
 }
 
 /**
- * The refresh control of the five Delivery panels: the site's ghost text button at roomy width,
+ * The refresh control of the delivery panels: the site's ghost text button at roomy width,
  * a 44px icon-only button (double arrow) at the compact breakpoint. One element is rendered, never
  * both. The accessible name is the label at both widths.
  */

@@ -4,7 +4,7 @@ import type { KeyboardEvent, ReactNode } from 'react';
 import { strings } from '../strings';
 import './AppTabs.css';
 
-export type TabId = 'provisioning' | 'delivery' | 'heartbeats';
+export type TabId = 'apps' | 'people' | 'routing' | 'heartbeats' | 'activity';
 
 export interface TabPanelApi {
   isActive: boolean;

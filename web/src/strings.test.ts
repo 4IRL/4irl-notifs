@@ -67,10 +67,10 @@ describe('strings module', () => {
     expect(strings.removingResult({ appId: 'u4i' })).toBe('Removing u4i…');
     expect(strings.appRemovedResult({ appId: 'u4i' })).toBe('Removed u4i.');
     expect(strings.appNotBoundError({ appId: 'zapp' })).toBe(
-      'zapp has no approved delivery key yet. Approve its key request on the Delivery tab, then add it again.',
+      'zapp has no approved delivery key yet. Approve its key request under App identities on the Apps tab, then add it again.',
     );
     expect(strings.appNotBoundRetryError({ appId: 'zapp' })).toBe(
-      'zapp has no approved delivery key yet. Approve its key request on the Delivery tab, then try again.',
+      'zapp has no approved delivery key yet. Approve its key request under App identities on the Apps tab, then try again.',
     );
     expect(strings.replayDeliveryDialogTitle).toBe('Replay delivery?');
     expect(strings.replayDeliveryNotice).toBe('Sends the same message to the destination again.');
@@ -216,8 +216,12 @@ describe('strings module', () => {
   });
 
   it('exposes the tab and delivery status card copy', () => {
-    expect(strings.tabProvisioning).toBe('Provisioning');
-    expect(strings.tabDelivery).toBe('Delivery');
+    expect('tabProvisioning' in strings).toBe(false);
+    expect('tabDelivery' in strings).toBe(false);
+    expect(strings.tabApps).toBe('Apps');
+    expect(strings.tabPeople).toBe('People');
+    expect(strings.tabRouting).toBe('Routing');
+    expect(strings.tabActivity).toBe('Activity');
     expect(strings.deliveryStatusRefresh).toBe('Refresh status');
     expect(strings.deliveryStatusChecking).toBe('Checking…');
     expect(strings.deliveryStatusSchemaValue({ current: 3, expected: 4 })).toBe('3 of 4');

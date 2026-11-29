@@ -98,7 +98,7 @@ function formatClock(timestamp: string): string {
 }
 
 /**
- * The Delivery Log section of the Delivery tab. Mounted lazily by the tab
+ * The Delivery Log section of the Activity tab. Mounted lazily by the tab
  * shell, it owns the state filter, the expanded attempts row and the per-row
  * replay flags; every load goes through the shared latest-request helper.
  */

@@ -303,11 +303,13 @@ export const strings = {
 
   // Page tabs.
   tabsAriaLabel: 'Admin sections',
-  tabProvisioning: 'Provisioning',
-  tabDelivery: 'Delivery',
+  tabApps: 'Apps',
+  tabPeople: 'People',
+  tabRouting: 'Routing',
+  tabActivity: 'Activity',
   tabHeartbeats: 'Heartbeats',
 
-  // Delivery tab: delivery-api status card.
+  // Routing tab: delivery-api status card.
   deliveryStatusHeading: 'delivery-api',
   deliveryStatusRefresh: 'Refresh status',
   deliveryStatusChecking: 'Checking…',
@@ -841,7 +843,7 @@ export const strings = {
   personalHeading: 'Personal destinations',
   personalRefresh: 'Refresh personal destinations',
   personalHint:
-    "Endpoints people registered through an app. Each one receives a person's messages only from the apps it is opted in for. People are shown by person hash, the same hash as the People table on the Provisioning tab. Opt-in is controlled by the person's apps; you can disable or delete an endpoint.",
+    "Endpoints people registered through an app. Each one receives a person's messages only from the apps it is opted in for. People are shown by person hash, the same hash as the People table above. Opt-in is controlled by the person's apps; you can disable or delete an endpoint.",
   personalLoading: 'Loading personal destinations…',
   personalLoadFailed: ({ message }: { message: string }): string =>
     `Could not load personal destinations: ${message}.`,
@@ -1158,7 +1160,7 @@ export const strings = {
 
   genericError: 'Something went wrong. Please try again.',
   appNotBoundError: ({ appId }: { appId: string }) =>
-    `${appId} has no approved delivery key yet. Approve its key request on the Delivery tab, then add it again.`,
+    `${appId} has no approved delivery key yet. Approve its key request under App identities on the Apps tab, then add it again.`,
   appNotBoundRetryError: ({ appId }: { appId: string }) =>
-    `${appId} has no approved delivery key yet. Approve its key request on the Delivery tab, then try again.`,
+    `${appId} has no approved delivery key yet. Approve its key request under App identities on the Apps tab, then try again.`,
 } as const;

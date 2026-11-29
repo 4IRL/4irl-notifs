@@ -9,11 +9,11 @@ import { AppTabs, tabButtonId, tabPanelId } from './AppTabs';
 import type { TabId, TabPanelApi, TabSpec } from './AppTabs';
 
 interface FixtureOptions {
-  deliveryVisible?: boolean;
+  routingVisible?: boolean;
   onPanelApi?: (tabId: TabId, api: TabPanelApi) => void;
 }
 
-function makeTabs({ deliveryVisible = true, onPanelApi }: FixtureOptions = {}): TabSpec[] {
+function makeTabs({ routingVisible = true, onPanelApi }: FixtureOptions = {}): TabSpec[] {
   function panel({ id, body }: { id: TabId; body: ReactNode }) {
     return (api: TabPanelApi) => {
       onPanelApi?.(id, api);
@@ -22,16 +22,16 @@ function makeTabs({ deliveryVisible = true, onPanelApi }: FixtureOptions = {}): 
   }
   return [
     {
-      id: 'provisioning',
-      label: strings.tabProvisioning,
+      id: 'apps',
+      label: strings.tabApps,
       visible: true,
-      render: panel({ id: 'provisioning', body: <input aria-label="draft" /> }),
+      render: panel({ id: 'apps', body: <input aria-label="draft" /> }),
     },
     {
-      id: 'delivery',
-      label: strings.tabDelivery,
-      visible: deliveryVisible,
-      render: panel({ id: 'delivery', body: <p>delivery body</p> }),
+      id: 'routing',
+      label: strings.tabRouting,
+      visible: routingVisible,
+      render: panel({ id: 'routing', body: <p>routing body</p> }),
     },
     {
       id: 'heartbeats',
@@ -47,12 +47,12 @@ function renderTabs(options: FixtureOptions & { onVisit?: (tabId: TabId) => void
   return render(<AppTabs tabs={makeTabs(fixture)} onVisit={onVisit} />);
 }
 
-function provisioningTab() {
-  return screen.getByRole('tab', { name: strings.tabProvisioning });
+function appsTab() {
+  return screen.getByRole('tab', { name: strings.tabApps });
 }
 
-function deliveryTab() {
-  return screen.getByRole('tab', { name: strings.tabDelivery });
+function routingTab() {
+  return screen.getByRole('tab', { name: strings.tabRouting });
 }
 
 function heartbeatsTab() {
@@ -81,19 +81,19 @@ describe('AppTabs', () => {
   it('selects the first tab by default with roving tabindex', () => {
     renderTabs();
 
-    expect(provisioningTab()).toHaveAttribute('aria-selected', 'true');
-    expect(provisioningTab()).toHaveAttribute('tabindex', '0');
-    expect(deliveryTab()).toHaveAttribute('aria-selected', 'false');
-    expect(deliveryTab()).toHaveAttribute('tabindex', '-1');
+    expect(appsTab()).toHaveAttribute('aria-selected', 'true');
+    expect(appsTab()).toHaveAttribute('tabindex', '0');
+    expect(routingTab()).toHaveAttribute('aria-selected', 'false');
+    expect(routingTab()).toHaveAttribute('tabindex', '-1');
     expect(heartbeatsTab()).toHaveAttribute('tabindex', '-1');
   });
 
-  it('opens Delivery when the page loads on #delivery', () => {
-    window.history.replaceState(null, '', '/#delivery');
+  it('opens Routing when the page loads on #routing', () => {
+    window.history.replaceState(null, '', '/#routing');
     renderTabs();
 
-    expect(deliveryTab()).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByText('delivery body')).toBeInTheDocument();
+    expect(routingTab()).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByText('routing body')).toBeInTheDocument();
   });
 
   it('opens a third tab from its hash', () => {
@@ -109,8 +109,8 @@ describe('AppTabs', () => {
 
     const main = screen.getByRole('main');
     for (const [id, tab] of [
-      ['provisioning', provisioningTab()],
-      ['delivery', deliveryTab()],
+      ['apps', appsTab()],
+      ['routing', routingTab()],
       ['heartbeats', heartbeatsTab()],
     ] as const) {
       const panel = document.getElementById(`app-panel-${id}`);
@@ -120,45 +120,45 @@ describe('AppTabs', () => {
       expect(tab).toHaveAttribute('aria-controls', `app-panel-${id}`);
       expect(panel).toHaveAttribute('aria-labelledby', tab.id);
     }
-    expect(provisioningTab().id).toBe('app-tab-provisioning');
+    expect(appsTab().id).toBe('app-tab-apps');
   });
 
   it('hides the inactive panel without unmounting it', async () => {
     const user = userEvent.setup();
     renderTabs();
 
-    expect(document.getElementById('app-panel-delivery')).toHaveAttribute('hidden');
-    expect(document.getElementById('app-panel-provisioning')).not.toHaveAttribute('hidden');
+    expect(document.getElementById('app-panel-routing')).toHaveAttribute('hidden');
+    expect(document.getElementById('app-panel-apps')).not.toHaveAttribute('hidden');
 
-    await user.click(deliveryTab());
+    await user.click(routingTab());
 
-    expect(document.getElementById('app-panel-provisioning')).toHaveAttribute('hidden');
-    expect(document.getElementById('app-panel-provisioning')).toContainElement(
+    expect(document.getElementById('app-panel-apps')).toHaveAttribute('hidden');
+    expect(document.getElementById('app-panel-apps')).toContainElement(
       screen.getByLabelText('draft', { selector: 'input' }),
     );
-    expect(document.getElementById('app-panel-delivery')).not.toHaveAttribute('hidden');
+    expect(document.getElementById('app-panel-routing')).not.toHaveAttribute('hidden');
   });
 
   it('mounts a tab content only on its first activation, then keeps it', async () => {
     const user = userEvent.setup();
     renderTabs();
 
-    expect(screen.queryByText('delivery body')).not.toBeInTheDocument();
+    expect(screen.queryByText('routing body')).not.toBeInTheDocument();
     expect(screen.queryByText('heartbeats body')).not.toBeInTheDocument();
-    await user.click(deliveryTab());
-    expect(screen.getByText('delivery body')).toBeInTheDocument();
+    await user.click(routingTab());
+    expect(screen.getByText('routing body')).toBeInTheDocument();
     expect(screen.queryByText('heartbeats body')).not.toBeInTheDocument();
-    await user.click(provisioningTab());
-    expect(screen.getByText('delivery body')).toBeInTheDocument();
+    await user.click(appsTab());
+    expect(screen.getByText('routing body')).toBeInTheDocument();
   });
 
-  it('keeps typed Provisioning input across a round trip', async () => {
+  it('keeps typed Apps input across a round trip', async () => {
     const user = userEvent.setup();
     renderTabs();
 
     await user.type(screen.getByLabelText('draft'), 'half typed');
-    await user.click(deliveryTab());
-    await user.click(provisioningTab());
+    await user.click(routingTab());
+    await user.click(appsTab());
 
     expect(screen.getByLabelText('draft')).toHaveValue('half typed');
   });
@@ -170,24 +170,24 @@ describe('AppTabs', () => {
     const lengthBefore = window.history.length;
     renderTabs();
 
-    await user.click(deliveryTab());
+    await user.click(routingTab());
 
     expect(replaceState).toHaveBeenCalled();
     expect(pushState).not.toHaveBeenCalled();
     expect(window.history.length).toBe(lengthBefore);
-    expect(window.location.hash).toBe('#delivery');
+    expect(window.location.hash).toBe('#routing');
   });
 
   it('follows an external hashchange', () => {
     renderTabs();
 
-    fireHashChange('#delivery');
-    expect(deliveryTab()).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByText('delivery body')).toBeInTheDocument();
+    fireHashChange('#routing');
+    expect(routingTab()).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByText('routing body')).toBeInTheDocument();
 
     fireHashChange('');
-    expect(provisioningTab()).toHaveAttribute('aria-selected', 'true');
-    expect(window.location.hash).toBe('#provisioning');
+    expect(appsTab()).toHaveAttribute('aria-selected', 'true');
+    expect(window.location.hash).toBe('#apps');
   });
 
   describe('hash resolution', () => {
@@ -199,23 +199,23 @@ describe('AppTabs', () => {
       const lengthBefore = window.history.length;
       renderTabs();
 
-      expect(provisioningTab()).toHaveAttribute('aria-selected', 'true');
-      expect(window.location.hash).toBe('#provisioning');
+      expect(appsTab()).toHaveAttribute('aria-selected', 'true');
+      expect(window.location.hash).toBe('#apps');
       expect(window.history.length).toBe(lengthBefore);
       expect(document.body).toHaveFocus();
     });
 
     it('selects the first tab when the hash names a non-visible tab', () => {
-      window.history.replaceState(null, '', '/#delivery');
+      window.history.replaceState(null, '', '/#routing');
       const lengthBefore = window.history.length;
       const onVisit = vi.fn();
-      renderTabs({ deliveryVisible: false, onVisit });
+      renderTabs({ routingVisible: false, onVisit });
 
-      expect(onVisit.mock.calls).toEqual([['provisioning']]);
+      expect(onVisit.mock.calls).toEqual([['apps']]);
 
-      expect(screen.queryByRole('tab', { name: strings.tabDelivery })).not.toBeInTheDocument();
-      expect(provisioningTab()).toHaveAttribute('aria-selected', 'true');
-      expect(window.location.hash).toBe('#provisioning');
+      expect(screen.queryByRole('tab', { name: strings.tabRouting })).not.toBeInTheDocument();
+      expect(appsTab()).toHaveAttribute('aria-selected', 'true');
+      expect(window.location.hash).toBe('#apps');
       expect(window.history.length).toBe(lengthBefore);
       expect(document.body).toHaveFocus();
     });
@@ -226,17 +226,17 @@ describe('AppTabs', () => {
 
       fireHashChange('#nope');
 
-      expect(provisioningTab()).toHaveAttribute('aria-selected', 'true');
-      expect(window.location.hash).toBe('#provisioning');
+      expect(appsTab()).toHaveAttribute('aria-selected', 'true');
+      expect(window.location.hash).toBe('#apps');
       expect(window.history.length).toBe(lengthBefore);
       expect(document.body).toHaveFocus();
     });
 
     it('renders no button or panel for a non-visible tab', () => {
-      renderTabs({ deliveryVisible: false });
+      renderTabs({ routingVisible: false });
 
-      expect(document.getElementById('app-panel-delivery')).toBeNull();
-      expect(document.getElementById('app-tab-delivery')).toBeNull();
+      expect(document.getElementById('app-panel-routing')).toBeNull();
+      expect(document.getElementById('app-tab-routing')).toBeNull();
     });
   });
 
@@ -285,14 +285,14 @@ describe('AppTabs', () => {
   });
 
   describe('legacy hash aliases', () => {
-    const aliases = { old: 'delivery' } as const;
+    const aliases = { old: 'routing' } as const;
 
     function renderAliased({
-      deliveryVisible = true,
+      routingVisible = true,
       onVisit,
-    }: { deliveryVisible?: boolean; onVisit?: (tabId: TabId) => void } = {}) {
+    }: { routingVisible?: boolean; onVisit?: (tabId: TabId) => void } = {}) {
       return render(
-        <AppTabs tabs={makeTabs({ deliveryVisible })} legacyHashes={aliases} onVisit={onVisit} />,
+        <AppTabs tabs={makeTabs({ routingVisible })} legacyHashes={aliases} onVisit={onVisit} />,
       );
     }
 
@@ -302,12 +302,12 @@ describe('AppTabs', () => {
       const onVisit = vi.fn();
       renderAliased({ onVisit });
 
-      expect(deliveryTab()).toHaveAttribute('aria-selected', 'true');
-      expect(window.location.hash).toBe('#delivery');
+      expect(routingTab()).toHaveAttribute('aria-selected', 'true');
+      expect(window.location.hash).toBe('#routing');
       expect(window.history.length).toBe(lengthBefore);
       expect(document.body).toHaveFocus();
-      expect(onVisit.mock.calls).toEqual([['delivery']]);
-      expect(screen.getByText('delivery body')).toBeInTheDocument();
+      expect(onVisit.mock.calls).toEqual([['routing']]);
+      expect(screen.getByText('routing body')).toBeInTheDocument();
       expect(screen.queryByLabelText('draft')).not.toBeInTheDocument();
     });
 
@@ -318,27 +318,27 @@ describe('AppTabs', () => {
 
       fireHashChange('#old');
 
-      expect(deliveryTab()).toHaveAttribute('aria-selected', 'true');
-      expect(window.location.hash).toBe('#delivery');
+      expect(routingTab()).toHaveAttribute('aria-selected', 'true');
+      expect(window.location.hash).toBe('#routing');
       expect(window.history.length).toBe(lengthBefore);
       expect(document.body).toHaveFocus();
-      expect(onVisit.mock.calls).toEqual([['provisioning'], ['delivery']]);
+      expect(onVisit.mock.calls).toEqual([['apps'], ['routing']]);
     });
 
     it('falls to the first visible tab when the alias target is hidden', () => {
       window.history.replaceState(null, '', '/#old');
-      renderAliased({ deliveryVisible: false });
+      renderAliased({ routingVisible: false });
 
-      expect(provisioningTab()).toHaveAttribute('aria-selected', 'true');
-      expect(window.location.hash).toBe('#provisioning');
+      expect(appsTab()).toHaveAttribute('aria-selected', 'true');
+      expect(window.location.hash).toBe('#apps');
     });
 
     it('does not treat an inherited object key as an alias', () => {
       window.history.replaceState(null, '', '/#constructor');
       renderAliased();
 
-      expect(provisioningTab()).toHaveAttribute('aria-selected', 'true');
-      expect(window.location.hash).toBe('#provisioning');
+      expect(appsTab()).toHaveAttribute('aria-selected', 'true');
+      expect(window.location.hash).toBe('#apps');
     });
   });
 
@@ -347,18 +347,18 @@ describe('AppTabs', () => {
       const user = userEvent.setup();
       renderTabs();
 
-      provisioningTab().focus();
+      appsTab().focus();
       await user.keyboard('{ArrowRight}');
-      expect(deliveryTab()).toHaveAttribute('aria-selected', 'true');
-      expect(deliveryTab()).toHaveFocus();
+      expect(routingTab()).toHaveAttribute('aria-selected', 'true');
+      expect(routingTab()).toHaveFocus();
 
       await user.keyboard('{ArrowRight}');
       expect(heartbeatsTab()).toHaveAttribute('aria-selected', 'true');
       expect(heartbeatsTab()).toHaveFocus();
 
       await user.keyboard('{ArrowRight}');
-      expect(provisioningTab()).toHaveAttribute('aria-selected', 'true');
-      expect(provisioningTab()).toHaveFocus();
+      expect(appsTab()).toHaveAttribute('aria-selected', 'true');
+      expect(appsTab()).toHaveFocus();
 
       await user.keyboard('{ArrowLeft}');
       expect(heartbeatsTab()).toHaveAttribute('aria-selected', 'true');
@@ -369,25 +369,25 @@ describe('AppTabs', () => {
       const user = userEvent.setup();
       renderTabs();
 
-      provisioningTab().focus();
+      appsTab().focus();
       await user.keyboard('{End}');
       expect(heartbeatsTab()).toHaveAttribute('aria-selected', 'true');
       expect(heartbeatsTab()).toHaveFocus();
 
       await user.keyboard('{Home}');
-      expect(provisioningTab()).toHaveAttribute('aria-selected', 'true');
-      expect(provisioningTab()).toHaveFocus();
+      expect(appsTab()).toHaveAttribute('aria-selected', 'true');
+      expect(appsTab()).toHaveFocus();
     });
 
     it('skips a non-visible tab for Arrow and End', async () => {
       const user = userEvent.setup();
-      renderTabs({ deliveryVisible: false });
+      renderTabs({ routingVisible: false });
 
-      provisioningTab().focus();
+      appsTab().focus();
       await user.keyboard('{ArrowRight}');
       expect(heartbeatsTab()).toHaveAttribute('aria-selected', 'true');
       await user.keyboard('{ArrowRight}');
-      expect(provisioningTab()).toHaveAttribute('aria-selected', 'true');
+      expect(appsTab()).toHaveAttribute('aria-selected', 'true');
       await user.keyboard('{End}');
       expect(heartbeatsTab()).toHaveAttribute('aria-selected', 'true');
     });
@@ -397,13 +397,13 @@ describe('AppTabs', () => {
       const onVisit = vi.fn();
       renderTabs({ onVisit });
 
-      provisioningTab().focus();
+      appsTab().focus();
       await user.keyboard('{ArrowRight}');
       await user.keyboard('{End}');
       await user.keyboard('{Home}');
       await user.keyboard('{ArrowLeft}');
 
-      expect(onVisit.mock.calls).toEqual([['provisioning'], ['delivery'], ['heartbeats']]);
+      expect(onVisit.mock.calls).toEqual([['apps'], ['routing'], ['heartbeats']]);
     });
 
     it('focuses without scrolling the page', async () => {
@@ -411,7 +411,7 @@ describe('AppTabs', () => {
       renderTabs();
       const focus = vi.spyOn(HTMLElement.prototype, 'focus');
 
-      provisioningTab().focus();
+      appsTab().focus();
       await user.keyboard('{ArrowRight}');
 
       expect(focus).toHaveBeenLastCalledWith({ preventScroll: true });
@@ -436,7 +436,7 @@ describe('AppTabs', () => {
       const pushState = vi.spyOn(window.history, 'pushState');
 
       act(() => {
-        apis.get('provisioning')?.onNavigate('heartbeats');
+        apis.get('apps')?.onNavigate('heartbeats');
       });
 
       expect(window.location.hash).toBe('#heartbeats');
@@ -449,17 +449,17 @@ describe('AppTabs', () => {
     it('does nothing for a non-visible target', () => {
       const { apis, onPanelApi } = captureApis();
       const onVisit = vi.fn();
-      renderTabs({ deliveryVisible: false, onPanelApi, onVisit });
+      renderTabs({ routingVisible: false, onPanelApi, onVisit });
       const lengthBefore = window.history.length;
 
       act(() => {
-        apis.get('provisioning')?.onNavigate('delivery');
+        apis.get('apps')?.onNavigate('routing');
       });
 
       expect(window.history.length).toBe(lengthBefore);
-      expect(onVisit).not.toHaveBeenCalledWith('delivery');
-      expect(window.location.hash).toBe('#provisioning');
-      expect(provisioningTab()).toHaveAttribute('aria-selected', 'true');
+      expect(onVisit).not.toHaveBeenCalledWith('routing');
+      expect(window.location.hash).toBe('#apps');
+      expect(appsTab()).toHaveAttribute('aria-selected', 'true');
       expect(document.body).toHaveFocus();
     });
 
@@ -468,15 +468,15 @@ describe('AppTabs', () => {
       const { apis, onPanelApi } = captureApis();
       renderTabs({ onPanelApi });
 
-      expect(apis.get('provisioning')?.isActive).toBe(true);
+      expect(apis.get('apps')?.isActive).toBe(true);
 
-      await user.click(deliveryTab());
-      expect(apis.get('provisioning')?.isActive).toBe(false);
-      expect(apis.get('delivery')?.isActive).toBe(true);
+      await user.click(routingTab());
+      expect(apis.get('apps')?.isActive).toBe(false);
+      expect(apis.get('routing')?.isActive).toBe(true);
       expect(apis.has('heartbeats')).toBe(false);
 
       await user.click(heartbeatsTab());
-      expect(apis.get('delivery')?.isActive).toBe(false);
+      expect(apis.get('routing')?.isActive).toBe(false);
       expect(apis.get('heartbeats')?.isActive).toBe(true);
     });
   });
@@ -486,23 +486,23 @@ describe('AppTabs', () => {
       const user = userEvent.setup();
       const onVisit = vi.fn();
       renderTabs({ onVisit });
-      expect(onVisit.mock.calls).toEqual([['provisioning']]);
+      expect(onVisit.mock.calls).toEqual([['apps']]);
 
-      await user.click(deliveryTab());
-      expect(onVisit.mock.calls).toEqual([['provisioning'], ['delivery']]);
+      await user.click(routingTab());
+      expect(onVisit.mock.calls).toEqual([['apps'], ['routing']]);
 
-      await user.click(provisioningTab());
-      await user.click(deliveryTab());
+      await user.click(appsTab());
+      await user.click(routingTab());
       await user.click(heartbeatsTab());
-      expect(onVisit.mock.calls).toEqual([['provisioning'], ['delivery'], ['heartbeats']]);
+      expect(onVisit.mock.calls).toEqual([['apps'], ['routing'], ['heartbeats']]);
     });
 
     it('fires once for a tab when the page loads on its hash', () => {
-      window.history.replaceState(null, '', '/#delivery');
+      window.history.replaceState(null, '', '/#routing');
       const onVisit = vi.fn();
       renderTabs({ onVisit });
 
-      expect(onVisit.mock.calls).toEqual([['delivery']]);
+      expect(onVisit.mock.calls).toEqual([['routing']]);
     });
 
     it('fires for the first tab when the hash is unknown', () => {
@@ -510,19 +510,19 @@ describe('AppTabs', () => {
       const onVisit = vi.fn();
       renderTabs({ onVisit });
 
-      expect(onVisit.mock.calls).toEqual([['provisioning']]);
+      expect(onVisit.mock.calls).toEqual([['apps']]);
     });
 
     it('fires exactly once when a hashchange moves to a tab', () => {
       const onVisit = vi.fn();
       renderTabs({ onVisit });
 
-      fireHashChange('#delivery');
+      fireHashChange('#routing');
       act(() => {
         window.dispatchEvent(new HashChangeEvent('hashchange'));
       });
 
-      expect(onVisit.mock.calls).toEqual([['provisioning'], ['delivery']]);
+      expect(onVisit.mock.calls).toEqual([['apps'], ['routing']]);
     });
 
     it('fires once for a tab reached through onNavigate', () => {
@@ -536,27 +536,27 @@ describe('AppTabs', () => {
       });
 
       act(() => {
-        apis.get('provisioning')?.onNavigate('heartbeats');
+        apis.get('apps')?.onNavigate('heartbeats');
       });
       act(() => {
-        apis.get('heartbeats')?.onNavigate('provisioning');
+        apis.get('heartbeats')?.onNavigate('apps');
       });
       act(() => {
-        apis.get('provisioning')?.onNavigate('heartbeats');
+        apis.get('apps')?.onNavigate('heartbeats');
       });
 
-      expect(onVisit.mock.calls).toEqual([['provisioning'], ['heartbeats']]);
+      expect(onVisit.mock.calls).toEqual([['apps'], ['heartbeats']]);
     });
 
     it('still fires once when the callback is supplied after the tab was visited', () => {
-      window.history.replaceState(null, '', '/#delivery');
+      window.history.replaceState(null, '', '/#routing');
       const onVisit = vi.fn();
       const { rerender } = render(<AppTabs tabs={makeTabs()} />);
       expect(onVisit).not.toHaveBeenCalled();
 
       rerender(<AppTabs tabs={makeTabs()} onVisit={onVisit} />);
 
-      expect(onVisit.mock.calls).toEqual([['delivery']]);
+      expect(onVisit.mock.calls).toEqual([['routing']]);
     });
 
     it('fires once per tab under StrictMode', async () => {
@@ -568,9 +568,9 @@ describe('AppTabs', () => {
         </StrictMode>,
       );
 
-      await user.click(deliveryTab());
+      await user.click(routingTab());
 
-      expect(onVisit.mock.calls).toEqual([['provisioning'], ['delivery']]);
+      expect(onVisit.mock.calls).toEqual([['apps'], ['routing']]);
     });
   });
 
@@ -582,8 +582,8 @@ describe('AppTabs', () => {
     }
 
     const TAB_BOXES: Record<string, { offsetLeft: number; offsetWidth: number }> = {
-      [strings.tabProvisioning]: { offsetLeft: 16, offsetWidth: 100 },
-      [strings.tabDelivery]: { offsetLeft: 120, offsetWidth: 100 },
+      [strings.tabApps]: { offsetLeft: 16, offsetWidth: 100 },
+      [strings.tabRouting]: { offsetLeft: 120, offsetWidth: 100 },
       [strings.tabHeartbeats]: { offsetLeft: 500, offsetWidth: 100 },
     };
 
@@ -917,7 +917,7 @@ describe('AppTabs', () => {
       renderTabs();
       mockLayout({ geometry });
 
-      await user.click(deliveryTab());
+      await user.click(routingTab());
 
       expect(geometry.scrollLeft).toBe(0);
     });
@@ -930,7 +930,7 @@ describe('AppTabs', () => {
       await user.click(heartbeatsTab());
       expect(geometry.scrollLeft).toBe(316);
 
-      await user.click(provisioningTab());
+      await user.click(appsTab());
 
       expect(geometry.scrollLeft).toBe(0);
     });
@@ -952,7 +952,7 @@ describe('AppTabs', () => {
       renderTabs();
       mockLayout({ geometry, padding: { start: '', end: '32px' } });
 
-      await user.click(deliveryTab());
+      await user.click(routingTab());
 
       expect(geometry.scrollLeft).toBe(120);
     });
@@ -963,7 +963,7 @@ describe('AppTabs', () => {
       renderTabs();
       mockLayout({ geometry });
 
-      await user.click(deliveryTab());
+      await user.click(routingTab());
 
       expect(geometry.scrollLeft).toBe(120 - 32);
     });
@@ -973,13 +973,13 @@ describe('AppTabs', () => {
       const scrollIntoView = vi.fn();
       Element.prototype.scrollIntoView = scrollIntoView;
       const geometry = { clientWidth: 300, scrollWidth: 616, scrollLeft: 0 };
-      window.history.replaceState(null, '', '/#delivery');
+      window.history.replaceState(null, '', '/#routing');
       renderTabs();
       mockLayout({ geometry });
 
       fireHashChange('#heartbeats');
       expect(heartbeatsTab()).toHaveAttribute('aria-selected', 'true');
-      await user.click(provisioningTab());
+      await user.click(appsTab());
       await user.click(heartbeatsTab());
       await user.keyboard('{Home}');
 
@@ -1007,7 +1007,7 @@ describe('AppTabs', () => {
         const geometry = { clientWidth: 700, scrollWidth: 700, scrollLeft: 0 };
         renderTabs();
         mockLayout({ geometry });
-        await user.click(deliveryTab());
+        await user.click(routingTab());
 
         // Inside the box (left 120 >= 100) but under the 32px fade (visible start 132).
         geometry.scrollLeft = 100;
@@ -1023,7 +1023,7 @@ describe('AppTabs', () => {
         const geometry = { clientWidth: 700, scrollWidth: 700, scrollLeft: 0 };
         renderTabs();
         mockLayout({ geometry });
-        await user.click(deliveryTab());
+        await user.click(routingTab());
 
         geometry.clientWidth = 400;
         fireResize();

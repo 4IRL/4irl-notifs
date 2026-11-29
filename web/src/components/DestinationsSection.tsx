@@ -48,7 +48,7 @@ interface PendingReveal {
 }
 
 /**
- * The Destinations section of the Delivery tab. It is mounted lazily by the
+ * The Destinations section of the Routing tab. It is mounted lazily by the
  * tab shell and reads the shared destinations list (owned by `useDestinations`
  * in App), so it owns (and survives tab switches with) the per-row busy
  * flags, send-test results and the one-time secret reveals — all keyed by

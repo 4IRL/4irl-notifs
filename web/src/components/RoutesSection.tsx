@@ -36,7 +36,7 @@ const ADD_HINT_ID = 'routes-add-hint';
 const ROW_ID_ATTRIBUTE = 'data-route-id';
 
 /**
- * The Routes section of the Delivery tab. Mounted lazily by the tab shell, it
+ * The Routes section of the Routing tab. Mounted lazily by the tab shell, it
  * owns the routes list and per-route busy flags; failures stay in this section.
  */
 export function RoutesSection({

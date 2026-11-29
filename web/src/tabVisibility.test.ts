@@ -4,6 +4,7 @@ import { tabVisibility } from './tabVisibility';
 
 const ALL_OFF = {
   destinationsEnabled: false,
+  appsSectionEnabled: false,
   appIdentitiesEnabled: false,
   personalDestinationsEnabled: false,
   pendingSendsEnabled: false,
@@ -12,37 +13,58 @@ const ALL_OFF = {
 };
 
 describe('tabVisibility', () => {
-  it.each([
-    'destinationsEnabled',
-    'appIdentitiesEnabled',
-    'personalDestinationsEnabled',
-    'pendingSendsEnabled',
-    'deliveryLogEnabled',
-  ] as const)('shows Delivery when only %s is on', (flag) => {
-    expect(tabVisibility({ ...ALL_OFF, [flag]: true })).toEqual({
-      delivery: true,
-      heartbeats: false,
-    });
-  });
+  it.each(['appsSectionEnabled', 'appIdentitiesEnabled'] as const)(
+    'shows Apps when only %s is on',
+    (flag) => {
+      expect(tabVisibility({ ...ALL_OFF, [flag]: true }).apps).toBe(true);
+    },
+  );
 
-  it('hides Delivery when no delivery flag is on, even with Heartbeats on', () => {
-    expect(tabVisibility({ ...ALL_OFF, heartbeatsSectionEnabled: true })).toEqual({
-      delivery: false,
-      heartbeats: true,
-    });
-  });
-
-  it('shows Heartbeats from heartbeatsSectionEnabled alone', () => {
-    expect(tabVisibility({ ...ALL_OFF, destinationsEnabled: true })).toEqual({
-      delivery: true,
-      heartbeats: false,
-    });
+  it('hides Apps when neither the apps section nor App identities is on', () => {
     expect(
-      tabVisibility({ ...ALL_OFF, destinationsEnabled: true, heartbeatsSectionEnabled: true }),
-    ).toEqual({ delivery: true, heartbeats: true });
+      tabVisibility({
+        ...ALL_OFF,
+        destinationsEnabled: true,
+        personalDestinationsEnabled: true,
+        pendingSendsEnabled: true,
+        deliveryLogEnabled: true,
+        heartbeatsSectionEnabled: true,
+      }).apps,
+    ).toBe(false);
+  });
+
+  it('shows Routing only from destinationsEnabled', () => {
+    expect(tabVisibility({ ...ALL_OFF, destinationsEnabled: true }).routing).toBe(true);
+    expect(
+      tabVisibility({
+        ...ALL_OFF,
+        appsSectionEnabled: true,
+        appIdentitiesEnabled: true,
+        personalDestinationsEnabled: true,
+        pendingSendsEnabled: true,
+        deliveryLogEnabled: true,
+        heartbeatsSectionEnabled: true,
+      }).routing,
+    ).toBe(false);
+  });
+
+  it('shows Heartbeats only from heartbeatsSectionEnabled', () => {
+    expect(tabVisibility({ ...ALL_OFF, heartbeatsSectionEnabled: true }).heartbeats).toBe(true);
+    expect(tabVisibility({ ...ALL_OFF, destinationsEnabled: true }).heartbeats).toBe(false);
+  });
+
+  it('always shows People and Activity', () => {
+    expect(tabVisibility(ALL_OFF)).toMatchObject({ people: true, activity: true });
+    expect(tabVisibility({})).toMatchObject({ people: true, activity: true });
   });
 
   it('counts an unset flag as off', () => {
-    expect(tabVisibility({})).toEqual({ delivery: false, heartbeats: false });
+    expect(tabVisibility({})).toEqual({
+      apps: false,
+      people: true,
+      routing: false,
+      heartbeats: false,
+      activity: true,
+    });
   });
 });
