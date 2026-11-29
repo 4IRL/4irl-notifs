@@ -294,6 +294,7 @@ export const strings = {
   tabsAriaLabel: 'Admin sections',
   tabProvisioning: 'Provisioning',
   tabDelivery: 'Delivery',
+  tabHeartbeats: 'Heartbeats',
 
   // Delivery tab: delivery-api status card.
   deliveryStatusHeading: 'delivery-api',

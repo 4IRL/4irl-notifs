@@ -4,147 +4,195 @@ import type { KeyboardEvent, ReactNode } from 'react';
 import { strings } from '../strings';
 import './AppTabs.css';
 
-type TabId = 'provisioning' | 'delivery';
+export type TabId = 'provisioning' | 'delivery' | 'heartbeats';
 
-const TAB_ORDER: readonly TabId[] = ['provisioning', 'delivery'];
-
-const TAB_LABELS: Record<TabId, string> = {
-  provisioning: strings.tabProvisioning,
-  delivery: strings.tabDelivery,
-};
-
-interface AppTabsProps {
-  provisioning: ReactNode;
-  delivery: ReactNode;
-  /** Called once, the first time the Delivery tab is active (including a load on #delivery). */
-  onDeliveryVisit?: () => void;
+export interface TabPanelApi {
+  isActive: boolean;
+  onNavigate: (tabId: TabId) => void;
 }
 
-function tabFromHash(hash: string): TabId {
-  return hash === '#delivery' ? 'delivery' : 'provisioning';
+export interface TabSpec {
+  id: TabId;
+  label: string;
+  visible: boolean;
+  render: (api: TabPanelApi) => ReactNode;
+}
+
+interface AppTabsProps {
+  tabs: TabSpec[];
+  /** Called once per tab, the first time it is active (including a load on its hash). */
+  onVisit?: (tabId: TabId) => void;
+}
+
+/** The visible tab whose id equals the hash, else the first visible tab (undefined if none). */
+function resolveTab({
+  hash,
+  visibleIds,
+}: {
+  hash: string;
+  visibleIds: TabId[];
+}): TabId | undefined {
+  const named = visibleIds.find((id) => id === hash.slice(1));
+  return named ?? visibleIds[0];
+}
+
+function writeHash(tab: TabId) {
+  const { pathname, search } = window.location;
+  window.history.replaceState(null, '', `${pathname}${search}#${tab}`);
 }
 
 /**
- * Provisioning / Delivery tab shell. Renders the tablist and the `<main>`
- * landmark; each panel is a child of `<main>`. Both panels stay mounted and the
- * inactive one is `hidden`, so state in either survives a tab switch. The
- * Delivery content mounts on the first activation only, keeping its fetches
- * lazy. The selected tab mirrors `location.hash`; a click replaces the history
- * entry (no Back/Forward per tab) and `hashchange` follows external changes.
+ * Generic N-tab shell. Renders the tablist and the `<main>` landmark; each visible tab gets a
+ * panel that is a child of `<main>`. Panel content mounts on the tab's first visit and then stays
+ * mounted (the inactive panel is `hidden`), so state survives a tab switch. The selected tab
+ * mirrors `location.hash`; a click replaces the history entry (no Back/Forward per tab), and an
+ * unknown, empty or hidden-tab hash is rewritten (replaceState) to the first visible tab.
  */
-export function AppTabs({ provisioning, delivery, onDeliveryVisit }: AppTabsProps) {
-  const [selected, setSelected] = useState<TabId>(() => tabFromHash(window.location.hash));
-  const [deliveryVisited, setDeliveryVisited] = useState(selected === 'delivery');
-  const tabRefs = useRef<Record<TabId, HTMLButtonElement | null>>({
-    provisioning: null,
-    delivery: null,
+export function AppTabs({ tabs, onVisit }: AppTabsProps) {
+  const visibleTabs = tabs.filter((tab) => tab.visible);
+  const visibleIds = visibleTabs.map((tab) => tab.id);
+  const visibleKey = visibleIds.join(',');
+
+  const [requested, setRequested] = useState<TabId | undefined>(() =>
+    resolveTab({ hash: window.location.hash, visibleIds }),
+  );
+  const selected: TabId | undefined =
+    requested !== undefined && visibleIds.includes(requested) ? requested : visibleIds[0];
+
+  const [visited, setVisited] = useState<ReadonlySet<TabId>>(
+    () => new Set(selected === undefined ? [] : [selected]),
+  );
+  const [focusRequest, setFocusRequest] = useState<{ tab: TabId | undefined; seq: number }>({
+    tab: undefined,
+    seq: 0,
   });
+  const tabRefs = useRef<Partial<Record<TabId, HTMLButtonElement | null>>>({});
 
-  // Fires from deliveryVisited turning true (never from activate/hashchange directly); the ref
-  // guard keeps it to once per mount even if the callback identity changes.
-  const visitReportedRef = useRef(false);
+  // Reports each visited tab once; the ref guard survives StrictMode double effects and a
+  // callback supplied after the visit.
+  const reportedRef = useRef<Set<TabId>>(new Set());
   useEffect(() => {
-    if (deliveryVisited && !visitReportedRef.current && onDeliveryVisit !== undefined) {
-      visitReportedRef.current = true;
-      onDeliveryVisit();
+    if (onVisit === undefined) {
+      return;
     }
-  }, [deliveryVisited, onDeliveryVisit]);
-
-  useEffect(() => {
-    function handleHashChange() {
-      const next = tabFromHash(window.location.hash);
-      setSelected(next);
-      if (next === 'delivery') {
-        setDeliveryVisited(true);
+    for (const id of visited) {
+      if (!reportedRef.current.has(id)) {
+        reportedRef.current.add(id);
+        onVisit(id);
       }
     }
-    window.addEventListener('hashchange', handleHashChange);
+  }, [visited, onVisit]);
+
+  // Keep the hash canonical on mount, whenever the visible set changes, and on hashchange.
+  useEffect(() => {
+    function syncFromHash() {
+      const ids = visibleKey === '' ? [] : (visibleKey.split(',') as TabId[]);
+      const resolved = resolveTab({ hash: window.location.hash, visibleIds: ids });
+      if (resolved === undefined) {
+        return;
+      }
+      setRequested(resolved);
+      setVisited((previous) =>
+        previous.has(resolved) ? previous : new Set(previous).add(resolved),
+      );
+      if (window.location.hash !== `#${resolved}`) {
+        writeHash(resolved);
+      }
+    }
+    syncFromHash();
+    window.addEventListener('hashchange', syncFromHash);
     return () => {
-      window.removeEventListener('hashchange', handleHashChange);
+      window.removeEventListener('hashchange', syncFromHash);
     };
-  }, []);
+  }, [visibleKey]);
 
   function activate(tab: TabId, { focus }: { focus: boolean }) {
-    setSelected(tab);
-    if (tab === 'delivery') {
-      setDeliveryVisited(true);
+    if (!visibleIds.includes(tab)) {
+      return;
     }
-    const { pathname, search } = window.location;
-    window.history.replaceState(null, '', `${pathname}${search}#${tab}`);
+    setRequested(tab);
+    setVisited((previous) => (previous.has(tab) ? previous : new Set(previous).add(tab)));
+    writeHash(tab);
     if (focus) {
-      tabRefs.current[tab]?.focus();
+      setFocusRequest((previous) => ({ tab, seq: previous.seq + 1 }));
     }
   }
 
+  // Focus happens after commit so the tab button is the selected one; preventScroll keeps the
+  // page (and later the tab scroller) from jumping.
+  useEffect(() => {
+    if (focusRequest.tab !== undefined) {
+      tabRefs.current[focusRequest.tab]?.focus({ preventScroll: true });
+    }
+  }, [focusRequest]);
+
   function handleKeyDown({ event, tab }: { event: KeyboardEvent<HTMLButtonElement>; tab: TabId }) {
-    const index = TAB_ORDER.indexOf(tab);
+    const index = visibleIds.indexOf(tab);
     let nextIndex: number;
     switch (event.key) {
       case 'ArrowRight':
-        nextIndex = (index + 1) % TAB_ORDER.length;
+        nextIndex = (index + 1) % visibleIds.length;
         break;
       case 'ArrowLeft':
-        nextIndex = (index - 1 + TAB_ORDER.length) % TAB_ORDER.length;
+        nextIndex = (index - 1 + visibleIds.length) % visibleIds.length;
         break;
       case 'Home':
         nextIndex = 0;
         break;
       case 'End':
-        nextIndex = TAB_ORDER.length - 1;
+        nextIndex = visibleIds.length - 1;
         break;
       default:
         return;
     }
     event.preventDefault();
-    activate(TAB_ORDER[nextIndex], { focus: true });
+    activate(visibleIds[nextIndex], { focus: true });
+  }
+
+  function onNavigate(tabId: TabId) {
+    activate(tabId, { focus: true });
   }
 
   return (
     <>
       <div role="tablist" aria-label={strings.tabsAriaLabel} className="app-tabs">
-        {TAB_ORDER.map((tab) => (
+        {visibleTabs.map((tab) => (
           <button
-            key={tab}
+            key={tab.id}
             ref={(element) => {
-              tabRefs.current[tab] = element;
+              tabRefs.current[tab.id] = element;
             }}
             type="button"
             role="tab"
-            id={`app-tab-${tab}`}
-            aria-selected={selected === tab}
-            aria-controls={`app-panel-${tab}`}
-            tabIndex={selected === tab ? 0 : -1}
+            id={`app-tab-${tab.id}`}
+            aria-selected={selected === tab.id}
+            aria-controls={`app-panel-${tab.id}`}
+            tabIndex={selected === tab.id ? 0 : -1}
             className="app-tabs__tab"
             onClick={() => {
-              activate(tab, { focus: false });
+              activate(tab.id, { focus: false });
             }}
             onKeyDown={(event) => {
-              handleKeyDown({ event, tab });
+              handleKeyDown({ event, tab: tab.id });
             }}
           >
-            {TAB_LABELS[tab]}
+            {tab.label}
           </button>
         ))}
       </div>
       <main className="app__main">
-        <div
-          role="tabpanel"
-          id="app-panel-provisioning"
-          aria-labelledby="app-tab-provisioning"
-          hidden={selected !== 'provisioning'}
-          className="app-tabs__panel app-tabs__panel--provisioning"
-        >
-          {provisioning}
-        </div>
-        <div
-          role="tabpanel"
-          id="app-panel-delivery"
-          aria-labelledby="app-tab-delivery"
-          hidden={selected !== 'delivery'}
-          className="app-tabs__panel app-tabs__panel--delivery"
-        >
-          {deliveryVisited ? delivery : null}
-        </div>
+        {visibleTabs.map((tab) => (
+          <div
+            key={tab.id}
+            role="tabpanel"
+            id={`app-panel-${tab.id}`}
+            aria-labelledby={`app-tab-${tab.id}`}
+            hidden={selected !== tab.id}
+            className={`app-tabs__panel app-tabs__panel--${tab.id}`}
+          >
+            {visited.has(tab.id) ? tab.render({ isActive: selected === tab.id, onNavigate }) : null}
+          </div>
+        ))}
       </main>
     </>
   );

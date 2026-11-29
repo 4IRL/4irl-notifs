@@ -22,6 +22,7 @@ import type { DeliveryApiClient } from './api/deliveryClient';
 import type { HeldCounts } from './heldCounts';
 import { useLatestRequest } from './hooks/useLatestRequest';
 import { AppTabs } from './components/AppTabs';
+import type { TabId } from './components/AppTabs';
 import { DeliveryStatusCard } from './components/DeliveryStatusCard';
 import { DeliveryLog } from './components/DeliveryLog';
 import { AppIdentities } from './components/AppIdentities';
@@ -202,10 +203,10 @@ function App({
   // Held-message snapshot, fetched once here and shared by the Apps tables and the status card.
   // Gate: a delivery client AND (the Apps section, or the Destinations section once the Delivery
   // tab has been visited), so a Delivery-only build stays lazy until the tab opens.
-  const [deliveryVisited, setDeliveryVisited] = useState(false);
+  const [visitedTabs, setVisitedTabs] = useState<ReadonlySet<TabId>>(new Set());
   const gateOpen =
     deliveryClient !== undefined &&
-    (appsSectionEnabled || (destinationsEnabled && deliveryVisited));
+    (appsSectionEnabled || (destinationsEnabled && visitedTabs.has('delivery')));
   // undefined until the first fetch settles; a re-fetch keeps the previous value until it settles.
   const [held, setHeld] = useState<HeldCounts | undefined>(undefined);
   // True from a mutation/Refresh until the newest held re-fetch settles (Unprovisioned union only).
@@ -255,8 +256,8 @@ function App({
     return refreshApps();
   }, [startHeldRefresh, refreshApps]);
 
-  const handleDeliveryVisit = useCallback(() => {
-    setDeliveryVisited(true);
+  const handleTabVisit = useCallback((tabId: TabId) => {
+    setVisitedTabs((previous) => (previous.has(tabId) ? previous : new Set(previous).add(tabId)));
   }, []);
 
   // Join key: a ntfy userId is "u_" + personHash. Built fresh each render from
@@ -588,51 +589,63 @@ function App({
       </header>
       {tabsEnabled ? (
         <AppTabs
-          provisioning={provisioningContent}
-          onDeliveryVisit={handleDeliveryVisit}
-          delivery={
-            <>
-              {destinationsEnabled && (
-                <DeliveryStatusCard
-                  client={deliveryClient}
-                  held={cardHeld}
-                  onRefreshHeld={startHeldRefresh}
-                />
-              )}
-              {appIdentitiesEnabled && (
-                <AppIdentities
-                  client={deliveryClient}
-                  refreshSignal={appRemovedSignal}
-                  onBindingApproved={() => {
-                    void refreshAppsAndHeld();
-                  }}
-                />
-              )}
-              {destinationsEnabled && (
-                <DeliveryRegistry
-                  client={deliveryClient}
-                  destinationsState={destinationsState}
-                  onDestinationsStateChange={setDestinationsState}
-                  refreshSignal={appRemovedSignal}
-                />
-              )}
-              {personalDestinationsEnabled && (
-                <PersonalDestinations
-                  client={deliveryClient}
-                  refreshSignal={appRemovedSignal + personDeletedSignal}
-                />
-              )}
-              {heartbeatsSectionEnabled && (
-                <Heartbeats
-                  client={deliveryClient}
-                  destinationsState={destinationsState}
-                  refreshSignal={appRemovedSignal}
-                />
-              )}
-              {pendingSendsEnabled && <PendingSends client={deliveryClient} />}
-              {deliveryLogEnabled && <DeliveryLog client={deliveryClient} />}
-            </>
-          }
+          onVisit={handleTabVisit}
+          tabs={[
+            {
+              id: 'provisioning',
+              label: strings.tabProvisioning,
+              visible: true,
+              render: () => provisioningContent,
+            },
+            {
+              id: 'delivery',
+              label: strings.tabDelivery,
+              visible: true,
+              render: () => (
+                <>
+                  {destinationsEnabled && (
+                    <DeliveryStatusCard
+                      client={deliveryClient}
+                      held={cardHeld}
+                      onRefreshHeld={startHeldRefresh}
+                    />
+                  )}
+                  {appIdentitiesEnabled && (
+                    <AppIdentities
+                      client={deliveryClient}
+                      refreshSignal={appRemovedSignal}
+                      onBindingApproved={() => {
+                        void refreshAppsAndHeld();
+                      }}
+                    />
+                  )}
+                  {destinationsEnabled && (
+                    <DeliveryRegistry
+                      client={deliveryClient}
+                      destinationsState={destinationsState}
+                      onDestinationsStateChange={setDestinationsState}
+                      refreshSignal={appRemovedSignal}
+                    />
+                  )}
+                  {personalDestinationsEnabled && (
+                    <PersonalDestinations
+                      client={deliveryClient}
+                      refreshSignal={appRemovedSignal + personDeletedSignal}
+                    />
+                  )}
+                  {heartbeatsSectionEnabled && (
+                    <Heartbeats
+                      client={deliveryClient}
+                      destinationsState={destinationsState}
+                      refreshSignal={appRemovedSignal}
+                    />
+                  )}
+                  {pendingSendsEnabled && <PendingSends client={deliveryClient} />}
+                  {deliveryLogEnabled && <DeliveryLog client={deliveryClient} />}
+                </>
+              ),
+            },
+          ]}
         />
       ) : (
         <main className="app__main">{provisioningContent}</main>
