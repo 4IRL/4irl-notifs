@@ -52,6 +52,26 @@ func TestUpdateAppDisplayNameRequestShape(testInstance *testing.T) {
 	if got.body != `{"display_name":"My App"}` {
 		testInstance.Fatalf("body %q", got.body)
 	}
+
+	testInstance.Run("an app id with a reserved character stays one escaped segment", func(subTest *testing.T) {
+		requestURIs := make(chan string, 1)
+		escapedServer := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			requestURIs <- request.RequestURI
+			writer.WriteHeader(http.StatusOK)
+		}))
+		defer escapedServer.Close()
+		escapedClient := NewClient(Config{
+			BaseURL: escapedServer.URL + "/", AccessClientID: testClientID, AccessClientSecret: testClientSecret,
+		})
+
+		if updateErr := escapedClient.UpdateAppDisplayName(context.Background(), "a b", "My App"); updateErr != nil {
+			subTest.Fatalf("UpdateAppDisplayName: %v", updateErr)
+		}
+
+		if gotURI := <-requestURIs; gotURI != "/apps/a%20b" {
+			subTest.Fatalf("request URI %q, want /apps/a%%20b", gotURI)
+		}
+	})
 }
 
 func TestUpdateAppDisplayNameStatuses(testInstance *testing.T) {

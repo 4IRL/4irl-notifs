@@ -113,7 +113,7 @@ describe('OwnerBadge with a display name', () => {
       withNames([URLS], <OwnerBadge ownerKind="app" ownerAppId="chores4irl" />),
     );
     expect(unknown.container).toHaveTextContent(
-      `${strings.ownerPrefix}${strings.ownerApp({ appId: 'chores4irl' })}`,
+      `${strings.ownerPrefix}${strings.ownerAppLead}chores4irl`,
     );
     cleanup();
     const same = render(
@@ -123,7 +123,7 @@ describe('OwnerBadge with a display name', () => {
       ),
     );
     expect(same.container).toHaveTextContent(
-      `${strings.ownerPrefix}${strings.ownerApp({ appId: 'chores4irl' })}`,
+      `${strings.ownerPrefix}${strings.ownerAppLead}chores4irl`,
     );
   });
 });

@@ -92,15 +92,13 @@ function dialogItemOf(row: PersonalDestinationSummary): { label: string; value: 
   };
 }
 
-function AppBadge({
-  appId,
-  hidden,
-  role,
-}: {
+interface AppBadgeProps {
   appId: string;
   hidden: boolean;
   role?: 'listitem';
-}): JSX.Element {
+}
+
+function AppBadge({ appId, hidden, role }: AppBadgeProps): JSX.Element {
   return (
     <span className="owner-badge owner-badge--app" role={role}>
       {hidden && <span className="visually-hidden">{strings.personalRegisteredByPrefix}</span>}

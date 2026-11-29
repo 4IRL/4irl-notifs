@@ -75,6 +75,20 @@ func TestRegistrarExchangeUpdatesTheDisplayNameOfAnOwnedApp(testInstance *testin
 			subTest.Errorf("log leaks the display name:\n%s", logs)
 		}
 	})
+	testInstance.Run("a deadline exceeded with the caller live warns once and issues the key", func(subTest *testing.T) {
+		fixture := newOwnedAppFixture()
+		fixture.directory.updateErr = context.DeadlineExceeded
+
+		result, err := exchangeWithDisplayName(fixture, logMarker)
+
+		if err != nil || result.Status != ExchangeIssued || result.Key != exchangeTestKey {
+			subTest.Fatalf("result = %+v, err = %v, want an issued key", result, err)
+		}
+		logs := fixture.logs.String()
+		if !strings.Contains(logs, "display_name_updated=false") || strings.Count(logs, "display name update failed") != 1 {
+			subTest.Errorf("want display_name_updated=false and one WARN:\n%s", logs)
+		}
+	})
 	testInstance.Run("a 404 warns once and never creates", func(subTest *testing.T) {
 		fixture := newOwnedAppFixture()
 		fixture.directory.updateErr = personsvc.ErrAppNotFound

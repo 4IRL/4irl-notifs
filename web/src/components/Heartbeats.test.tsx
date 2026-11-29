@@ -584,10 +584,8 @@ describe('Heartbeats owner column', () => {
     const badge = within(rowOf(11)).getByText('chores4irl', {
       selector: '.owner-badge .app-label__id',
     }).parentElement;
-    expect(badge).toHaveTextContent(strings.ownerApp({ appId: 'chores4irl' }));
-    expect(badge).toHaveTextContent(
-      `${strings.ownerPrefix}${strings.ownerApp({ appId: 'chores4irl' })}`,
-    );
+    expect(badge).toHaveTextContent(`${strings.ownerAppLead}chores4irl`);
+    expect(badge).toHaveTextContent(`${strings.ownerPrefix}${strings.ownerAppLead}chores4irl`);
     // The Check column still shows the bare app id, outside any Owner badge.
     expect(
       within(rowOf(11)).getByText('chores4irl', { selector: '.heartbeats__check .app-label__id' }),

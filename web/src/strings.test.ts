@@ -3,11 +3,11 @@ import { describe, expect, it } from 'vitest';
 import { strings } from './strings';
 
 describe('app label strings', () => {
-  it('formats Name (app_id) and keeps ownerApp equal to its lead-in plus the id', () => {
+  it('formats Name (app_id) and keeps the owner lead-in text', () => {
     expect(strings.appLabelText({ name: 'URLs4IRL', appId: 'urls4irl' })).toBe(
       'URLs4IRL (urls4irl)',
     );
-    expect(strings.ownerApp({ appId: 'chores4irl' })).toBe(`${strings.ownerAppLead}chores4irl`);
+    expect(strings.ownerAppLead).toBe('App · ');
     expect(strings.appLabelSeparator).toBe(' ');
   });
 

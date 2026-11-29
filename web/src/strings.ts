@@ -361,7 +361,6 @@ export const strings = {
   columnOwner: 'Owner',
   ownerPrefix: 'Owner: ',
   ownerOperator: 'Operator',
-  ownerApp: ({ appId }: { appId: string }): string => `App · ${appId}`,
   /** The lead-in before an app label inside an owner badge. */
   ownerAppLead: 'App · ',
   /** Plain-text app reference: display name, then the app_id in parentheses. */

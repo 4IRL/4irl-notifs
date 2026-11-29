@@ -21,7 +21,7 @@ export function OwnerBadge(owner: OwnerFields): JSX.Element {
       label = strings.ownerOperator;
       break;
     case 'app':
-      // With no known name this reads exactly strings.ownerApp({ appId }).
+      // With no known name this reads exactly strings.ownerAppLead plus the id.
       label = (
         <>
           {strings.ownerAppLead}

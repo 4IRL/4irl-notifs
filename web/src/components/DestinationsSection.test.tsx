@@ -448,9 +448,7 @@ describe('owner column', () => {
     const appBadge = within(rowOf('chores4irl_hook'))
       .getByText('chores4irl')
       .closest('.owner-badge');
-    expect(appBadge).toHaveTextContent(
-      `${strings.ownerPrefix}${strings.ownerApp({ appId: 'chores4irl' })}`,
-    );
+    expect(appBadge).toHaveTextContent(`${strings.ownerPrefix}${strings.ownerAppLead}chores4irl`);
 
     const unknownBadge = within(rowOf('mystery')).getByText(strings.ownerUnknown);
     expect(unknownBadge.parentElement).toHaveTextContent(

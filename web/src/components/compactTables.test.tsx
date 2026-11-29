@@ -1313,7 +1313,7 @@ const OWNER_CASES: OwnerCase[] = [
     name: 'app-owned',
     owner: { ownerKind: 'app', ownerAppId: 'chores4irl' },
     kind: 'app',
-    label: strings.ownerApp({ appId: 'chores4irl' }),
+    label: `${strings.ownerAppLead}chores4irl`,
     inline: strings.ownerManagedInlineNote,
     long: strings.ownerManagedNote({ appId: 'chores4irl' }),
   },
