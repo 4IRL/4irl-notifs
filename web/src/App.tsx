@@ -258,11 +258,12 @@ function App({
 
   // The one shared destinations load for Delivery (Destinations, Routes) and Heartbeats; it starts
   // once either tab is first visited and reloads when an app removal may have cascaded.
+  const sharedLoadsStarted =
+    visitedTabs.has('delivery') || (heartbeatsSectionEnabled && visitedTabs.has('heartbeats'));
   const destinations = useDestinations({
     client: deliveryClient,
     enabled: destinationsEnabled,
-    started:
-      visitedTabs.has('delivery') || (heartbeatsSectionEnabled && visitedTabs.has('heartbeats')),
+    started: sharedLoadsStarted,
     refreshSignal: appRemovedSignal,
   });
 
@@ -271,8 +272,7 @@ function App({
   const readiness = useReadiness({
     client: deliveryClient,
     consumers: { statusCard: destinationsEnabled, heartbeatChecker: heartbeatsSectionEnabled },
-    started:
-      visitedTabs.has('delivery') || (heartbeatsSectionEnabled && visitedTabs.has('heartbeats')),
+    started: sharedLoadsStarted,
   });
   const reloadReadiness = readiness.reload;
   const handleStatusCardReload = useCallback(() => {

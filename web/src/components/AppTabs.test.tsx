@@ -115,7 +115,7 @@ describe('AppTabs', () => {
     ] as const) {
       const panel = document.getElementById(`app-panel-${id}`);
       expect(panel).not.toBeNull();
-      expect(panel?.parentElement).toBe(main);
+      expect(panel?.parentElement === main).toBe(true);
       expect(panel).toHaveClass('app-tabs__panel', `app-tabs__panel--${id}`);
       expect(tab).toHaveAttribute('aria-controls', `app-panel-${id}`);
       expect(panel).toHaveAttribute('aria-labelledby', tab.id);

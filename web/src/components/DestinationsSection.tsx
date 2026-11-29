@@ -50,9 +50,9 @@ interface PendingReveal {
 /**
  * The Destinations section of the Delivery tab. It is mounted lazily by the
  * tab shell and reads the shared destinations list (owned by `useDestinations`
- * in App), so it owns (and survives tab switches with) the per-row busy flags, send-test results and the one-time secret reveals —
- * all keyed by destination name so they outlive list refreshes and row/editor
- * remounts. Every failure stays in this section: nothing here touches the
+ * in App), so it owns (and survives tab switches with) the per-row busy
+ * flags, send-test results and the one-time secret reveals — all keyed by
+ * destination name so they outlive list refreshes and row/editor remounts. Every failure stays in this section: nothing here touches the
  * shared provisioning error banner.
  */
 export function DestinationsSection({
