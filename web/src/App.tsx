@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { ApiError, isAppNotBound } from './api/client';
 import type {
@@ -21,6 +21,7 @@ import type {
 import type { DeliveryApiClient } from './api/deliveryClient';
 import type { HeldCounts } from './heldCounts';
 import { useLatestRequest } from './hooks/useLatestRequest';
+import { AppNamesContext } from './components/AppLabel';
 import { AppTabs } from './components/AppTabs';
 import { DeliveryStatusCard } from './components/DeliveryStatusCard';
 import { DeliveryLog } from './components/DeliveryLog';
@@ -266,7 +267,10 @@ function App({
 
   // app_id -> registry display name, for the test-notification title. Empty
   // without a registry (no personClient), so the title falls back to the app_id.
-  const displayNameByAppId = new Map(apps.map((app) => [app.appId, app.displayName]));
+  const displayNameByAppId = useMemo(
+    () => new Map(apps.map((app) => [app.appId, app.displayName])),
+    [apps],
+  );
 
   // Live subscriber count per app, keyed over every app_id in play (registered
   // AND merely in-use), so both the Apps table and the Unprovisioned-apps
@@ -581,63 +585,65 @@ function App({
       personalDestinationsEnabled);
 
   return (
-    <div className="app">
-      <header className="app__header">
-        <h1>{strings.appTitle}</h1>
-        <span className="app__badge">{strings.headerBadge}</span>
-      </header>
-      {tabsEnabled ? (
-        <AppTabs
-          provisioning={provisioningContent}
-          onDeliveryVisit={handleDeliveryVisit}
-          delivery={
-            <>
-              {destinationsEnabled && (
-                <DeliveryStatusCard
-                  client={deliveryClient}
-                  held={cardHeld}
-                  onRefreshHeld={startHeldRefresh}
-                />
-              )}
-              {appIdentitiesEnabled && (
-                <AppIdentities
-                  client={deliveryClient}
-                  refreshSignal={appRemovedSignal}
-                  onBindingApproved={() => {
-                    void refreshAppsAndHeld();
-                  }}
-                />
-              )}
-              {destinationsEnabled && (
-                <DeliveryRegistry
-                  client={deliveryClient}
-                  destinationsState={destinationsState}
-                  onDestinationsStateChange={setDestinationsState}
-                  refreshSignal={appRemovedSignal}
-                />
-              )}
-              {personalDestinationsEnabled && (
-                <PersonalDestinations
-                  client={deliveryClient}
-                  refreshSignal={appRemovedSignal + personDeletedSignal}
-                />
-              )}
-              {heartbeatsSectionEnabled && (
-                <Heartbeats
-                  client={deliveryClient}
-                  destinationsState={destinationsState}
-                  refreshSignal={appRemovedSignal}
-                />
-              )}
-              {pendingSendsEnabled && <PendingSends client={deliveryClient} />}
-              {deliveryLogEnabled && <DeliveryLog client={deliveryClient} />}
-            </>
-          }
-        />
-      ) : (
-        <main className="app__main">{provisioningContent}</main>
-      )}
-    </div>
+    <AppNamesContext.Provider value={displayNameByAppId}>
+      <div className="app">
+        <header className="app__header">
+          <h1>{strings.appTitle}</h1>
+          <span className="app__badge">{strings.headerBadge}</span>
+        </header>
+        {tabsEnabled ? (
+          <AppTabs
+            provisioning={provisioningContent}
+            onDeliveryVisit={handleDeliveryVisit}
+            delivery={
+              <>
+                {destinationsEnabled && (
+                  <DeliveryStatusCard
+                    client={deliveryClient}
+                    held={cardHeld}
+                    onRefreshHeld={startHeldRefresh}
+                  />
+                )}
+                {appIdentitiesEnabled && (
+                  <AppIdentities
+                    client={deliveryClient}
+                    refreshSignal={appRemovedSignal}
+                    onBindingApproved={() => {
+                      void refreshAppsAndHeld();
+                    }}
+                  />
+                )}
+                {destinationsEnabled && (
+                  <DeliveryRegistry
+                    client={deliveryClient}
+                    destinationsState={destinationsState}
+                    onDestinationsStateChange={setDestinationsState}
+                    refreshSignal={appRemovedSignal}
+                  />
+                )}
+                {personalDestinationsEnabled && (
+                  <PersonalDestinations
+                    client={deliveryClient}
+                    refreshSignal={appRemovedSignal + personDeletedSignal}
+                  />
+                )}
+                {heartbeatsSectionEnabled && (
+                  <Heartbeats
+                    client={deliveryClient}
+                    destinationsState={destinationsState}
+                    refreshSignal={appRemovedSignal}
+                  />
+                )}
+                {pendingSendsEnabled && <PendingSends client={deliveryClient} />}
+                {deliveryLogEnabled && <DeliveryLog client={deliveryClient} />}
+              </>
+            }
+          />
+        ) : (
+          <main className="app__main">{provisioningContent}</main>
+        )}
+      </div>
+    </AppNamesContext.Provider>
   );
 }
 

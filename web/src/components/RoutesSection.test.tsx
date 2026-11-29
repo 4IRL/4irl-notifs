@@ -225,8 +225,10 @@ describe('owner column', () => {
     expect(operatorBadge.parentElement).toHaveTextContent(
       `${strings.ownerPrefix}${strings.ownerOperator}`,
     );
-    const appBadge = within(rowOf(2)).getByText(strings.ownerApp({ appId: 'chores4irl' }));
-    expect(appBadge.parentElement).toHaveTextContent(
+    const appBadge = within(rowOf(2))
+      .getByText('chores4irl', { selector: '.owner-badge .app-label__id' })
+      .closest('.owner-badge');
+    expect(appBadge).toHaveTextContent(
       `${strings.ownerPrefix}${strings.ownerApp({ appId: 'chores4irl' })}`,
     );
     const unknownBadge = within(rowOf(3)).getByText(strings.ownerUnknown);

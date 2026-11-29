@@ -7,6 +7,7 @@ import { useFocusRegistry } from '../hooks/useFocusRegistry';
 import { useCompactTable } from '../hooks/useCompactTable';
 import { useLatestRequest } from '../hooks/useLatestRequest';
 import { strings } from '../strings';
+import { AppLabel } from './AppLabel';
 import { ConfirmButton } from './ConfirmButton';
 import { formatDuration, formatRelativeFuture, formatRelativePast } from './formatRelative';
 import { formatDateTimeZone, formatTimeOfDay, localZoneName } from './formatLocalTime';
@@ -942,9 +943,13 @@ export function Heartbeats({
                       className="admin-table__lead heartbeats__check"
                       title={`${check.appId}${strings.heartbeatCheckSeparator}${check.name}`}
                     >
-                      <span className="heartbeats__mono">{check.appId}</span>
+                      <AppLabel appId={check.appId} />
                       {strings.heartbeatCheckSeparator}
-                      <span className="heartbeats__name">{check.name}</span>
+                      <span
+                        className={`heartbeats__name${compact ? ' heartbeats__name--own-line' : ''}`}
+                      >
+                        {check.name}
+                      </span>
                       {check.probe !== null && (
                         <span className="heartbeats__sub heartbeats__url">
                           {displayProbeUrl(check.probe.url)}

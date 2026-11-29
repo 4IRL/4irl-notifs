@@ -96,6 +96,51 @@ describe('AppsTable', () => {
     expect(screen.getByText('3')).toBeInTheDocument();
   });
 
+  it('shows the display name and the app_id in the roomy layout', () => {
+    renderTable();
+    const row = screen.getByText('urls4irl', { selector: '.apps-table__id' }).closest('tr')!;
+    expect(within(row).getByText('URLs4IRL')).toBeInTheDocument();
+    expect(within(row).getByText('urls4irl')).toBeInTheDocument();
+  });
+
+  it('shows the app_id with the display name beneath it in the compact layout', () => {
+    setCompactViewport(true);
+    renderTable();
+    const lead = screen.getByText('urls4irl', { selector: '.apps-table__id' }).closest('td')!;
+    expect(
+      within(lead).getByText('URLs4IRL', { selector: '.admin-table__sub' }),
+    ).toBeInTheDocument();
+  });
+
+  it('updates the row when the list reloads with a new display name', () => {
+    const { rerender } = render(
+      <AppsTable
+        apps={apps}
+        subscriberCountByApp={new Map()}
+        loading={false}
+        error={null}
+        onUpdateApp={vi.fn()}
+        onRemintToken={vi.fn()}
+        onRemoveApp={vi.fn()}
+      />,
+    );
+    expect(screen.getByText('URLs4IRL')).toBeInTheDocument();
+    rerender(
+      <AppsTable
+        apps={[{ ...apps[0], displayName: 'Renamed App' }]}
+        subscriberCountByApp={new Map()}
+        loading={false}
+        error={null}
+        onUpdateApp={vi.fn()}
+        onRemintToken={vi.fn()}
+        onRemoveApp={vi.fn()}
+      />,
+    );
+    expect(screen.getByText('Renamed App')).toBeInTheDocument();
+    expect(screen.queryByText('URLs4IRL')).not.toBeInTheDocument();
+    expect(screen.getByText('urls4irl', { selector: '.apps-table__id' })).toBeInTheDocument();
+  });
+
   it('defaults the subscriber count to 0 when an app has no entry', () => {
     renderTable({ subscriberCountByApp: new Map() });
     const row = screen.getByText('URLs4IRL').closest('tr');

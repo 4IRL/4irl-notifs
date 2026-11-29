@@ -28,6 +28,14 @@ describe('OwnerBadge', () => {
     expect(container.querySelector('.owner-badge--app')).not.toBeNull();
   });
 
+  it('reads exactly Owner: App · <id> with no name known (anchored)', () => {
+    const { container } = render(<OwnerBadge ownerKind="app" ownerAppId="chores4irl" />);
+
+    expect(container.textContent).toBe(
+      `${strings.ownerPrefix}${strings.ownerApp({ appId: 'chores4irl' })}`,
+    );
+  });
+
   it.each<[string, OwnerKind, string | null]>([
     ['unknown kind', 'unknown', null],
     ['app owner without an id', 'app', null],

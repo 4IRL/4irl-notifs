@@ -14,6 +14,7 @@ import { useFocusRegistry } from '../hooks/useFocusRegistry';
 import { useLatestRequest } from '../hooks/useLatestRequest';
 import { strings } from '../strings';
 import { revealFocusedControl } from './adminTableFocus';
+import { AppLabel, useAppText } from './AppLabel';
 import { ConfirmButton } from './ConfirmButton';
 import { LocalTime } from './LocalTime';
 import { RefreshButton } from './RefreshButton';
@@ -72,10 +73,16 @@ function disabledReasonOf(row: PersonalDestinationSummary): string {
   }
 }
 
-function deleteNoticeOf(row: PersonalDestinationSummary): string {
+function deleteNoticeOf({
+  row,
+  formatApp,
+}: {
+  row: PersonalDestinationSummary;
+  formatApp: (appId: string) => string;
+}): string {
   return row.optedInAppIds.length === 0
     ? strings.deletePersonalNoAppsNotice
-    : strings.deletePersonalNotice({ apps: row.optedInAppIds });
+    : strings.deletePersonalNotice({ apps: row.optedInAppIds.map(formatApp) });
 }
 
 function dialogItemOf(row: PersonalDestinationSummary): { label: string; value: string } {
@@ -85,11 +92,19 @@ function dialogItemOf(row: PersonalDestinationSummary): { label: string; value: 
   };
 }
 
-function AppBadge({ appId, hidden }: { appId: string; hidden: boolean }): JSX.Element {
+function AppBadge({
+  appId,
+  hidden,
+  role,
+}: {
+  appId: string;
+  hidden: boolean;
+  role?: 'listitem';
+}): JSX.Element {
   return (
-    <span className="owner-badge owner-badge--app">
+    <span className="owner-badge owner-badge--app" role={role}>
       {hidden && <span className="visually-hidden">{strings.personalRegisteredByPrefix}</span>}
-      {appId}
+      <AppLabel appId={appId} />
     </span>
   );
 }
@@ -111,9 +126,9 @@ function OptedInFor({ row }: { row: PersonalDestinationSummary }): JSX.Element {
     return <span className="personal__pill personal__pill--neutral">{strings.personalNoApps}</span>;
   }
   return (
-    <span className="personal__chips">
+    <span className="personal__chips" role="list">
       {row.optedInAppIds.map((appId) => (
-        <AppBadge key={appId} appId={appId} hidden={false} />
+        <AppBadge key={appId} appId={appId} hidden={false} role="listitem" />
       ))}
     </span>
   );
@@ -203,6 +218,7 @@ export function PersonalDestinations({
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
 
   const compact = useCompactTable();
+  const formatApp = useAppText();
   const rowsRef = useRef<PersonalDestinationSummary[]>([]);
   const loadingRef = useRef(true);
   const { registerControl, requestFocus } = useFocusRegistry();
@@ -449,7 +465,7 @@ export function PersonalDestinations({
           confirmAriaLabel={strings.confirmDeletePersonal({ row: name })}
           dismissAriaLabel={strings.cancelActionNamed({ subject: deleteName })}
           className="personal__button personal__button--danger"
-          confirmNotice={deleteNoticeOf(row)}
+          confirmNotice={deleteNoticeOf({ row, formatApp })}
           busy={rowBusy}
           busyLabel={deleting ? strings.deletingDestination : strings.rowActionDelete}
           busyAriaLabel={deleteName}
@@ -512,7 +528,7 @@ export function PersonalDestinations({
           confirmAriaLabel: strings.confirmDeletePersonal({ row: name }),
           cancelLabel: strings.cancelAction,
           cancelAriaLabel: strings.cancelActionNamed({ subject: deleteName }),
-          notice: deleteNoticeOf(row),
+          notice: deleteNoticeOf({ row, formatApp }),
           dialogTitle: strings.deletePersonalDialogTitle,
           dialogItem: dialogItemOf(row),
           onConfirm: () => handleDelete(row),

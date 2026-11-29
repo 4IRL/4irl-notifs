@@ -761,7 +761,14 @@ describe('App', () => {
     });
     render(<App client={client} personClient={personClient} appsEnabled />);
 
-    const appRow = (await screen.findByText('URLs4IRL')).closest('tr');
+    // The name also labels the app in the Users table, so scope to the Apps section.
+    const appsSection = (await screen.findByRole('heading', { name: strings.appsHeading })).closest(
+      'section',
+    );
+    if (appsSection === null) {
+      throw new Error('apps section not found');
+    }
+    const appRow = (await within(appsSection).findByText('URLs4IRL')).closest('tr');
     if (appRow === null) {
       throw new Error('app row not found');
     }
@@ -2548,5 +2555,142 @@ describe('App held snapshot', () => {
     expect(cardRow(strings.unassignedAlertsLabel)).toHaveTextContent(
       strings.deliveryStatusChecking,
     );
+  });
+});
+
+describe('App app display names context', () => {
+  const USERS = [{ userId: 'u_76gzqgp4byjl6dje', apps: ['urls4irl'], topicPatterns: ['t-*'] }];
+
+  function appRows(displayName: string) {
+    return [
+      {
+        appId: 'urls4irl',
+        displayName,
+        description: null,
+        createdAt: '2026-07-25T10:00:00Z',
+      },
+    ];
+  }
+
+  function chip() {
+    return screen.findByText('urls4irl', { selector: '.users-table__chip .app-label__id' });
+  }
+
+  it('supplies names without tabs (non-tab layout)', async () => {
+    render(
+      <App
+        client={buildFakeClient({ listUsers: vi.fn().mockResolvedValue(USERS) })}
+        personClient={buildFakePersonClient({
+          listApps: vi.fn().mockResolvedValue(appRows('URLs4IRL')),
+        })}
+        appsEnabled
+      />,
+    );
+
+    const label = (await chip()).closest('.users-table__chip');
+    await waitFor(() => expect(label).toHaveTextContent('URLs4IRL urls4irl'));
+  });
+
+  it('supplies names to the Provisioning and the Delivery tabs (tab layout)', async () => {
+    const deliveryClient = buildFakeDeliveryClient({
+      listPersonalDestinations: vi.fn().mockResolvedValue({
+        personalDestinations: [
+          {
+            id: 1,
+            personHash: '76gzqgp4byjl6dje',
+            label: 'Alpha',
+            type: 'discord',
+            config: {},
+            secrets: { webhook_url: 'https://discord.com/****' },
+            enabled: true,
+            disabledBy: null,
+            disabledReason: null,
+            registeredByAppId: 'urls4irl',
+            registrarRemoved: false,
+            optedInAppIds: ['urls4irl'],
+            createdAt: '2026-10-21T18:04:00Z',
+            updatedAt: '2026-10-21T18:04:00Z',
+          },
+        ],
+        total: 1,
+      }),
+    });
+    render(
+      <App
+        client={buildFakeClient({ listUsers: vi.fn().mockResolvedValue(USERS) })}
+        personClient={buildFakePersonClient({
+          listApps: vi.fn().mockResolvedValue(appRows('URLs4IRL')),
+        })}
+        appsEnabled
+        deliveryClient={deliveryClient}
+        personalDestinationsEnabled
+      />,
+    );
+
+    const provisioningChip = (await chip()).closest('.users-table__chip');
+    await waitFor(() => expect(provisioningChip).toHaveTextContent('URLs4IRL urls4irl'));
+
+    await userEvent.click(screen.getByRole('tab', { name: strings.tabDelivery }));
+    const badge = (
+      await screen.findAllByText('urls4irl', { selector: '.owner-badge .app-label__id' })
+    )[0].closest('.owner-badge');
+    expect(badge).toHaveTextContent('URLs4IRL urls4irl');
+  });
+
+  it('shows the id only, with no error text in the label, when the initial load fails', async () => {
+    render(
+      <App
+        client={buildFakeClient({ listUsers: vi.fn().mockResolvedValue(USERS) })}
+        personClient={buildFakePersonClient({
+          listApps: vi.fn().mockRejectedValue(new Error('boom')),
+        })}
+        appsEnabled
+      />,
+    );
+
+    const label = (await chip()).closest('.users-table__chip');
+    await screen.findByText(strings.appsLoadError);
+    expect(label).toHaveTextContent(/^urls4irl$/);
+  });
+
+  it('shows the id only when the Apps section is disabled', async () => {
+    const personClient = buildFakePersonClient();
+    render(
+      <App
+        client={buildFakeClient({ listUsers: vi.fn().mockResolvedValue(USERS) })}
+        personClient={personClient}
+      />,
+    );
+
+    const label = (await chip()).closest('.users-table__chip');
+    expect(label).toHaveTextContent(/^urls4irl$/);
+    expect(personClient.listApps).not.toHaveBeenCalled();
+  });
+
+  it('updates on a reload with a renamed app and keeps the last good names after a failed reload', async () => {
+    const client = buildFakeClient({ listUsers: vi.fn().mockResolvedValue(USERS) });
+    const first = buildFakePersonClient({
+      listApps: vi.fn().mockResolvedValue(appRows('URLs4IRL')),
+    });
+    const { rerender } = render(<App client={client} personClient={first} appsEnabled />);
+    await chip();
+    // Re-queried each time, so a remounted chip is never read through a stale node.
+    const label = () => document.querySelector('.users-table__chip');
+    await waitFor(() => expect(label()).toHaveTextContent('URLs4IRL urls4irl'));
+
+    // A new personClient makes App reload the apps list.
+    const renamed = buildFakePersonClient({
+      listApps: vi.fn().mockResolvedValue(appRows('Renamed App')),
+    });
+    rerender(<App client={client} personClient={renamed} appsEnabled />);
+    await waitFor(() => expect(label()).toHaveTextContent('Renamed App urls4irl'));
+
+    const failing = buildFakePersonClient({
+      listApps: vi.fn().mockRejectedValue(new Error('boom')),
+    });
+    rerender(<App client={client} personClient={failing} appsEnabled />);
+    await waitFor(() => expect(failing.listApps).toHaveBeenCalled());
+    await screen.findByText(strings.appsLoadError);
+    expect(label()).toHaveTextContent('Renamed App urls4irl');
   });
 });

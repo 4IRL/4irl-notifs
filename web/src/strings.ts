@@ -362,6 +362,12 @@ export const strings = {
   ownerPrefix: 'Owner: ',
   ownerOperator: 'Operator',
   ownerApp: ({ appId }: { appId: string }): string => `App · ${appId}`,
+  /** The lead-in before an app label inside an owner badge. */
+  ownerAppLead: 'App · ',
+  /** Plain-text app reference: display name, then the app_id in parentheses. */
+  appLabelText: ({ name, appId }: { name: string; appId: string }): string => `${name} (${appId})`,
+  /** Visually hidden separator between an app's name and its id. */
+  appLabelSeparator: ' ',
   ownerUnknown: 'Unknown',
   ownerManagedNote: ({ appId }: { appId: string }): string =>
     `Managed by ${appId}'s deploy — operator edits are reverted on its next deploy.`,

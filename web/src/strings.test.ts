@@ -2,6 +2,25 @@ import { describe, expect, it } from 'vitest';
 
 import { strings } from './strings';
 
+describe('app label strings', () => {
+  it('formats Name (app_id) and keeps ownerApp equal to its lead-in plus the id', () => {
+    expect(strings.appLabelText({ name: 'URLs4IRL', appId: 'urls4irl' })).toBe(
+      'URLs4IRL (urls4irl)',
+    );
+    expect(strings.ownerApp({ appId: 'chores4irl' })).toBe(`${strings.ownerAppLead}chores4irl`);
+    expect(strings.appLabelSeparator).toBe(' ');
+  });
+
+  it('threads the formatted app text through the deprovision strings', () => {
+    expect(strings.deprovisionAppForUser({ app: 'URLs4IRL (urls4irl)', user: 'bob' })).toBe(
+      'Deprovision URLs4IRL (urls4irl) for bob',
+    );
+    expect(strings.dialogUserApp({ user: 'bob', app: 'URLs4IRL (urls4irl)' })).toBe(
+      'bob · URLs4IRL (urls4irl)',
+    );
+  });
+});
+
 describe('strings module', () => {
   it('exposes the app heading and section titles', () => {
     expect(strings.appTitle).toBe('4IRL Notifications Admin');

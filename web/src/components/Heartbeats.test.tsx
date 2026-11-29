@@ -6,6 +6,8 @@ import { ApiError } from '../api/client';
 import type { DeliveryApiClient, DestinationSummary, HeartbeatCheck } from '../api/deliveryClient';
 import { strings } from '../strings';
 import { useTimeZone } from '../test-timezone';
+import { setCompactViewport } from '../test-viewport';
+import { AppNamesContext } from './AppLabel';
 import { Heartbeats } from './Heartbeats';
 import { rowIdOf } from './heartbeatRowId';
 import type { DestinationsLoadState } from './RoutesSection';
@@ -490,6 +492,51 @@ describe('Heartbeats row rendering', () => {
   });
 });
 
+describe('Heartbeats app display names', () => {
+  const NAMED = buildCheck({
+    id: 21,
+    appId: 'chores4irl',
+    name: 'daily',
+    ownerKind: 'app',
+    ownerAppId: 'chores4irl',
+  });
+
+  async function renderNamed() {
+    const client = buildClient({ listHeartbeats: vi.fn().mockResolvedValue([NAMED]) });
+    render(
+      <AppNamesContext.Provider value={new Map([['chores4irl', 'Chores']])}>
+        <Heartbeats client={client} destinationsState={READY_DESTINATIONS} />
+      </AppNamesContext.Provider>,
+    );
+    await screen.findByRole('table');
+  }
+
+  it('reads <name> <id>/<check name> in the check cell, with the raw id in the title and id span', async () => {
+    await renderNamed();
+
+    const cell = within(rowOf(21)).getAllByRole('cell')[0];
+    expect(cell).toHaveAttribute('title', `chores4irl${strings.heartbeatCheckSeparator}daily`);
+    const idSpan = cell.querySelector('.app-label__id');
+    expect(idSpan?.textContent).toBe('chores4irl');
+    expect(cell.querySelector('.app-label__name')).toHaveTextContent('Chores');
+    expect(cell).toHaveTextContent(`Chores chores4irl${strings.heartbeatCheckSeparator}daily`);
+    // The id is adjacent to the separator, then the check name.
+    expect(idSpan?.closest('.app-label')?.nextSibling?.textContent).toBe(
+      strings.heartbeatCheckSeparator,
+    );
+    expect(cell.querySelector('.heartbeats__name--own-line')).toBeNull();
+  });
+
+  it('puts the check name on its own line in the compact layout', async () => {
+    setCompactViewport(true);
+    await renderNamed();
+
+    const cell = within(rowOf(21)).getAllByRole('cell')[0];
+    expect(cell.querySelector('.heartbeats__name--own-line')).toHaveTextContent('daily');
+    expect(cell.querySelector('.app-label__id')?.textContent).toBe('chores4irl');
+  });
+});
+
 describe('Heartbeats owner column', () => {
   const APP_OWNED = buildCheck({
     id: 11,
@@ -534,13 +581,17 @@ describe('Heartbeats owner column', () => {
   it('shows a text badge with a hidden Owner prefix per row, distinct from the check app id', async () => {
     await renderOwned();
 
-    const appCell = within(rowOf(11)).getByText(strings.ownerApp({ appId: 'chores4irl' }));
-    expect(appCell).toHaveTextContent(strings.ownerApp({ appId: 'chores4irl' }));
-    expect(appCell.parentElement).toHaveTextContent(
+    const badge = within(rowOf(11)).getByText('chores4irl', {
+      selector: '.owner-badge .app-label__id',
+    }).parentElement;
+    expect(badge).toHaveTextContent(strings.ownerApp({ appId: 'chores4irl' }));
+    expect(badge).toHaveTextContent(
       `${strings.ownerPrefix}${strings.ownerApp({ appId: 'chores4irl' })}`,
     );
     // The Check column still shows the bare app id, outside any Owner badge.
-    expect(within(rowOf(11)).getByText('chores4irl')).not.toHaveTextContent(strings.ownerPrefix);
+    expect(
+      within(rowOf(11)).getByText('chores4irl', { selector: '.heartbeats__check .app-label__id' }),
+    ).not.toHaveTextContent(strings.ownerPrefix);
 
     const operatorBadge = within(rowOf(12)).getByText(strings.ownerOperator);
     expect(operatorBadge.parentElement).toHaveTextContent(

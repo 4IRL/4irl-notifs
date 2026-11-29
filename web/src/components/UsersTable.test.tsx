@@ -139,8 +139,12 @@ describe('UsersTable', () => {
     expect(screen.getByText('alice')).toBeInTheDocument();
     expect(screen.getByText('bob')).toBeInTheDocument();
 
-    expect(screen.getAllByText('urls4irl', { selector: '.users-table__chip' })).toHaveLength(2);
-    expect(screen.getByText('chores4irl', { selector: '.users-table__chip' })).toBeInTheDocument();
+    expect(
+      screen.getAllByText('urls4irl', { selector: '.users-table__chip .app-label__id' }),
+    ).toHaveLength(2);
+    expect(
+      screen.getByText('chores4irl', { selector: '.users-table__chip .app-label__id' }),
+    ).toBeInTheDocument();
 
     expect(screen.getByText('u4i-alice, c4i-alice')).toBeInTheDocument();
     expect(screen.getByText('u4i-bob')).toBeInTheDocument();
