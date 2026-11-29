@@ -170,7 +170,7 @@ for (const viewport of VIEWPORTS) {
         const mock = await mockDelivery(page, {
           destinations: [destinationWire({ name: 'hook1', type: 'webhook' })],
         });
-        await page.goto('/#delivery');
+        await page.goto('/#heartbeats');
         const section = page.getByRole('region', { name: 'Heartbeats' });
         await expect(section.getByRole('button', { name: 'Add check', exact: true })).toBeEnabled();
         await section.getByRole('button', { name: 'Add check', exact: true }).click();

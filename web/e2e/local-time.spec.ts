@@ -75,8 +75,13 @@ async function openDelivery(page: Page): Promise<void> {
   await page.goto('/#delivery');
   await expect(page.locator('section.delivery-log time').first()).toBeVisible();
   await expect(page.locator('section.pending-sends time').first()).toBeVisible();
-  await expect(page.locator('section.heartbeats time').first()).toBeVisible();
   await expect(page.locator('section.app-identities time').first()).toBeVisible();
+}
+
+/** From the Delivery tab, opens the Heartbeats tab (its own tab, lazily mounted). */
+async function openHeartbeatsTab(page: Page): Promise<void> {
+  await page.getByRole('tab', { name: 'Heartbeats' }).click();
+  await expect(page.locator('section.heartbeats time').first()).toBeVisible();
 }
 
 async function openProvisioning(page: Page): Promise<void> {
@@ -99,7 +104,6 @@ for (const zone of ZONES) {
       for (const sectionSelector of [
         'section.delivery-log',
         'section.pending-sends',
-        'section.heartbeats',
         'section.app-identities',
       ]) {
         const times = page.locator(`${sectionSelector} time`, { hasText: zone.local });
@@ -113,6 +117,12 @@ for (const zone of ZONES) {
       await expect(page.locator('section.pending-sends .pending-sends__hint')).toContainText(
         zone.hintZone,
       );
+
+      await openHeartbeatsTab(page);
+      const heartbeatTimes = page.locator('section.heartbeats time', { hasText: zone.local });
+      await expect(heartbeatTimes.first(), `section.heartbeats shows ${zone.local}`).toBeVisible();
+      await expect(heartbeatTimes.first()).toHaveAttribute('datetime', '2026-10-17T08:12:44.000Z');
+      await expect(heartbeatTimes.first()).toHaveAttribute('title', '2026-10-17T08:12:44.000Z');
       await expect(
         page.locator('section.heartbeats .heartbeats__hint', { hasText: 'Push checks' }),
       ).toContainText(zone.hintZone);
@@ -136,6 +146,8 @@ for (const zone of ZONES) {
         page,
       }) => {
         await openDelivery(page);
+        await expectNoPageOverflow(page);
+        await openHeartbeatsTab(page);
         await expectNoPageOverflow(page);
       });
 

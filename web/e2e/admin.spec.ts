@@ -789,6 +789,29 @@ test.describe('admin UI critical flows', () => {
   });
 });
 
+/** Selects the Delivery or Heartbeats tab (both stay mounted once visited, so state carries over). */
+async function openTab({
+  page,
+  name,
+}: {
+  page: Page;
+  name: 'Delivery' | 'Heartbeats';
+}): Promise<void> {
+  const tab = page.getByRole('tab', { name, exact: true });
+  // Wait for the initial tab to settle, so a page still applying its hash tab is not re-clicked.
+  await expect(page.getByRole('tab', { selected: true })).toHaveCount(1);
+  // Only a switch clicks: re-clicking the selected tab is a visit again, which reloads the tab.
+  if ((await tab.getAttribute('aria-selected')) !== 'true') {
+    await tab.click();
+  }
+  await expect(tab).toHaveAttribute('aria-selected', 'true');
+}
+
+/** The tab (Delivery or Heartbeats) an admin table, by CSS selector, lives on. */
+function tabOfTable(table: string): 'Delivery' | 'Heartbeats' {
+  return table.includes('heartbeats') ? 'Heartbeats' : 'Delivery';
+}
+
 /**
  * Asserts a status badge sits at the vertical middle of its table row (within
  * 2px), and that the row is taller than the badge so the check can fail.
@@ -1811,7 +1834,7 @@ test.describe('admin UI Delivery tab', () => {
       ],
     });
 
-    await page.goto('/#delivery');
+    await page.goto('/#heartbeats');
     const section = page.getByRole('region', { name: 'Heartbeats' });
     await expect(section.getByText('1 of 3 checks down')).toBeVisible();
     await expect(section.getByText('Waiting', { exact: true })).toBeVisible();
@@ -1862,7 +1885,23 @@ test.describe('admin UI Delivery tab', () => {
     expect(mock.unmocked).toEqual([]);
   });
 
-  test('heartbeats: a stalled checker shows on the status card without changing its pill', async ({
+  test('heartbeats: an unavailable readiness shows the unavailable line on the Heartbeats tab', async ({
+    page,
+  }) => {
+    const mock = await mockDelivery(page, {
+      readiness: { status: 503, body: { status: 'unavailable' } },
+    });
+
+    await page.goto('/#heartbeats');
+    const checker = page.getByRole('region', { name: 'Heartbeat checker' });
+    await expect(
+      checker.getByText('Checker status unavailable: delivery-api did not report readiness.'),
+    ).toBeVisible();
+    await expect(checker.getByText(/^Stalled · last run /)).toHaveCount(0);
+    expect(mock.unmocked).toEqual([]);
+  });
+
+  test('heartbeats: a stalled checker shows on the Heartbeats tab and not on the status card', async ({
     page,
   }) => {
     const mock = await mockDelivery(page, {
@@ -1875,19 +1914,26 @@ test.describe('admin UI Delivery tab', () => {
       },
     });
 
-    await page.goto('/#delivery');
+    await page.goto('/#heartbeats');
+    const checker = page.getByRole('region', { name: 'Heartbeat checker' });
+    await expect(checker.getByText(/^Stalled · last run /)).toBeVisible();
+    await expect(checker.getByText(/heartbeat checker has not run recently/)).toBeVisible();
+    await expect(page.getByText('No heartbeat checks yet.')).toBeVisible();
+
+    // The Delivery status card keeps its pill and carries no checker fact or warning.
+    await page.getByRole('tab', { name: 'Delivery' }).click();
     const statusCard = page.getByRole('region', { name: 'delivery-api' });
     await expect(statusCard.getByText('Ready', { exact: true })).toBeVisible();
-    await expect(statusCard.getByText(/^Stalled · last run /)).toBeVisible();
-    await expect(statusCard.getByText(/heartbeat checker has not run recently/)).toBeVisible();
-    await expect(page.getByText('No heartbeat checks yet.')).toBeVisible();
+    await expect(statusCard.getByText('Heartbeat checker')).toHaveCount(0);
+    await expect(statusCard.getByText(/^Stalled · last run /)).toHaveCount(0);
+    await expect(statusCard.getByText(/heartbeat checker has not run recently/)).toHaveCount(0);
     expect(mock.unmocked).toEqual([]);
   });
 
   test('heartbeats: Add check works without destinations', async ({ page }) => {
     // No destinations seeded: Add check is enabled and saves with none.
     const mock = await mockDelivery(page);
-    await page.goto('/#delivery');
+    await page.goto('/#heartbeats');
     const section = page.getByRole('region', { name: 'Heartbeats' });
     await expect(section.getByText('No heartbeat checks yet.')).toBeVisible();
     const add = section.getByRole('button', { name: 'Add check', exact: true });
@@ -1923,7 +1969,7 @@ test.describe('admin UI Delivery tab', () => {
     const mock = await mockDelivery(page, {
       destinations: [destinationWire({ name: 'hook1', type: 'webhook' })],
     });
-    await page.goto('/#delivery');
+    await page.goto('/#heartbeats');
     const section = page.getByRole('region', { name: 'Heartbeats' });
     await section.getByRole('button', { name: 'Add check', exact: true }).click();
     const form = section.getByRole('form', { name: 'Add check' });
@@ -1966,7 +2012,7 @@ test.describe('admin UI Delivery tab', () => {
       await route.fallback();
     });
 
-    await page.goto('/#delivery');
+    await page.goto('/#heartbeats');
     const section = page.getByRole('region', { name: 'Heartbeats' });
     await expect(section.getByRole('alert')).toContainText('upstream down');
     await section.getByRole('button', { name: 'Refresh heartbeats' }).click();
@@ -1987,7 +2033,7 @@ test.describe('admin UI Delivery tab', () => {
       heartbeats: [heartbeatWire({ id: 1, name: 'nightly_backup' })],
     });
 
-    await page.goto('/#delivery');
+    await page.goto('/#heartbeats');
     const section = page.getByRole('region', { name: 'Heartbeats' });
     const add = section.getByRole('button', { name: 'Add check', exact: true });
     await expect(add).toBeEnabled();
@@ -2091,7 +2137,7 @@ test.describe('admin UI Delivery tab', () => {
       ],
     });
 
-    await page.goto('/#delivery');
+    await page.goto('/#heartbeats');
     const section = page.getByRole('region', { name: 'Heartbeats' });
     const edit = section.getByRole('button', {
       name: 'Edit urls4irl/nightly_backup',
@@ -2160,7 +2206,7 @@ test.describe('admin UI Delivery tab', () => {
       ],
     });
 
-    await page.goto('/#delivery');
+    await page.goto('/#heartbeats');
     const section = page.getByRole('region', { name: 'Heartbeats' });
     await section
       .getByRole('button', { name: 'Edit urls4irl/nightly_backup', exact: true })
@@ -2194,7 +2240,7 @@ test.describe('admin UI Delivery tab', () => {
     });
 
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto('/#delivery');
+    await page.goto('/#heartbeats');
     const section = page.getByRole('region', { name: 'Heartbeats' });
     const row = section.getByRole('row', { name: /urls4irl\s*\/\s*nightly_backup/ });
     const placeholder = row.getByText('No destination', { exact: true });
@@ -2222,7 +2268,7 @@ test.describe('admin UI Delivery tab', () => {
     });
 
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto('/#delivery');
+    await page.goto('/#heartbeats');
     const section = page.getByRole('region', { name: 'Heartbeats' });
     const wrapper = section.locator('.heartbeats__scroll');
     await expect(wrapper).toBeVisible();
@@ -2358,7 +2404,7 @@ test.describe('admin UI Delivery tab', () => {
     });
 
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto('/#delivery');
+    await page.goto('/#heartbeats');
     const section = page.getByRole('region', { name: 'Heartbeats' });
     const first = 'urls4irl/nightly_backup';
     // Pause: Keep running sends nothing; Confirm pauses and focus stays on the kebab.
@@ -3370,6 +3416,7 @@ test.describe('admin UI Delivery tab', () => {
     const managedInline = 'Edits are overridden on next deploy';
     const unknownInline = 'Owner unknown — edits may be overridden';
     for (const table of ['.destinations__table', '.routes__table', '.heartbeats__table']) {
+      await openTab({ page, name: tabOfTable(table) });
       const body = page.locator(`${table} tbody tr`);
       await expect(body).toHaveCount(3);
       const operator = body.nth(0);
@@ -3402,6 +3449,7 @@ test.describe('admin UI Delivery tab', () => {
     await expect(checkRow.locator('.heartbeats__mono').first()).toHaveText('chores4irl');
 
     // Deleting an app-owned row repeats the note on the confirm.
+    await openTab({ page, name: 'Delivery' });
     await page.getByRole('button', { name: 'Delete route 2', exact: true }).click();
     await expect(page.getByRole('dialog').locator('.modal__notice')).toHaveText(managed);
     await page.getByRole('button', { name: 'Cancel Delete route 2', exact: true }).click();
@@ -3482,6 +3530,7 @@ test.describe('admin UI Delivery tab', () => {
       { table: '.heartbeats__table', scroll: '.heartbeats__scroll', columns: 6 },
     ];
     for (const { table, scroll, columns } of tables) {
+      await openTab({ page, name: tabOfTable(table) });
       const wrapper = page.locator(scroll);
       await expect(wrapper).toBeVisible();
       await wrapper.scrollIntoViewIfNeeded();
@@ -3588,6 +3637,7 @@ test.describe('admin UI Delivery tab', () => {
         columns: 6,
       },
     ]) {
+      await openTab({ page, name: tabOfTable(table) });
       const menu = await openRowMenu({ page, row });
       await menu.getByRole('menuitem', { name: editName, exact: true }).click();
       const dialog = page.getByRole('dialog', { name: dialogName, exact: true });
@@ -3601,6 +3651,7 @@ test.describe('admin UI Delivery tab', () => {
 
     // App identities (no Owner column): the "approved ... UTC" sub-line under the app id is
     // wholly visible at scroll 0, clear of the sticky kebab column.
+    await openTab({ page, name: 'Delivery' });
     const bindingsWrapper = page
       .locator('.app-identities__scroll')
       .filter({ has: page.locator('tr[data-app-id="tasktracker"]') });
@@ -3687,6 +3738,11 @@ test.describe('admin UI Delivery tab', () => {
     ];
   }
 
+  /** The Heartbeats table is the third wrapper; the rest are on the Delivery tab. */
+  function tabOfWrapper(index: number): 'Delivery' | 'Heartbeats' {
+    return index === 2 ? 'Heartbeats' : 'Delivery';
+  }
+
   test('admin tables at 390px: titles and the kebab column stay pinned, the first column scrolls and shows every value in full', async ({
     page,
   }) => {
@@ -3695,7 +3751,8 @@ test.describe('admin UI Delivery tab', () => {
     // Tall enough that the wrapper (75vh) is fully on screen when scrolled to.
     await page.setViewportSize({ width: 390, height: 1000 });
     await page.goto('/#delivery');
-    for (const wrapper of tableWrappers(page)) {
+    for (const [index, wrapper] of tableWrappers(page).entries()) {
+      await openTab({ page, name: tabOfWrapper(index) });
       await expect(wrapper).toBeVisible();
       // Bounded height: this is what lets the titles pin to the wrapper rather than the page.
       expect(await wrapper.evaluate((element) => getComputedStyle(element).maxHeight)).not.toBe(
@@ -3738,7 +3795,8 @@ test.describe('admin UI Delivery tab', () => {
 
     await page.setViewportSize({ width: 390, height: 1000 });
     await page.goto('/#delivery');
-    for (const wrapper of tableWrappers(page)) {
+    for (const [index, wrapper] of tableWrappers(page).entries()) {
+      await openTab({ page, name: tabOfWrapper(index) });
       await expect(wrapper).toBeVisible();
       await wrapper.scrollIntoViewIfNeeded();
       const kebabs = wrapper.locator('tbody .row-menu__trigger');
@@ -3824,7 +3882,8 @@ test.describe('admin UI Delivery tab', () => {
         ],
       },
     ];
-    for (const { wrapper, first, second, last, itemsOf } of cases) {
+    for (const [caseIndex, { wrapper, first, second, last, itemsOf }] of cases.entries()) {
+      await openTab({ page, name: tabOfWrapper(caseIndex) });
       await expect(wrapper).toBeVisible();
       for (const row of [first, last]) {
         const items = itemsOf(row);
@@ -4058,7 +4117,8 @@ test.describe('admin UI Delivery tab', () => {
       page.getByRole('button', { name: 'Send test to dest_1', exact: true }),
     );
     await expectCompactButton(page.getByRole('button', { name: 'Edit route 1', exact: true }));
-    for (const wrapper of tableWrappers(page)) {
+    for (const [index, wrapper] of tableWrappers(page).entries()) {
+      await openTab({ page, name: tabOfWrapper(index) });
       await expect(wrapper).toBeVisible();
       await expectPinnedTable({ wrapper });
       await expectNoPageOverflow(page);
@@ -4080,16 +4140,20 @@ test.describe('admin UI Delivery tab', () => {
       await page.goto('/#delivery');
       expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
       await expectTouchTarget(rowKebab({ page, row: 'hook1' }));
+      const menu = await openRowMenu({ page, row: 'hook1' });
+      for (const item of await menu.getByRole('menuitem').all()) {
+        await expectTouchTarget(item);
+      }
+      await page.keyboard.press('Escape');
+      await expect(menu).toBeHidden();
+
+      await openTab({ page, name: 'Heartbeats' });
       await expectTouchTarget(rowKebab({ page, row: 'urls4irl/nightly_backup' }));
       const heartbeats = page.getByRole('region', { name: 'Heartbeats' });
       await expectTouchTarget(heartbeats.getByRole('button', { name: 'Add check', exact: true }));
       await expectTouchTarget(
         heartbeats.getByRole('button', { name: 'Refresh heartbeats', exact: true }),
       );
-      const menu = await openRowMenu({ page, row: 'hook1' });
-      for (const item of await menu.getByRole('menuitem').all()) {
-        await expectTouchTarget(item);
-      }
       expect(mock.unmocked).toEqual([]);
     });
   });
@@ -4119,13 +4183,16 @@ test.describe('admin UI Delivery tab', () => {
         'Edit hook1',
         'Delete hook1',
         'Edit route 1',
-        'Pause urls4irl/nightly_backup',
         'Approve identity request for urls4irl',
         'Unbind tasktracker',
         'Revoke key dak_7Q2m for tasktracker',
       ]) {
         await expectTouchTarget(page.getByRole('button', { name, exact: true }));
       }
+      await openTab({ page, name: 'Heartbeats' });
+      await expectTouchTarget(
+        page.getByRole('button', { name: 'Pause urls4irl/nightly_backup', exact: true }),
+      );
       expect(mock.unmocked).toEqual([]);
     });
   });
@@ -4142,6 +4209,10 @@ test.describe('admin UI Delivery tab', () => {
 
     await page.setViewportSize({ width: 480, height: 900 });
     await page.goto('/#delivery');
+    // Visit Heartbeats once so its table is mounted too, then come back to Delivery.
+    await openTab({ page, name: 'Heartbeats' });
+    await expect(page.locator('.heartbeats__table tbody tr')).toHaveCount(1);
+    await openTab({ page, name: 'Delivery' });
     // Four row kebabs; the fifth `.row-menu__trigger` is the delivery-log filter funnel.
     await expect(page.locator('tbody .row-menu__trigger')).toHaveCount(4);
     await expect(
@@ -4603,6 +4674,7 @@ test.describe('admin UI Delivery tab', () => {
       },
     ];
     for (const table of tables) {
+      await openTab({ page, name: table.name === 'Heartbeats' ? 'Heartbeats' : 'Delivery' });
       await expect(table.wrapper).toBeVisible();
       await table.wrapper.scrollIntoViewIfNeeded();
       // The row already names its object: each button shows the bare verb, and is still called
@@ -4638,6 +4710,7 @@ test.describe('admin UI Delivery tab', () => {
     }
 
     // A long test result under Test, and a long error under Delete, do not widen the cell.
+    await openTab({ page, name: 'Delivery' });
     await page.getByRole('button', { name: 'Send test to hook1', exact: true }).click();
     await expect(page.getByText(longReason)).toBeVisible();
     await expect
@@ -4648,6 +4721,7 @@ test.describe('admin UI Delivery tab', () => {
       .toEqual([]);
     for (const [index, table] of tables.entries()) {
       const target = ['hook1', 'route 1', 'urls4irl/nightly_backup'][index];
+      await openTab({ page, name: table.name === 'Heartbeats' ? 'Heartbeats' : 'Delivery' });
       await table.wrapper.getByRole('button', { name: `Delete ${target}`, exact: true }).click();
       // Every table confirms in a body-level dialog.
       await page
@@ -4850,7 +4924,7 @@ test.describe('admin UI Delivery tab', () => {
     }) => {
       const mock = await mockDelivery(page, CONFIRM_SEED);
       await page.setViewportSize({ width: 1280, height: 900 });
-      await page.goto('/#delivery');
+      await page.goto(dialogCase.label.startsWith('heartbeats') ? '/#heartbeats' : '/#delivery');
 
       const trigger = page.getByRole('button', { name: dialogCase.trigger, exact: true });
       await expect(trigger).toBeVisible();
@@ -5005,7 +5079,9 @@ test.describe('admin UI Delivery tab', () => {
       ];
       let wholeRows = 0;
       let clippedRows = 0;
-      for (const wrapper of wrappers) {
+      for (const [wrapperIndex, wrapper] of wrappers.entries()) {
+        // The Heartbeats table (the third wrapper) lives on its own tab.
+        await openTab({ page, name: wrapperIndex === 2 ? 'Heartbeats' : 'Delivery' });
         await expect(wrapper).toBeVisible();
         await wrapper.scrollIntoViewIfNeeded();
         // The trailing cell of every row and of the title row is the shared Actions cell

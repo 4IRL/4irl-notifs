@@ -29,7 +29,7 @@ function resultNow({
 
 const OK_RESULT = (): ReturnType<typeof resultNow> => resultNow({ status: 200 });
 
-/** Opens the Delivery tab with the standard destination and returns the Heartbeats section. */
+/** Opens the Heartbeats tab with the standard destination and returns the Heartbeats section. */
 async function openHeartbeats({
   page,
   seed,
@@ -47,7 +47,7 @@ async function openHeartbeats({
   if (viewport !== undefined) {
     await page.setViewportSize(viewport);
   }
-  await page.goto('/#delivery');
+  await page.goto('/#heartbeats');
   const section = page.getByRole('region', { name: 'Heartbeats' });
   await expect(section.getByRole('button', { name: 'Add check', exact: true })).toBeEnabled();
   return { mock, section };

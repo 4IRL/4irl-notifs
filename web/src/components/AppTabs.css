@@ -1,13 +1,54 @@
-.app-tabs {
-  display: flex;
-  gap: var(--space-1);
+.app-tabs-scroller {
+  position: relative;
   border-bottom: 1px solid var(--border);
-  padding: 0 var(--space-4);
   max-width: var(--content-max);
   margin: 0 auto;
 }
 
+/* position: relative makes the tablist the offsetParent, so the buttons' offsetLeft is measured
+   against the scrolling content box. scroll-padding-inline is the fade width, so a selected tab
+   clears the fade. No smooth scrolling. */
+.app-tabs {
+  position: relative;
+  display: flex;
+  gap: var(--space-1);
+  padding: 0 var(--space-4);
+  overflow-x: auto;
+  scrollbar-width: none;
+  scroll-padding-inline: 2rem;
+}
+
+.app-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.app-tabs__fade {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2rem;
+  pointer-events: none;
+  opacity: 0;
+}
+
+.app-tabs__fade--start {
+  left: 0;
+  background: linear-gradient(to right, var(--bg), transparent);
+}
+
+.app-tabs__fade--end {
+  right: 0;
+  background: linear-gradient(to left, var(--bg), transparent);
+}
+
+.app-tabs-scroller[data-fade-start='true'] .app-tabs__fade--start,
+.app-tabs-scroller[data-fade-end='true'] .app-tabs__fade--end {
+  opacity: 1;
+}
+
 .app-tabs__tab {
+  flex: none;
+  white-space: nowrap;
   background: none;
   border: none;
   border-bottom: 2px solid transparent;

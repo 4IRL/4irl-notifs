@@ -17,6 +17,7 @@ import type { HeartbeatAddSubmission, HeartbeatEditSubmission } from './Heartbea
 import { probeResultCopy, reasonCopy } from './heartbeatReasonCopy';
 import {
   TICK_MS,
+  isSectionHidden,
   lateKeyOf,
   liveStateOf,
   needsReload,
@@ -61,11 +62,6 @@ const ADD_HINT_ID = 'heartbeats-add-hint';
 
 function labelOf(check: HeartbeatCheck): string {
   return `${check.appId}/${check.name}`;
-}
-
-/** True when the section is unmounted, inside a `hidden` tab panel, or the browser tab is hidden. */
-function isSectionHidden(section: HTMLElement | null): boolean {
-  return section === null || document.hidden || section.closest('[hidden]') !== null;
 }
 
 /** The registry key of a row's first action control (its Pause or Resume). */
@@ -421,7 +417,7 @@ function HeartbeatActionsMenu({
 }
 
 /**
- * The Heartbeats section of the Delivery tab. Reloads after a mutation and on the 30s tick are
+ * The heartbeats list on the Heartbeats tab. Reloads after a mutation and on the 30s tick are
  * quiet (no loading state) so open confirms and focus survive them; late is derived locally
  * while the server's state stays authoritative.
  */

@@ -1,8 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { HeartbeatCheck, HeartbeatProbe, HeartbeatProbeResult } from '../api/deliveryClient';
 import {
   TICK_MS,
+  isSectionHidden,
   liveStateOf,
   needsReload,
   nullWindowExpired,
@@ -71,6 +72,39 @@ function probeCheck({
     ...check,
   });
 }
+
+describe('isSectionHidden', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    document.body.replaceChildren();
+  });
+
+  function mountSection({ panelHidden }: { panelHidden: boolean }): HTMLElement {
+    const panel = document.createElement('div');
+    panel.hidden = panelHidden;
+    const section = document.createElement('section');
+    panel.append(section);
+    document.body.append(panel);
+    return section;
+  }
+
+  it('is hidden when the section is unmounted', () => {
+    expect(isSectionHidden(null)).toBe(true);
+  });
+
+  it('is hidden while the browser tab is hidden', () => {
+    vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    expect(isSectionHidden(mountSection({ panelHidden: false }))).toBe(true);
+  });
+
+  it('is hidden inside a [hidden] ancestor', () => {
+    expect(isSectionHidden(mountSection({ panelHidden: true }))).toBe(true);
+  });
+
+  it('is visible when mounted in a visible panel of a visible tab', () => {
+    expect(isSectionHidden(mountSection({ panelHidden: false }))).toBe(false);
+  });
+});
 
 describe('liveStateOf for a probe', () => {
   it.each([

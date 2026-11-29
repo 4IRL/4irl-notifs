@@ -7,6 +7,11 @@ export type RowState = 'up' | 'late' | 'down' | 'paused' | 'waiting';
 export const TICK_MS = 30_000;
 const MS_PER_SECOND = 1000;
 
+/** True when the section is unmounted, inside a `hidden` tab panel, or the browser tab is hidden. */
+export function isSectionHidden(section: HTMLElement | null): boolean {
+  return section === null || document.hidden || section.closest('[hidden]') !== null;
+}
+
 function isPastDeadline({ check, now }: { check: HeartbeatCheck; now: number }): boolean {
   return now > Date.parse(check.deadlineAt);
 }
