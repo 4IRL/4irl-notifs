@@ -16,6 +16,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -123,6 +124,84 @@ func (client *Client) CreateApp(ctx context.Context, appID string, displayName s
 	}
 	client.logger.InfoContext(ctx, "personsvc create app end", attrs...)
 	return nil
+}
+
+// ErrNameRequired means UpdateAppDisplayName was given a blank name; no request is sent.
+var ErrNameRequired = errors.New("person-service update app display name: name is blank")
+
+// ErrAppNotFound means person-service has no directory row for the app (404).
+var ErrAppNotFound = errors.New("person-service app not found")
+
+type updateAppRequest struct {
+	DisplayName string `json:"display_name"`
+}
+
+// UpdateAppDisplayName sets the display name of an existing app through
+// PATCH /apps/{app_id}. 2xx returns nil, 404 returns ErrAppNotFound, a blank name
+// returns ErrNameRequired without a request, and any other status or transport
+// failure returns an error naming only the status code. The display name is never
+// logged and never appears in an error.
+func (client *Client) UpdateAppDisplayName(ctx context.Context, appID string, displayName string) error {
+	if !client.Configured() {
+		return ErrNotConfigured
+	}
+	if strings.TrimSpace(displayName) == "" {
+		return ErrNameRequired
+	}
+	started := time.Now()
+	client.logger.InfoContext(ctx, "personsvc update app display name start", "app_id", appID)
+
+	status, outcome, callErr := client.patch(ctx, appID, displayName)
+
+	attrs := []any{"app_id", appID, "outcome", outcome, "duration", time.Since(started).String()}
+	if status != 0 {
+		attrs = append(attrs, "status", status)
+	}
+	if callErr != nil {
+		client.logger.ErrorContext(ctx, "personsvc update app display name end",
+			append(attrs, "error", callErr.Error())...)
+		return callErr
+	}
+	client.logger.InfoContext(ctx, "personsvc update app display name end", attrs...)
+	return nil
+}
+
+// patch performs the PATCH and returns the received status (0 when none), an
+// outcome label and an error.
+func (client *Client) patch(ctx context.Context, appID string, displayName string) (int, string, error) {
+	body, marshalErr := json.Marshal(updateAppRequest{DisplayName: displayName})
+	if marshalErr != nil {
+		return 0, "failed", fmt.Errorf("person-service update app: encode request: %w", marshalErr)
+	}
+	request, requestErr := http.NewRequestWithContext(
+		ctx, http.MethodPatch, client.baseURL+appsPath+"/"+url.PathEscape(appID), bytes.NewReader(body))
+	if requestErr != nil {
+		return 0, "failed", fmt.Errorf("person-service update app: build request: %w", requestErr)
+	}
+	request.Header.Set("Content-Type", "application/json")
+	if client.accessID != "" {
+		request.Header.Set(accessClientIDHeader, client.accessID)
+	}
+	if client.accessSecret != "" {
+		request.Header.Set(accessClientSecretHeader, client.accessSecret)
+	}
+
+	response, doErr := client.httpClient.Do(request)
+	if doErr != nil {
+		return 0, "failed", fmt.Errorf("person-service update app: request failed: %w", doErr)
+	}
+	defer func() { _ = response.Body.Close() }()
+	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, maxResponseBytes))
+
+	switch {
+	case response.StatusCode == http.StatusNotFound:
+		return response.StatusCode, "not_found", ErrAppNotFound
+	case response.StatusCode >= http.StatusOK && response.StatusCode < http.StatusMultipleChoices:
+		return response.StatusCode, "updated", nil
+	default:
+		return response.StatusCode, "failed",
+			fmt.Errorf("person-service update app: unexpected status %d", response.StatusCode)
+	}
 }
 
 // post performs the request and returns the received status (0 when none), an

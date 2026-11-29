@@ -108,9 +108,11 @@ type ExchangeResult struct {
 }
 
 // AppRegistrar registers an app in the people directory. *personsvc.Client satisfies it. A
-// CreateApp for an app that already exists succeeds.
+// CreateApp for an app that already exists succeeds. UpdateAppDisplayName changes an existing
+// app's display name (personsvc.ErrAppNotFound when it has no directory row).
 type AppRegistrar interface {
 	CreateApp(ctx context.Context, appID string, displayName string) error
+	UpdateAppDisplayName(ctx context.Context, appID string, displayName string) error
 }
 
 // ServiceConfig configures a Service. Store, Admin and Verifier are required.

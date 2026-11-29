@@ -731,6 +731,10 @@ func (fake *fakeRegistrar) CreateApp(ctx context.Context, appID string, displayN
 	return fake.err
 }
 
+func (fake *fakeRegistrar) UpdateAppDisplayName(_ context.Context, _ string, _ string) error {
+	return nil
+}
+
 func (fake *fakeAdminStore) ListRequests(_ context.Context, now time.Time) ([]Request, error) {
 	fake.now = now
 	return []Request{fake.request}, fake.err
