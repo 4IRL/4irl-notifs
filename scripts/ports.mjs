@@ -7,6 +7,8 @@
 // with its own disjoint base, 8300 + slot (8301..8399), clear of the ntfy/API range 8090..8289.
 // SETUP_WEB_PORT / SETUP_E2E_PORT (setup-web/) follow the web pair's +100 offset pattern from
 // their defaults 5473 / 4473: 5573 + slot (5574..5672) and 4573 + slot (4574..4672).
+// The web e2e Apps-off preview port is not allocated here: web/worktree-ports.ts derives it as
+// E2E_PORT + 100 (4273 for the primary clone, 4374..4472 across slots 1-99), or E2E_APPS_OFF_PORT.
 
 import fs from 'node:fs';
 import net from 'node:net';

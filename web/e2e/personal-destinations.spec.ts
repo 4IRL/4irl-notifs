@@ -193,6 +193,7 @@ test.describe('personal destinations', () => {
     await expect(routeForm.getByRole('checkbox', { name: 'hook1' })).toBeVisible();
     await expect(routeForm.getByRole('checkbox', { name: /Zebra|Yak|@personal/ })).toHaveCount(0);
 
+    await page.getByRole('tab', { name: 'Heartbeats', exact: true }).click();
     const heartbeats = page.getByRole('region', { name: 'Heartbeats' });
     await heartbeats.getByRole('button', { name: 'Add check', exact: true }).click();
     const heartbeatForm = heartbeats.getByRole('form', { name: 'Add check' });

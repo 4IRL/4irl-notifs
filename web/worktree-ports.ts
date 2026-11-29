@@ -21,6 +21,7 @@ interface WebPorts {
   webPort: number;
   e2ePort: number;
   deliveryPort: number;
+  appsOffE2ePort: number;
 }
 
 function parsePort({ key, value }: { key: string; value: string }): number {
@@ -63,10 +64,23 @@ export function webPorts({ fileText, env = process.env }: WebPortsInput = {}): W
     return DEFAULTS[key];
   };
 
+  const e2ePort = resolve('E2E_PORT');
+  // The Apps-off e2e preview: E2E_APPS_OFF_PORT, else e2ePort + 100 (4273 for the
+  // primary clone, 4374-4472 across worktree slots 1-99).
+  const appsOffOverride = env.E2E_APPS_OFF_PORT ?? '';
+  const appsOffFile = fileValues.E2E_APPS_OFF_PORT ?? '';
+  let appsOffE2ePort = e2ePort + 100;
+  if (appsOffOverride !== '') {
+    appsOffE2ePort = parsePort({ key: 'E2E_APPS_OFF_PORT', value: appsOffOverride });
+  } else if (appsOffFile !== '') {
+    appsOffE2ePort = parsePort({ key: 'E2E_APPS_OFF_PORT', value: appsOffFile });
+  }
+
   return {
     apiPort: resolve('API_PORT'),
     webPort: resolve('WEB_PORT'),
-    e2ePort: resolve('E2E_PORT'),
+    e2ePort,
     deliveryPort: resolve('DELIVERY_PORT'),
+    appsOffE2ePort,
   };
 }

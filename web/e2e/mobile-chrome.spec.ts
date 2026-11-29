@@ -11,10 +11,17 @@ import {
 const REFRESH_NAMES = [
   'Refresh status',
   'Refresh app identities',
-  'Refresh heartbeats',
   'Refresh pending sends',
   'Refresh log',
 ];
+
+// Heartbeats has its own tab, reached from the Delivery tab by clicking its tab.
+const HEARTBEATS_REFRESH_NAMES = ['Refresh heartbeats'];
+
+async function openHeartbeatsTab(page: Page): Promise<void> {
+  await page.getByRole('tab', { name: 'Heartbeats' }).click();
+  await expect(page.getByRole('region', { name: 'Heartbeats' })).toBeVisible();
+}
 
 const FUNNEL_NAME = 'Filter deliveries';
 
@@ -61,6 +68,16 @@ test.describe('Mobile chrome at 420px', () => {
 
   test('refresh buttons are icon-only with a 44px touch target', async ({ page }) => {
     for (const name of REFRESH_NAMES) {
+      const button = page.getByRole('button', { name, exact: true });
+      await expect(button).toBeVisible();
+      expect((await button.innerText()).trim()).toBe('');
+      await expect(button.locator('svg')).toHaveCount(1);
+      await expectTouchTarget(button);
+    }
+    await expectNoPageOverflow(page);
+
+    await openHeartbeatsTab(page);
+    for (const name of HEARTBEATS_REFRESH_NAMES) {
       const button = page.getByRole('button', { name, exact: true });
       await expect(button).toBeVisible();
       expect((await button.innerText()).trim()).toBe('');
@@ -185,6 +202,14 @@ test.describe('Mobile chrome at 1280px', () => {
 
   test('refresh buttons show text, with no icon', async ({ page }) => {
     for (const name of REFRESH_NAMES) {
+      const button = page.getByRole('button', { name, exact: true });
+      await expect(button).toBeVisible();
+      await expect(button).toHaveText(name);
+      await expect(button.locator('svg')).toHaveCount(0);
+    }
+
+    await openHeartbeatsTab(page);
+    for (const name of HEARTBEATS_REFRESH_NAMES) {
       const button = page.getByRole('button', { name, exact: true });
       await expect(button).toBeVisible();
       await expect(button).toHaveText(name);
