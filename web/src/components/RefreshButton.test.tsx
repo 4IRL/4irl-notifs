@@ -8,7 +8,7 @@ import { strings } from '../strings';
 import { setCompactViewport } from '../test-viewport';
 import { AppIdentities } from './AppIdentities';
 import { DeliveryLog } from './DeliveryLog';
-import { DeliveryStatusCard } from './DeliveryStatusCard';
+import { StatusCardHost } from '../test-readiness-host';
 import { Heartbeats } from './Heartbeats';
 import { PendingSends } from './PendingSends';
 import { RefreshButton } from './RefreshButton';
@@ -201,7 +201,7 @@ const SITES: Site[] = [
     firstLoad: { kind: 'unavailable' },
     announced: strings.deliveryStatusReady,
     element: (client) => (
-      <DeliveryStatusCard
+      <StatusCardHost
         client={client}
         held={{ status: 'ready', byApp: new Map(), unassignedTotal: 0 }}
         onRefreshHeld={() => undefined}

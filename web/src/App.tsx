@@ -21,6 +21,7 @@ import type {
 import type { DeliveryApiClient } from './api/deliveryClient';
 import type { HeldCounts } from './heldCounts';
 import { useDestinations } from './hooks/useDestinations';
+import { useReadiness } from './hooks/useReadiness';
 import { useLatestRequest } from './hooks/useLatestRequest';
 import { AppTabs } from './components/AppTabs';
 import type { TabId } from './components/AppTabs';
@@ -262,6 +263,18 @@ function App({
       visitedTabs.has('delivery') || (heartbeatsSectionEnabled && visitedTabs.has('heartbeats')),
     refreshSignal: appRemovedSignal,
   });
+
+  // The one shared readiness load for the status card and the checker status; it starts once the
+  // Delivery or Heartbeats tab is first visited. Only the card's Refresh reloads it for now.
+  const readiness = useReadiness({
+    client: deliveryClient,
+    consumers: { statusCard: destinationsEnabled, heartbeatChecker: heartbeatsSectionEnabled },
+    started: visitedTabs.has('delivery') || visitedTabs.has('heartbeats'),
+  });
+  const reloadReadiness = readiness.reload;
+  const handleStatusCardReload = useCallback(() => {
+    void reloadReadiness({ quiet: false });
+  }, [reloadReadiness]);
 
   const handleTabVisit = useCallback((tabId: TabId) => {
     setVisitedTabs((previous) => (previous.has(tabId) ? previous : new Set(previous).add(tabId)));
@@ -609,7 +622,9 @@ function App({
                 <>
                   {destinationsEnabled && (
                     <DeliveryStatusCard
-                      client={deliveryClient}
+                      result={readiness.result}
+                      loadedAt={readiness.loadedAt}
+                      onReload={handleStatusCardReload}
                       held={cardHeld}
                       onRefreshHeld={startHeldRefresh}
                     />

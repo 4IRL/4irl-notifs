@@ -7,22 +7,44 @@ import type { DeliveryApiClient, ReadinessResult } from '../api/deliveryClient';
 import { strings } from '../strings';
 import { useTimeZone } from '../test-timezone';
 import type { HeldCounts } from '../heldCounts';
+import { StatusCardHost as DeliveryStatusCard } from '../test-readiness-host';
 import { DeliveryStatusCard as StatusCard } from './DeliveryStatusCard';
 
-const READY_EMPTY: HeldCounts = { status: 'ready', byApp: new Map(), unassignedTotal: 0 };
+// The card is driven through props; the host feeds it from `useReadiness` like App does.
 
-// Existing readiness tests do not care about held rows: default to a ready, empty snapshot.
-function DeliveryStatusCard({
-  client,
-  held = READY_EMPTY,
-  onRefreshHeld = () => undefined,
-}: {
-  client: DeliveryApiClient;
-  held?: HeldCounts;
-  onRefreshHeld?: () => void;
-}) {
-  return <StatusCard client={client} held={held} onRefreshHeld={onRefreshHeld} />;
-}
+describe('DeliveryStatusCard props', () => {
+  it('renders the given result and calls onReload then onRefreshHeld on Refresh', async () => {
+    const user = userEvent.setup();
+    const calls: string[] = [];
+    render(
+      <StatusCard
+        result={{ kind: 'unavailable' }}
+        loadedAt={0}
+        onReload={() => calls.push('reload')}
+        held={{ status: 'loading' }}
+        onRefreshHeld={() => calls.push('held')}
+      />,
+    );
+
+    expect(screen.getByText(strings.deliveryStatusUnavailable)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: strings.deliveryStatusRefresh }));
+    expect(calls).toEqual(['reload', 'held']);
+  });
+
+  it('shows Checking for a null result', () => {
+    render(
+      <StatusCard
+        result={null}
+        loadedAt={0}
+        onReload={() => undefined}
+        held={{ status: 'loading' }}
+        onRefreshHeld={() => undefined}
+      />,
+    );
+
+    expect(screen.getByRole('status')).toHaveTextContent(strings.deliveryStatusChecking);
+  });
+});
 
 function clientReturning(getReadiness: DeliveryApiClient['getReadiness']): DeliveryApiClient {
   return { getReadiness } as DeliveryApiClient;
