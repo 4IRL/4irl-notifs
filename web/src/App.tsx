@@ -271,7 +271,7 @@ function App({
   // Delivery or Heartbeats tab is first visited. Only the card's Refresh reloads it for now.
   const readiness = useReadiness({
     client: deliveryClient,
-    consumers: { statusCard: destinationsEnabled, heartbeatChecker: heartbeatsSectionEnabled },
+    enabled: destinationsEnabled || heartbeatsSectionEnabled,
     started: sharedLoadsStarted,
   });
   const reloadReadiness = readiness.reload;

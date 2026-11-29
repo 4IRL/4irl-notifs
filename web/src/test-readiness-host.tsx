@@ -20,7 +20,7 @@ export function StatusCardHost({
 }) {
   const readiness = useReadiness({
     client,
-    consumers: { statusCard: true, heartbeatChecker: false },
+    enabled: true,
     started: true,
   });
   return (

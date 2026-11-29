@@ -5,7 +5,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { DeliveryApiClient, ReadinessResult } from '../api/deliveryClient';
 import { strings } from '../strings';
 import { useReadiness } from './useReadiness';
-import type { ReadinessConsumers } from './useReadiness';
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -36,11 +35,9 @@ function buildClient(getReadiness: () => Promise<ReadinessResult>): {
 
 interface HookProps {
   client: DeliveryApiClient | undefined;
-  consumers: ReadinessConsumers;
+  enabled: boolean;
   started: boolean;
 }
-
-const BOTH: ReadinessConsumers = { statusCard: true, heartbeatChecker: true };
 
 function renderReadiness(initial: HookProps) {
   return renderHook((props: HookProps) => useReadiness(props), { initialProps: initial });
@@ -49,13 +46,10 @@ function renderReadiness(initial: HookProps) {
 describe('useReadiness gating', () => {
   it('makes no call with no client, before started, or with every consumer off', async () => {
     const { client, getReadiness } = buildClient(() => Promise.resolve(OK));
-    const base = { client, consumers: BOTH, started: true };
+    const base = { client, enabled: true, started: true };
     renderReadiness({ ...base, client: undefined });
     renderReadiness({ ...base, started: false });
-    const off = renderReadiness({
-      ...base,
-      consumers: { statusCard: false, heartbeatChecker: false },
-    });
+    const off = renderReadiness({ ...base, enabled: false });
     await act(async () => {
       await off.result.current.reload({ quiet: false });
     });
@@ -63,15 +57,15 @@ describe('useReadiness gating', () => {
     expect(off.result.current.result).toBeNull();
   });
 
-  it('treats an unset consumer as disabled', () => {
+  it('treats an unset enabled flag as disabled', () => {
     const { client, getReadiness } = buildClient(() => Promise.resolve(OK));
-    renderReadiness({ client, consumers: {} as unknown as ReadinessConsumers, started: true });
+    renderReadiness({ client, enabled: undefined as unknown as boolean, started: true });
     expect(getReadiness).not.toHaveBeenCalled();
   });
 
   it('makes a no-op reload while not started', async () => {
     const { client, getReadiness } = buildClient(() => Promise.resolve(OK));
-    const hook = renderReadiness({ client, consumers: BOTH, started: false });
+    const hook = renderReadiness({ client, enabled: true, started: false });
     await act(async () => {
       await hook.result.current.reload({ quiet: true });
     });
@@ -80,20 +74,17 @@ describe('useReadiness gating', () => {
 
   it('loads exactly once on start', async () => {
     const { client, getReadiness } = buildClient(() => Promise.resolve(OK));
-    const hook = renderReadiness({ client, consumers: BOTH, started: false });
+    const hook = renderReadiness({ client, enabled: true, started: false });
     expect(hook.result.current.result).toBeNull();
-    hook.rerender({ client, consumers: BOTH, started: true });
+    hook.rerender({ client, enabled: true, started: true });
     await waitFor(() => expect(hook.result.current.result).toEqual(OK));
-    hook.rerender({ client, consumers: { ...BOTH }, started: true });
+    hook.rerender({ client, enabled: true, started: true });
     expect(getReadiness).toHaveBeenCalledTimes(1);
   });
 
-  it.each([
-    { name: 'statusCard', consumers: { statusCard: true, heartbeatChecker: false } },
-    { name: 'heartbeatChecker', consumers: { statusCard: false, heartbeatChecker: true } },
-  ])('$name alone makes exactly one call once started', async ({ consumers }) => {
+  it('makes exactly one call once enabled and started', async () => {
     const { client, getReadiness } = buildClient(() => Promise.resolve(OK));
-    const hook = renderReadiness({ client, consumers, started: true });
+    const hook = renderReadiness({ client, enabled: true, started: true });
     await waitFor(() => expect(hook.result.current.result).toEqual(OK));
     expect(getReadiness).toHaveBeenCalledTimes(1);
   });
@@ -107,7 +98,7 @@ describe('useReadiness reload', () => {
   it('keeps the previous result through a quiet reload, then updates result and loadedAt together', async () => {
     const second = deferred<ReadinessResult>();
     const { client, getReadiness } = buildClient(() => Promise.resolve(OK));
-    const hook = renderReadiness({ client, consumers: BOTH, started: true });
+    const hook = renderReadiness({ client, enabled: true, started: true });
     await waitFor(() => expect(hook.result.current.result).toEqual(OK));
     const firstLoadedAt = hook.result.current.loadedAt;
 
@@ -133,7 +124,7 @@ describe('useReadiness reload', () => {
   it('nulls the result on a non-quiet reload until it settles', async () => {
     const second = deferred<ReadinessResult>();
     const { client, getReadiness } = buildClient(() => Promise.resolve(OK));
-    const hook = renderReadiness({ client, consumers: BOTH, started: true });
+    const hook = renderReadiness({ client, enabled: true, started: true });
     await waitFor(() => expect(hook.result.current.result).toEqual(OK));
 
     getReadiness.mockReturnValueOnce(second.promise);
@@ -153,7 +144,7 @@ describe('useReadiness reload', () => {
 
   it('replaces a good result with unreachable at once when a quiet reload fails', async () => {
     const { client, getReadiness } = buildClient(() => Promise.resolve(OK));
-    const hook = renderReadiness({ client, consumers: BOTH, started: true });
+    const hook = renderReadiness({ client, enabled: true, started: true });
     await waitFor(() => expect(hook.result.current.result).toEqual(OK));
     const firstLoadedAt = hook.result.current.loadedAt;
 
@@ -174,7 +165,7 @@ describe('useReadiness reload', () => {
   it('never applies a superseded response', async () => {
     const first = deferred<ReadinessResult>();
     const { client, getReadiness } = buildClient(() => first.promise);
-    const hook = renderReadiness({ client, consumers: BOTH, started: true });
+    const hook = renderReadiness({ client, enabled: true, started: true });
     getReadiness.mockResolvedValueOnce(OK);
     await act(async () => {
       await hook.result.current.reload({ quiet: true });
@@ -194,7 +185,7 @@ describe('useReadiness reload', () => {
     getReadiness.mockReturnValueOnce(first.promise);
     let latest: ReturnType<typeof useReadiness> | undefined;
     function Probe() {
-      latest = useReadiness({ client, consumers: BOTH, started: true });
+      latest = useReadiness({ client, enabled: true, started: true });
       return null;
     }
     // StrictMode runs the mount effect twice, so the first request is superseded

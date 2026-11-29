@@ -72,6 +72,15 @@ describe('useDestinations gating', () => {
     expect(listDestinations).toHaveBeenCalledTimes(2);
   });
 
+  it('makes exactly one call when started flips false to true after mount', async () => {
+    const { client, listDestinations } = buildClient(() => Promise.resolve([]));
+    const hook = renderDestinations({ client, enabled: true, started: false, refreshSignal: 0 });
+    expect(listDestinations).not.toHaveBeenCalled();
+    hook.rerender({ client, enabled: true, started: true, refreshSignal: 0 });
+    await waitFor(() => expect(hook.result.current.state.status).toBe('ready'));
+    expect(listDestinations).toHaveBeenCalledTimes(1);
+  });
+
   it('resolves reload false without a call while inactive', async () => {
     const { client, listDestinations } = buildClient(() => Promise.resolve([]));
     const hook = renderDestinations({ client, enabled: true, started: false, refreshSignal: 0 });
@@ -102,6 +111,15 @@ describe('useDestinations outcomes', () => {
     expect(hook.result.current.state.status).toBe('error');
     expect(hook.result.current.errorMessage).toBe('boom');
     expect(hook.result.current.state.destinations).toEqual([buildDestination('alpha')]);
+  });
+
+  it('passes an ApiError message through to errorMessage on the first load', async () => {
+    const { client } = buildClient(() =>
+      Promise.reject(new ApiError({ status: 500, message: 'x' })),
+    );
+    const hook = renderDestinations({ client, enabled: true, started: true, refreshSignal: 0 });
+    await waitFor(() => expect(hook.result.current.state.status).toBe('error'));
+    expect(hook.result.current.errorMessage).toBe('x');
   });
 
   it('uses the generic load error for a non-ApiError rejection', async () => {
