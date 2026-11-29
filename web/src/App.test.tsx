@@ -1425,6 +1425,21 @@ describe('App Delivery tab', () => {
     expect(deliveryClient.listDestinations).toHaveBeenCalledTimes(1);
   });
 
+  it('lists destinations exactly once on a direct #delivery load, and not again on re-opening', async () => {
+    window.history.replaceState(null, '', '/#delivery');
+    const user = userEvent.setup();
+    const deliveryClient = buildFakeDeliveryClient();
+    render(<App client={buildFakeClient()} deliveryClient={deliveryClient} destinationsEnabled />);
+
+    expect(await screen.findByText(strings.destinationsEmpty)).toBeInTheDocument();
+    expect(deliveryClient.listDestinations).toHaveBeenCalledTimes(1);
+
+    await user.click(tab(strings.tabProvisioning));
+    await user.click(tab(strings.tabDelivery));
+    expect(screen.getByText(strings.destinationsEmpty)).toBeInTheDocument();
+    expect(deliveryClient.listDestinations).toHaveBeenCalledTimes(1);
+  });
+
   it('lists deliveries only after the Delivery tab is first shown, gated by deliveryLogEnabled', async () => {
     const user = userEvent.setup();
     const deliveryClient = buildFakeDeliveryClient();

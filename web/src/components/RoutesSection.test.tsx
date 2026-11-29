@@ -1,10 +1,10 @@
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '../api/client';
 import type { DeliveryApiClient, DestinationSummary, RouteSummary } from '../api/deliveryClient';
+import { useDestinations } from '../hooks/useDestinations';
 import { strings } from '../strings';
 import { DeliveryRegistry } from './DeliveryRegistry';
 import { RoutesSection } from './RoutesSection';
@@ -782,55 +782,36 @@ describe('delete route', () => {
   });
 });
 
-/** Owns the destinations state the way App does, since DeliveryRegistry receives it as props. */
+/** Owns the shared destinations hook the way App does, since DeliveryRegistry receives it as props. */
 function RegistryHost({ client }: { client: DeliveryApiClient }) {
-  const [destinationsState, setDestinationsState] = useState<DestinationsLoadState>({
-    status: 'loading',
-    destinations: [],
-  });
+  const destinations = useDestinations({ client, enabled: true, started: true, refreshSignal: 0 });
   return (
     <DeliveryRegistry
       client={client}
-      destinationsState={destinationsState}
-      onDestinationsStateChange={setDestinationsState}
+      destinationsState={destinations.state}
+      destinationsError={destinations.errorMessage}
+      reloadDestinations={destinations.reload}
+      latestDestinations={destinations.latestDestinations}
     />
   );
 }
 
-describe('DeliveryRegistry destinations reporting', () => {
-  it('reports the initial load and every later refresh through onDestinationsStateChange', async () => {
+describe('DeliveryRegistry shared destinations', () => {
+  it('loads once, then reloads exactly once per mutation', async () => {
     const user = userEvent.setup();
-    const onDestinationsStateChange = vi.fn();
     const listDestinations = vi
       .fn()
       .mockResolvedValueOnce([buildDestination('ops_discord')])
       .mockResolvedValue([buildDestination('ops_discord', false)]);
     const updateDestination = vi.fn().mockResolvedValue(buildDestination('ops_discord', false));
-    render(
-      <DeliveryRegistry
-        client={buildClient({ listDestinations, updateDestination })}
-        destinationsState={{ status: 'ready', destinations: [] }}
-        onDestinationsStateChange={onDestinationsStateChange}
-      />,
-    );
-
-    expect(onDestinationsStateChange).toHaveBeenCalledWith({ status: 'loading', destinations: [] });
-    await waitFor(() =>
-      expect(onDestinationsStateChange).toHaveBeenLastCalledWith({
-        status: 'ready',
-        destinations: [expect.objectContaining({ name: 'ops_discord', enabled: true })],
-      }),
-    );
+    render(<RegistryHost client={buildClient({ listDestinations, updateDestination })} />);
 
     await user.click(await screen.findByRole('button', { name: 'Disable ops_discord' }));
+    expect(listDestinations).toHaveBeenCalledTimes(1);
     await user.click(button('Confirm disable ops_discord'));
 
-    await waitFor(() =>
-      expect(onDestinationsStateChange).toHaveBeenLastCalledWith({
-        status: 'ready',
-        destinations: [expect.objectContaining({ name: 'ops_discord', enabled: false })],
-      }),
-    );
+    expect(await screen.findByRole('button', { name: 'Enable ops_discord' })).toBeTruthy();
+    expect(listDestinations).toHaveBeenCalledTimes(2);
   });
 });
 

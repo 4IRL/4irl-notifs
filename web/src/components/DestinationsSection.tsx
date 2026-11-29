@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { JSX } from 'react';
 
-import { ApiError } from '../api/client';
 import type {
   DeliveryApiClient,
   DestinationSummary,
@@ -9,7 +8,6 @@ import type {
 } from '../api/deliveryClient';
 import { useExclusive } from '../hooks/useExclusive';
 import { useFocusRegistry } from '../hooks/useFocusRegistry';
-import { useLatestRequest } from '../hooks/useLatestRequest';
 import { strings } from '../strings';
 import { AddDestinationForm } from './AddDestinationForm';
 import type { AddDestinationSubmission } from './AddDestinationForm';
@@ -26,12 +24,15 @@ import './DestinationsTable.css';
 
 interface DestinationsSectionProps {
   client: DeliveryApiClient;
-  /** Reports the list and its load status so sibling sections can use it. */
-  onLoadStateChange?: (state: DestinationsLoadState) => void;
+  /** The shared destinations list and its load status (owned by `useDestinations`). */
+  state: DestinationsLoadState;
+  errorMessage: string | null;
+  /** Reloads the shared list; resolves false only when a newer reload superseded it. */
+  reload: () => Promise<boolean>;
+  /** The newest applied list, readable right after an awaited `reload()` resolves true. */
+  latestDestinations: () => DestinationSummary[];
   /** Called after a destination delete (and the list refresh) settles. */
   onDestinationDeleted?: () => void;
-  /** Bumped by the owner when the list may have changed server-side; a change re-fetches. */
-  refreshSignal?: number;
 }
 
 const HEADING_KEY = 'heading';
@@ -48,21 +49,22 @@ interface PendingReveal {
 
 /**
  * The Destinations section of the Delivery tab. It is mounted lazily by the
- * tab shell, so it owns (and survives tab switches with) the destinations list,
- * the per-row busy flags, send-test results and the one-time secret reveals —
+ * tab shell and reads the shared destinations list (owned by `useDestinations`
+ * in App), so it owns (and survives tab switches with) the per-row busy flags, send-test results and the one-time secret reveals —
  * all keyed by destination name so they outlive list refreshes and row/editor
  * remounts. Every failure stays in this section: nothing here touches the
  * shared provisioning error banner.
  */
 export function DestinationsSection({
   client,
-  onLoadStateChange,
+  state,
+  errorMessage: error,
+  reload,
+  latestDestinations,
   onDestinationDeleted,
-  refreshSignal,
 }: DestinationsSectionProps): JSX.Element {
-  const [destinations, setDestinations] = useState<DestinationSummary[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const { destinations } = state;
+  const loading = state.status === 'loading';
   const [rowErrors, setRowErrors] = useState<Record<string, string>>({});
   const [testResults, setTestResults] = useState<Record<string, TestResult>>({});
   const [reveals, setReveals] = useState<Record<string, SecretRevealState>>({});
@@ -78,7 +80,6 @@ export function DestinationsSection({
   const [adding, setAdding] = useState(false);
   // Mirrors of state for async callbacks that outlive the render they started in.
   const editingNameRef = useRef<string | null>(null);
-  const destinationsRef = useRef<DestinationSummary[]>([]);
   const revealsRef = useRef<Record<string, SecretRevealState>>({});
   const pendingRevealRef = useRef<PendingReveal | null>(null);
   const rotatedInDialogRef = useRef(false);
@@ -90,31 +91,6 @@ export function DestinationsSection({
 
   const { registerControl, requestFocus, getControl } = useFocusRegistry();
   const { isBusy: isKeyBusy, exclusive: exclusiveByKey } = useExclusive<string>();
-  const track = useLatestRequest();
-
-  const refreshDestinations = useCallback(
-    /** Resolves true when this request's outcome was applied, false when a newer one superseded it. */
-    (): Promise<boolean> =>
-      track(client.listDestinations()).then((outcome) => {
-        if (outcome.stale) {
-          return false;
-        }
-        if (outcome.ok) {
-          destinationsRef.current = outcome.value;
-          setDestinations(outcome.value);
-          setError(null);
-        } else {
-          setError(
-            outcome.error instanceof ApiError
-              ? outcome.error.message
-              : strings.destinationsLoadError,
-          );
-        }
-        setLoading(false);
-        return true;
-      }),
-    [client, track],
-  );
 
   /** Updates the reveals through the ref so async callers always start from the latest. */
   const updateReveals = useCallback(
@@ -148,23 +124,6 @@ export function DestinationsSection({
       flushPendingReveal();
     }
   }, [editingName, pendingReveal, flushPendingReveal]);
-
-  useEffect(() => {
-    void refreshDestinations();
-  }, [refreshDestinations, refreshSignal]);
-
-  useEffect(() => {
-    if (onLoadStateChange === undefined) {
-      return;
-    }
-    let status: DestinationsLoadState['status'] = 'ready';
-    if (loading) {
-      status = 'loading';
-    } else if (error !== null) {
-      status = 'error';
-    }
-    onLoadStateChange({ status, destinations });
-  }, [loading, error, destinations, onLoadStateChange]);
 
   function isBusy({ action, name }: { action: DestinationAction; name: string }): boolean {
     return isKeyBusy(`${action}:${name}`);
@@ -235,7 +194,7 @@ export function DestinationsSection({
       work: async () => {
         try {
           await client.updateDestination({ name, enabled });
-          await refreshDestinations();
+          await reload();
           // Disable keeps the row, so land on its Enable button; Enable swaps
           // that button away, so land on the row's first control.
           requestFocus(enabled ? `first:${name}` : `enable:${name}`);
@@ -260,7 +219,7 @@ export function DestinationsSection({
         try {
           await client.deleteDestination({ name });
           forgetDestination(name);
-          await refreshDestinations();
+          await reload();
           onDestinationDeleted?.();
           requestFocus(neighbour === undefined ? HEADING_KEY : `first:${neighbour.name}`);
         } catch (rejection: unknown) {
@@ -282,7 +241,7 @@ export function DestinationsSection({
       }));
     }
     setAdding(false);
-    await refreshDestinations();
+    await reload();
     // A generated-secret reveal takes focus itself when it appears.
     if (generatedSecret === null) {
       requestFocus(ADD_KEY);
@@ -299,10 +258,10 @@ export function DestinationsSection({
       name,
       work: async () => {
         await client.updateDestination({ name, config, secrets });
-        // A superseded refresh never updates `destinationsRef`; re-read (a few times at most) so
+        // A superseded refresh never updates the latest list; re-read (a few times at most) so
         // the close gate below judges the newest list, not a stale one.
         for (let attempt = 0; attempt < MAX_REFRESH_ATTEMPTS; attempt += 1) {
-          if (await refreshDestinations()) {
+          if (await reload()) {
             break;
           }
         }
@@ -312,7 +271,7 @@ export function DestinationsSection({
     // Focus return belongs to the dialog's returnFocusRef; a rotate reveal is not cleared.
     if (
       editingNameRef.current === name &&
-      destinationsRef.current.some((destination) => destination.name === name)
+      latestDestinations().some((destination) => destination.name === name)
     ) {
       setEditor(null);
     }
@@ -332,7 +291,7 @@ export function DestinationsSection({
         const result = await client.rotateSecret({ name, overlapHours });
         // Reload through the tracked refresh so the newest response wins: a
         // stale in-flight list response can no longer revert the rotation.
-        await refreshDestinations();
+        await reload();
         // Queued, not shown: the form's `onRotated` decides whether the dialog closes first.
         queueReveal({
           name,

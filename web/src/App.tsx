@@ -20,6 +20,7 @@ import type {
 } from './api/personClient';
 import type { DeliveryApiClient } from './api/deliveryClient';
 import type { HeldCounts } from './heldCounts';
+import { useDestinations } from './hooks/useDestinations';
 import { useLatestRequest } from './hooks/useLatestRequest';
 import { AppTabs } from './components/AppTabs';
 import type { TabId } from './components/AppTabs';
@@ -30,7 +31,6 @@ import { DeliveryRegistry } from './components/DeliveryRegistry';
 import { Heartbeats } from './components/Heartbeats';
 import { PendingSends } from './components/PendingSends';
 import { PersonalDestinations } from './components/PersonalDestinations';
-import type { DestinationsLoadState } from './components/RoutesSection';
 import { ProvisionForm } from './components/ProvisionForm';
 import { SendTestNotification } from './components/SendTestNotification';
 import { UsersTable } from './components/UsersTable';
@@ -99,12 +99,6 @@ function App({
   appIdentitiesEnabled = false,
   personalDestinationsEnabled = false,
 }: AppProps) {
-  // The destinations list as the Destinations section last reported it. Lifted
-  // here so DeliveryRegistry (Routes) and Heartbeats share the one fetch.
-  const [destinationsState, setDestinationsState] = useState<DestinationsLoadState>({
-    status: 'loading',
-    destinations: [],
-  });
   const [users, setUsers] = useState<UserSummary[]>([]);
   const [loading, setLoading] = useState(true);
   // Bumped when a removal may have deleted checks/routes/destinations; the Delivery sections reload on change.
@@ -119,6 +113,9 @@ function App({
   const [peopleLoading, setPeopleLoading] = useState(personClient !== undefined);
   const [peopleError, setPeopleError] = useState<string | null>(null);
   const appsSectionEnabled = personClient !== undefined && appsEnabled;
+  // Heartbeats alert through registered destinations, so it never mounts without
+  // the Destinations section (mirrors appsSectionEnabled's gating).
+  const heartbeatsSectionEnabled = destinationsEnabled && heartbeatsEnabled;
   const [apps, setApps] = useState<AppSummary[]>([]);
   const [appsLoading, setAppsLoading] = useState(appsSectionEnabled);
   const [appsError, setAppsError] = useState<string | null>(null);
@@ -255,6 +252,16 @@ function App({
     startHeldRefresh();
     return refreshApps();
   }, [startHeldRefresh, refreshApps]);
+
+  // The one shared destinations load for Delivery (Destinations, Routes) and Heartbeats; it starts
+  // once either tab is first visited and reloads when an app removal may have cascaded.
+  const destinations = useDestinations({
+    client: deliveryClient,
+    enabled: destinationsEnabled,
+    started:
+      visitedTabs.has('delivery') || (heartbeatsSectionEnabled && visitedTabs.has('heartbeats')),
+    refreshSignal: appRemovedSignal,
+  });
 
   const handleTabVisit = useCallback((tabId: TabId) => {
     setVisitedTabs((previous) => (previous.has(tabId) ? previous : new Set(previous).add(tabId)));
@@ -569,9 +576,6 @@ function App({
     </>
   );
 
-  // Heartbeats alert through registered destinations, so it never mounts without
-  // the Destinations section (mirrors appsSectionEnabled's gating above).
-  const heartbeatsSectionEnabled = destinationsEnabled && heartbeatsEnabled;
   const tabsEnabled =
     deliveryClient !== undefined &&
     (destinationsEnabled ||
@@ -622,8 +626,10 @@ function App({
                   {destinationsEnabled && (
                     <DeliveryRegistry
                       client={deliveryClient}
-                      destinationsState={destinationsState}
-                      onDestinationsStateChange={setDestinationsState}
+                      destinationsState={destinations.state}
+                      destinationsError={destinations.errorMessage}
+                      reloadDestinations={destinations.reload}
+                      latestDestinations={destinations.latestDestinations}
                       refreshSignal={appRemovedSignal}
                     />
                   )}
@@ -636,7 +642,7 @@ function App({
                   {heartbeatsSectionEnabled && (
                     <Heartbeats
                       client={deliveryClient}
-                      destinationsState={destinationsState}
+                      destinationsState={destinations.state}
                       refreshSignal={appRemovedSignal}
                     />
                   )}
