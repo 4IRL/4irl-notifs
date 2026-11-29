@@ -14,7 +14,7 @@ function readsOf({ mock, pathname }: { mock: DeliveryMock; pathname: string }): 
   return mock.reads.filter((request) => request.pathname === pathname).length;
 }
 
-test('with Apps off, a Heartbeats visit makes no held-messages request and a Delivery visit makes one', async ({
+test('with Apps off, a Heartbeats visit makes no held-messages request and a Routing visit makes one', async ({
   page,
 }) => {
   const mock = await mockDelivery(page);
@@ -37,7 +37,7 @@ test('with Apps off, a Heartbeats visit makes no held-messages request and a Del
   await page.waitForTimeout(500);
   expect(readsOf({ mock, pathname: HELD_PATH })).toBe(0);
 
-  await page.getByRole('tab', { name: 'Delivery' }).click();
+  await page.getByRole('tab', { name: 'Routing', exact: true }).click();
   await expect(page.getByRole('region', { name: 'delivery-api' })).toBeVisible();
   await expect.poll(() => readsOf({ mock, pathname: HELD_PATH })).toBe(1);
 

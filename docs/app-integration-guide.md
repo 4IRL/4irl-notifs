@@ -39,7 +39,7 @@ You do not have to build any of this yourself, and every app that joins makes th
 
 **What you get for free**
 
-- **Visibility.** The Delivery tab of the admin UI shows the delivery log (with dead letters and replay),
+- **Visibility.** The Activity tab of the admin UI shows the delivery log (with dead letters and replay),
   pending scheduled sends and heartbeat status. "Did it send?" becomes a lookup, not a log grep.
 - **Safe retries.** `(app_id, idempotency_key)` makes retrying after a timeout harmless: the original
   message comes back flagged `duplicate`.
@@ -393,12 +393,12 @@ senders** below alongside these steps.
    (never the `/v1/admin` one); the same token serves provisioning users through the door. Hand over the
    Client ID and Client Secret; they are shown once.
 3. **Approve the app's identity.** After the app's first deploy fails with "identity request #N awaits
-   operator approval", open the Delivery tab, **App identities**, check that the requested repository,
+   operator approval", open the Apps tab, **App identities**, check that the requested repository,
    workflow file, ref and environment are the ones you expect, and approve. Full procedure, including
    reject, revoke and unbind: "Operator runbook: app identities".
 4. **Destinations and routes.** Normally the app creates its own from its manifest. To make them yourself
    instead (operator-owned, usable by every app), add the destinations the app's messages should reach
-   (ntfy, Discord or webhook) and the routes that send the app's traffic to them in the Delivery tab. Use the
+   (ntfy, Discord or webhook) and the routes that send the app's traffic to them in the Routing tab. Use the
    destination's send-test to confirm each one. Without a matching route or destination a send with no
    `to` fails with `422 no destination matched` only if the operator has turned holding off
    (`DELIVERY_HOLD_UNROUTED=0`); by default holding is on and an app-key send is accepted as `202` with
@@ -1778,7 +1778,7 @@ Only the latest state is sent: a check has a single pending-alert slot, so one t
 while unassigned sends only `recovered`.
 
 **The check is created first**, by your manifest (`heartbeats`, applied by your deploy through
-`/v1/apps/{app_id}/heartbeats`) or by the operator (Heartbeats section of the Delivery tab, or
+`/v1/apps/{app_id}/heartbeats`) or by the operator (Heartbeats tab, or
 `POST /v1/admin/heartbeats` with the proxy token), with your `app_id`, a `name`, a `period_seconds`, a
 `grace_seconds` and its destinations. A ping for a check that does not exist is a `404`; pings never
 create one.
@@ -1907,7 +1907,7 @@ One-time setup, in this order, so the hostname is never reachable without an Acc
 2. Add a Tunnel public hostname `notifs-delivery.4irl.app` → `http://localhost:8300`.
 3. Set the admin Pages binding `DELIVERY_API_URL` to `https://notifs-delivery.4irl.app`.
 4. Add `/delivery` to the `notifs-admin` Access **Bypass** app, then verify with a non-GET (disable then
-   enable a test destination in the Delivery tab: 200, not 302/405).
+   enable a test destination in the Routing tab: 200, not 302/405).
 
 Per app: create a service token named e.g. `<app> → notifs-delivery`, add it to the whole-host
 `notifs-delivery` policy **only** (never the `/v1/admin` one), and give the app the id and secret. Confirm an
@@ -1921,7 +1921,7 @@ application, tunnel hostname or DNS record is needed for it.
 ### Operator runbook: app identities
 
 An app proves which app it is with a delivery key its deploy workflow obtains after one approval from you
-(model: "App identity: how an app proves who it is"). All of this happens in the Delivery tab of the admin
+(model: "App identity: how an app proves who it is"). All of this happens in the Apps tab of the admin
 UI, **App identities** section (the same actions exist as `/v1/admin/app-identity/*`; there is no CLI).
 Never run `make onboard app=<id> cmd=verify` for an app manifest in production: it needs a delivery key that
 no operator command can supply there, and it is dev/test-only.

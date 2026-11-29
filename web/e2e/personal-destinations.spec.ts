@@ -28,7 +28,7 @@ test.describe('personal destinations', () => {
 
   test('shows the empty card when there are none', async ({ page }) => {
     const mock = await mockDelivery(page);
-    await page.goto('/#delivery');
+    await page.goto('/#people');
     const section = page.getByRole('region', { name: 'Personal destinations' });
 
     await expect(section.getByText(/^No personal destinations yet\./)).toBeVisible();
@@ -54,7 +54,7 @@ test.describe('personal destinations', () => {
       await route.fallback();
     });
 
-    await page.goto('/#delivery');
+    await page.goto('/#people');
     const section = page.getByRole('region', { name: 'Personal destinations' });
     await expect(section.getByRole('alert')).toContainText(
       'Could not load personal destinations: delivery-api unavailable.',
@@ -79,7 +79,7 @@ test.describe('personal destinations', () => {
       ],
       personalDestinationsTotal: 250,
     });
-    await page.goto('/#delivery');
+    await page.goto('/#people');
     const section = page.getByRole('region', { name: 'Personal destinations' });
 
     await expect(
@@ -106,7 +106,7 @@ test.describe('personal destinations', () => {
       }
       await route.fallback();
     });
-    await page.goto('/#delivery');
+    await page.goto('/#people');
     const section = page.getByRole('region', { name: 'Personal destinations' });
     const disable = section.getByRole('button', {
       name: `Disable personal destination ${ROW_NAME}`,
@@ -146,7 +146,7 @@ test.describe('personal destinations', () => {
         ],
       },
     });
-    await page.goto('/#delivery');
+    await page.goto('/#activity');
     const log = page.getByRole('region', { name: 'Delivery log' });
 
     const personalRow = log.getByRole('row').filter({ hasText: '#12' });
@@ -178,10 +178,11 @@ test.describe('personal destinations', () => {
         personalDestinationWire({ id: 2, label: 'Yak', type: 'webhook' }),
       ],
     });
-    await page.goto('/#delivery');
+    await page.goto('/#people');
     const personal = page.getByRole('region', { name: 'Personal destinations' });
     await expect(personal.getByRole('cell', { name: /^Zebra/ })).toBeVisible();
 
+    await page.getByRole('tab', { name: 'Routing', exact: true }).click();
     const destinationsTable = page.locator('.destinations__table');
     await expect(destinationsTable.getByRole('cell', { name: 'hook1', exact: true })).toBeVisible();
     await expect(destinationsTable.getByText('Zebra')).toHaveCount(0);
@@ -216,7 +217,7 @@ test.describe('personal destinations', () => {
           personalDestinationWire({ id: 1, label: 'Long label '.repeat(8).trim() }),
         ],
       });
-      await page.goto('/#delivery');
+      await page.goto('/#people');
       const section = page.getByRole('region', { name: 'Personal destinations' });
       const expand = section.locator('button[aria-controls^="personal-details-"]').first();
       await expect(expand).toBeVisible();
@@ -251,7 +252,7 @@ test.describe('personal destinations', () => {
           ],
         },
       });
-      await page.goto('/#delivery');
+      await page.goto('/#people');
       const section = page.getByRole('region', { name: 'Personal destinations' });
       await expect(section.getByText('Alpha', { exact: true })).toBeVisible();
 
@@ -278,9 +279,11 @@ test.describe('personal destinations', () => {
       await expect(page.getByRole('menu')).toBeVisible();
       await expect(expand).toHaveAttribute('aria-expanded', 'false');
       await page.keyboard.press('Escape');
+      await page.getByRole('tab', { name: 'Activity', exact: true }).click();
       await expect(
         page.getByRole('region', { name: 'Delivery log' }).getByText('Personal', { exact: true }),
       ).toBeVisible();
+      await page.getByRole('tab', { name: 'People', exact: true }).click();
 
       const menu = await openRowMenu({ page, row: ROW_NAME });
       await menu

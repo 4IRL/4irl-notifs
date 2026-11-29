@@ -103,7 +103,7 @@ for (const viewport of VIEWPORTS) {
           }),
         });
       });
-      await page.goto('/');
+      await page.goto('/#people');
       const section = page
         .locator('section')
         .filter({ has: page.getByRole('heading', { name: 'Provision a user into an app' }) });
@@ -121,7 +121,7 @@ for (const viewport of VIEWPORTS) {
     test('add destination: lowercase name, caret and posted body', async ({ page }) => {
       await mockProvisioning(page);
       const mock = await mockDelivery(page);
-      await page.goto('/#delivery');
+      await page.goto('/#routing');
       await page.getByRole('button', { name: 'Add destination', exact: true }).click();
       const form = page.getByRole('region', { name: 'Add destination' });
       const name = form.getByLabel('Name', { exact: true });
@@ -145,7 +145,7 @@ for (const viewport of VIEWPORTS) {
       const mock = await mockDelivery(page, {
         destinations: [destinationWire({ name: 'hook1', type: 'webhook' })],
       });
-      await page.goto('/#delivery');
+      await page.goto('/#routing');
       await page.getByRole('button', { name: 'Add route', exact: true }).click();
       const form = page.getByRole('form', { name: 'Add route' });
       const app = form.getByLabel('App pattern');
@@ -253,7 +253,7 @@ for (const viewport of VIEWPORTS) {
     test('IME composition is left alone until it ends, then lowercased', async ({ page }) => {
       await mockProvisioning(page);
       await mockDelivery(page);
-      await page.goto('/#delivery');
+      await page.goto('/#routing');
       await page.getByRole('button', { name: 'Add destination', exact: true }).click();
       const form = page.getByRole('region', { name: 'Add destination' });
       const name = form.getByLabel('Name', { exact: true });
@@ -270,7 +270,7 @@ for (const viewport of VIEWPORTS) {
     }) => {
       await mockProvisioning(page);
       const mock = await mockDelivery(page);
-      await page.goto('/#delivery');
+      await page.goto('/#routing');
       await page.getByRole('button', { name: 'Add destination', exact: true }).click();
       const form = page.getByRole('region', { name: 'Add destination' });
       const name = form.getByLabel('Name', { exact: true });

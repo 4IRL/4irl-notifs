@@ -49,7 +49,7 @@ the VPS; person-service + admin UI are Cloudflare-native.
   (`Authorization: Bearer dak_...`) whose app is the `{app_id}` in the path (another app's id is `403
   app_id does not match app key`). `200 {"app_id","name","state"}`; `404` for an unknown check. `/v1/admin/heartbeats` (`POST`, `GET`) and `/v1/admin/heartbeats/{id}` (`GET`, `PATCH`,
   `DELETE`) plus `POST /v1/admin/heartbeats/{id}/pause` and `/resume` — the operator check CRUD (Heartbeats
-  section of the Delivery tab). A check holds 0-20 destinations (a destination a check uses cannot be
+  tab). A check holds 0-20 destinations (a destination a check uses cannot be
   deleted); a `down` or `recovered` alert is one message per destination through the normal pipeline. With no
   destination, or none deliverable, the alert stays pending (flush clears it only after at least one deliverable
   destination accepted it) and is counted in the readyz `unassigned_alerts` block. That count covers only checks
@@ -628,9 +628,9 @@ sequenceDiagram
     an `X-Requested-With` header, else `403 {"error":"cross-site request refused"}`; a request with a body
     must be `Content-Type: application/json`, else `415 {"error":"unsupported media type"}`. The guard runs
     before auth, so an unauthenticated cross-site write is 403, not 401.
-  - The Delivery tab is gated by `VITE_DESTINATIONS_ENABLED=true` (status card, Destinations, Routes) and
-    `VITE_PENDING_SENDS_ENABLED=true` (Pending sends) and `VITE_DELIVERY_LOG_ENABLED=true` (Delivery Log)
-    and `VITE_HEARTBEATS_ENABLED=true` (Heartbeats; requires `VITE_DESTINATIONS_ENABLED`)
+  - The Routing, Activity and Heartbeats tabs are gated by `VITE_DESTINATIONS_ENABLED=true` (Routing: status card, Destinations, Routes) and
+    `VITE_PENDING_SENDS_ENABLED=true` (Activity: Pending sends) and `VITE_DELIVERY_LOG_ENABLED=true` (Activity: Delivery Log)
+    and `VITE_HEARTBEATS_ENABLED=true` (Heartbeats tab; requires `VITE_DESTINATIONS_ENABLED`)
     and `VITE_APP_IDENTITIES_ENABLED=true` (App identities: approve or reject an app's identity request,
     revoke a key, unbind an app; independent of the other flags, shown only with its backend)
     and `VITE_PERSONAL_DESTINATIONS_ENABLED=true` (Personal destinations: list, disable, enable and delete
@@ -640,7 +640,7 @@ sequenceDiagram
     Bypass and the Pages Function allowlist already cover.
   - Held messages in the UI (counts only; the UI cannot list, inspect or cancel an individual held
     message). `App` reads `GET /delivery/v1/admin/held-messages` once, when a delivery client exists and
-    either the Apps section is on or the Delivery tab (with destinations on) has been visited, and shares
+    either the Apps section is on or the Routing tab (with destinations on) has been visited, and shares
     the snapshot: the Apps table gets a Held column (a `N held` pill, a plain `0`; a `Held:` sub-line in
     the compact layout), Unprovisioned apps lists an app that has held messages but no registry row (the
     list is only extended once the registry has loaded and no re-fetch is pending), and the delivery-api

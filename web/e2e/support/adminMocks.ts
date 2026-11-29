@@ -5,7 +5,7 @@ import type { Locator, Page, Route } from '@playwright/test';
 // (not a spec), so several spec files can import it without importing each other.
 
 // ---------------------------------------------------------------------------
-// Delivery tab. delivery-api is reached through the same-origin `/delivery/*`
+// Routing and Activity tabs. delivery-api is reached through the same-origin `/delivery/*`
 // Pages Function; here every `/delivery/**` request is answered by a small
 // stateful mock, and any request the mock does not know fails the test.
 // ---------------------------------------------------------------------------

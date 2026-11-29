@@ -8,19 +8,17 @@ import {
   mockProvisioning,
 } from './support/adminMocks';
 
-const REFRESH_NAMES = [
-  'Refresh status',
-  'Refresh app identities',
-  'Refresh pending sends',
-  'Refresh log',
+// Each refresh button lives on one tab; the tests visit each owning tab in turn.
+const REFRESH_BY_TAB = [
+  { tab: 'Activity', names: ['Refresh pending sends', 'Refresh log'] },
+  { tab: 'Apps', names: ['Refresh app identities'] },
+  { tab: 'Routing', names: ['Refresh status'] },
+  { tab: 'Heartbeats', names: ['Refresh heartbeats'] },
 ];
 
-// Heartbeats has its own tab, reached from the Delivery tab by clicking its tab.
-const HEARTBEATS_REFRESH_NAMES = ['Refresh heartbeats'];
-
-async function openHeartbeatsTab(page: Page): Promise<void> {
-  await page.getByRole('tab', { name: 'Heartbeats' }).click();
-  await expect(page.getByRole('region', { name: 'Heartbeats' })).toBeVisible();
+async function openTab(page: Page, tab: string): Promise<void> {
+  await page.getByRole('tab', { name: tab, exact: true }).click();
+  await expect(page.getByRole('tabpanel')).toBeVisible();
 }
 
 const FUNNEL_NAME = 'Filter deliveries';
@@ -29,7 +27,7 @@ async function setup(page: Page, width: number): Promise<void> {
   await page.setViewportSize({ width, height: 900 });
   await mockProvisioning(page);
   await mockDelivery(page);
-  await page.goto('/#delivery');
+  await page.goto('/#activity');
   await expect(page.getByRole('heading', { name: 'Delivery log' })).toBeVisible();
 }
 
@@ -67,24 +65,17 @@ test.describe('Mobile chrome at 420px', () => {
   });
 
   test('refresh buttons are icon-only with a 44px touch target', async ({ page }) => {
-    for (const name of REFRESH_NAMES) {
-      const button = page.getByRole('button', { name, exact: true });
-      await expect(button).toBeVisible();
-      expect((await button.innerText()).trim()).toBe('');
-      await expect(button.locator('svg')).toHaveCount(1);
-      await expectTouchTarget(button);
+    for (const { tab, names } of REFRESH_BY_TAB) {
+      await openTab(page, tab);
+      for (const name of names) {
+        const button = page.getByRole('button', { name, exact: true });
+        await expect(button).toBeVisible();
+        expect((await button.innerText()).trim()).toBe('');
+        await expect(button.locator('svg')).toHaveCount(1);
+        await expectTouchTarget(button);
+      }
+      await expectNoPageOverflow(page);
     }
-    await expectNoPageOverflow(page);
-
-    await openHeartbeatsTab(page);
-    for (const name of HEARTBEATS_REFRESH_NAMES) {
-      const button = page.getByRole('button', { name, exact: true });
-      await expect(button).toBeVisible();
-      expect((await button.innerText()).trim()).toBe('');
-      await expect(button.locator('svg')).toHaveCount(1);
-      await expectTouchTarget(button);
-    }
-    await expectNoPageOverflow(page);
   });
 
   test('the text filter buttons are replaced by the funnel', async ({ page }) => {
@@ -201,19 +192,14 @@ test.describe('Mobile chrome at 1280px', () => {
   });
 
   test('refresh buttons show text, with no icon', async ({ page }) => {
-    for (const name of REFRESH_NAMES) {
-      const button = page.getByRole('button', { name, exact: true });
-      await expect(button).toBeVisible();
-      await expect(button).toHaveText(name);
-      await expect(button.locator('svg')).toHaveCount(0);
-    }
-
-    await openHeartbeatsTab(page);
-    for (const name of HEARTBEATS_REFRESH_NAMES) {
-      const button = page.getByRole('button', { name, exact: true });
-      await expect(button).toBeVisible();
-      await expect(button).toHaveText(name);
-      await expect(button.locator('svg')).toHaveCount(0);
+    for (const { tab, names } of REFRESH_BY_TAB) {
+      await openTab(page, tab);
+      for (const name of names) {
+        const button = page.getByRole('button', { name, exact: true });
+        await expect(button).toBeVisible();
+        await expect(button).toHaveText(name);
+        await expect(button.locator('svg')).toHaveCount(0);
+      }
     }
   });
 

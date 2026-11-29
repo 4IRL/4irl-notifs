@@ -69,54 +69,68 @@ const PROVISIONING_SEED = {
   apps: [appWire({ appId: 'urls4irl', displayName: 'URLs4IRL' })],
 };
 
-async function openDelivery(page: Page): Promise<void> {
+/** Mocks both backends and lands on the Activity tab (delivery log and pending sends). */
+async function openActivity(page: Page): Promise<void> {
   await mockProvisioning(page, PROVISIONING_SEED);
   await mockDelivery(page, DELIVERY_SEED);
-  await page.goto('/#delivery');
+  await page.goto('/#activity');
   await expect(page.locator('section.delivery-log time').first()).toBeVisible();
   await expect(page.locator('section.pending-sends time').first()).toBeVisible();
-  await expect(page.locator('section.app-identities time').first()).toBeVisible();
 }
 
-/** From the Delivery tab, opens the Heartbeats tab (its own tab, lazily mounted). */
+async function expectLocalTimes({
+  page,
+  sectionSelector,
+  zone,
+}: {
+  page: Page;
+  sectionSelector: string;
+  zone: { local: string };
+}): Promise<void> {
+  const times = page.locator(`${sectionSelector} time`, { hasText: zone.local });
+  await expect(times.first(), `${sectionSelector} shows ${zone.local}`).toBeVisible();
+  await expect(times.first()).toHaveAttribute('datetime', '2026-10-17T08:12:44.000Z');
+  await expect(times.first()).toHaveAttribute('title', '2026-10-17T08:12:44.000Z');
+}
+
+/** Opens the Apps tab (app identities and the apps table), lazily mounted on first visit. */
+async function openAppsTab(page: Page): Promise<void> {
+  await page.getByRole('tab', { name: 'Apps', exact: true }).click();
+  await expect(page.locator('section.app-identities time').first()).toBeVisible();
+  await expect(page.locator('section.apps-table time').first()).toBeVisible();
+}
+
+/** Opens the People tab (people table). */
+async function openPeopleTab(page: Page): Promise<void> {
+  await page.getByRole('tab', { name: 'People', exact: true }).click();
+  await expect(page.locator('section.people-table time').first()).toBeVisible();
+}
+
+/** Opens the Heartbeats tab (its own tab, lazily mounted). */
 async function openHeartbeatsTab(page: Page): Promise<void> {
   await page.getByRole('tab', { name: 'Heartbeats' }).click();
   await expect(page.locator('section.heartbeats time').first()).toBeVisible();
-}
-
-async function openProvisioning(page: Page): Promise<void> {
-  await mockDelivery(page, DELIVERY_SEED);
-  await mockProvisioning(page, PROVISIONING_SEED);
-  await page.goto('/');
-  await expect(page.locator('section.apps-table time').first()).toBeVisible();
-  await expect(page.locator('section.people-table time').first()).toBeVisible();
 }
 
 for (const zone of ZONES) {
   test.describe(`local time in ${zone.name}`, () => {
     test.use({ timezoneId: zone.timezoneId });
 
-    test('Delivery tab surfaces show the local value with the zone abbreviation', async ({
+    test('Activity, Apps and Heartbeats surfaces show the local value with the zone abbreviation', async ({
       page,
     }) => {
-      await openDelivery(page);
-
-      for (const sectionSelector of [
-        'section.delivery-log',
-        'section.pending-sends',
-        'section.app-identities',
-      ]) {
-        const times = page.locator(`${sectionSelector} time`, { hasText: zone.local });
-        await expect(times.first(), `${sectionSelector} shows ${zone.local}`).toBeVisible();
-        await expect(times.first()).toHaveAttribute('datetime', '2026-10-17T08:12:44.000Z');
-        await expect(times.first()).toHaveAttribute('title', '2026-10-17T08:12:44.000Z');
-      }
-      await expect(
-        page.locator('section.app-identities').getByText(`approved ${zone.local}`),
-      ).toBeVisible();
+      await openActivity(page);
       await expect(page.locator('section.pending-sends .pending-sends__hint')).toContainText(
         zone.hintZone,
       );
+      await expectLocalTimes({ page, sectionSelector: 'section.delivery-log', zone });
+      await expectLocalTimes({ page, sectionSelector: 'section.pending-sends', zone });
+
+      await openAppsTab(page);
+      await expectLocalTimes({ page, sectionSelector: 'section.app-identities', zone });
+      await expect(
+        page.locator('section.app-identities').getByText(`approved ${zone.local}`),
+      ).toBeVisible();
 
       await openHeartbeatsTab(page);
       const heartbeatTimes = page.locator('section.heartbeats time', { hasText: zone.local });
@@ -128,12 +142,15 @@ for (const zone of ZONES) {
       ).toContainText(zone.hintZone);
     });
 
-    test('Provisioning createdAt cells show the local value with the zone abbreviation', async ({
+    test('Apps and People createdAt cells show the local value with the zone abbreviation', async ({
       page,
     }) => {
-      await openProvisioning(page);
-
+      await mockDelivery(page, DELIVERY_SEED);
+      await mockProvisioning(page, PROVISIONING_SEED);
+      await page.goto('/');
+      await openAppsTab(page);
       await expect(page.locator('section.apps-table time').first()).toHaveText(zone.appCreated);
+      await openPeopleTab(page);
       await expect(page.locator('section.people-table time').first()).toHaveText(
         zone.personCreated,
       );
@@ -142,20 +159,25 @@ for (const zone of ZONES) {
     test.describe('at 420px', () => {
       test.use({ viewport: { width: 420, height: 900 } });
 
-      test('the Delivery tab has no horizontal page overflow with the zone abbreviation', async ({
+      test('the Activity, Apps and Heartbeats tabs have no horizontal page overflow with the zone abbreviation', async ({
         page,
       }) => {
-        await openDelivery(page);
+        await openActivity(page);
+        await expectNoPageOverflow(page);
+        await openAppsTab(page);
         await expectNoPageOverflow(page);
         await openHeartbeatsTab(page);
         await expectNoPageOverflow(page);
       });
 
-      test('the Provisioning Apps and People tables have no horizontal page overflow', async ({
-        page,
-      }) => {
-        await openProvisioning(page);
+      test('the Apps and People tables have no horizontal page overflow', async ({ page }) => {
+        await mockDelivery(page, DELIVERY_SEED);
+        await mockProvisioning(page, PROVISIONING_SEED);
+        await page.goto('/');
+        await openAppsTab(page);
         await expect(page.locator('section.apps-table time').first()).toHaveText(zone.appCreated);
+        await expectNoPageOverflow(page);
+        await openPeopleTab(page);
         await expect(page.locator('section.people-table time').first()).toHaveText(
           zone.personCreated,
         );
