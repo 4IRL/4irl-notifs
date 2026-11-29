@@ -62,6 +62,14 @@ function mapNotBoundRejection({
   return rejection;
 }
 
+type SharedErrorSource = 'users-load' | 'action';
+
+interface SharedError {
+  text: string;
+  source: SharedErrorSource;
+  seq: number;
+}
+
 /**
  * Props for App. The API client is injected so tests can supply a double.
  * personClient is optional: locally there is no person-service Worker, so the
@@ -111,7 +119,31 @@ function App({
   // appIds with a removal running: the ref dedupes synchronously, the state drives rendering.
   const inFlightRemovalsRef = useRef<Set<string>>(new Set());
   const [removingAppIds, setRemovingAppIds] = useState<ReadonlySet<string>>(new Set());
-  const [error, setError] = useState<string | null>(null);
+  // Shared banner error. `source` lets a background users load clear or skip only its own error;
+  // `seq` is unique and increasing so each failure re-mounts the alert and is announced again.
+  const [error, setErrorState] = useState<SharedError | null>(null);
+  const errorSeqRef = useRef(0);
+  // Latest-wins id for refreshUsers: only the newest call may write on settle.
+  const usersRequestIdRef = useRef(0);
+  // Stable (empty deps) so refreshUsers' identity, and the mount effect, never depend on the error.
+  const raiseError = useCallback(
+    ({ text, source }: { text: string; source: SharedErrorSource }) => {
+      errorSeqRef.current += 1;
+      const seq = errorSeqRef.current;
+      setErrorState((previous) =>
+        source === 'users-load' && previous !== null && previous.source !== 'users-load'
+          ? previous
+          : { text, source, seq },
+      );
+    },
+    [],
+  );
+  const clearError = useCallback(() => {
+    setErrorState(null);
+  }, []);
+  const clearUsersLoadError = useCallback(() => {
+    setErrorState((previous) => (previous?.source === 'users-load' ? null : previous));
+  }, []);
   const [people, setPeople] = useState<PersonSummary[]>([]);
   const [peopleLoading, setPeopleLoading] = useState(personClient !== undefined);
   const [peopleError, setPeopleError] = useState<string | null>(null);
@@ -128,21 +160,34 @@ function App({
   // re-entering the loading state. Written as a promise chain (not async/await)
   // so every setState is inside a promise callback and therefore provably
   // asynchronous to the react-hooks/set-state-in-effect lint rule.
-  const refreshUsers = useCallback(
-    (): Promise<void> =>
-      client
-        .listUsers()
-        .then((nextUsers) => {
+  const refreshUsers = useCallback((): Promise<void> => {
+    usersRequestIdRef.current += 1;
+    const requestId = usersRequestIdRef.current;
+    const isLatest = (): boolean => requestId === usersRequestIdRef.current;
+    return client
+      .listUsers()
+      .then((nextUsers) => {
+        if (isLatest()) {
           setUsers(nextUsers);
-        })
-        .catch((rejection: unknown) => {
-          setError(rejection instanceof ApiError ? rejection.message : strings.genericError);
-        })
-        .finally(() => {
+          clearUsersLoadError();
+        }
+      })
+      .catch((rejection: unknown) => {
+        if (isLatest()) {
+          raiseError({
+            text: strings.usersLoadFailed({
+              detail: rejection instanceof ApiError ? rejection.message : strings.genericError,
+            }),
+            source: 'users-load',
+          });
+        }
+      })
+      .finally(() => {
+        if (isLatest()) {
           setLoading(false);
-        }),
-    [client],
-  );
+        }
+      });
+  }, [client, raiseError, clearUsersLoadError]);
 
   useEffect(() => {
     void refreshUsers();
@@ -348,19 +393,28 @@ function App({
       void client
         .deprovision({ userId, appId })
         .then(() => {
-          setError(null);
+          clearError();
           return refreshUsers();
         })
         .catch((rejection: unknown) => {
           if (rejection instanceof ApiError && rejection.status === 404) {
             // 404 covers both a vanished user and one with no grant in this app.
-            setError(strings.deprovisionNotFound);
+            raiseError({
+              text: strings.deprovisionFailed({ appId, detail: strings.deprovisionNotFound }),
+              source: 'action',
+            });
             return;
           }
-          setError(rejection instanceof ApiError ? rejection.message : strings.genericError);
+          raiseError({
+            text: strings.deprovisionFailed({
+              appId,
+              detail: rejection instanceof ApiError ? rejection.message : strings.genericError,
+            }),
+            source: 'action',
+          });
         });
     },
-    [client, refreshUsers],
+    [client, refreshUsers, raiseError, clearError],
   );
 
   // Thin pass-through, like handleTestNotify: UsersTable owns the reveal and
@@ -375,14 +429,19 @@ function App({
       void client
         .deleteUser({ userId })
         .then(() => {
-          setError(null);
+          clearError();
           return refreshUsers();
         })
         .catch((rejection: unknown) => {
-          setError(rejection instanceof ApiError ? rejection.message : strings.genericError);
+          raiseError({
+            text: strings.deleteUserFailed({
+              detail: rejection instanceof ApiError ? rejection.message : strings.genericError,
+            }),
+            source: 'action',
+          });
         });
     },
-    [client, refreshUsers],
+    [client, refreshUsers, raiseError, clearError],
   );
 
   // People-row delete = full teardown. The People row carries the personHash;
@@ -394,16 +453,21 @@ function App({
       void client
         .deleteUser({ userId: `u_${personHash}` })
         .then(() => {
-          setError(null);
+          clearError();
           setPersonDeletedSignal((value) => value + 1);
           return Promise.all([refreshUsers(), refreshPeople()]);
         })
         .then(() => undefined)
         .catch((rejection: unknown) => {
-          setError(rejection instanceof ApiError ? rejection.message : strings.genericError);
+          raiseError({
+            text: strings.deletePersonFailed({
+              detail: rejection instanceof ApiError ? rejection.message : strings.genericError,
+            }),
+            source: 'action',
+          });
         });
     },
-    [client, refreshUsers, refreshPeople],
+    [client, refreshUsers, refreshPeople, raiseError, clearError],
   );
 
   // Add app = mint first, then register. Any mint error aborts before the app
@@ -515,10 +579,16 @@ function App({
             await Promise.all([refreshAppsAndHeld(), refreshUsers()]);
           }
           // After the refresh, so a refresh failure cannot overwrite the server's reason.
-          setError(rejection instanceof ApiError ? rejection.message : strings.genericError);
+          raiseError({
+            text: strings.removeAppFailed({
+              appId,
+              detail: rejection instanceof ApiError ? rejection.message : strings.genericError,
+            }),
+            source: 'action',
+          });
           return false;
         }
-        setError(null);
+        clearError();
         setAppRemovedSignal((value) => value + 1);
         await Promise.all([refreshAppsAndHeld(), refreshUsers()]);
         return true;
@@ -527,19 +597,22 @@ function App({
         setRemovingAppIds(new Set(inFlightRemovalsRef.current));
       }
     },
-    [client, refreshAppsAndHeld, refreshUsers],
+    [client, refreshAppsAndHeld, refreshUsers, raiseError, clearError],
   );
 
-  // The Provisioning content. With tabs it is the Provisioning panel's body
-  // (the shared error banner is its first child, so it never shows on the
-  // Delivery tab); without tabs it is the page's <main> content, unchanged.
+  // The shared error banner: rendered once, outside every panel (AppTabs' banner slot, or the
+  // first child of the no-tabs <main>). Keyed by seq so a repeated identical failure re-mounts
+  // the alert and is announced again.
+  const banner = error !== null && (
+    <p key={error.seq} role="alert" className="app__error">
+      {error.text}
+    </p>
+  );
+
+  // The Provisioning content. With tabs it is the Provisioning panel's body; without tabs it is
+  // the page's <main> content, after the banner.
   const provisioningContent = (
     <>
-      {error !== null && (
-        <p role="alert" className="app__error">
-          {error}
-        </p>
-      )}
       <div className="app__forms">
         <ProvisionForm onProvision={handleProvision} apps={apps} />
         {appsSectionEnabled && <AddAppForm onAddApp={handleAddApp} />}
@@ -619,6 +692,7 @@ function App({
       {tabsEnabled ? (
         <AppTabs
           onVisit={handleTabVisit}
+          banner={banner}
           tabs={[
             {
               id: 'provisioning',
@@ -693,7 +767,10 @@ function App({
           ]}
         />
       ) : (
-        <main className="app__main">{provisioningContent}</main>
+        <main className="app__main">
+          {banner}
+          {provisioningContent}
+        </main>
       )}
     </div>
   );

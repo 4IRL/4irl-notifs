@@ -155,6 +155,17 @@ export const strings = {
     'This person does not exist, or has no access in this app. Refresh the list.',
   deprovisionNotFound:
     'This person does not exist, or has no access in this app. Refresh the list.',
+  // Shared error banner messages: each names the failed action, since the banner
+  // stays visible on every tab. `detail` is the cause text.
+  usersLoadFailed: ({ detail }: { detail: string }): string => `Could not load users. ${detail}`,
+  deprovisionFailed: ({ appId, detail }: { appId: string; detail: string }): string =>
+    `Could not remove access to ${appId}. ${detail}`,
+  deleteUserFailed: ({ detail }: { detail: string }): string =>
+    `Could not delete the user. ${detail}`,
+  deletePersonFailed: ({ detail }: { detail: string }): string =>
+    `Could not delete the person. ${detail}`,
+  removeAppFailed: ({ appId, detail }: { appId: string; detail: string }): string =>
+    `Could not remove ${appId}. ${detail}`,
   resetPasswordTooMany: ({ seconds }: { seconds: number }): string =>
     `Too many password changes. Try again in ${seconds} s.`,
   resetPasswordFailed: 'Could not reset the password. Try again.',

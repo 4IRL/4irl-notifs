@@ -129,6 +129,20 @@ describe('strings module', () => {
     );
   });
 
+  it('builds shared-banner messages that name the failed action', () => {
+    expect(strings.usersLoadFailed({ detail: 'down' })).toBe('Could not load users. down');
+    expect(strings.deprovisionFailed({ appId: 'urls4irl', detail: 'down' })).toBe(
+      'Could not remove access to urls4irl. down',
+    );
+    expect(strings.deleteUserFailed({ detail: 'down' })).toBe('Could not delete the user. down');
+    expect(strings.deletePersonFailed({ detail: 'down' })).toBe(
+      'Could not delete the person. down',
+    );
+    expect(strings.removeAppFailed({ appId: 'urls4irl', detail: 'down' })).toBe(
+      'Could not remove urls4irl. down',
+    );
+  });
+
   it('formats the reset 429 wait so it reads correctly for any count', () => {
     expect(strings.resetPasswordTooMany({ seconds: 42 })).toBe(
       'Too many password changes. Try again in 42 s.',

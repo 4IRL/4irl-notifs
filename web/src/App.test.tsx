@@ -319,7 +319,11 @@ describe('App', () => {
       }),
     );
 
-    expect(await screen.findByText('user u_abcdefgh23456777 does not exist')).toBeInTheDocument();
+    expect(
+      await screen.findByText(
+        strings.deleteUserFailed({ detail: 'user u_abcdefgh23456777 does not exist' }),
+      ),
+    ).toBeInTheDocument();
   });
 
   it('shows the generic error message when a deprovision fails with a non-ApiError', async () => {
@@ -347,7 +351,11 @@ describe('App', () => {
       screen.getByRole('button', { name: `${strings.confirmDeprovisionAction} urls4irl` }),
     );
 
-    expect(await screen.findByText(strings.genericError)).toBeInTheDocument();
+    expect(
+      await screen.findByText(
+        strings.deprovisionFailed({ appId: 'urls4irl', detail: strings.genericError }),
+      ),
+    ).toBeInTheDocument();
   });
 
   it('shows the not-found-or-no-grant wording when a deprovision fails with a 404', async () => {
@@ -377,8 +385,12 @@ describe('App', () => {
       screen.getByRole('button', { name: `${strings.confirmDeprovisionAction} urls4irl` }),
     );
 
-    expect(await screen.findByText(strings.deprovisionNotFound)).toBeInTheDocument();
-    expect(screen.queryByText('user does not exist')).not.toBeInTheDocument();
+    expect(
+      await screen.findByText(
+        strings.deprovisionFailed({ appId: 'urls4irl', detail: strings.deprovisionNotFound }),
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/user does not exist/)).not.toBeInTheDocument();
   });
 
   it('shows the generic error message when the initial user load fails', async () => {
@@ -386,7 +398,9 @@ describe('App', () => {
     const client = buildFakeClient({ listUsers });
     render(<App client={client} />);
 
-    expect(await screen.findByText(strings.genericError)).toBeInTheDocument();
+    expect(
+      await screen.findByText(strings.usersLoadFailed({ detail: strings.genericError })),
+    ).toBeInTheDocument();
   });
 
   it('clears the action error once a later action succeeds', async () => {
@@ -422,10 +436,11 @@ describe('App', () => {
     }
 
     await clickDeprovision();
-    expect(await screen.findByText('ntfy CLI failed')).toBeInTheDocument();
+    const failedText = strings.deprovisionFailed({ appId: 'urls4irl', detail: 'ntfy CLI failed' });
+    expect(await screen.findByText(failedText)).toBeInTheDocument();
 
     await clickDeprovision();
-    await waitFor(() => expect(screen.queryByText('ntfy CLI failed')).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByText(failedText)).not.toBeInTheDocument());
   });
 
   it('renders the people table with data when a personClient is supplied', async () => {
@@ -1068,7 +1083,11 @@ describe('App', () => {
         rejection: new ApiError({ status, message: `server said ${status}` }),
       });
 
-      expect(await screen.findByText(`server said ${status}`)).toBeInTheDocument();
+      expect(
+        await screen.findByText(
+          strings.removeAppFailed({ appId: 'urls4irl', detail: `server said ${status}` }),
+        ),
+      ).toBeInTheDocument();
       expect(client.listUsers).not.toHaveBeenCalled();
       expect(personClient.listApps).not.toHaveBeenCalled();
     });
@@ -1076,7 +1095,11 @@ describe('App', () => {
     it('shows the generic error for a non-ApiError rejection and refreshes nothing', async () => {
       const { client, personClient } = await removeApp({ rejection: new Error('network') });
 
-      expect(await screen.findByText(strings.genericError)).toBeInTheDocument();
+      expect(
+        await screen.findByText(
+          strings.removeAppFailed({ appId: 'urls4irl', detail: strings.genericError }),
+        ),
+      ).toBeInTheDocument();
       expect(client.listUsers).not.toHaveBeenCalled();
       expect(personClient.listApps).not.toHaveBeenCalled();
     });
@@ -1086,7 +1109,11 @@ describe('App', () => {
         rejection: new ApiError({ status, message: `server said ${status}` }),
       });
 
-      expect(await screen.findByText(`server said ${status}`)).toBeInTheDocument();
+      expect(
+        await screen.findByText(
+          strings.removeAppFailed({ appId: 'urls4irl', detail: `server said ${status}` }),
+        ),
+      ).toBeInTheDocument();
       await waitFor(() => expect(client.listUsers).toHaveBeenCalledTimes(1));
       await waitFor(() => expect(personClient.listApps).toHaveBeenCalledTimes(1));
     });
@@ -1365,23 +1392,6 @@ describe('App Delivery tab', () => {
 
     expect(screen.getByText('tk_generated')).toBeInTheDocument();
     expect(screen.getByLabelText(strings.appIdLabel)).toHaveValue('urls4irlhalf');
-  });
-
-  it('shows the provisioning error banner in the Provisioning panel only', async () => {
-    const user = userEvent.setup();
-    const client = buildFakeClient({
-      listUsers: vi.fn().mockRejectedValue(new ApiError({ message: 'users down', status: 500 })),
-    });
-    render(<App client={client} deliveryClient={buildFakeDeliveryClient()} destinationsEnabled />);
-
-    const banner = await screen.findByText('users down');
-    const provisioningPanel = screen.getByRole('tabpanel', { name: strings.tabProvisioning });
-    expect(provisioningPanel).toContainElement(banner);
-
-    await user.click(tab(strings.tabDelivery));
-    expect(screen.getByRole('tabpanel', { name: strings.tabDelivery })).not.toContainElement(
-      banner,
-    );
   });
 
   it('keeps a delivery-api outage out of the shared provisioning error banner', async () => {
@@ -2081,7 +2091,11 @@ describe('App delivery refresh after Remove App and binding approval', () => {
 
     await removeUrls4irl(user);
 
-    expect(await screen.findByText(`said ${status}`)).toBeInTheDocument();
+    expect(
+      await screen.findByText(
+        strings.removeAppFailed({ appId: 'urls4irl', detail: `said ${status}` }),
+      ),
+    ).toBeInTheDocument();
     await settle();
     expect(deliveryFetchCounts(deliveryClient)).toEqual([1, 1, 1, 1, 1]);
   });
@@ -2686,6 +2700,407 @@ describe('App held snapshot', () => {
     expect(cardRow(strings.heldMessagesLabel)).toHaveTextContent(strings.deliveryStatusChecking);
     expect(cardRow(strings.unassignedAlertsLabel)).toHaveTextContent(
       strings.deliveryStatusChecking,
+    );
+  });
+});
+
+describe('App shared error banner', () => {
+  const alice = { userId: 'u_abcdefgh23456777', apps: ['urls4irl'], topicPatterns: [] };
+
+  beforeEach(() => {
+    window.history.replaceState(null, '', '/');
+  });
+
+  afterEach(() => {
+    window.history.replaceState(null, '', '/');
+  });
+
+  function makeDeferred<T>() {
+    let resolve!: (value: T) => void;
+    let reject!: (error: unknown) => void;
+    const promise = new Promise<T>((res, rej) => {
+      resolve = res;
+      reject = rej;
+    });
+    return { promise, resolve, reject };
+  }
+
+  async function settle() {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+  }
+
+  // The shared banner elements only (the status card's own alerts use another class).
+  function banners(): Element[] {
+    return Array.from(document.querySelectorAll('.app__error'));
+  }
+
+  function onlyBanner(): Element {
+    const found = banners();
+    if (found.length !== 1) {
+      throw new Error(`expected exactly one banner, found ${found.length}`);
+    }
+    return found[0];
+  }
+
+  async function deleteUserRow(userId: string) {
+    const row = (await within(sectionByHeading(strings.usersHeading)).findByText(userId)).closest(
+      'tr',
+    );
+    if (row === null) {
+      throw new Error('user row not found');
+    }
+    await userEvent.click(
+      within(row).getByRole('button', { name: `${strings.deleteAction} ${userId}` }),
+    );
+    await userEvent.click(
+      screen.getByRole('button', { name: `${strings.confirmDeleteAction} ${userId}` }),
+    );
+  }
+
+  async function submitProvision() {
+    await userEvent.clear(screen.getByLabelText(strings.appIdLabel));
+    await userEvent.type(screen.getByLabelText(strings.appIdLabel), 'urls4irl');
+    await userEvent.clear(screen.getByLabelText(strings.emailLabel));
+    await userEvent.type(screen.getByLabelText(strings.emailLabel), 'alice@example.com');
+    await userEvent.click(screen.getByRole('button', { name: strings.provisionAction }));
+  }
+
+  it('shows one alert in main, outside every panel, that stays on other tabs', async () => {
+    const user = userEvent.setup();
+    const client = buildFakeClient({
+      listUsers: vi.fn().mockRejectedValue(new ApiError({ message: 'users down', status: 500 })),
+    });
+    render(<App client={client} deliveryClient={buildFakeDeliveryClient()} destinationsEnabled />);
+
+    const text = strings.usersLoadFailed({ detail: 'users down' });
+    const banner = await screen.findByText(text);
+    expect(banner).toHaveAttribute('role', 'alert');
+    expect(banners().length).toBe(1);
+    expect(screen.getByRole('main')).toContainElement(banner);
+    for (const panel of screen.getAllByRole('tabpanel', { hidden: true })) {
+      expect(panel.contains(banner)).toBe(false);
+    }
+
+    await user.click(screen.getByRole('tab', { name: strings.tabDelivery }));
+    expect(screen.getByText(text)).toBe(banner);
+    expect(banner.isConnected).toBe(true);
+  });
+
+  it.each([409, 503])(
+    'names the remove-app action on a %i when the refresh also fails',
+    async (status) => {
+      const listUsers = vi
+        .fn()
+        .mockResolvedValueOnce([])
+        .mockRejectedValue(new ApiError({ status: 500, message: 'users down' }));
+      const client = buildFakeClient({
+        listUsers,
+        deprovisionApp: vi.fn().mockRejectedValue(new ApiError({ status, message: 'busy' })),
+      });
+      const personClient = buildFakePersonClient({
+        listApps: vi.fn().mockResolvedValue([
+          {
+            appId: 'urls4irl',
+            displayName: 'URLs4IRL',
+            description: null,
+            createdAt: '2026-07-25T10:00:00Z',
+          },
+        ]),
+      });
+      render(<App client={client} personClient={personClient} appsEnabled />);
+      await screen.findByText('URLs4IRL');
+      await userEvent.click(
+        screen.getByRole('button', { name: `${strings.removeAction} URLs4IRL` }),
+      );
+      await userEvent.click(
+        screen.getByRole('button', { name: `${strings.confirmRemoveAction} URLs4IRL` }),
+      );
+
+      await waitFor(() =>
+        expect(onlyBanner()).toHaveTextContent(
+          strings.removeAppFailed({ appId: 'urls4irl', detail: 'busy' }),
+        ),
+      );
+      expect(listUsers).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it('names the delete-person action when a person delete fails', async () => {
+    const client = buildFakeClient({
+      deleteUser: vi.fn().mockRejectedValue(new ApiError({ status: 500, message: 'boom' })),
+    });
+    const personClient = buildFakePersonClient({
+      listPeople: vi.fn().mockResolvedValue([
+        {
+          personHash: '76gzqgp4byjl6dje',
+          email: 'alice@example.com',
+          createdAt: '2026-07-19T18:12:03Z',
+        },
+      ]),
+    });
+    render(<App client={client} personClient={personClient} />);
+
+    const row = (await screen.findByText('alice@example.com')).closest('tr');
+    if (row === null) {
+      throw new Error('person row not found');
+    }
+    await userEvent.click(
+      within(row).getByRole('button', { name: `${strings.deleteAction} alice@example.com` }),
+    );
+    await userEvent.click(
+      screen.getByRole('button', { name: `${strings.confirmDeleteAction} alice@example.com` }),
+    );
+
+    await waitFor(() =>
+      expect(onlyBanner()).toHaveTextContent(strings.deletePersonFailed({ detail: 'boom' })),
+    );
+  });
+
+  it('renders the alert once, as the first child of main, without tabs', async () => {
+    const client = buildFakeClient({
+      listUsers: vi.fn().mockRejectedValue(new ApiError({ message: 'users down', status: 500 })),
+    });
+    render(<App client={client} />);
+
+    await screen.findByText(strings.usersLoadFailed({ detail: 'users down' }));
+    expect(banners().length).toBe(1);
+    expect(screen.getByRole('main').firstElementChild).toBe(onlyBanner());
+  });
+
+  it('clears a users-load error on a later successful load', async () => {
+    const listUsers = vi
+      .fn()
+      .mockRejectedValueOnce(new ApiError({ status: 500, message: 'users down' }))
+      .mockResolvedValue([alice]);
+    render(<App client={buildFakeClient({ listUsers })} />);
+    await screen.findByText(strings.usersLoadFailed({ detail: 'users down' }));
+
+    await submitProvision();
+    await waitFor(() => expect(banners().length).toBe(0));
+  });
+
+  it('does not clear an action error on a later successful load', async () => {
+    const deleteUser = vi.fn().mockRejectedValue(new ApiError({ status: 500, message: 'boom' }));
+    const actionClient = buildFakeClient({
+      listUsers: vi.fn().mockResolvedValue([alice]),
+      deleteUser,
+    });
+    render(<App client={actionClient} />);
+    await deleteUserRow(alice.userId);
+    const failedText = strings.deleteUserFailed({ detail: 'boom' });
+    await screen.findByText(failedText);
+    const before = onlyBanner();
+
+    await submitProvision();
+    await waitFor(() => expect(actionClient.listUsers).toHaveBeenCalledTimes(2));
+    await settle();
+    expect(onlyBanner()).toBe(before);
+    expect(before).toHaveTextContent(failedText);
+  });
+
+  it('announces a repeated identical failure again with a fresh alert element', async () => {
+    const client = buildFakeClient({
+      listUsers: vi.fn().mockResolvedValue([alice]),
+      deleteUser: vi.fn().mockRejectedValue(new ApiError({ status: 500, message: 'boom' })),
+    });
+    render(<App client={client} />);
+
+    await deleteUserRow(alice.userId);
+    await screen.findByText(strings.deleteUserFailed({ detail: 'boom' }));
+    const first = onlyBanner();
+
+    await deleteUserRow(alice.userId);
+    await waitFor(() => expect(client.deleteUser).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(onlyBanner() !== first).toBe(true));
+    expect(onlyBanner()).toHaveTextContent(strings.deleteUserFailed({ detail: 'boom' }));
+  });
+
+  describe('out-of-order refreshUsers', () => {
+    async function renderWithTwoPendingLoads() {
+      const first = makeDeferred<UserSummaryRow[]>();
+      const second = makeDeferred<UserSummaryRow[]>();
+      const listUsers = vi
+        .fn()
+        .mockReturnValueOnce(first.promise)
+        .mockReturnValueOnce(second.promise);
+      render(<App client={buildFakeClient({ listUsers })} />);
+      await submitProvision();
+      await waitFor(() => expect(listUsers).toHaveBeenCalledTimes(2));
+      return { first, second };
+    }
+
+    type UserSummaryRow = { userId: string; apps: string[]; topicPatterns: string[] };
+    const oldUser = { userId: 'u_oldoldoldold2222', apps: [], topicPatterns: [] };
+    const newUser = { userId: 'u_newnewnewnew3333', apps: [], topicPatterns: [] };
+
+    it('ignores an older failure that settles after a newer success', async () => {
+      const { first, second } = await renderWithTwoPendingLoads();
+      await act(async () => {
+        second.resolve([newUser]);
+      });
+      await act(async () => {
+        first.reject(new ApiError({ status: 500, message: 'stale' }));
+      });
+      await settle();
+
+      expect(banners().length).toBe(0);
+      expect(screen.getAllByText(newUser.userId).length > 0).toBe(true);
+    });
+
+    it('keeps the newer failure banner when an older success settles after it', async () => {
+      const { first, second } = await renderWithTwoPendingLoads();
+      await act(async () => {
+        second.reject(new ApiError({ status: 500, message: 'newer down' }));
+      });
+      await act(async () => {
+        first.resolve([oldUser]);
+      });
+      await settle();
+
+      expect(onlyBanner()).toHaveTextContent(strings.usersLoadFailed({ detail: 'newer down' }));
+      expect(screen.queryByText(oldUser.userId)).toBeNull();
+    });
+
+    it('keeps the newer users when an older success settles after a newer success', async () => {
+      const { first, second } = await renderWithTwoPendingLoads();
+      await act(async () => {
+        second.resolve([newUser]);
+      });
+      await act(async () => {
+        first.resolve([oldUser]);
+      });
+      await settle();
+
+      expect(screen.getAllByText(newUser.userId).length > 0).toBe(true);
+      expect(screen.queryByText(oldUser.userId)).toBeNull();
+    });
+
+    it('stays loading when an older call settles while the newest is pending', async () => {
+      const { first, second } = await renderWithTwoPendingLoads();
+      const usersSection = sectionByHeading(strings.usersHeading);
+      await act(async () => {
+        first.resolve([oldUser]);
+      });
+      await settle();
+      expect(within(usersSection).getByText(strings.usersLoading)).toBeInTheDocument();
+
+      await act(async () => {
+        second.resolve([newUser]);
+      });
+      await settle();
+      expect(within(usersSection).queryByText(strings.usersLoading)).toBeNull();
+    });
+  });
+
+  it('leaves an action error untouched by a failing background load, then clears it normally', async () => {
+    const listUsers = vi
+      .fn()
+      .mockResolvedValueOnce([alice])
+      .mockRejectedValueOnce(new ApiError({ status: 500, message: 'users down' }))
+      .mockResolvedValueOnce([alice])
+      .mockRejectedValue(new ApiError({ status: 500, message: 'users down again' }));
+    const deleteUser = vi
+      .fn()
+      .mockRejectedValueOnce(new ApiError({ status: 500, message: 'boom' }))
+      .mockResolvedValue(undefined);
+    render(<App client={buildFakeClient({ listUsers, deleteUser })} />);
+
+    await deleteUserRow(alice.userId);
+    const failedText = strings.deleteUserFailed({ detail: 'boom' });
+    await screen.findByText(failedText);
+    const actionBanner = onlyBanner();
+
+    // A failing refresh is hidden behind the action error.
+    await submitProvision();
+    await waitFor(() => expect(listUsers).toHaveBeenCalledTimes(2));
+    await settle();
+    expect(onlyBanner()).toBe(actionBanner);
+    expect(screen.queryByText(/users down/)).toBeNull();
+
+    // A newest successful refresh leaves it alone too, with no users-load banner at any point.
+    await submitProvision();
+    await waitFor(() => expect(listUsers).toHaveBeenCalledTimes(3));
+    await settle();
+    expect(onlyBanner()).toBe(actionBanner);
+    expect(actionBanner).toHaveTextContent(failedText);
+    expect(screen.queryByText(/users down/)).toBeNull();
+
+    // A successful action clears it; the next failing refresh writes the users-load banner.
+    await deleteUserRow(alice.userId);
+    await waitFor(() =>
+      expect(onlyBanner()).toHaveTextContent(
+        strings.usersLoadFailed({ detail: 'users down again' }),
+      ),
+    );
+  });
+
+  it('fires the mount load once per client, including after error writes and rerenders', async () => {
+    const okClient = buildFakeClient({ listUsers: vi.fn().mockResolvedValue([alice]) });
+    const { rerender, unmount } = render(<App client={okClient} />);
+    await within(sectionByHeading(strings.usersHeading)).findByText(alice.userId);
+    expect(okClient.listUsers).toHaveBeenCalledTimes(1);
+    rerender(<App client={okClient} />);
+    await settle();
+    expect(okClient.listUsers).toHaveBeenCalledTimes(1);
+    unmount();
+
+    const failingClient = buildFakeClient({
+      listUsers: vi.fn().mockRejectedValue(new ApiError({ status: 500, message: 'users down' })),
+    });
+    render(<App client={failingClient} />);
+    await screen.findByText(strings.usersLoadFailed({ detail: 'users down' }));
+    await settle();
+    expect(failingClient.listUsers).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not reload users after a failed delete writes an error', async () => {
+    const client = buildFakeClient({
+      listUsers: vi.fn().mockResolvedValue([alice]),
+      deleteUser: vi.fn().mockRejectedValue(new ApiError({ status: 500, message: 'boom' })),
+    });
+    render(<App client={client} />);
+    await deleteUserRow(alice.userId);
+    await screen.findByText(strings.deleteUserFailed({ detail: 'boom' }));
+    await settle();
+    expect(client.listUsers).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not reload users after a failed deprovision writes an error', async () => {
+    const client = buildFakeClient({
+      listUsers: vi.fn().mockResolvedValue([alice]),
+      deprovision: vi.fn().mockRejectedValue(new ApiError({ status: 500, message: 'boom' })),
+    });
+    render(<App client={client} />);
+    const row = (
+      await within(sectionByHeading(strings.usersHeading)).findByText(alice.userId)
+    ).closest('tr');
+    if (row === null) {
+      throw new Error('user row not found');
+    }
+    await userEvent.click(
+      within(row).getByRole('button', { name: `${strings.deprovisionAction} urls4irl` }),
+    );
+    await userEvent.click(
+      screen.getByRole('button', { name: `${strings.confirmDeprovisionAction} urls4irl` }),
+    );
+    await screen.findByText(strings.deprovisionFailed({ appId: 'urls4irl', detail: 'boom' }));
+    await settle();
+    expect(client.listUsers).toHaveBeenCalledTimes(1);
+  });
+
+  it('replaces a showing users-load error with a newer failing load', async () => {
+    const listUsers = vi
+      .fn()
+      .mockRejectedValueOnce(new ApiError({ status: 500, message: 'first down' }))
+      .mockRejectedValue(new ApiError({ status: 500, message: 'second down' }));
+    render(<App client={buildFakeClient({ listUsers })} />);
+    await screen.findByText(strings.usersLoadFailed({ detail: 'first down' }));
+
+    await submitProvision();
+    await waitFor(() =>
+      expect(onlyBanner()).toHaveTextContent(strings.usersLoadFailed({ detail: 'second down' })),
     );
   });
 });
