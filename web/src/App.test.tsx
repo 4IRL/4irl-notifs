@@ -3332,6 +3332,28 @@ describe('App shared error banner', () => {
     );
   });
 
+  it('lets an action failure replace a showing users-load error', async () => {
+    const listUsers = vi
+      .fn()
+      .mockResolvedValueOnce([alice])
+      .mockRejectedValue(new ApiError({ status: 500, message: 'users down' }));
+    const deleteUser = vi.fn().mockRejectedValue(new ApiError({ status: 500, message: 'boom' }));
+    render(<App client={buildFakeClient({ listUsers, deleteUser })} />);
+    await within(sectionByHeading(strings.usersHeading)).findByText(alice.userId);
+
+    await submitProvision();
+    const loadText = strings.usersLoadFailed({ detail: 'users down' });
+    await waitFor(() => expect(onlyBanner()).toHaveTextContent(loadText));
+    const loadBanner = onlyBanner();
+
+    await deleteUserRow(alice.userId);
+    const failedText = strings.deleteUserFailed({ detail: 'boom' });
+    await waitFor(() => expect(onlyBanner()).toHaveTextContent(failedText));
+    expect(onlyBanner() !== loadBanner).toBe(true);
+    expect(banners().length).toBe(1);
+    expect(screen.queryByText(loadText)).toBeNull();
+  });
+
   it('fires the mount load once per client, including after error writes and rerenders', async () => {
     const okClient = buildFakeClient({ listUsers: vi.fn().mockResolvedValue([alice]) });
     const { rerender, unmount } = render(<App client={okClient} />);
