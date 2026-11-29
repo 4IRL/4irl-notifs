@@ -5,7 +5,15 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 
-import { DEFAULT_PORTS, crc32, loadPorts, probePort, resolvePorts, slotPorts } from './ports.mjs';
+import {
+  DEFAULT_PORTS,
+  appsOffPort,
+  crc32,
+  loadPorts,
+  probePort,
+  resolvePorts,
+  slotPorts,
+} from './ports.mjs';
 
 const allFree = async () => true;
 
@@ -146,6 +154,16 @@ describe('resolvePorts', () => {
       const result = await resolvePorts({ slug, env: {}, probe: async (port) => !busy.has(port) });
       assert.equal(result.NOTIFS_SLOT, (first % 99) + 1, key);
     }
+  });
+
+  it('skips a slot when the probe reports its Apps-off preview port busy', async () => {
+    const slug = 'proof-a';
+    const first = firstCandidate(slug);
+    const busy = new Set([appsOffPort(first)]);
+    assert.equal(appsOffPort(first), slotPorts(first).E2E_PORT + 100);
+    const result = await resolvePorts({ slug, env: {}, probe: async (port) => !busy.has(port) });
+    assert.equal(result.NOTIFS_SLOT, (first % 99) + 1);
+    assert.equal('E2E_APPS_OFF_PORT' in result, false);
   });
 
   it('lets an explicit DELIVERY_PORT env override that key only', async () => {
