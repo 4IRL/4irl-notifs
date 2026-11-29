@@ -29,6 +29,7 @@ import { DeliveryStatusCard } from './components/DeliveryStatusCard';
 import { DeliveryLog } from './components/DeliveryLog';
 import { AppIdentities } from './components/AppIdentities';
 import { DeliveryRegistry } from './components/DeliveryRegistry';
+import { HeartbeatCheckerBlock } from './components/HeartbeatCheckerBlock';
 import { Heartbeats } from './components/Heartbeats';
 import { PendingSends } from './components/PendingSends';
 import { PersonalDestinations } from './components/PersonalDestinations';
@@ -40,6 +41,7 @@ import { AddAppForm, type AddAppResult } from './components/AddAppForm';
 import { AppsTable } from './components/AppsTable';
 import { UnregisteredApps } from './components/UnregisteredApps';
 import { strings } from './strings';
+import { tabVisibility } from './tabVisibility';
 import './App.css';
 
 /**
@@ -269,7 +271,8 @@ function App({
   const readiness = useReadiness({
     client: deliveryClient,
     consumers: { statusCard: destinationsEnabled, heartbeatChecker: heartbeatsSectionEnabled },
-    started: visitedTabs.has('delivery') || visitedTabs.has('heartbeats'),
+    started:
+      visitedTabs.has('delivery') || (heartbeatsSectionEnabled && visitedTabs.has('heartbeats')),
   });
   const reloadReadiness = readiness.reload;
   const handleStatusCardReload = useCallback(() => {
@@ -598,6 +601,15 @@ function App({
       appIdentitiesEnabled ||
       personalDestinationsEnabled);
 
+  const visibleTabs = tabVisibility({
+    destinationsEnabled,
+    appIdentitiesEnabled,
+    personalDestinationsEnabled,
+    pendingSendsEnabled,
+    deliveryLogEnabled,
+    heartbeatsSectionEnabled,
+  });
+
   return (
     <div className="app">
       <header className="app__header">
@@ -617,13 +629,12 @@ function App({
             {
               id: 'delivery',
               label: strings.tabDelivery,
-              visible: true,
+              visible: visibleTabs.delivery,
               render: () => (
                 <>
                   {destinationsEnabled && (
                     <DeliveryStatusCard
                       result={readiness.result}
-                      loadedAt={readiness.loadedAt}
                       onReload={handleStatusCardReload}
                       held={cardHeld}
                       onRefreshHeld={startHeldRefresh}
@@ -654,15 +665,28 @@ function App({
                       refreshSignal={appRemovedSignal + personDeletedSignal}
                     />
                   )}
-                  {heartbeatsSectionEnabled && (
-                    <Heartbeats
-                      client={deliveryClient}
-                      destinationsState={destinations.state}
-                      refreshSignal={appRemovedSignal}
-                    />
-                  )}
                   {pendingSendsEnabled && <PendingSends client={deliveryClient} />}
                   {deliveryLogEnabled && <DeliveryLog client={deliveryClient} />}
+                </>
+              ),
+            },
+            {
+              id: 'heartbeats',
+              label: strings.tabHeartbeats,
+              visible: visibleTabs.heartbeats,
+              render: () => (
+                <>
+                  <HeartbeatCheckerBlock
+                    result={readiness.result}
+                    loadedAt={readiness.loadedAt}
+                    reload={reloadReadiness}
+                    refreshSignal={appRemovedSignal}
+                  />
+                  <Heartbeats
+                    client={deliveryClient}
+                    destinationsState={destinations.state}
+                    refreshSignal={appRemovedSignal}
+                  />
                 </>
               ),
             },

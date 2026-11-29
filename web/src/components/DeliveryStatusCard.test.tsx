@@ -1,7 +1,7 @@
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { StrictMode } from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import type { DeliveryApiClient, ReadinessResult } from '../api/deliveryClient';
 import { strings } from '../strings';
@@ -19,7 +19,6 @@ describe('DeliveryStatusCard props', () => {
     render(
       <StatusCard
         result={{ kind: 'unavailable' }}
-        loadedAt={0}
         onReload={() => calls.push('reload')}
         held={{ status: 'loading' }}
         onRefreshHeld={() => calls.push('held')}
@@ -35,7 +34,6 @@ describe('DeliveryStatusCard props', () => {
     render(
       <StatusCard
         result={null}
-        loadedAt={0}
         onReload={() => undefined}
         held={{ status: 'loading' }}
         onRefreshHeld={() => undefined}
@@ -109,89 +107,25 @@ describe('DeliveryStatusCard', () => {
     await screen.findByText(strings.deliveryStatusReady);
     expect(details).toHaveTextContent(strings.deliveryStatusSchemaLabel);
     expect(details).toHaveTextContent('4 of 4');
-    expect(details).toHaveTextContent(strings.heartbeatCheckerLabel);
+    expect(details).not.toHaveTextContent(strings.heartbeatCheckerLabel);
   });
 
-  describe('heartbeat checker fact', () => {
-    function readyWith(heartbeatChecker: { lastTickAt: string | null; stale: boolean }) {
-      return clientWith({
-        kind: 'ok',
-        schemaVersion: 4,
-        expectedSchemaVersion: 4,
-        lastMigrationFailure: null,
-        heartbeatChecker,
-      });
-    }
+  it('no longer renders the checker fact or the stalled warning, even for a stale result', async () => {
+    render(
+      <DeliveryStatusCard
+        client={clientWith({
+          kind: 'ok',
+          schemaVersion: 4,
+          expectedSchemaVersion: 4,
+          lastMigrationFailure: null,
+          heartbeatChecker: { lastTickAt: null, stale: true },
+        })}
+      />,
+    );
 
-    const NOW = '2026-10-19T09:00:00Z';
-
-    // Only Date is faked (timers stay real), so the card's "last run" is exact.
-    function freezeClock() {
-      vi.useFakeTimers({ toFake: ['Date'] });
-      vi.setSystemTime(new Date(NOW));
-    }
-
-    afterEach(() => {
-      vi.useRealTimers();
-    });
-
-    it('shows Running with the relative last run and no warning while fresh', async () => {
-      freezeClock();
-      render(
-        <DeliveryStatusCard
-          client={readyWith({ lastTickAt: '2026-10-19T08:59:48Z', stale: false })}
-        />,
-      );
-
-      expect(await screen.findByText(strings.heartbeatCheckerLabel)).toBeInTheDocument();
-      expect(screen.getByText('Running · last run 12 s ago')).toBeInTheDocument();
-      expect(screen.queryByText(strings.heartbeatCheckerStalledWarning)).not.toBeInTheDocument();
-    });
-
-    it('shows Stalled in the accent colour plus the warning, while the pill still says Ready', async () => {
-      freezeClock();
-      render(
-        <DeliveryStatusCard
-          client={readyWith({ lastTickAt: '2026-10-19T08:53:00Z', stale: true })}
-        />,
-      );
-
-      const fact = await screen.findByText('Stalled · last run 7 min ago');
-      expect(fact).toHaveClass('status-card__stalled');
-      expect(screen.getByText(strings.heartbeatCheckerStalledWarning)).toBeInTheDocument();
-      expect(screen.getByText(strings.deliveryStatusReady)).toBeInTheDocument();
-      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-    });
-
-    it('shows never for a checker that has not ticked', async () => {
-      render(<DeliveryStatusCard client={readyWith({ lastTickAt: null, stale: true })} />);
-
-      expect(await screen.findByText('Stalled · last run never')).toBeInTheDocument();
-      expect(screen.getByText(strings.heartbeatCheckerStalledWarning)).toBeInTheDocument();
-    });
-
-    it('shows the fact on a schema mismatch too', async () => {
-      render(
-        <DeliveryStatusCard
-          client={clientWith({
-            kind: 'schema_mismatch',
-            schemaVersion: 3,
-            expectedSchemaVersion: 4,
-            lastMigrationFailure: null,
-            heartbeatChecker: { lastTickAt: null, stale: true },
-          })}
-        />,
-      );
-
-      expect(await screen.findByText('Stalled · last run never')).toBeInTheDocument();
-    });
-
-    it('omits the fact when the service is unavailable', async () => {
-      render(<DeliveryStatusCard client={clientWith({ kind: 'unavailable' })} />);
-
-      await screen.findByText(strings.deliveryStatusUnavailable);
-      expect(screen.queryByText(strings.heartbeatCheckerLabel)).not.toBeInTheDocument();
-    });
+    await screen.findByText(strings.deliveryStatusReady);
+    expect(screen.queryByText(strings.heartbeatCheckerLabel)).not.toBeInTheDocument();
+    expect(screen.queryByText(strings.heartbeatCheckerStalledWarning)).not.toBeInTheDocument();
   });
 
   it('renders ready with a failed newer migration as a warning, not an alert', async () => {

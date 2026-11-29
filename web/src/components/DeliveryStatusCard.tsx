@@ -1,11 +1,10 @@
 import { useId } from 'react';
 import type { JSX } from 'react';
 
-import type { HeartbeatCheckerStatus, ReadinessResult } from '../api/deliveryClient';
+import type { ReadinessResult } from '../api/deliveryClient';
 import { heldTotal } from '../heldCounts';
 import type { HeldCounts } from '../heldCounts';
 import { strings } from '../strings';
-import { formatRelativePast } from './formatRelative';
 import { formatDateTimeZone } from './formatLocalTime';
 import { RefreshButton } from './RefreshButton';
 import './DeliveryStatusCard.css';
@@ -14,8 +13,6 @@ import './visuallyHidden.css';
 interface DeliveryStatusCardProps {
   /** The shared readiness result; null while a check is in flight. */
   result: ReadinessResult | null;
-  /** When `result` was fetched; "last run" is relative to it, not to render time. */
-  loadedAt: number;
   /** Clears and reloads the shared readiness result. */
   onReload: () => void;
   /** The App-level held snapshot, shared with the Apps tables. */
@@ -56,22 +53,6 @@ function pillFor(result: ReadinessResult | null): { label: string; modifier: str
   }
 }
 
-function heartbeatCheckerFact({
-  checker,
-  now,
-}: {
-  checker: HeartbeatCheckerStatus;
-  now: number;
-}): string {
-  const lastRun =
-    checker.lastTickAt === null
-      ? strings.heartbeatCheckerNever
-      : formatRelativePast({ at: checker.lastTickAt, now });
-  return checker.stale
-    ? strings.heartbeatCheckerStalled({ lastRun })
-    : strings.heartbeatCheckerRunning({ lastRun });
-}
-
 /**
  * delivery-api readiness card. The readiness result is loaded once by the
  * App-level `useReadiness`; only the manual Refresh reloads. A delivery-api
@@ -80,7 +61,6 @@ function heartbeatCheckerFact({
  */
 export function DeliveryStatusCard({
   result,
-  loadedAt,
   onReload,
   held,
   onRefreshHeld,
@@ -143,12 +123,6 @@ export function DeliveryStatusCard({
                     })}
               </dd>
             </div>
-            <div>
-              <dt>{strings.heartbeatCheckerLabel}</dt>
-              <dd className={result.heartbeatChecker.stale ? 'status-card__stalled' : undefined}>
-                {heartbeatCheckerFact({ checker: result.heartbeatChecker, now: loadedAt })}
-              </dd>
-            </div>
           </dl>
         )}
         {result !== null && result.kind === 'unavailable' && (
@@ -183,9 +157,6 @@ export function DeliveryStatusCard({
         <p id={unassignedHintId} className="status-card__hint">
           {strings.unassignedAlertsHint}
         </p>
-      )}
-      {hasSchema && result.heartbeatChecker.stale && (
-        <p className="status-card__warn">{strings.heartbeatCheckerStalledWarning}</p>
       )}
       {result !== null && result.kind === 'ok' && result.lastMigrationFailure !== null && (
         <p className="status-card__warn">

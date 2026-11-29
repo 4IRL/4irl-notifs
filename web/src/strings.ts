@@ -615,8 +615,13 @@ export const strings = {
   durationHours: ({ value }: { value: number }): string => `${value} h`,
   durationDays: ({ value }: { value: number }): string => `${value} d`,
 
-  // Delivery tab: heartbeat checker fact on the status card.
+  // Heartbeats tab: checker-status block.
   heartbeatCheckerLabel: 'Heartbeat checker',
+  heartbeatCheckerStatusLabel: 'Status',
+  heartbeatCheckerUnavailable: 'Checker status unavailable: delivery-api did not report readiness.',
+  heartbeatCheckerStateRunning: 'Running',
+  heartbeatCheckerStateStalled: 'Stalled',
+  heartbeatCheckerStateUnavailable: 'Unavailable',
   heartbeatCheckerNever: 'never',
   heartbeatCheckerRunning: ({ lastRun }: { lastRun: string }): string =>
     `Running · last run ${lastRun}`,
