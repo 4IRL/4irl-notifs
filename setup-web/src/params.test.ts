@@ -170,6 +170,22 @@ describe('parseSetupParams', () => {
       ['an uppercase host', 'https://APP.4IRL.APP/', 'https://app.4irl.app/'],
       ['an explicit default port', 'https://app.4irl.app:443/', 'https://app.4irl.app/'],
       ['an uppercase scheme', 'HTTPS://app.4irl.app/', 'https://app.4irl.app/'],
+      ['a propersi.app apex', 'https://propersi.app/', 'https://propersi.app/'],
+      [
+        'a propersi.app subdomain with path and query',
+        'https://apps.propersi.app/x?y=1',
+        'https://apps.propersi.app/x?y=1',
+      ],
+      [
+        'an uppercase propersi.app host',
+        'HTTPS://APPS.PROPERSI.APP/',
+        'https://apps.propersi.app/',
+      ],
+      [
+        'a propersi.app explicit default port',
+        'https://birthdays.propersi.app:443/',
+        'https://birthdays.propersi.app/',
+      ],
     ])('accepts %s', (_label, raw, href) => {
       expect(parseReturn(raw)).toMatchObject({ ok: true, returnUrl: href });
     });
@@ -189,6 +205,17 @@ describe('parseSetupParams', () => {
       ['trailing-dot host', 'https://4irl.app./'],
       ['backslash authority trick', 'https://evil.com\\@app.4irl.app/'],
       ['percent-encoded dot in the host', 'https://app.4irl.app%2eevil.com/'],
+      ['propersi prefix lookalike', 'https://evilpropersi.app'],
+      ['propersi not-prefixed lookalike', 'https://notpropersi.app'],
+      ['propersi suffix lookalike', 'https://propersi.app.evil.com'],
+      ['propersi.com', 'https://propersi.com'],
+      ['propersi domain in the query', 'https://evil.com/?a=.propersi.app'],
+      ['propersi credentials', 'https://u:pw@birthdays.propersi.app'],
+      ['propersi non-default port', 'https://birthdays.propersi.app:8443/'],
+      ['propersi http', 'http://birthdays.propersi.app/'],
+      ['propersi trailing-dot host', 'https://propersi.app./'],
+      ['propersi backslash authority trick', 'https://evil.com\\@birthdays.propersi.app/'],
+      ['propersi percent-encoded dot', 'https://birthdays.propersi.app%2eevil.com/'],
       ['empty', ''],
       [
         'raw length 401',
@@ -204,6 +231,14 @@ describe('parseSetupParams', () => {
       const raw = `${prefix}${'a'.repeat(400 - prefix.length)}`;
       expect(raw).toHaveLength(400);
       expect(parseReturn(raw)).toMatchObject({ returnUrl: raw });
+    });
+
+    it('accepts exactly 400 characters on propersi.app and drops 401', () => {
+      const prefix = 'https://birthdays.propersi.app/';
+      const raw = `${prefix}${'a'.repeat(400 - prefix.length)}`;
+      expect(raw).toHaveLength(400);
+      expect(parseReturn(raw)).toMatchObject({ returnUrl: raw });
+      expect(parseReturn(`${raw}a`)).toMatchObject({ ok: true, returnUrl: null });
     });
 
     it('uses only the first occurrence of a repeated return', () => {

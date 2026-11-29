@@ -685,8 +685,10 @@ Consuming apps link to it as `?app=<app_id>&user=u_<hash>&name=<display name>&re
 it). The QR handoff carries the channels only when the full link fits the QR ceiling (2331 bytes);
 otherwise it leaves them out and a note says so. The
 optional `return` makes the app name a link back to the app; it is accepted only as an `https:` URL on
-`4irl.app` or a `*.4irl.app` subdomain (no credentials or port, at most 400 characters), is silently
-dropped otherwise, and is carried into the QR handoff link. The URL contract is in
+`4irl.app`, `propersi.app` or a subdomain of either (`*.4irl.app`, `*.propersi.app`; no credentials or
+port, at most 400 characters), is silently dropped otherwise, and is carried into the QR handoff link.
+The allowlist is a wildcard suffix match, not exact hosts, so all `propersi.app` subdomains are trusted
+for return links. The URL contract is in
 [`docs/app-integration-guide.md`](docs/app-integration-guide.md) ("Link your users to the setup page").
 
 - **Layout:** `setup-web/` is a sibling project to `web/` (React + Vite + `qrcode.react`, bundled at

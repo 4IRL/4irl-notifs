@@ -33,8 +33,8 @@ const INVISIBLE_CHARACTERS = /[\p{Cc}\p{Cf}]/u;
  */
 export const NTFY_SERVER = 'https://notifs.4irl.app';
 
-/** The only domain (apex and any subdomain) the optional `return` link may point at. */
-const RETURN_URL_DOMAIN = '4irl.app';
+/** The only domains (apex and any subdomain) the optional `return` link may point at. */
+const RETURN_URL_DOMAINS = ['4irl.app', 'propersi.app'];
 
 /**
  * Maximum length of the optional `return` URL, checked on the raw value and on the
@@ -150,8 +150,9 @@ function validatedReturnUrl(raw: string | null): string | null {
   } catch {
     return null;
   }
-  const hostAllowed =
-    url.hostname === RETURN_URL_DOMAIN || url.hostname.endsWith(`.${RETURN_URL_DOMAIN}`);
+  const hostAllowed = RETURN_URL_DOMAINS.some(
+    (domain) => url.hostname === domain || url.hostname.endsWith(`.${domain}`),
+  );
   if (
     url.protocol !== 'https:' ||
     url.username !== '' ||
