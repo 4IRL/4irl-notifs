@@ -1432,6 +1432,21 @@ describe('App Delivery tab', () => {
     expect(deliveryClient.listDestinations).toHaveBeenCalledTimes(1);
   });
 
+  it('lists destinations exactly once on a direct #delivery load, and not again on re-opening', async () => {
+    window.history.replaceState(null, '', '/#delivery');
+    const user = userEvent.setup();
+    const deliveryClient = buildFakeDeliveryClient();
+    render(<App client={buildFakeClient()} deliveryClient={deliveryClient} destinationsEnabled />);
+
+    expect(await screen.findByText(strings.destinationsEmpty)).toBeInTheDocument();
+    expect(deliveryClient.listDestinations).toHaveBeenCalledTimes(1);
+
+    await user.click(tab(strings.tabProvisioning));
+    await user.click(tab(strings.tabDelivery));
+    expect(screen.getByText(strings.destinationsEmpty)).toBeInTheDocument();
+    expect(deliveryClient.listDestinations).toHaveBeenCalledTimes(1);
+  });
+
   it('lists deliveries only after the Delivery tab is first shown, gated by deliveryLogEnabled', async () => {
     const user = userEvent.setup();
     const deliveryClient = buildFakeDeliveryClient();
@@ -1640,7 +1655,7 @@ describe('App Delivery tab', () => {
       };
     }
 
-    it('mounts between Routes and Pending sends, and only after the Delivery tab is first shown', async () => {
+    it('mounts only after the Heartbeats tab is first shown, once, with the checker block above it', async () => {
       const user = userEvent.setup();
       const deliveryClient = buildFakeDeliveryClient();
       render(
@@ -1656,19 +1671,135 @@ describe('App Delivery tab', () => {
       await screen.findByText(strings.usersEmpty);
       expect(deliveryClient.listHeartbeats).not.toHaveBeenCalled();
 
-      await user.click(tab(strings.tabDelivery));
-      const routes = await screen.findByRole('heading', { name: strings.routesHeading });
+      await user.click(tab(strings.tabHeartbeats));
+      const checker = await screen.findByRole('heading', { name: strings.heartbeatCheckerLabel });
       const heartbeats = await screen.findByRole('heading', { name: strings.heartbeatsHeading });
-      const pending = await screen.findByRole('heading', { name: strings.pendingSendsHeading });
 
       expect(
-        routes.compareDocumentPosition(heartbeats) & Node.DOCUMENT_POSITION_FOLLOWING,
-      ).toBeTruthy();
-      expect(
-        heartbeats.compareDocumentPosition(pending) & Node.DOCUMENT_POSITION_FOLLOWING,
+        checker.compareDocumentPosition(heartbeats) & Node.DOCUMENT_POSITION_FOLLOWING,
       ).toBeTruthy();
       expect(await screen.findByText(strings.heartbeatsEmpty)).toBeInTheDocument();
       expect(deliveryClient.listHeartbeats).toHaveBeenCalledTimes(1);
+      expect(document.querySelectorAll('#heartbeats-heading')).toHaveLength(1);
+      expect(document.querySelector('#app-panel-heartbeats #heartbeats-heading')).not.toBeNull();
+
+      await user.click(tab(strings.tabDelivery));
+      expect(screen.getByRole('tabpanel', { name: strings.tabDelivery })).not.toContainElement(
+        screen.getByRole('heading', { name: strings.heartbeatsHeading, hidden: true }),
+      );
+      expect(deliveryClient.listHeartbeats).toHaveBeenCalledTimes(1);
+    });
+
+    it('has no Heartbeats tab when heartbeatsEnabled is false', () => {
+      render(
+        <App
+          client={buildFakeClient()}
+          deliveryClient={buildFakeDeliveryClient()}
+          destinationsEnabled
+        />,
+      );
+
+      expect(screen.queryByRole('tab', { name: strings.tabHeartbeats })).toBeNull();
+    });
+
+    it('lands a #heartbeats hash in a build without Heartbeats on Provisioning and rewrites the hash', async () => {
+      window.history.replaceState(null, '', '/#heartbeats');
+      render(
+        <App
+          client={buildFakeClient()}
+          deliveryClient={buildFakeDeliveryClient()}
+          destinationsEnabled
+        />,
+      );
+
+      await screen.findByText(strings.usersEmpty);
+      expect(tab(strings.tabProvisioning)).toHaveAttribute('aria-selected', 'true');
+      expect(window.location.hash).toBe('#provisioning');
+    });
+
+    it('a Heartbeats visit never opens the held gate; the later Delivery visit does, once', async () => {
+      const user = userEvent.setup();
+      const deliveryClient = buildFakeDeliveryClient();
+      render(
+        <App
+          client={buildFakeClient()}
+          deliveryClient={deliveryClient}
+          destinationsEnabled
+          heartbeatsEnabled
+        />,
+      );
+
+      await user.click(tab(strings.tabHeartbeats));
+      await screen.findByText(strings.heartbeatsEmpty);
+      expect(deliveryClient.getHeldMessages).not.toHaveBeenCalled();
+
+      await user.click(tab(strings.tabDelivery));
+      await waitFor(() => expect(deliveryClient.getHeldMessages).toHaveBeenCalledTimes(1));
+    });
+
+    it('Heartbeats-then-Delivery makes one listDestinations and one getReadiness, with the card ready', async () => {
+      const user = userEvent.setup();
+      const deliveryClient = buildFakeDeliveryClient();
+      render(
+        <App
+          client={buildFakeClient()}
+          deliveryClient={deliveryClient}
+          destinationsEnabled
+          heartbeatsEnabled
+        />,
+      );
+
+      await user.click(tab(strings.tabHeartbeats));
+      await screen.findByText(strings.heartbeatsEmpty);
+      await user.click(tab(strings.tabDelivery));
+
+      expect(await screen.findByText(strings.deliveryStatusReady)).toBeInTheDocument();
+      expect(screen.queryByText(strings.deliveryStatusChecking)).toBeNull();
+      expect(deliveryClient.listDestinations).toHaveBeenCalledTimes(1);
+      expect(deliveryClient.getReadiness).toHaveBeenCalledTimes(1);
+    });
+
+    it('a listDestinations failure reaches both the Destinations section and the Add-check hint', async () => {
+      const user = userEvent.setup();
+      const deliveryClient = buildFakeDeliveryClient({
+        listDestinations: vi.fn().mockRejectedValue(new Error('boom')),
+      });
+      render(
+        <App
+          client={buildFakeClient()}
+          deliveryClient={deliveryClient}
+          destinationsEnabled
+          heartbeatsEnabled
+        />,
+      );
+
+      await user.click(tab(strings.tabHeartbeats));
+      await screen.findByText(strings.heartbeatsEmpty);
+      const add = await screen.findByRole('button', { name: strings.addHeartbeatAction });
+      expect(await screen.findByText(strings.addHeartbeatHintError)).toBeInTheDocument();
+      expect(add).toHaveAttribute('aria-disabled', 'true');
+
+      await user.click(tab(strings.tabDelivery));
+      const destinationsSection = (
+        await screen.findByRole('heading', { name: strings.destinationsHeading })
+      ).closest('section');
+      expect(destinationsSection).not.toBeNull();
+      expect(
+        await within(destinationsSection as HTMLElement).findByText(strings.destinationsLoadError),
+      ).toBeInTheDocument();
+      expect(deliveryClient.listDestinations).toHaveBeenCalledTimes(1);
+    });
+
+    it('with only deliveryLogEnabled, a Delivery visit makes no listDestinations or getReadiness call', async () => {
+      const user = userEvent.setup();
+      const deliveryClient = buildFakeDeliveryClient();
+      render(<App client={buildFakeClient()} deliveryClient={deliveryClient} deliveryLogEnabled />);
+
+      await user.click(tab(strings.tabDelivery));
+      await screen.findByRole('heading', { name: strings.deliveryLogHeading });
+
+      expect(deliveryClient.listDestinations).not.toHaveBeenCalled();
+      expect(deliveryClient.getReadiness).not.toHaveBeenCalled();
     });
 
     it('is absent when the flag is off', async () => {
@@ -1733,8 +1864,9 @@ describe('App Delivery tab', () => {
         />,
       );
 
-      await user.click(tab(strings.tabDelivery));
+      await user.click(tab(strings.tabHeartbeats));
       await screen.findByText(strings.heartbeatsEmpty);
+      await user.click(tab(strings.tabDelivery));
       await user.click(await screen.findByRole('button', { name: 'Disable ops_discord' }));
       // Mounting Destinations, Routes and Heartbeats together made exactly one fetch.
       expect(deliveryClient.listDestinations).toHaveBeenCalledTimes(1);
@@ -1765,7 +1897,7 @@ describe('App Delivery tab', () => {
         />,
       );
 
-      await user.click(tab(strings.tabDelivery));
+      await user.click(tab(strings.tabHeartbeats));
       await screen.findByText(strings.heartbeatsEmpty);
       const add = await screen.findByRole('button', { name: strings.addHeartbeatAction });
       await waitFor(() => expect(add).not.toHaveAttribute('aria-disabled'));
@@ -1774,14 +1906,16 @@ describe('App Delivery tab', () => {
       const box = within(form).getByRole('checkbox', { name: /^ops_discord/ });
       expect(box.closest('label')).not.toHaveTextContent(strings.routeDestinationDisabledMark);
 
-      await user.click(screen.getByRole('button', { name: 'Disable ops_discord' }));
+      // The mutation happens on the Delivery tab, which hides the open add form.
+      await user.click(tab(strings.tabDelivery));
+      await user.click(await screen.findByRole('button', { name: 'Disable ops_discord' }));
       await user.click(screen.getByRole('button', { name: 'Confirm disable ops_discord' }));
 
       await screen.findByRole('button', { name: 'Enable ops_discord' });
       await waitFor(() =>
         expect(
           within(form)
-            .getByRole('checkbox', { name: /^ops_discord/ })
+            .getByRole('checkbox', { name: /^ops_discord/, hidden: true })
             .closest('label'),
         ).toHaveTextContent(strings.routeDestinationDisabledMark),
       );
@@ -1804,13 +1938,16 @@ describe('App Delivery tab', () => {
         />,
       );
 
-      await user.click(tab(strings.tabDelivery));
+      await user.click(tab(strings.tabHeartbeats));
       await screen.findByText(strings.heartbeatsEmpty);
       const add = await screen.findByRole('button', { name: strings.addHeartbeatAction });
       await waitFor(() => expect(add).not.toHaveAttribute('aria-disabled'));
 
+      await user.click(tab(strings.tabDelivery));
       await user.click(
-        screen.getByRole('button', { name: strings.deleteDestination({ name: 'ops_discord' }) }),
+        await screen.findByRole('button', {
+          name: strings.deleteDestination({ name: 'ops_discord' }),
+        }),
       );
       await user.click(
         screen.getByRole('button', {
@@ -1825,6 +1962,7 @@ describe('App Delivery tab', () => {
           }),
         ).toBeNull(),
       );
+      await user.click(tab(strings.tabHeartbeats));
       const addAfter = screen.getByRole('button', { name: strings.addHeartbeatAction });
       expect(addAfter).not.toHaveAttribute('aria-disabled');
       expect(addAfter).not.toHaveAttribute('aria-describedby');
@@ -1886,8 +2024,9 @@ describe('App delivery refresh after Remove App and binding approval', () => {
     );
     await screen.findByText('URLs4IRL');
     await user.click(screen.getByRole('tab', { name: strings.tabDelivery }));
-    await screen.findByText(strings.heartbeatsEmpty);
     await screen.findByText(strings.identitiesRequestsEmpty);
+    await user.click(screen.getByRole('tab', { name: strings.tabHeartbeats }));
+    await screen.findByText(strings.heartbeatsEmpty);
     await user.click(screen.getByRole('tab', { name: strings.tabProvisioning }));
     return user;
   }

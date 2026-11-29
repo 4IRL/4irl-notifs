@@ -252,3 +252,178 @@ for (const viewport of [
     });
   });
 }
+
+interface Box {
+  left: number;
+  right: number;
+}
+
+function tablistOf(page: Page): Locator {
+  return page.getByRole('tablist');
+}
+
+function fadeOf({ page, side }: { page: Page; side: 'start' | 'end' }): Locator {
+  return page.locator(`.app-tabs__fade--${side}`);
+}
+
+async function fadeOpacity(fade: Locator): Promise<string> {
+  return fade.evaluate((element) => getComputedStyle(element).opacity);
+}
+
+async function boxOf(locator: Locator): Promise<Box> {
+  const box = await locator.boundingBox();
+  if (box === null) {
+    throw new Error('element has no bounding box');
+  }
+  return { left: box.x, right: box.x + box.width };
+}
+
+/** Asserts `tab` lies inside the tablist's box and clear of every visible fade. */
+async function expectTabClearInRow({ page, tab }: { page: Page; tab: Locator }): Promise<void> {
+  const row = await boxOf(tablistOf(page));
+  const box = await boxOf(tab);
+  expect(box.left).toBeGreaterThanOrEqual(row.left - 1);
+  expect(box.right).toBeLessThanOrEqual(row.right + 1);
+  for (const side of ['start', 'end'] as const) {
+    const fade = fadeOf({ page, side });
+    if ((await fadeOpacity(fade)) === '1') {
+      const fadeBox = await boxOf(fade);
+      expect(box.right <= fadeBox.left + 1 || box.left >= fadeBox.right - 1).toBe(true);
+    }
+  }
+}
+
+/**
+ * A tall spacer keeps the page scrollable whichever panel is shown (a shorter panel would
+ * otherwise clamp scrollY and mask or fake a page jump), then scrolls the page to `scrollTo`.
+ */
+async function addPageSpacer({ page, scrollTo }: { page: Page; scrollTo: number }): Promise<void> {
+  await page.evaluate((top) => {
+    const spacer = document.createElement('div');
+    spacer.style.height = '3000px';
+    document.body.append(spacer);
+    window.scrollTo(0, top);
+  }, scrollTo);
+}
+
+test.describe('Tab row at 320px', () => {
+  test.beforeEach(async ({ page }) => {
+    await setup(page, { width: 320, height: 700 });
+  });
+
+  test('the row overflows and shows only the end fade at scroll start', async ({ page }) => {
+    const overflow = await tablistOf(page).evaluate((element) => ({
+      scrollWidth: element.scrollWidth,
+      clientWidth: element.clientWidth,
+    }));
+    expect(overflow.scrollWidth).toBeGreaterThan(overflow.clientWidth);
+    await expect.poll(() => fadeOpacity(fadeOf({ page, side: 'end' }))).toBe('1');
+    expect(await fadeOpacity(fadeOf({ page, side: 'start' }))).toBe('0');
+    await expectNoPageOverflow(page);
+  });
+
+  test('End selects the last tab, clear of the fade, without moving the page', async ({ page }) => {
+    await addPageSpacer({ page, scrollTo: 120 });
+    // The test's own focus() may scroll the page to the tab; measure after it.
+    await page.getByRole('tab', { name: 'Provisioning' }).focus();
+    const scrollBefore = await page.evaluate(() => window.scrollY);
+    await page.keyboard.press('End');
+    const last = page.getByRole('tab').last();
+    await expect(last).toHaveAttribute('aria-selected', 'true');
+    await expect.poll(() => fadeOpacity(fadeOf({ page, side: 'start' }))).toBe('1');
+    expect(await fadeOpacity(fadeOf({ page, side: 'end' }))).toBe('0');
+    await expectTabClearInRow({ page, tab: last });
+    expect(await page.evaluate(() => window.scrollY)).toBe(scrollBefore);
+  });
+
+  test('selecting a tab after scrolling the row away brings it back into view', async ({
+    page,
+  }) => {
+    const tabs = page.getByRole('tab');
+    // el.click() selects without Playwright's own scroll-into-view, so only the app can bring
+    // the tab back (this guards the offsetLeft basis).
+    async function selectWithoutScrolling(tab: Locator): Promise<void> {
+      await tab.evaluate((element) => {
+        element.click();
+      });
+    }
+    async function scrollRowTo(position: 'start' | 'middle' | 'end'): Promise<void> {
+      await tablistOf(page).evaluate((element, where) => {
+        const max = element.scrollWidth - element.clientWidth;
+        element.scrollLeft = where === 'start' ? 0 : where === 'middle' ? max / 2 : max;
+      }, position);
+    }
+
+    await selectWithoutScrolling(tabs.nth(1));
+    await scrollRowTo('end');
+    await selectWithoutScrolling(tabs.first());
+    await expect(tabs.first()).toHaveAttribute('aria-selected', 'true');
+    await expectTabClearInRow({ page, tab: tabs.first() });
+    await expect.poll(() => fadeOpacity(fadeOf({ page, side: 'start' }))).toBe('0');
+
+    await scrollRowTo('start');
+    await selectWithoutScrolling(tabs.last());
+    await expect(tabs.last()).toHaveAttribute('aria-selected', 'true');
+    await expectTabClearInRow({ page, tab: tabs.last() });
+
+    await scrollRowTo('middle');
+    await selectWithoutScrolling(tabs.nth(1));
+    await expect(tabs.nth(1)).toHaveAttribute('aria-selected', 'true');
+    await expectTabClearInRow({ page, tab: tabs.nth(1) });
+  });
+
+  test('a hash-driven selection scrolls only the row', async ({ page }) => {
+    await addPageSpacer({ page, scrollTo: 150 });
+    const scrollBefore = await page.evaluate(() => window.scrollY);
+    await page.evaluate(() => {
+      window.location.hash = '#heartbeats';
+    });
+    await expect(page.getByRole('tab', { name: 'Heartbeats' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    await expectTabClearInRow({ page, tab: page.getByRole('tab', { name: 'Heartbeats' }) });
+    expect(await page.evaluate(() => window.scrollY)).toBe(scrollBefore);
+  });
+
+  test('a direct load on #heartbeats does not scroll the page', async ({ page }) => {
+    // beforeEach already loaded '/'; leave the document so this is a real initial load, not a
+    // same-document hash navigation (route mocks persist across navigations).
+    await page.goto('about:blank');
+    await page.goto('/#heartbeats');
+    await expect(page.getByRole('tab', { name: 'Heartbeats' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    await expectTabClearInRow({ page, tab: page.getByRole('tab', { name: 'Heartbeats' }) });
+    expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  });
+
+  test('the fades never take pointer events', async ({ page }) => {
+    for (const side of ['start', 'end'] as const) {
+      const events = await fadeOf({ page, side }).evaluate(
+        (element) => getComputedStyle(element).pointerEvents,
+      );
+      expect(events).toBe('none');
+    }
+  });
+
+  test('resizing to 1280px hides both fades', async ({ page }) => {
+    await expect.poll(() => fadeOpacity(fadeOf({ page, side: 'end' }))).toBe('1');
+    await page.setViewportSize({ width: 1280, height: 700 });
+    await expect.poll(() => fadeOpacity(fadeOf({ page, side: 'end' }))).toBe('0');
+    expect(await fadeOpacity(fadeOf({ page, side: 'start' }))).toBe('0');
+  });
+});
+
+test.describe('Tab row at 390px', () => {
+  test('no page overflow and every tab is a touch-height target', async ({ page }) => {
+    await setup(page, { width: 390, height: 800 });
+    await expectNoPageOverflow(page);
+    const tabs = page.getByRole('tab');
+    const count = await tabs.count();
+    for (let index = 0; index < count; index += 1) {
+      await expectTouchTarget(tabs.nth(index));
+    }
+  });
+});

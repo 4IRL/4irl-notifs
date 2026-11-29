@@ -1,23 +1,20 @@
-import { useCallback, useEffect, useId, useState } from 'react';
+import { useId } from 'react';
 import type { JSX } from 'react';
 
-import type {
-  DeliveryApiClient,
-  HeartbeatCheckerStatus,
-  ReadinessResult,
-} from '../api/deliveryClient';
+import type { ReadinessResult } from '../api/deliveryClient';
 import { heldTotal } from '../heldCounts';
 import type { HeldCounts } from '../heldCounts';
-import { useLatestRequest } from '../hooks/useLatestRequest';
 import { strings } from '../strings';
-import { formatRelativePast } from './formatRelative';
 import { formatDateTimeZone } from './formatLocalTime';
 import { RefreshButton } from './RefreshButton';
 import './DeliveryStatusCard.css';
 import './visuallyHidden.css';
 
 interface DeliveryStatusCardProps {
-  client: DeliveryApiClient;
+  /** The shared readiness result; null while a check is in flight. */
+  result: ReadinessResult | null;
+  /** Clears and reloads the shared readiness result. */
+  onReload: () => void;
   /** The App-level held snapshot, shared with the Apps tables. */
   held: HeldCounts;
   /** Re-fetches the held snapshot; called alongside the readiness reload. */
@@ -56,29 +53,18 @@ function pillFor(result: ReadinessResult | null): { label: string; modifier: str
   }
 }
 
-function heartbeatCheckerFact({
-  checker,
-  now,
-}: {
-  checker: HeartbeatCheckerStatus;
-  now: number;
-}): string {
-  const lastRun =
-    checker.lastTickAt === null
-      ? strings.heartbeatCheckerNever
-      : formatRelativePast({ at: checker.lastTickAt, now });
-  return checker.stale
-    ? strings.heartbeatCheckerStalled({ lastRun })
-    : strings.heartbeatCheckerRunning({ lastRun });
-}
-
 /**
- * delivery-api readiness card. Mounted by the Delivery tab on its first
- * activation, so it fetches once there; only the manual Refresh reloads. A
- * delivery-api outage is rendered here only and never touches the shared
- * provisioning error banner.
+ * delivery-api readiness card. The readiness result is loaded once by the
+ * App-level `useReadiness`; only the manual Refresh reloads. A delivery-api
+ * outage is rendered here only and never touches the shared provisioning
+ * error banner.
  */
-export function DeliveryStatusCard({ client, held, onRefreshHeld }: DeliveryStatusCardProps) {
+export function DeliveryStatusCard({
+  result,
+  onReload,
+  held,
+  onRefreshHeld,
+}: DeliveryStatusCardProps) {
   const heldHintId = useId();
   const unassignedHintId = useId();
   const heldCount = heldTotal(held);
@@ -86,31 +72,6 @@ export function DeliveryStatusCard({ client, held, onRefreshHeld }: DeliveryStat
   const showHeldHint = held.status === 'ready' && heldCount > 0;
   const showUnassignedHint = held.status === 'ready' && unassignedCount > 0;
   // null means a check is in flight.
-  const [result, setResult] = useState<ReadinessResult | null>(null);
-  // When the result was fetched; "last run" is relative to it, not to render time.
-  const [loadedAt, setLoadedAt] = useState(() => Date.now());
-  const track = useLatestRequest();
-
-  // Promise-chain style (see App.tsx): every setState runs inside a promise
-  // callback, asynchronous to the react-hooks/set-state-in-effect rule.
-  const load = useCallback(
-    (): Promise<void> =>
-      track(client.getReadiness()).then((outcome) => {
-        if (outcome.stale) {
-          return;
-        }
-        setResult(
-          outcome.ok ? outcome.value : { kind: 'unreachable', message: strings.genericError },
-        );
-        setLoadedAt(Date.now());
-      }),
-    [client, track],
-  );
-
-  useEffect(() => {
-    void load();
-  }, [load]);
-
   const checking = result === null;
   const pill = pillFor(result);
   const hasSchema = result !== null && (result.kind === 'ok' || result.kind === 'schema_mismatch');
@@ -131,8 +92,7 @@ export function DeliveryStatusCard({ client, held, onRefreshHeld }: DeliveryStat
           className="status-card__refresh"
           busy={checking}
           onClick={() => {
-            setResult(null);
-            void load();
+            onReload();
             onRefreshHeld();
           }}
         />
@@ -161,12 +121,6 @@ export function DeliveryStatusCard({ client, held, onRefreshHeld }: DeliveryStat
                         timestamp: result.lastMigrationFailure.failedAt,
                       }),
                     })}
-              </dd>
-            </div>
-            <div>
-              <dt>{strings.heartbeatCheckerLabel}</dt>
-              <dd className={result.heartbeatChecker.stale ? 'status-card__stalled' : undefined}>
-                {heartbeatCheckerFact({ checker: result.heartbeatChecker, now: loadedAt })}
               </dd>
             </div>
           </dl>
@@ -203,9 +157,6 @@ export function DeliveryStatusCard({ client, held, onRefreshHeld }: DeliveryStat
         <p id={unassignedHintId} className="status-card__hint">
           {strings.unassignedAlertsHint}
         </p>
-      )}
-      {hasSchema && result.heartbeatChecker.stale && (
-        <p className="status-card__warn">{strings.heartbeatCheckerStalledWarning}</p>
       )}
       {result !== null && result.kind === 'ok' && result.lastMigrationFailure !== null && (
         <p className="status-card__warn">

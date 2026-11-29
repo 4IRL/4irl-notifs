@@ -99,7 +99,7 @@ async function setupHeartbeat(page: Page): Promise<Fixture> {
     destinations: [destinationWire({ name: 'hook1', type: 'webhook' })],
     heartbeats: [heartbeatWire({ id: 1, name: 'nightly_backup' })],
   });
-  await page.goto('/#delivery');
+  await page.goto('/#heartbeats');
   await expect(page.locator('.heartbeats__table tbody tr')).toHaveCount(1);
   return mock;
 }
@@ -646,7 +646,7 @@ for (const viewport of VIEWPORTS) {
           }),
         ],
       });
-      await page.goto('/#delivery');
+      await page.goto('/#heartbeats');
       await expect(page.locator('.heartbeats__table tbody tr')).toHaveCount(1);
       await HEARTBEAT_CASE.open({ page, compact });
       const dialog = page.getByRole('dialog', { name: HEARTBEAT_CASE.dialogName, exact: true });

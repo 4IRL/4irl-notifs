@@ -15,6 +15,7 @@ import type {
   PersonalDestinationSummary,
   RouteSummary,
 } from '../api/deliveryClient';
+import { useDestinations } from '../hooks/useDestinations';
 import { strings } from '../strings';
 import { accessibleNameOf, labelInNameViolations } from '../test-labels';
 import { setCompactViewport } from '../test-viewport';
@@ -129,8 +130,21 @@ const APP_OWNED = {
   ownerAppId: 'chores4irl',
 } as const;
 
+function DestinationsHost({ client }: { client: DeliveryApiClient }) {
+  const destinations = useDestinations({ client, enabled: true, started: true, refreshSignal: 0 });
+  return (
+    <DestinationsSection
+      client={client}
+      state={destinations.state}
+      errorMessage={destinations.errorMessage}
+      reload={destinations.reload}
+      latestDestinations={destinations.latestDestinations}
+    />
+  );
+}
+
 function renderDestinations(client: DeliveryApiClient) {
-  return render(<DestinationsSection client={client} />);
+  return render(<DestinationsHost client={client} />);
 }
 
 describe('Destinations table, narrow layout', () => {

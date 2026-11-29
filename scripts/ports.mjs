@@ -7,6 +7,9 @@
 // with its own disjoint base, 8300 + slot (8301..8399), clear of the ntfy/API range 8090..8289.
 // SETUP_WEB_PORT / SETUP_E2E_PORT (setup-web/) follow the web pair's +100 offset pattern from
 // their defaults 5473 / 4473: 5573 + slot (5574..5672) and 4573 + slot (4574..4672).
+// The web e2e Apps-off preview port is not a stored key: web/worktree-ports.ts derives it as
+// E2E_PORT + 100 (4273 for the primary clone, 4374..4472 across slots 1-99), or E2E_APPS_OFF_PORT.
+// The slot allocator still requires it to be free (see appsOffPort), so a busy one skips the slot.
 
 import fs from 'node:fs';
 import net from 'node:net';
@@ -27,6 +30,7 @@ export const REPO_ROOT = path.resolve(fileURLToPath(new URL('..', import.meta.ur
 
 const PORT_KEYS = Object.keys(DEFAULT_PORTS);
 const SLOT_COUNT = 99;
+const APPS_OFF_PORT_OFFSET = 100;
 const SLUG_SALT = '4irl-notifs:';
 
 const CRC_TABLE = (() => {
@@ -93,6 +97,11 @@ export function slotPorts(slot) {
   };
 }
 
+/** The derived Apps-off e2e preview port for a slot (E2E_PORT + 100); not written to .worktree.env. */
+export function appsOffPort(slot) {
+  return slotPorts(slot).E2E_PORT + APPS_OFF_PORT_OFFSET;
+}
+
 /** Resolves true when the port can be bound on 0.0.0.0 (IPv4 only); only EADDRINUSE means held. */
 export function probePort(port) {
   return new Promise((resolve, reject) => {
@@ -140,6 +149,7 @@ export async function resolvePorts({
     const claimedPorts = new Set();
     for (const claimedSlot of claimedSlots) {
       for (const port of Object.values(slotPorts(claimedSlot))) claimedPorts.add(port);
+      claimedPorts.add(appsOffPort(claimedSlot));
     }
     const start = crc32(`${SLUG_SALT}${slug}`) % SLOT_COUNT;
     let found = null;
@@ -147,7 +157,7 @@ export async function resolvePorts({
       const candidate = ((start + i) % SLOT_COUNT) + 1;
       if (claimedSlots.has(candidate)) continue;
       const candidatePorts = slotPorts(candidate);
-      const values = Object.values(candidatePorts);
+      const values = [...Object.values(candidatePorts), appsOffPort(candidate)];
       if (values.some((port) => claimedPorts.has(port))) continue;
       let free = true;
       for (const port of values) {

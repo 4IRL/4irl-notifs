@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { webPorts } from './worktree-ports.ts';
 
-const DEFAULTS = { apiPort: 8091, webPort: 5173, e2ePort: 4173, deliveryPort: 8300 };
+const DEFAULTS = {
+  apiPort: 8091,
+  webPort: 5173,
+  e2ePort: 4173,
+  deliveryPort: 8300,
+  appsOffE2ePort: 4273,
+};
 
 describe('webPorts', () => {
   it('returns defaults with no file and empty env', () => {
@@ -15,6 +21,7 @@ describe('webPorts', () => {
       webPort: 5300,
       e2ePort: 4173,
       deliveryPort: 8300,
+      appsOffE2ePort: 4273,
     });
   });
 
@@ -32,6 +39,7 @@ describe('webPorts', () => {
       webPort: 5400,
       e2ePort: 4300,
       deliveryPort: 8300,
+      appsOffE2ePort: 4400,
     });
   });
 
@@ -40,7 +48,33 @@ describe('webPorts', () => {
     expect(webPorts({ fileText, env: {} })).toEqual({
       ...DEFAULTS,
       e2ePort: 4300,
+      appsOffE2ePort: 4400,
     });
+  });
+
+  it('defaults the Apps-off port to e2ePort + 100, also when E2E_PORT is overridden', () => {
+    expect(webPorts({ fileText: null, env: {} }).appsOffE2ePort).toBe(4273);
+    expect(webPorts({ fileText: null, env: { E2E_PORT: '4350' } }).appsOffE2ePort).toBe(4450);
+  });
+
+  it('resolves E2E_APPS_OFF_PORT from env and from file, env over file', () => {
+    expect(webPorts({ fileText: null, env: { E2E_APPS_OFF_PORT: '4900' } }).appsOffE2ePort).toBe(
+      4900,
+    );
+    expect(webPorts({ fileText: 'E2E_APPS_OFF_PORT=4901\n', env: {} }).appsOffE2ePort).toBe(4901);
+    expect(
+      webPorts({ fileText: 'E2E_APPS_OFF_PORT=4901\n', env: { E2E_APPS_OFF_PORT: '4902' } })
+        .appsOffE2ePort,
+    ).toBe(4902);
+  });
+
+  it('throws on an invalid E2E_APPS_OFF_PORT', () => {
+    expect(() => webPorts({ fileText: null, env: { E2E_APPS_OFF_PORT: 'abc' } })).toThrow(
+      /E2E_APPS_OFF_PORT.*abc/,
+    );
+    expect(() => webPorts({ fileText: 'E2E_APPS_OFF_PORT=0\n', env: {} })).toThrow(
+      /E2E_APPS_OFF_PORT/,
+    );
   });
 
   it('treats an empty-string env value as unset', () => {

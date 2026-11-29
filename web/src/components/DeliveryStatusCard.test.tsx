@@ -1,28 +1,48 @@
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { StrictMode } from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import type { DeliveryApiClient, ReadinessResult } from '../api/deliveryClient';
 import { strings } from '../strings';
 import { useTimeZone } from '../test-timezone';
 import type { HeldCounts } from '../heldCounts';
+import { StatusCardHost as DeliveryStatusCard } from '../test-readiness-host';
 import { DeliveryStatusCard as StatusCard } from './DeliveryStatusCard';
 
-const READY_EMPTY: HeldCounts = { status: 'ready', byApp: new Map(), unassignedTotal: 0 };
+// The card is driven through props; the host feeds it from `useReadiness` like App does.
 
-// Existing readiness tests do not care about held rows: default to a ready, empty snapshot.
-function DeliveryStatusCard({
-  client,
-  held = READY_EMPTY,
-  onRefreshHeld = () => undefined,
-}: {
-  client: DeliveryApiClient;
-  held?: HeldCounts;
-  onRefreshHeld?: () => void;
-}) {
-  return <StatusCard client={client} held={held} onRefreshHeld={onRefreshHeld} />;
-}
+describe('DeliveryStatusCard props', () => {
+  it('renders the given result and calls onReload then onRefreshHeld on Refresh', async () => {
+    const user = userEvent.setup();
+    const calls: string[] = [];
+    render(
+      <StatusCard
+        result={{ kind: 'unavailable' }}
+        onReload={() => calls.push('reload')}
+        held={{ status: 'loading' }}
+        onRefreshHeld={() => calls.push('held')}
+      />,
+    );
+
+    expect(screen.getByText(strings.deliveryStatusUnavailable)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: strings.deliveryStatusRefresh }));
+    expect(calls).toEqual(['reload', 'held']);
+  });
+
+  it('shows Checking for a null result', () => {
+    render(
+      <StatusCard
+        result={null}
+        onReload={() => undefined}
+        held={{ status: 'loading' }}
+        onRefreshHeld={() => undefined}
+      />,
+    );
+
+    expect(screen.getByRole('status')).toHaveTextContent(strings.deliveryStatusChecking);
+  });
+});
 
 function clientReturning(getReadiness: DeliveryApiClient['getReadiness']): DeliveryApiClient {
   return { getReadiness } as DeliveryApiClient;
@@ -87,89 +107,25 @@ describe('DeliveryStatusCard', () => {
     await screen.findByText(strings.deliveryStatusReady);
     expect(details).toHaveTextContent(strings.deliveryStatusSchemaLabel);
     expect(details).toHaveTextContent('4 of 4');
-    expect(details).toHaveTextContent(strings.heartbeatCheckerLabel);
+    expect(details).not.toHaveTextContent(strings.heartbeatCheckerLabel);
   });
 
-  describe('heartbeat checker fact', () => {
-    function readyWith(heartbeatChecker: { lastTickAt: string | null; stale: boolean }) {
-      return clientWith({
-        kind: 'ok',
-        schemaVersion: 4,
-        expectedSchemaVersion: 4,
-        lastMigrationFailure: null,
-        heartbeatChecker,
-      });
-    }
+  it('no longer renders the checker fact or the stalled warning, even for a stale result', async () => {
+    render(
+      <DeliveryStatusCard
+        client={clientWith({
+          kind: 'ok',
+          schemaVersion: 4,
+          expectedSchemaVersion: 4,
+          lastMigrationFailure: null,
+          heartbeatChecker: { lastTickAt: null, stale: true },
+        })}
+      />,
+    );
 
-    const NOW = '2026-10-19T09:00:00Z';
-
-    // Only Date is faked (timers stay real), so the card's "last run" is exact.
-    function freezeClock() {
-      vi.useFakeTimers({ toFake: ['Date'] });
-      vi.setSystemTime(new Date(NOW));
-    }
-
-    afterEach(() => {
-      vi.useRealTimers();
-    });
-
-    it('shows Running with the relative last run and no warning while fresh', async () => {
-      freezeClock();
-      render(
-        <DeliveryStatusCard
-          client={readyWith({ lastTickAt: '2026-10-19T08:59:48Z', stale: false })}
-        />,
-      );
-
-      expect(await screen.findByText(strings.heartbeatCheckerLabel)).toBeInTheDocument();
-      expect(screen.getByText('Running · last run 12 s ago')).toBeInTheDocument();
-      expect(screen.queryByText(strings.heartbeatCheckerStalledWarning)).not.toBeInTheDocument();
-    });
-
-    it('shows Stalled in the accent colour plus the warning, while the pill still says Ready', async () => {
-      freezeClock();
-      render(
-        <DeliveryStatusCard
-          client={readyWith({ lastTickAt: '2026-10-19T08:53:00Z', stale: true })}
-        />,
-      );
-
-      const fact = await screen.findByText('Stalled · last run 7 min ago');
-      expect(fact).toHaveClass('status-card__stalled');
-      expect(screen.getByText(strings.heartbeatCheckerStalledWarning)).toBeInTheDocument();
-      expect(screen.getByText(strings.deliveryStatusReady)).toBeInTheDocument();
-      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-    });
-
-    it('shows never for a checker that has not ticked', async () => {
-      render(<DeliveryStatusCard client={readyWith({ lastTickAt: null, stale: true })} />);
-
-      expect(await screen.findByText('Stalled · last run never')).toBeInTheDocument();
-      expect(screen.getByText(strings.heartbeatCheckerStalledWarning)).toBeInTheDocument();
-    });
-
-    it('shows the fact on a schema mismatch too', async () => {
-      render(
-        <DeliveryStatusCard
-          client={clientWith({
-            kind: 'schema_mismatch',
-            schemaVersion: 3,
-            expectedSchemaVersion: 4,
-            lastMigrationFailure: null,
-            heartbeatChecker: { lastTickAt: null, stale: true },
-          })}
-        />,
-      );
-
-      expect(await screen.findByText('Stalled · last run never')).toBeInTheDocument();
-    });
-
-    it('omits the fact when the service is unavailable', async () => {
-      render(<DeliveryStatusCard client={clientWith({ kind: 'unavailable' })} />);
-
-      await screen.findByText(strings.deliveryStatusUnavailable);
-      expect(screen.queryByText(strings.heartbeatCheckerLabel)).not.toBeInTheDocument();
-    });
+    await screen.findByText(strings.deliveryStatusReady);
+    expect(screen.queryByText(strings.heartbeatCheckerLabel)).not.toBeInTheDocument();
+    expect(screen.queryByText(strings.heartbeatCheckerStalledWarning)).not.toBeInTheDocument();
   });
 
   it('renders ready with a failed newer migration as a warning, not an alert', async () => {

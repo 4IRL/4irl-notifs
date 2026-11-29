@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '../api/client';
 import type { DeliveryApiClient, DestinationSummary } from '../api/deliveryClient';
+import { useDestinations } from '../hooks/useDestinations';
 import { strings } from '../strings';
 import { useTimeZone } from '../test-timezone';
 import { DestinationsSection } from './DestinationsSection';
@@ -98,8 +99,28 @@ function buildClient(overrides: Partial<DeliveryApiClient> = {}): DeliveryApiCli
   };
 }
 
+/** Owns `useDestinations` the way App does, since the section receives the shared list as props. */
+function SectionHost({
+  client,
+  refreshSignal = 0,
+}: {
+  client: DeliveryApiClient;
+  refreshSignal?: number;
+}) {
+  const destinations = useDestinations({ client, enabled: true, started: true, refreshSignal });
+  return (
+    <DestinationsSection
+      client={client}
+      state={destinations.state}
+      errorMessage={destinations.errorMessage}
+      reload={destinations.reload}
+      latestDestinations={destinations.latestDestinations}
+    />
+  );
+}
+
 function renderSection(client: DeliveryApiClient) {
-  return render(<DestinationsSection client={client} />);
+  return render(<SectionHost client={client} />);
 }
 
 function button(name: string) {
@@ -343,6 +364,8 @@ describe('enable, disable and delete', () => {
 
     update.resolve(undefined);
     await waitFor(() => expect(button('Enable ops')).toHaveFocus());
+    // One initial load plus exactly one reload for the mutation.
+    expect(listDestinations).toHaveBeenCalledTimes(2);
   });
 
   it('enables in one click', async () => {
@@ -1457,10 +1480,10 @@ describe('overlapping refreshes', () => {
 describe('refresh signal', () => {
   it('fetches once on mount and exactly once more when the signal changes', async () => {
     const client = buildClient();
-    const { rerender } = render(<DestinationsSection client={client} refreshSignal={0} />);
+    const { rerender } = render(<SectionHost client={client} refreshSignal={0} />);
     await waitFor(() => expect(client.listDestinations).toHaveBeenCalledTimes(1));
 
-    rerender(<DestinationsSection client={client} refreshSignal={1} />);
+    rerender(<SectionHost client={client} refreshSignal={1} />);
 
     await waitFor(() => expect(client.listDestinations).toHaveBeenCalledTimes(2));
   });
