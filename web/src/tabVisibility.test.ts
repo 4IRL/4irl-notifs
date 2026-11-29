@@ -6,9 +6,6 @@ const ALL_OFF = {
   destinationsEnabled: false,
   appsSectionEnabled: false,
   appIdentitiesEnabled: false,
-  personalDestinationsEnabled: false,
-  pendingSendsEnabled: false,
-  deliveryLogEnabled: false,
   heartbeatsSectionEnabled: false,
 };
 
@@ -25,9 +22,6 @@ describe('tabVisibility', () => {
       tabVisibility({
         ...ALL_OFF,
         destinationsEnabled: true,
-        personalDestinationsEnabled: true,
-        pendingSendsEnabled: true,
-        deliveryLogEnabled: true,
         heartbeatsSectionEnabled: true,
       }).apps,
     ).toBe(false);
@@ -40,9 +34,6 @@ describe('tabVisibility', () => {
         ...ALL_OFF,
         appsSectionEnabled: true,
         appIdentitiesEnabled: true,
-        personalDestinationsEnabled: true,
-        pendingSendsEnabled: true,
-        deliveryLogEnabled: true,
         heartbeatsSectionEnabled: true,
       }).routing,
     ).toBe(false);

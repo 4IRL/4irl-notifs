@@ -45,7 +45,7 @@ import { tabVisibility } from './tabVisibility';
 import './App.css';
 
 // Old bookmarks: the retired Provisioning and Delivery tabs map to the tabs that now hold their
-// sections (PR 3 sends `delivery` to Overview).
+// sections.
 const LEGACY_TAB_HASHES: Readonly<Record<string, TabId>> = {
   provisioning: 'people',
   delivery: 'routing',
@@ -685,9 +685,6 @@ function App({
     destinationsEnabled,
     appsSectionEnabled,
     appIdentitiesEnabled,
-    personalDestinationsEnabled,
-    pendingSendsEnabled,
-    deliveryLogEnabled,
     heartbeatsSectionEnabled,
   });
 

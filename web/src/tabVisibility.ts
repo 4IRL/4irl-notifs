@@ -3,9 +3,6 @@ interface TabVisibilityFlags {
   /** VITE_APPS_ENABLED: the Apps section (Add app, Apps table, Unregistered apps). */
   appsSectionEnabled?: boolean;
   appIdentitiesEnabled?: boolean;
-  personalDestinationsEnabled?: boolean;
-  pendingSendsEnabled?: boolean;
-  deliveryLogEnabled?: boolean;
   /** `destinationsEnabled && heartbeatsEnabled`, computed by the caller. */
   heartbeatsSectionEnabled?: boolean;
 }
