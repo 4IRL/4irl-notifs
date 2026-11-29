@@ -133,6 +133,23 @@ function sectionByHeading(name: string): HTMLElement {
   return section;
 }
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+/** Lets any stray follow-up fetch land so an "exactly N" count assertion is meaningful. */
+async function settle() {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  });
+}
+
 afterEach(() => {
   vi.restoreAllMocks();
 });
@@ -1733,7 +1750,7 @@ describe('App tabs', () => {
         expect(tab(label)).toHaveAttribute('aria-selected', 'true');
         expect(window.location.hash).toBe(canonical);
         expect(window.history.length).toBe(lengthBefore);
-        expect(document.activeElement).toBe(focusBefore);
+        expect(document.activeElement === focusBefore).toBe(true);
       },
     );
 
@@ -2360,13 +2377,6 @@ describe('App delivery refresh after Remove App and binding approval', () => {
     );
   }
 
-  /** Lets any stray follow-up fetch land so an "exactly N" count assertion is meaningful. */
-  async function settle() {
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    });
-  }
-
   function deliveryFetchCounts(deliveryClient: DeliveryApiClient) {
     return [
       vi.mocked(deliveryClient.listDestinations).mock.calls.length,
@@ -2497,16 +2507,6 @@ describe('App held snapshot', () => {
     window.history.replaceState(null, '', '/');
   });
 
-  function deferred<T>() {
-    let resolve!: (value: T) => void;
-    let reject!: (error: unknown) => void;
-    const promise = new Promise<T>((res, rej) => {
-      resolve = res;
-      reject = rej;
-    });
-    return { promise, resolve, reject };
-  }
-
   function heldPayload({
     counts,
     unassignedTotal = 0,
@@ -2564,12 +2564,6 @@ describe('App held snapshot', () => {
         destinationsEnabled={destinationsEnabled}
       />,
     );
-  }
-
-  async function settle() {
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    });
   }
 
   async function clickCardRefresh(user: ReturnType<typeof userEvent.setup>) {
@@ -3033,22 +3027,6 @@ describe('App shared error banner', () => {
     window.history.replaceState(null, '', '/');
   });
 
-  function makeDeferred<T>() {
-    let resolve!: (value: T) => void;
-    let reject!: (error: unknown) => void;
-    const promise = new Promise<T>((res, rej) => {
-      resolve = res;
-      reject = rej;
-    });
-    return { promise, resolve, reject };
-  }
-
-  async function settle() {
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    });
-  }
-
   // The shared banner elements only (the status card's own alerts use another class).
   function banners(): Element[] {
     return Array.from(document.querySelectorAll('.app__error'));
@@ -3102,7 +3080,7 @@ describe('App shared error banner', () => {
     }
 
     await user.click(screen.getByRole('tab', { name: strings.tabRouting }));
-    expect(screen.getByText(text)).toBe(banner);
+    expect(screen.getByText(text) === banner).toBe(true);
     expect(banner.isConnected).toBe(true);
   });
 
@@ -3184,7 +3162,7 @@ describe('App shared error banner', () => {
 
     await screen.findByText(strings.usersLoadFailed({ detail: 'users down' }));
     expect(banners().length).toBe(1);
-    expect(screen.getByRole('main').firstElementChild).toBe(onlyBanner());
+    expect(screen.getByRole('main').firstElementChild === onlyBanner()).toBe(true);
   });
 
   it('clears a users-load error on a later successful load', async () => {
@@ -3214,7 +3192,7 @@ describe('App shared error banner', () => {
     await submitProvision();
     await waitFor(() => expect(actionClient.listUsers).toHaveBeenCalledTimes(2));
     await settle();
-    expect(onlyBanner()).toBe(before);
+    expect(onlyBanner() === before).toBe(true);
     expect(before).toHaveTextContent(failedText);
   });
 
@@ -3237,8 +3215,8 @@ describe('App shared error banner', () => {
 
   describe('out-of-order refreshUsers', () => {
     async function renderWithTwoPendingLoads() {
-      const first = makeDeferred<UserSummaryRow[]>();
-      const second = makeDeferred<UserSummaryRow[]>();
+      const first = deferred<UserSummaryRow[]>();
+      const second = deferred<UserSummaryRow[]>();
       const listUsers = vi
         .fn()
         .mockReturnValueOnce(first.promise)
@@ -3334,14 +3312,14 @@ describe('App shared error banner', () => {
     await submitProvision();
     await waitFor(() => expect(listUsers).toHaveBeenCalledTimes(2));
     await settle();
-    expect(onlyBanner()).toBe(actionBanner);
+    expect(onlyBanner() === actionBanner).toBe(true);
     expect(screen.queryByText(/users down/)).toBeNull();
 
     // A newest successful refresh leaves it alone too, with no users-load banner at any point.
     await submitProvision();
     await waitFor(() => expect(listUsers).toHaveBeenCalledTimes(3));
     await settle();
-    expect(onlyBanner()).toBe(actionBanner);
+    expect(onlyBanner() === actionBanner).toBe(true);
     expect(actionBanner).toHaveTextContent(failedText);
     expect(screen.queryByText(/users down/)).toBeNull();
 

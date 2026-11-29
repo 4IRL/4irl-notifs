@@ -265,7 +265,7 @@ describe('AppTabs', () => {
       const alerts = screen.getAllByRole('alert');
       expect(alerts).toHaveLength(1);
       const main = screen.getByRole('main');
-      expect(main.firstElementChild).toBe(alerts[0]);
+      expect(main.firstElementChild === alerts[0]).toBe(true);
       expect(alerts[0].closest('[role="tabpanel"]')).toBeNull();
     });
 
@@ -274,7 +274,7 @@ describe('AppTabs', () => {
       await userEvent.click(heartbeatsTab());
 
       expect(screen.getAllByRole('alert')).toHaveLength(1);
-      expect(screen.getByRole('main').firstElementChild).toBe(screen.getByRole('alert'));
+      expect(screen.getByRole('main').firstElementChild === screen.getByRole('alert')).toBe(true);
     });
 
     it('renders no extra wrapper without a banner', () => {
@@ -751,7 +751,7 @@ describe('AppTabs', () => {
       for (const element of fades) {
         expect(element.getAttribute('aria-hidden')).toBe('true');
       }
-      expect(scroller().firstElementChild).toBe(tablist());
+      expect(scroller().firstElementChild === tablist()).toBe(true);
     });
 
     it('sets fade attributes for no overflow, start, middle and end', () => {
