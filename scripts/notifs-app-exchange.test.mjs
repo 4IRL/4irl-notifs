@@ -984,7 +984,7 @@ describe('.github/actions/notifs-app/action.yml', () => {
     );
     assert.match(
       actionText,
-      /^ {2}display_name:[ \t]*\n {4}description:[\s\S]*?first registration/m,
+      /^ {2}display_name:[ \t]*\n {4}description:[\s\S]*?each later exchange/m,
     );
   });
 

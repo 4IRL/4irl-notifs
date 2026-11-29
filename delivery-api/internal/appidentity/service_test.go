@@ -719,6 +719,14 @@ type fakeRegistrar struct {
 	// deadline and hasDeadline are the deadline of the context the last CreateApp received.
 	deadline    time.Time
 	hasDeadline bool
+	// UpdateAppDisplayName recordings: the calls, the scripted error, an optional hook run during
+	// the call, and the deadline of the context it received.
+	updateAppIDs      []string
+	updateNames       []string
+	updateErr         error
+	updateHook        func()
+	updateDeadline    time.Time
+	updateHasDeadline bool
 }
 
 func (fake *fakeRegistrar) CreateApp(ctx context.Context, appID string, displayName string) error {
@@ -731,8 +739,17 @@ func (fake *fakeRegistrar) CreateApp(ctx context.Context, appID string, displayN
 	return fake.err
 }
 
-func (fake *fakeRegistrar) UpdateAppDisplayName(_ context.Context, _ string, _ string) error {
-	return nil
+func (fake *fakeRegistrar) UpdateAppDisplayName(ctx context.Context, appID string, displayName string) error {
+	if fake.calls != nil {
+		*fake.calls = append(*fake.calls, "update")
+	}
+	fake.updateAppIDs = append(fake.updateAppIDs, appID)
+	fake.updateNames = append(fake.updateNames, displayName)
+	fake.updateDeadline, fake.updateHasDeadline = ctx.Deadline()
+	if fake.updateHook != nil {
+		fake.updateHook()
+	}
+	return fake.updateErr
 }
 
 func (fake *fakeAdminStore) ListRequests(_ context.Context, now time.Time) ([]Request, error) {

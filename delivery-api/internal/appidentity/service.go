@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/appid"
+	"github.com/4IRL/4irl-notifs/delivery-api/internal/personsvc"
 )
 
 const (
@@ -357,8 +358,37 @@ func (service *Service) exchangeAsRegistrar(
 	if outcome == outcomeRegistrarCreated {
 		extra = append(extra, "display_name_set", displayName != "")
 	}
+	// An owned app (no create attempted, so a lost create race is excluded) follows the name the
+	// exchange sends. The update is cosmetic: it never turns an issued exchange into an error.
+	if outcome == outcomeRegistrarIssued && !createInDirectory && displayName != "" {
+		extra = append(extra, "display_name_updated", service.updateAppDisplayName(ctx, result.AppID, displayName))
+	}
 	service.logExchange(ctx, entry, claims, outcome, time.Since(started), extra...)
 	return result, nil
+}
+
+// updateAppDisplayName PATCHes appID's display name in the people directory, outside any
+// transaction, bounded by registerTimeout, and reports whether it succeeded. A nil registrar and
+// a caller that went away make no WARN; any other failure (a 404 included, never auto-created)
+// logs one WARN with the app id, duration and reason, never the name. displayName must be non-blank.
+func (service *Service) updateAppDisplayName(ctx context.Context, appID, displayName string) bool {
+	if service.registrar == nil {
+		return false
+	}
+	updateCtx, cancel := context.WithTimeout(ctx, registerTimeout)
+	defer cancel()
+	updateStarted := time.Now()
+	updateErr := service.registrar.UpdateAppDisplayName(updateCtx, appID, displayName)
+	if updateErr == nil {
+		return true
+	}
+	if ctx.Err() != nil {
+		return false
+	}
+	service.logger.WarnContext(ctx, "app display name update failed",
+		"app_id", appID, "not_found", errors.Is(updateErr, personsvc.ErrAppNotFound),
+		"duration", time.Since(updateStarted).String(), "error", loggedReason(updateErr))
+	return false
 }
 
 // decideRegistrarClaims is the transaction half of the name form. A registrar that is gone
