@@ -147,11 +147,7 @@ export function NeedsAttention({
     }
 
     return (
-      <li
-        key={key}
-        {...{ [ROW_KEY_ATTRIBUTE]: key }}
-        className={`attention__item attention__item--${tone}`}
-      >
+      <li key={key} data-attention-key={key} className={`attention__item attention__item--${tone}`}>
         <span className={`status-card__pill status-card__pill--${tone}`}>{pillLabel}</span>
         <span className="attention__text">{text}</span>
         {showHint && (

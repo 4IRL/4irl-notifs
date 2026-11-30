@@ -98,7 +98,7 @@ function useFetchedSource({ client, started, enabled, mounted, fetchState }: Fet
     }, ATTENTION_SOURCE_TIMEOUT_MS);
   }, [clearTimer, mounted]);
 
-  const active = client !== undefined && enabled === true;
+  const active = client !== undefined && enabled;
 
   const load = useCallback((): Promise<void> => {
     if (client === undefined) {
@@ -202,7 +202,7 @@ export function useNeedsAttention({
   const down = useFetchedSource({
     client,
     started,
-    enabled: heartbeatsSectionEnabled === true,
+    enabled: heartbeatsSectionEnabled,
     mounted,
     fetchState: async (apiClient) =>
       readyCount(downCheckCount({ checks: await apiClient.listHeartbeats(), now: Date.now() })),
@@ -210,7 +210,7 @@ export function useNeedsAttention({
   const pending = useFetchedSource({
     client,
     started,
-    enabled: appIdentitiesEnabled === true,
+    enabled: appIdentitiesEnabled,
     mounted,
     fetchState: async (apiClient) =>
       readyCount(pendingIdentityCount(await apiClient.listIdentityRequests())),
@@ -218,7 +218,7 @@ export function useNeedsAttention({
   const dead = useFetchedSource({
     client,
     started,
-    enabled: deliveryLogEnabled === true,
+    enabled: deliveryLogEnabled,
     mounted,
     fetchState: async (apiClient) =>
       deadState(await apiClient.listDeliveries({ state: 'dead', limit: DEFAULT_DELIVERIES_LIMIT })),
@@ -233,7 +233,7 @@ export function useNeedsAttention({
     }
   }
   const stalledTimedOut = useTimeoutFlag({
-    needed: started && heartbeatsSectionEnabled === true && lastStalled === null,
+    needed: started && heartbeatsSectionEnabled && lastStalled === null,
     mounted,
   });
 
@@ -247,22 +247,22 @@ export function useNeedsAttention({
     setLastCount(unprovisioned.count);
   }
   const unprovisionedTimedOut = useTimeoutFlag({
-    needed: started && appsSectionEnabled === true && lastCount === null,
+    needed: started && appsSectionEnabled && lastCount === null,
     mounted,
   });
 
   const items: AttentionItem[] = [];
-  if (heartbeatsSectionEnabled === true) {
+  if (heartbeatsSectionEnabled) {
     items.push({ key: 'down', state: down.state });
     items.push({
       key: 'stalled',
       state: lastStalled ?? (stalledTimedOut ? UNAVAILABLE : LOADING),
     });
   }
-  if (appIdentitiesEnabled === true) {
+  if (appIdentitiesEnabled) {
     items.push({ key: 'pending', state: pending.state });
   }
-  if (appsSectionEnabled === true) {
+  if (appsSectionEnabled) {
     let state: AttentionState;
     if (unprovisioned.failed) {
       state = UNAVAILABLE;
@@ -277,7 +277,7 @@ export function useNeedsAttention({
     }
     items.push({ key: 'unprovisioned', state });
   }
-  if (deliveryLogEnabled === true) {
+  if (deliveryLogEnabled) {
     items.push({ key: 'dead', state: dead.state });
   }
 

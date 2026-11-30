@@ -51,7 +51,6 @@ const FILTERS: { value: LogFilter; label: string }[] = [
 ];
 
 const DEAD_FILTER: LogFilter = 'dead';
-const DEFAULT_FILTER: LogFilter = DEAD_FILTER;
 
 function FunnelGlyph(): JSX.Element {
   return (
@@ -108,7 +107,7 @@ function formatClock(timestamp: string): string {
 export function DeliveryLog({ client, deadFilterRequest }: DeliveryLogProps): JSX.Element {
   const compact = useCompactTable();
   const hintId = useId();
-  const [filter, setFilter] = useState<LogFilter>(DEFAULT_FILTER);
+  const [filter, setFilter] = useState<LogFilter>(DEAD_FILTER);
   const [deliveries, setDeliveries] = useState<DeliverySummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -419,7 +418,7 @@ export function DeliveryLog({ client, deadFilterRequest }: DeliveryLogProps): JS
             choices={FILTERS}
             value={filter}
             onSelect={selectFilter}
-            active={filter !== DEFAULT_FILTER}
+            active={filter !== DEAD_FILTER}
             describedById={hintId}
             icon={<FunnelGlyph />}
           />
