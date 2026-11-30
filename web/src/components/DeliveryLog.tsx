@@ -24,6 +24,8 @@ import './DeliveryLog.css';
 
 interface DeliveryLogProps {
   client: DeliveryApiClient;
+  /** A counter: a change after mount asks for the Dead filter (the Overview "Dead deliveries" link). */
+  deadFilterRequest?: number;
 }
 
 type AttemptsState =
@@ -48,7 +50,8 @@ const FILTERS: { value: LogFilter; label: string }[] = [
   { value: RELEASE_FAILED, label: strings.deliveryLogFilterReleaseFailed },
 ];
 
-const DEFAULT_FILTER: LogFilter = 'dead';
+const DEAD_FILTER: LogFilter = 'dead';
+const DEFAULT_FILTER: LogFilter = DEAD_FILTER;
 
 function FunnelGlyph(): JSX.Element {
   return (
@@ -102,7 +105,7 @@ function formatClock(timestamp: string): string {
  * shell, it owns the state filter, the expanded attempts row and the per-row
  * replay flags; every load goes through the shared latest-request helper.
  */
-export function DeliveryLog({ client }: DeliveryLogProps): JSX.Element {
+export function DeliveryLog({ client, deadFilterRequest }: DeliveryLogProps): JSX.Element {
   const compact = useCompactTable();
   const hintId = useId();
   const [filter, setFilter] = useState<LogFilter>(DEFAULT_FILTER);
@@ -119,6 +122,11 @@ export function DeliveryLog({ client }: DeliveryLogProps): JSX.Element {
   const [failures, setFailures] = useState<HeldFailuresList | null>(null);
   const [failuresLoading, setFailuresLoading] = useState(false);
   const [failuresUnavailable, setFailuresUnavailable] = useState(false);
+
+  // Dead-filter request (DD-8): the mount value is not an edge.
+  const [seenDeadRequest, setSeenDeadRequest] = useState(deadFilterRequest);
+  const [deadReloadPending, setDeadReloadPending] = useState(false);
+  const deadReloadLatchRef = useRef(false);
 
   const busyRef = useRef(new Set<number>());
   const filterRef = useRef(filter);
@@ -172,6 +180,34 @@ export function DeliveryLog({ client }: DeliveryLogProps): JSX.Element {
       void loadDeliveries(filter);
     }
   }, [filter, loadDeliveries, loadFailures]);
+
+  // Adjust state during render (setStates only). It deliberately does not supersede in-flight
+  // attempts/failures loads: on the Dead filter a late result of either is invisible (DD-20).
+  if (deadFilterRequest !== seenDeadRequest) {
+    setSeenDeadRequest(deadFilterRequest);
+    setExpandedId(null);
+    setReplayResult(null);
+    setLoading(true);
+    if (filter !== DEAD_FILTER) {
+      setFilter(DEAD_FILTER);
+    } else {
+      setDeadReloadPending(true);
+    }
+  }
+
+  // The already-Dead reload (DD-19). The reset is scheduled before the load so a synchronous
+  // throw from the load cannot strand the latch or the pending flag (DD-29).
+  useEffect(() => {
+    if (!deadReloadPending || deadReloadLatchRef.current) {
+      return;
+    }
+    deadReloadLatchRef.current = true;
+    void Promise.resolve().then(() => {
+      deadReloadLatchRef.current = false;
+      setDeadReloadPending(false);
+    });
+    void loadDeliveries('dead');
+  }, [deadReloadPending, loadDeliveries]);
 
   function beginFailuresLoad() {
     // Supersede any deliveries load, and show only the loading text until the newest settles.
