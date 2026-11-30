@@ -1,5 +1,6 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import type { ComponentProps } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import App from './App';
@@ -130,6 +131,23 @@ function sectionByHeading(name: string): HTMLElement {
     throw new Error(`section for heading "${name}" not found`);
   }
   return section;
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+/** Lets any stray follow-up fetch land so an "exactly N" count assertion is meaningful. */
+async function settle() {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  });
 }
 
 afterEach(() => {
@@ -319,7 +337,11 @@ describe('App', () => {
       }),
     );
 
-    expect(await screen.findByText('user u_abcdefgh23456777 does not exist')).toBeInTheDocument();
+    expect(
+      await screen.findByText(
+        strings.deleteUserFailed({ detail: 'user u_abcdefgh23456777 does not exist' }),
+      ),
+    ).toBeInTheDocument();
   });
 
   it('shows the generic error message when a deprovision fails with a non-ApiError', async () => {
@@ -347,7 +369,11 @@ describe('App', () => {
       screen.getByRole('button', { name: `${strings.confirmDeprovisionAction} urls4irl` }),
     );
 
-    expect(await screen.findByText(strings.genericError)).toBeInTheDocument();
+    expect(
+      await screen.findByText(
+        strings.deprovisionFailed({ appId: 'urls4irl', detail: strings.genericError }),
+      ),
+    ).toBeInTheDocument();
   });
 
   it('shows the not-found-or-no-grant wording when a deprovision fails with a 404', async () => {
@@ -377,8 +403,12 @@ describe('App', () => {
       screen.getByRole('button', { name: `${strings.confirmDeprovisionAction} urls4irl` }),
     );
 
-    expect(await screen.findByText(strings.deprovisionNotFound)).toBeInTheDocument();
-    expect(screen.queryByText('user does not exist')).not.toBeInTheDocument();
+    expect(
+      await screen.findByText(
+        strings.deprovisionFailed({ appId: 'urls4irl', detail: strings.deprovisionNotFound }),
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/user does not exist/)).not.toBeInTheDocument();
   });
 
   it('shows the generic error message when the initial user load fails', async () => {
@@ -386,7 +416,9 @@ describe('App', () => {
     const client = buildFakeClient({ listUsers });
     render(<App client={client} />);
 
-    expect(await screen.findByText(strings.genericError)).toBeInTheDocument();
+    expect(
+      await screen.findByText(strings.usersLoadFailed({ detail: strings.genericError })),
+    ).toBeInTheDocument();
   });
 
   it('clears the action error once a later action succeeds', async () => {
@@ -422,10 +454,11 @@ describe('App', () => {
     }
 
     await clickDeprovision();
-    expect(await screen.findByText('ntfy CLI failed')).toBeInTheDocument();
+    const failedText = strings.deprovisionFailed({ appId: 'urls4irl', detail: 'ntfy CLI failed' });
+    expect(await screen.findByText(failedText)).toBeInTheDocument();
 
     await clickDeprovision();
-    await waitFor(() => expect(screen.queryByText('ntfy CLI failed')).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByText(failedText)).not.toBeInTheDocument());
   });
 
   it('renders the people table with data when a personClient is supplied', async () => {
@@ -682,10 +715,8 @@ describe('App', () => {
         personalDestinationsEnabled
       />,
     );
-    // The section mounts with the Delivery tab; go back to People to delete.
-    await userEvent.click(screen.getByRole('tab', { name: strings.tabDelivery }));
+    // The section sits on the People tab, which is the landing tab here, so it loads eagerly.
     await waitFor(() => expect(deliveryClient.listPersonalDestinations).toHaveBeenCalledTimes(1));
-    await userEvent.click(screen.getByRole('tab', { name: strings.tabProvisioning }));
 
     const row = (await screen.findByText('alice@example.com')).closest('tr');
     if (row === null) {
@@ -1075,7 +1106,11 @@ describe('App', () => {
         rejection: new ApiError({ status, message: `server said ${status}` }),
       });
 
-      expect(await screen.findByText(`server said ${status}`)).toBeInTheDocument();
+      expect(
+        await screen.findByText(
+          strings.removeAppFailed({ appId: 'urls4irl', detail: `server said ${status}` }),
+        ),
+      ).toBeInTheDocument();
       expect(client.listUsers).not.toHaveBeenCalled();
       expect(personClient.listApps).not.toHaveBeenCalled();
     });
@@ -1083,7 +1118,11 @@ describe('App', () => {
     it('shows the generic error for a non-ApiError rejection and refreshes nothing', async () => {
       const { client, personClient } = await removeApp({ rejection: new Error('network') });
 
-      expect(await screen.findByText(strings.genericError)).toBeInTheDocument();
+      expect(
+        await screen.findByText(
+          strings.removeAppFailed({ appId: 'urls4irl', detail: strings.genericError }),
+        ),
+      ).toBeInTheDocument();
       expect(client.listUsers).not.toHaveBeenCalled();
       expect(personClient.listApps).not.toHaveBeenCalled();
     });
@@ -1093,7 +1132,11 @@ describe('App', () => {
         rejection: new ApiError({ status, message: `server said ${status}` }),
       });
 
-      expect(await screen.findByText(`server said ${status}`)).toBeInTheDocument();
+      expect(
+        await screen.findByText(
+          strings.removeAppFailed({ appId: 'urls4irl', detail: `server said ${status}` }),
+        ),
+      ).toBeInTheDocument();
       await waitFor(() => expect(client.listUsers).toHaveBeenCalledTimes(1));
       await waitFor(() => expect(personClient.listApps).toHaveBeenCalledTimes(1));
     });
@@ -1282,7 +1325,7 @@ describe('App', () => {
   });
 });
 
-describe('App Delivery tab', () => {
+describe('App tabs', () => {
   beforeEach(() => {
     window.history.replaceState(null, '', '/');
   });
@@ -1320,10 +1363,10 @@ describe('App Delivery tab', () => {
     );
 
     expect(screen.getByRole('tablist')).toBeInTheDocument();
-    expect(tab(strings.tabProvisioning)).toHaveAttribute('aria-selected', 'true');
+    expect(tab(strings.tabPeople)).toHaveAttribute('aria-selected', 'true');
   });
 
-  it('makes no delivery request until the Delivery tab is first shown', async () => {
+  it('makes no routing request until the Routing tab is first shown', async () => {
     const user = userEvent.setup();
     const deliveryClient = buildFakeDeliveryClient();
     render(<App client={buildFakeClient()} deliveryClient={deliveryClient} destinationsEnabled />);
@@ -1332,21 +1375,85 @@ describe('App Delivery tab', () => {
     await screen.findByText(strings.usersEmpty);
     expect(deliveryClient.getReadiness).not.toHaveBeenCalled();
 
-    await user.click(tab(strings.tabDelivery));
+    await user.click(tab(strings.tabRouting));
     await waitFor(() => expect(deliveryClient.getReadiness).toHaveBeenCalledTimes(1));
     expect(await screen.findByText(strings.deliveryStatusReady)).toBeInTheDocument();
 
-    await user.click(tab(strings.tabProvisioning));
-    await user.click(tab(strings.tabDelivery));
+    await user.click(tab(strings.tabPeople));
+    await user.click(tab(strings.tabRouting));
     expect(deliveryClient.getReadiness).toHaveBeenCalledTimes(1);
   });
 
-  it('opens Delivery directly when the page loads on #delivery', async () => {
-    window.history.replaceState(null, '', '/#delivery');
+  it('landing on Apps makes only the identity load, no routing calls until Routing is visited', async () => {
+    const user = userEvent.setup();
+    const deliveryClient = buildFakeDeliveryClient();
+    render(
+      <App
+        client={buildFakeClient()}
+        deliveryClient={deliveryClient}
+        destinationsEnabled
+        appIdentitiesEnabled
+      />,
+    );
+
+    expect(tab(strings.tabApps)).toHaveAttribute('aria-selected', 'true');
+    await waitFor(() => expect(deliveryClient.listIdentityRequests).toHaveBeenCalledTimes(1));
+    expect(deliveryClient.listDestinations).not.toHaveBeenCalled();
+    expect(deliveryClient.getReadiness).not.toHaveBeenCalled();
+    expect(deliveryClient.getHeldMessages).not.toHaveBeenCalled();
+
+    await user.click(tab(strings.tabRouting));
+    await waitFor(() => expect(deliveryClient.getReadiness).toHaveBeenCalledTimes(1));
+    expect(deliveryClient.listIdentityRequests).toHaveBeenCalledTimes(1);
+  });
+
+  it('landing on People makes only the personal destinations load, no routing calls', async () => {
+    const deliveryClient = buildFakeDeliveryClient();
+    render(
+      <App
+        client={buildFakeClient()}
+        deliveryClient={deliveryClient}
+        destinationsEnabled
+        personalDestinationsEnabled
+      />,
+    );
+
+    expect(tab(strings.tabPeople)).toHaveAttribute('aria-selected', 'true');
+    await waitFor(() => expect(deliveryClient.listPersonalDestinations).toHaveBeenCalledTimes(1));
+    expect(deliveryClient.listIdentityRequests).not.toHaveBeenCalled();
+    expect(deliveryClient.listDestinations).not.toHaveBeenCalled();
+    expect(deliveryClient.getReadiness).not.toHaveBeenCalled();
+    expect(deliveryClient.getHeldMessages).not.toHaveBeenCalled();
+  });
+
+  it('landing on People with identities off makes no identity call, nor do Activity or Routing visits', async () => {
+    const user = userEvent.setup();
+    const deliveryClient = buildFakeDeliveryClient();
+    render(
+      <App
+        client={buildFakeClient()}
+        deliveryClient={deliveryClient}
+        destinationsEnabled
+        deliveryLogEnabled
+      />,
+    );
+
+    await screen.findByText(strings.usersEmpty);
+    await user.click(tab(strings.tabActivity));
+    await screen.findByText('No dead deliveries.');
+    await user.click(tab(strings.tabRouting));
+    await screen.findByText(strings.destinationsEmpty);
+
+    expect(deliveryClient.listIdentityRequests).not.toHaveBeenCalled();
+    expect(deliveryClient.listIdentityBindings).not.toHaveBeenCalled();
+  });
+
+  it('opens Routing directly when the page loads on #routing', async () => {
+    window.history.replaceState(null, '', '/#routing');
     const deliveryClient = buildFakeDeliveryClient();
     render(<App client={buildFakeClient()} deliveryClient={deliveryClient} destinationsEnabled />);
 
-    expect(tab(strings.tabDelivery)).toHaveAttribute('aria-selected', 'true');
+    expect(tab(strings.tabRouting)).toHaveAttribute('aria-selected', 'true');
     expect(await screen.findByText(strings.deliveryStatusReady)).toBeInTheDocument();
   });
 
@@ -1366,29 +1473,12 @@ describe('App Delivery tab', () => {
     expect(await screen.findByText('tk_generated')).toBeInTheDocument();
     await user.type(screen.getByLabelText(strings.appIdLabel), 'half');
 
-    await user.click(tab(strings.tabDelivery));
-    expect(document.getElementById('app-panel-provisioning')).toHaveAttribute('hidden');
-    await user.click(tab(strings.tabProvisioning));
+    await user.click(tab(strings.tabRouting));
+    expect(document.getElementById('app-panel-people')).toHaveAttribute('hidden');
+    await user.click(tab(strings.tabPeople));
 
     expect(screen.getByText('tk_generated')).toBeInTheDocument();
     expect(screen.getByLabelText(strings.appIdLabel)).toHaveValue('urls4irlhalf');
-  });
-
-  it('shows the provisioning error banner in the Provisioning panel only', async () => {
-    const user = userEvent.setup();
-    const client = buildFakeClient({
-      listUsers: vi.fn().mockRejectedValue(new ApiError({ message: 'users down', status: 500 })),
-    });
-    render(<App client={client} deliveryClient={buildFakeDeliveryClient()} destinationsEnabled />);
-
-    const banner = await screen.findByText('users down');
-    const provisioningPanel = screen.getByRole('tabpanel', { name: strings.tabProvisioning });
-    expect(provisioningPanel).toContainElement(banner);
-
-    await user.click(tab(strings.tabDelivery));
-    expect(screen.getByRole('tabpanel', { name: strings.tabDelivery })).not.toContainElement(
-      banner,
-    );
   });
 
   it('keeps a delivery-api outage out of the shared provisioning error banner', async () => {
@@ -1398,13 +1488,13 @@ describe('App Delivery tab', () => {
     });
     render(<App client={buildFakeClient()} deliveryClient={deliveryClient} destinationsEnabled />);
 
-    await user.click(tab(strings.tabDelivery));
-    const delivery = screen.getByRole('tabpanel', { name: strings.tabDelivery });
+    await user.click(tab(strings.tabRouting));
+    const delivery = screen.getByRole('tabpanel', { name: strings.tabRouting });
     expect(await within(delivery).findByRole('alert')).toHaveTextContent('upstream down');
-    const provisioningPanel = document.getElementById('app-panel-provisioning');
-    expect(provisioningPanel).not.toBeNull();
+    const peoplePanel = document.getElementById('app-panel-people');
+    expect(peoplePanel).not.toBeNull();
     expect(
-      within(provisioningPanel as HTMLElement).queryByRole('alert', { hidden: true }),
+      within(peoplePanel as HTMLElement).queryByRole('alert', { hidden: true }),
     ).not.toBeInTheDocument();
   });
 
@@ -1413,13 +1503,14 @@ describe('App Delivery tab', () => {
     const deliveryClient = buildFakeDeliveryClient();
     render(<App client={buildFakeClient()} deliveryClient={deliveryClient} deliveryLogEnabled />);
 
-    await user.click(tab(strings.tabDelivery));
+    await user.click(tab(strings.tabActivity));
 
+    expect(screen.queryByRole('tab', { name: strings.tabRouting })).not.toBeInTheDocument();
     expect(screen.queryByText(strings.deliveryStatusHeading)).not.toBeInTheDocument();
     expect(deliveryClient.getReadiness).not.toHaveBeenCalled();
   });
 
-  it('lists destinations only after the Delivery tab is first shown', async () => {
+  it('lists destinations only after the Routing tab is first shown', async () => {
     const user = userEvent.setup();
     const deliveryClient = buildFakeDeliveryClient();
     render(<App client={buildFakeClient()} deliveryClient={deliveryClient} destinationsEnabled />);
@@ -1427,13 +1518,13 @@ describe('App Delivery tab', () => {
     await screen.findByText(strings.usersEmpty);
     expect(deliveryClient.listDestinations).not.toHaveBeenCalled();
 
-    await user.click(tab(strings.tabDelivery));
+    await user.click(tab(strings.tabRouting));
     expect(await screen.findByText(strings.destinationsEmpty)).toBeInTheDocument();
     expect(deliveryClient.listDestinations).toHaveBeenCalledTimes(1);
   });
 
-  it('lists destinations exactly once on a direct #delivery load, and not again on re-opening', async () => {
-    window.history.replaceState(null, '', '/#delivery');
+  it('lists destinations exactly once on a direct #routing load, and not again on re-opening', async () => {
+    window.history.replaceState(null, '', '/#routing');
     const user = userEvent.setup();
     const deliveryClient = buildFakeDeliveryClient();
     render(<App client={buildFakeClient()} deliveryClient={deliveryClient} destinationsEnabled />);
@@ -1441,13 +1532,13 @@ describe('App Delivery tab', () => {
     expect(await screen.findByText(strings.destinationsEmpty)).toBeInTheDocument();
     expect(deliveryClient.listDestinations).toHaveBeenCalledTimes(1);
 
-    await user.click(tab(strings.tabProvisioning));
-    await user.click(tab(strings.tabDelivery));
+    await user.click(tab(strings.tabPeople));
+    await user.click(tab(strings.tabRouting));
     expect(screen.getByText(strings.destinationsEmpty)).toBeInTheDocument();
     expect(deliveryClient.listDestinations).toHaveBeenCalledTimes(1);
   });
 
-  it('lists deliveries only after the Delivery tab is first shown, gated by deliveryLogEnabled', async () => {
+  it('lists deliveries only after the Activity tab is first shown, gated by deliveryLogEnabled', async () => {
     const user = userEvent.setup();
     const deliveryClient = buildFakeDeliveryClient();
     render(<App client={buildFakeClient()} deliveryClient={deliveryClient} deliveryLogEnabled />);
@@ -1455,10 +1546,12 @@ describe('App Delivery tab', () => {
     await screen.findByText(strings.usersEmpty);
     expect(deliveryClient.listDeliveries).not.toHaveBeenCalled();
 
-    await user.click(tab(strings.tabDelivery));
+    await user.click(tab(strings.tabActivity));
     expect(await screen.findByText('No dead deliveries.')).toBeInTheDocument();
     expect(deliveryClient.listDeliveries).toHaveBeenCalledTimes(1);
     expect(deliveryClient.listDestinations).not.toHaveBeenCalled();
+    expect(deliveryClient.getReadiness).not.toHaveBeenCalled();
+    expect(deliveryClient.getHeldMessages).not.toHaveBeenCalled();
   });
 
   it('does not show the Delivery Log when only destinations are enabled', async () => {
@@ -1466,13 +1559,13 @@ describe('App Delivery tab', () => {
     const deliveryClient = buildFakeDeliveryClient();
     render(<App client={buildFakeClient()} deliveryClient={deliveryClient} destinationsEnabled />);
 
-    await user.click(tab(strings.tabDelivery));
+    await user.click(tab(strings.tabRouting));
     await screen.findByText(strings.destinationsEmpty);
 
     expect(deliveryClient.listDeliveries).not.toHaveBeenCalled();
   });
 
-  it('lists pending sends only after the Delivery tab is first shown, gated by pendingSendsEnabled', async () => {
+  it('lists pending sends only after the Activity tab is first shown, gated by pendingSendsEnabled', async () => {
     const user = userEvent.setup();
     const deliveryClient = buildFakeDeliveryClient();
     render(<App client={buildFakeClient()} deliveryClient={deliveryClient} pendingSendsEnabled />);
@@ -1480,12 +1573,14 @@ describe('App Delivery tab', () => {
     await screen.findByText(strings.usersEmpty);
     expect(deliveryClient.listScheduledMessages).not.toHaveBeenCalled();
 
-    await user.click(tab(strings.tabDelivery));
+    await user.click(tab(strings.tabActivity));
     expect(await screen.findByText(strings.pendingSendsEmpty)).toBeInTheDocument();
     expect(deliveryClient.listScheduledMessages).toHaveBeenCalledTimes(1);
     // Only this flag is on: the other Delivery sections and their requests stay away.
     expect(deliveryClient.listDeliveries).not.toHaveBeenCalled();
     expect(deliveryClient.listDestinations).not.toHaveBeenCalled();
+    expect(deliveryClient.getReadiness).not.toHaveBeenCalled();
+    expect(deliveryClient.getHeldMessages).not.toHaveBeenCalled();
     expect(screen.queryByRole('heading', { name: strings.deliveryLogHeading })).toBeNull();
   });
 
@@ -1494,7 +1589,7 @@ describe('App Delivery tab', () => {
     const deliveryClient = buildFakeDeliveryClient();
     render(<App client={buildFakeClient()} deliveryClient={deliveryClient} deliveryLogEnabled />);
 
-    await user.click(tab(strings.tabDelivery));
+    await user.click(tab(strings.tabActivity));
     await screen.findByText('No dead deliveries.');
 
     expect(screen.queryByRole('heading', { name: strings.pendingSendsHeading })).toBeNull();
@@ -1512,7 +1607,7 @@ describe('App Delivery tab', () => {
       />,
     );
 
-    await user.click(tab(strings.tabDelivery));
+    await user.click(tab(strings.tabActivity));
     const pending = await screen.findByRole('heading', { name: strings.pendingSendsHeading });
     const log = await screen.findByRole('heading', { name: strings.deliveryLogHeading });
 
@@ -1528,18 +1623,274 @@ describe('App Delivery tab', () => {
     });
     render(<App client={buildFakeClient()} deliveryClient={deliveryClient} destinationsEnabled />);
 
-    await user.click(tab(strings.tabDelivery));
+    await user.click(tab(strings.tabRouting));
 
-    const delivery = screen.getByRole('tabpanel', { name: strings.tabDelivery });
+    const delivery = screen.getByRole('tabpanel', { name: strings.tabRouting });
     expect(await within(delivery).findByText('destinations down')).toBeInTheDocument();
-    const provisioningPanel = document.getElementById('app-panel-provisioning');
+    const peoplePanel = document.getElementById('app-panel-people');
     expect(
-      within(provisioningPanel as HTMLElement).queryByText('destinations down'),
+      within(peoplePanel as HTMLElement).queryByText('destinations down'),
     ).not.toBeInTheDocument();
   });
 
+  it('lands on Apps when only the apps flag is on, and on People without it', () => {
+    const { unmount } = render(
+      <App
+        client={buildFakeClient()}
+        personClient={buildFakePersonClient()}
+        deliveryClient={buildFakeDeliveryClient()}
+        appsEnabled
+        destinationsEnabled
+      />,
+    );
+    expect(tab(strings.tabApps)).toHaveAttribute('aria-selected', 'true');
+    expect(window.location.hash).toBe('#apps');
+    unmount();
+    window.history.replaceState(null, '', '/');
+
+    render(
+      <App
+        client={buildFakeClient()}
+        deliveryClient={buildFakeDeliveryClient()}
+        destinationsEnabled
+      />,
+    );
+    expect(tab(strings.tabPeople)).toHaveAttribute('aria-selected', 'true');
+  });
+
+  describe('tab hashes and keyboard', () => {
+    it.each(['#nonsense', '', '#delivery', '#provisioning'])(
+      'with Apps first and Routing hidden, %j lands on the first visible tab without a new history entry',
+      (hash) => {
+        window.history.replaceState(null, '', `/${hash}`);
+        const lengthBefore = window.history.length;
+        render(
+          <App
+            client={buildFakeClient()}
+            deliveryClient={buildFakeDeliveryClient()}
+            appIdentitiesEnabled
+          />,
+        );
+
+        const expectedTab = hash === '#provisioning' ? strings.tabPeople : strings.tabApps;
+        const expectedHash = hash === '#provisioning' ? '#people' : '#apps';
+        expect(tab(expectedTab)).toHaveAttribute('aria-selected', 'true');
+        expect(window.location.hash).toBe(expectedHash);
+        expect(window.history.length).toBe(lengthBefore);
+      },
+    );
+
+    it('arrow keys wrap across Apps, People and Activity with Routing hidden', async () => {
+      const user = userEvent.setup();
+      render(
+        <App
+          client={buildFakeClient()}
+          deliveryClient={buildFakeDeliveryClient()}
+          appIdentitiesEnabled
+        />,
+      );
+
+      tab(strings.tabApps).focus();
+      await user.keyboard('{ArrowLeft}');
+      expect(tab(strings.tabActivity)).toHaveAttribute('aria-selected', 'true');
+      await user.keyboard('{ArrowRight}');
+      expect(tab(strings.tabApps)).toHaveAttribute('aria-selected', 'true');
+      await user.keyboard('{ArrowRight}');
+      expect(tab(strings.tabPeople)).toHaveAttribute('aria-selected', 'true');
+    });
+
+    /** Mount at `hash`, assert the landing tab and canonical hash, and that no history entry was added. */
+    function renderAtHash({
+      hash,
+      flags,
+    }: {
+      hash: string;
+      flags: Partial<ComponentProps<typeof App>>;
+    }) {
+      window.history.replaceState(null, '', `/${hash}`);
+      const lengthBefore = window.history.length;
+      render(
+        <App client={buildFakeClient()} deliveryClient={buildFakeDeliveryClient()} {...flags} />,
+      );
+      return lengthBefore;
+    }
+
+    function changeHash(hash: string) {
+      act(() => {
+        window.history.replaceState(null, '', `/${hash}`);
+        window.dispatchEvent(new HashChangeEvent('hashchange'));
+      });
+    }
+
+    it.each([
+      ['#provisioning', strings.tabPeople, '#people'],
+      ['#delivery', strings.tabRouting, '#routing'],
+      ['#nonsense', strings.tabPeople, '#people'],
+      ['', strings.tabPeople, '#people'],
+    ])(
+      'resolves %j on load to the right tab and rewrites the hash',
+      async (hash, label, canonical) => {
+        const lengthBefore = renderAtHash({ hash, flags: { destinationsEnabled: true } });
+
+        expect(tab(label)).toHaveAttribute('aria-selected', 'true');
+        expect(window.location.hash).toBe(canonical);
+        expect(window.history.length).toBe(lengthBefore);
+      },
+    );
+
+    it.each([
+      ['#provisioning', strings.tabPeople, '#people'],
+      ['#delivery', strings.tabRouting, '#routing'],
+      ['#nonsense', strings.tabPeople, '#people'],
+      ['', strings.tabPeople, '#people'],
+    ])(
+      'resolves %j after a hashchange without moving history or focus',
+      async (hash, label, canonical) => {
+        const lengthBefore = renderAtHash({
+          hash: '#activity',
+          flags: { destinationsEnabled: true },
+        });
+        const focusBefore = document.activeElement;
+
+        changeHash(hash);
+
+        expect(tab(label)).toHaveAttribute('aria-selected', 'true');
+        expect(window.location.hash).toBe(canonical);
+        expect(window.history.length).toBe(lengthBefore);
+        expect(document.activeElement === focusBefore).toBe(true);
+      },
+    );
+
+    it('sends a #delivery hash to the first visible tab when Routing is hidden', async () => {
+      const lengthBefore = renderAtHash({
+        hash: '#delivery',
+        flags: { pendingSendsEnabled: true },
+      });
+
+      expect(tab(strings.tabPeople)).toHaveAttribute('aria-selected', 'true');
+      expect(window.location.hash).toBe('#people');
+      expect(window.history.length).toBe(lengthBefore);
+
+      changeHash('#delivery');
+      expect(tab(strings.tabPeople)).toHaveAttribute('aria-selected', 'true');
+      expect(window.location.hash).toBe('#people');
+      expect(window.history.length).toBe(lengthBefore);
+    });
+
+    it.each([
+      ['destinationsEnabled', { destinationsEnabled: true }],
+      ['deliveryLogEnabled', { deliveryLogEnabled: true }],
+      ['pendingSendsEnabled', { pendingSendsEnabled: true }],
+      ['appIdentitiesEnabled', { appIdentitiesEnabled: true }],
+      ['personalDestinationsEnabled', { personalDestinationsEnabled: true }],
+    ])('shows Send test notification on Activity when only %s is on', async (_name, flags) => {
+      const user = userEvent.setup();
+      render(
+        <App client={buildFakeClient()} deliveryClient={buildFakeDeliveryClient()} {...flags} />,
+      );
+
+      await user.click(tab(strings.tabActivity));
+
+      const panel = screen.getByRole('tabpanel', { name: strings.tabActivity });
+      expect(
+        within(panel).getByRole('heading', { name: strings.sendTestHeading }),
+      ).toBeInTheDocument();
+    });
+
+    it('arrow, Home and End keys skip a hidden Apps and Routing tab', async () => {
+      const user = userEvent.setup();
+      render(
+        <App
+          client={buildFakeClient()}
+          deliveryClient={buildFakeDeliveryClient()}
+          pendingSendsEnabled
+        />,
+      );
+      expect(screen.queryByRole('tab', { name: strings.tabApps })).toBeNull();
+      expect(screen.queryByRole('tab', { name: strings.tabRouting })).toBeNull();
+
+      tab(strings.tabPeople).focus();
+      await user.keyboard('{ArrowRight}');
+      expect(tab(strings.tabActivity)).toHaveAttribute('aria-selected', 'true');
+      expect(tab(strings.tabActivity)).toHaveFocus();
+
+      await user.keyboard('{ArrowRight}');
+      expect(tab(strings.tabPeople)).toHaveAttribute('aria-selected', 'true');
+
+      await user.keyboard('{ArrowLeft}');
+      expect(tab(strings.tabActivity)).toHaveAttribute('aria-selected', 'true');
+
+      await user.keyboard('{Home}');
+      expect(tab(strings.tabPeople)).toHaveAttribute('aria-selected', 'true');
+      expect(tab(strings.tabPeople)).toHaveFocus();
+
+      await user.keyboard('{End}');
+      expect(tab(strings.tabActivity)).toHaveAttribute('aria-selected', 'true');
+      expect(tab(strings.tabActivity)).toHaveFocus();
+    });
+
+    it('a Routing reselect makes no second getReadiness', async () => {
+      const user = userEvent.setup();
+      const deliveryClient = buildFakeDeliveryClient();
+      render(
+        <App client={buildFakeClient()} deliveryClient={deliveryClient} destinationsEnabled />,
+      );
+
+      await user.click(tab(strings.tabRouting));
+      await waitFor(() => expect(deliveryClient.getReadiness).toHaveBeenCalledTimes(1));
+      await user.click(tab(strings.tabRouting));
+      await screen.findByText(strings.deliveryStatusReady);
+
+      expect(deliveryClient.getReadiness).toHaveBeenCalledTimes(1);
+    });
+
+    it('a first Heartbeats visit makes one getReadiness that a later Routing visit reuses', async () => {
+      const user = userEvent.setup();
+      const deliveryClient = buildFakeDeliveryClient();
+      render(
+        <App
+          client={buildFakeClient()}
+          deliveryClient={deliveryClient}
+          destinationsEnabled
+          heartbeatsEnabled
+        />,
+      );
+
+      await user.click(tab(strings.tabHeartbeats));
+      await waitFor(() => expect(deliveryClient.getReadiness).toHaveBeenCalledTimes(1));
+      await user.click(tab(strings.tabRouting));
+      await screen.findByText(strings.deliveryStatusReady);
+
+      expect(deliveryClient.getReadiness).toHaveBeenCalledTimes(1);
+    });
+  });
+
   describe('App identities section', () => {
-    it('mounts on the Delivery tab on its own flag, after the status card and before Destinations', async () => {
+    it('mounts first on the Apps tab, before Add app, and loads on landing', async () => {
+      const deliveryClient = buildFakeDeliveryClient();
+      render(
+        <App
+          client={buildFakeClient()}
+          personClient={buildFakePersonClient()}
+          deliveryClient={deliveryClient}
+          appsEnabled
+          appIdentitiesEnabled
+        />,
+      );
+
+      expect(tab(strings.tabApps)).toHaveAttribute('aria-selected', 'true');
+      const identities = await screen.findByRole('heading', { name: strings.identitiesHeading });
+      const addApp = await screen.findByRole('heading', { name: strings.addAppHeading });
+
+      expect(
+        identities.compareDocumentPosition(addApp) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(await screen.findByText(strings.identitiesRequestsEmpty)).toBeInTheDocument();
+      expect(deliveryClient.listIdentityRequests).toHaveBeenCalledTimes(1);
+      expect(deliveryClient.listIdentityBindings).toHaveBeenCalledTimes(1);
+    });
+
+    it('puts the status card before Destinations on Routing, and Routing makes no identity call', async () => {
       const user = userEvent.setup();
       const deliveryClient = buildFakeDeliveryClient();
       render(
@@ -1551,27 +1902,21 @@ describe('App Delivery tab', () => {
         />,
       );
 
-      await screen.findByText(strings.usersEmpty);
-      expect(deliveryClient.listIdentityRequests).not.toHaveBeenCalled();
+      await screen.findByRole('heading', { name: strings.identitiesHeading });
+      await waitFor(() => expect(deliveryClient.listIdentityRequests).toHaveBeenCalledTimes(1));
 
-      await user.click(tab(strings.tabDelivery));
+      await user.click(tab(strings.tabRouting));
       const statusCard = await screen.findByRole('heading', {
         name: strings.deliveryStatusHeading,
       });
-      const identities = await screen.findByRole('heading', { name: strings.identitiesHeading });
       const destinations = await screen.findByRole('heading', {
         name: strings.destinationsHeading,
       });
 
       expect(
-        statusCard.compareDocumentPosition(identities) & Node.DOCUMENT_POSITION_FOLLOWING,
+        statusCard.compareDocumentPosition(destinations) & Node.DOCUMENT_POSITION_FOLLOWING,
       ).toBeTruthy();
-      expect(
-        identities.compareDocumentPosition(destinations) & Node.DOCUMENT_POSITION_FOLLOWING,
-      ).toBeTruthy();
-      expect(await screen.findByText(strings.identitiesRequestsEmpty)).toBeInTheDocument();
       expect(deliveryClient.listIdentityRequests).toHaveBeenCalledTimes(1);
-      expect(deliveryClient.listIdentityBindings).toHaveBeenCalledTimes(1);
     });
 
     it('is absent when the flag is off', async () => {
@@ -1581,22 +1926,22 @@ describe('App Delivery tab', () => {
         <App client={buildFakeClient()} deliveryClient={deliveryClient} destinationsEnabled />,
       );
 
-      await user.click(tab(strings.tabDelivery));
+      await user.click(tab(strings.tabRouting));
       await screen.findByRole('heading', { name: strings.routesHeading });
 
+      expect(screen.queryByRole('tab', { name: strings.tabApps })).toBeNull();
       expect(screen.queryByRole('heading', { name: strings.identitiesHeading })).toBeNull();
       expect(deliveryClient.listIdentityRequests).not.toHaveBeenCalled();
     });
 
-    it('shows the Delivery tab with only its flag on, without needing Destinations', async () => {
-      const user = userEvent.setup();
+    it('shows the Apps tab with only its flag on, without needing Destinations', async () => {
       const deliveryClient = buildFakeDeliveryClient();
       render(
         <App client={buildFakeClient()} deliveryClient={deliveryClient} appIdentitiesEnabled />,
       );
 
-      await user.click(tab(strings.tabDelivery));
-
+      expect(tab(strings.tabApps)).toHaveAttribute('aria-selected', 'true');
+      expect(screen.queryByRole('tab', { name: strings.tabRouting })).toBeNull();
       expect(
         await screen.findByRole('heading', { name: strings.identitiesHeading }),
       ).toBeInTheDocument();
@@ -1605,8 +1950,7 @@ describe('App Delivery tab', () => {
   });
 
   describe('Personal destinations section', () => {
-    it('renders and loads when its flag is on, with no other flag', async () => {
-      const user = userEvent.setup();
+    it('renders and loads on the People tab when its flag is on, with no other flag', async () => {
       const deliveryClient = buildFakeDeliveryClient();
       render(
         <App
@@ -1616,8 +1960,7 @@ describe('App Delivery tab', () => {
         />,
       );
 
-      await user.click(tab(strings.tabDelivery));
-
+      expect(tab(strings.tabPeople)).toHaveAttribute('aria-selected', 'true');
       expect(
         await screen.findByRole('heading', { name: strings.personalHeading }),
       ).toBeInTheDocument();
@@ -1631,7 +1974,7 @@ describe('App Delivery tab', () => {
         <App client={buildFakeClient()} deliveryClient={deliveryClient} destinationsEnabled />,
       );
 
-      await user.click(tab(strings.tabDelivery));
+      await user.click(tab(strings.tabRouting));
       await screen.findByRole('heading', { name: strings.routesHeading });
 
       expect(screen.queryByRole('heading', { name: strings.personalHeading })).toBeNull();
@@ -1683,8 +2026,8 @@ describe('App Delivery tab', () => {
       expect(document.querySelectorAll('#heartbeats-heading')).toHaveLength(1);
       expect(document.querySelector('#app-panel-heartbeats #heartbeats-heading')).not.toBeNull();
 
-      await user.click(tab(strings.tabDelivery));
-      expect(screen.getByRole('tabpanel', { name: strings.tabDelivery })).not.toContainElement(
+      await user.click(tab(strings.tabRouting));
+      expect(screen.getByRole('tabpanel', { name: strings.tabRouting })).not.toContainElement(
         screen.getByRole('heading', { name: strings.heartbeatsHeading, hidden: true }),
       );
       expect(deliveryClient.listHeartbeats).toHaveBeenCalledTimes(1);
@@ -1702,8 +2045,9 @@ describe('App Delivery tab', () => {
       expect(screen.queryByRole('tab', { name: strings.tabHeartbeats })).toBeNull();
     });
 
-    it('lands a #heartbeats hash in a build without Heartbeats on Provisioning and rewrites the hash', async () => {
+    it('lands a #heartbeats hash in a build without Heartbeats on the first visible tab and rewrites the hash', async () => {
       window.history.replaceState(null, '', '/#heartbeats');
+      const lengthBefore = window.history.length;
       render(
         <App
           client={buildFakeClient()}
@@ -1713,11 +2057,12 @@ describe('App Delivery tab', () => {
       );
 
       await screen.findByText(strings.usersEmpty);
-      expect(tab(strings.tabProvisioning)).toHaveAttribute('aria-selected', 'true');
-      expect(window.location.hash).toBe('#provisioning');
+      expect(tab(strings.tabPeople)).toHaveAttribute('aria-selected', 'true');
+      expect(window.location.hash).toBe('#people');
+      expect(window.history.length).toBe(lengthBefore);
     });
 
-    it('a Heartbeats visit never opens the held gate; the later Delivery visit does, once', async () => {
+    it('a Heartbeats visit never opens the held gate; the later Routing visit does, once', async () => {
       const user = userEvent.setup();
       const deliveryClient = buildFakeDeliveryClient();
       render(
@@ -1733,11 +2078,11 @@ describe('App Delivery tab', () => {
       await screen.findByText(strings.heartbeatsEmpty);
       expect(deliveryClient.getHeldMessages).not.toHaveBeenCalled();
 
-      await user.click(tab(strings.tabDelivery));
+      await user.click(tab(strings.tabRouting));
       await waitFor(() => expect(deliveryClient.getHeldMessages).toHaveBeenCalledTimes(1));
     });
 
-    it('Heartbeats-then-Delivery makes one listDestinations and one getReadiness, with the card ready', async () => {
+    it('Heartbeats-then-Routing makes one listDestinations and one getReadiness, with the card ready', async () => {
       const user = userEvent.setup();
       const deliveryClient = buildFakeDeliveryClient();
       render(
@@ -1751,7 +2096,7 @@ describe('App Delivery tab', () => {
 
       await user.click(tab(strings.tabHeartbeats));
       await screen.findByText(strings.heartbeatsEmpty);
-      await user.click(tab(strings.tabDelivery));
+      await user.click(tab(strings.tabRouting));
 
       expect(await screen.findByText(strings.deliveryStatusReady)).toBeInTheDocument();
       expect(screen.queryByText(strings.deliveryStatusChecking)).toBeNull();
@@ -1779,7 +2124,7 @@ describe('App Delivery tab', () => {
       expect(await screen.findByText(strings.addHeartbeatHintError)).toBeInTheDocument();
       expect(add).toHaveAttribute('aria-disabled', 'true');
 
-      await user.click(tab(strings.tabDelivery));
+      await user.click(tab(strings.tabRouting));
       const destinationsSection = (
         await screen.findByRole('heading', { name: strings.destinationsHeading })
       ).closest('section');
@@ -1790,12 +2135,12 @@ describe('App Delivery tab', () => {
       expect(deliveryClient.listDestinations).toHaveBeenCalledTimes(1);
     });
 
-    it('with only deliveryLogEnabled, a Delivery visit makes no listDestinations or getReadiness call', async () => {
+    it('with only deliveryLogEnabled, an Activity visit makes no listDestinations or getReadiness call', async () => {
       const user = userEvent.setup();
       const deliveryClient = buildFakeDeliveryClient();
       render(<App client={buildFakeClient()} deliveryClient={deliveryClient} deliveryLogEnabled />);
 
-      await user.click(tab(strings.tabDelivery));
+      await user.click(tab(strings.tabActivity));
       await screen.findByRole('heading', { name: strings.deliveryLogHeading });
 
       expect(deliveryClient.listDestinations).not.toHaveBeenCalled();
@@ -1809,7 +2154,7 @@ describe('App Delivery tab', () => {
         <App client={buildFakeClient()} deliveryClient={deliveryClient} destinationsEnabled />,
       );
 
-      await user.click(tab(strings.tabDelivery));
+      await user.click(tab(strings.tabRouting));
       await screen.findByRole('heading', { name: strings.routesHeading });
 
       expect(screen.queryByRole('heading', { name: strings.heartbeatsHeading })).toBeNull();
@@ -1827,7 +2172,7 @@ describe('App Delivery tab', () => {
       expect(deliveryClient.listHeartbeats).not.toHaveBeenCalled();
     });
 
-    it('never mounts in a Delivery tab opened for another section when destinationsEnabled is off', async () => {
+    it('never mounts in an Activity tab opened for another section when destinationsEnabled is off', async () => {
       const user = userEvent.setup();
       const deliveryClient = buildFakeDeliveryClient();
       render(
@@ -1839,7 +2184,7 @@ describe('App Delivery tab', () => {
         />,
       );
 
-      await user.click(tab(strings.tabDelivery));
+      await user.click(tab(strings.tabActivity));
       await screen.findByRole('heading', { name: strings.pendingSendsHeading });
 
       expect(screen.queryByRole('heading', { name: strings.heartbeatsHeading })).toBeNull();
@@ -1866,7 +2211,7 @@ describe('App Delivery tab', () => {
 
       await user.click(tab(strings.tabHeartbeats));
       await screen.findByText(strings.heartbeatsEmpty);
-      await user.click(tab(strings.tabDelivery));
+      await user.click(tab(strings.tabRouting));
       await user.click(await screen.findByRole('button', { name: 'Disable ops_discord' }));
       // Mounting Destinations, Routes and Heartbeats together made exactly one fetch.
       expect(deliveryClient.listDestinations).toHaveBeenCalledTimes(1);
@@ -1906,8 +2251,8 @@ describe('App Delivery tab', () => {
       const box = within(form).getByRole('checkbox', { name: /^ops_discord/ });
       expect(box.closest('label')).not.toHaveTextContent(strings.routeDestinationDisabledMark);
 
-      // The mutation happens on the Delivery tab, which hides the open add form.
-      await user.click(tab(strings.tabDelivery));
+      // The mutation happens on the Routing tab, which hides the open add form.
+      await user.click(tab(strings.tabRouting));
       await user.click(await screen.findByRole('button', { name: 'Disable ops_discord' }));
       await user.click(screen.getByRole('button', { name: 'Confirm disable ops_discord' }));
 
@@ -1943,7 +2288,7 @@ describe('App Delivery tab', () => {
       const add = await screen.findByRole('button', { name: strings.addHeartbeatAction });
       await waitFor(() => expect(add).not.toHaveAttribute('aria-disabled'));
 
-      await user.click(tab(strings.tabDelivery));
+      await user.click(tab(strings.tabRouting));
       await user.click(
         await screen.findByRole('button', {
           name: strings.deleteDestination({ name: 'ops_discord' }),
@@ -2000,7 +2345,7 @@ describe('App delivery refresh after Remove App and binding approval', () => {
     window.history.replaceState(null, '', '/');
   });
 
-  /** Renders every Delivery section, visits the Delivery tab, then returns to Provisioning. */
+  /** Renders every section, visits Routing and Heartbeats, then returns to Apps (the landing tab). */
   async function renderVisited({
     client,
     deliveryClient,
@@ -2023,11 +2368,12 @@ describe('App delivery refresh after Remove App and binding approval', () => {
       />,
     );
     await screen.findByText('URLs4IRL');
-    await user.click(screen.getByRole('tab', { name: strings.tabDelivery }));
     await screen.findByText(strings.identitiesRequestsEmpty);
+    await user.click(screen.getByRole('tab', { name: strings.tabRouting }));
+    await waitFor(() => expect(deliveryClient.listRoutes).toHaveBeenCalledTimes(1));
     await user.click(screen.getByRole('tab', { name: strings.tabHeartbeats }));
     await screen.findByText(strings.heartbeatsEmpty);
-    await user.click(screen.getByRole('tab', { name: strings.tabProvisioning }));
+    await user.click(screen.getByRole('tab', { name: strings.tabApps }));
     return user;
   }
 
@@ -2036,13 +2382,6 @@ describe('App delivery refresh after Remove App and binding approval', () => {
     await user.click(
       screen.getByRole('button', { name: `${strings.confirmRemoveAction} URLs4IRL` }),
     );
-  }
-
-  /** Lets any stray follow-up fetch land so an "exactly N" count assertion is meaningful. */
-  async function settle() {
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    });
   }
 
   function deliveryFetchCounts(deliveryClient: DeliveryApiClient) {
@@ -2088,7 +2427,11 @@ describe('App delivery refresh after Remove App and binding approval', () => {
 
     await removeUrls4irl(user);
 
-    expect(await screen.findByText(`said ${status}`)).toBeInTheDocument();
+    expect(
+      await screen.findByText(
+        strings.removeAppFailed({ appId: 'urls4irl', detail: `said ${status}` }),
+      ),
+    ).toBeInTheDocument();
     await settle();
     expect(deliveryFetchCounts(deliveryClient)).toEqual([1, 1, 1, 1, 1]);
   });
@@ -2142,7 +2485,6 @@ describe('App delivery refresh after Remove App and binding approval', () => {
         appIdentitiesEnabled
       />,
     );
-    await user.click(await screen.findByRole('tab', { name: strings.tabDelivery }));
     const approve = await screen.findByRole('button', {
       name: 'Approve identity request for app_1',
     });
@@ -2172,16 +2514,6 @@ describe('App held snapshot', () => {
     window.history.replaceState(null, '', '/');
   });
 
-  function deferred<T>() {
-    let resolve!: (value: T) => void;
-    let reject!: (error: unknown) => void;
-    const promise = new Promise<T>((res, rej) => {
-      resolve = res;
-      reject = rej;
-    });
-    return { promise, resolve, reject };
-  }
-
   function heldPayload({
     counts,
     unassignedTotal = 0,
@@ -2200,7 +2532,7 @@ describe('App held snapshot', () => {
     };
   }
 
-  // Hidden headings are included: the Provisioning panel is hidden while the Delivery tab is open.
+  // Hidden headings are included: the Apps panel is hidden while the Routing tab is open.
   function unprovisioned(): HTMLElement {
     const section = screen
       .getByRole('heading', { name: strings.unregisteredAppsHeading, hidden: true })
@@ -2239,12 +2571,6 @@ describe('App held snapshot', () => {
         destinationsEnabled={destinationsEnabled}
       />,
     );
-  }
-
-  async function settle() {
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    });
   }
 
   async function clickCardRefresh(user: ReturnType<typeof userEvent.setup>) {
@@ -2304,7 +2630,7 @@ describe('App held snapshot', () => {
     await waitFor(() => expect(deliveryClient.getHeldMessages).toHaveBeenCalledTimes(1));
   });
 
-  it('with only the Delivery tab enabled, fetches only after the tab is clicked', async () => {
+  it('with only the Routing tab enabled, fetches only after the tab is clicked', async () => {
     const user = userEvent.setup();
     const deliveryClient = buildFakeDeliveryClient();
     render(<App client={buildFakeClient()} deliveryClient={deliveryClient} destinationsEnabled />);
@@ -2312,7 +2638,7 @@ describe('App held snapshot', () => {
     await screen.findByText(strings.usersEmpty);
     expect(deliveryClient.getHeldMessages).not.toHaveBeenCalled();
 
-    await user.click(screen.getByRole('tab', { name: strings.tabDelivery }));
+    await user.click(screen.getByRole('tab', { name: strings.tabRouting }));
     await waitFor(() => expect(deliveryClient.getHeldMessages).toHaveBeenCalledTimes(1));
   });
 
@@ -2359,7 +2685,7 @@ describe('App held snapshot', () => {
     const deliveryClient = buildFakeDeliveryClient();
     renderApps({ deliveryClient, destinationsEnabled: true });
     await waitFor(() => expect(deliveryClient.getHeldMessages).toHaveBeenCalledTimes(1));
-    await user.click(screen.getByRole('tab', { name: strings.tabDelivery }));
+    await user.click(screen.getByRole('tab', { name: strings.tabRouting }));
     await screen.findByText(strings.deliveryStatusReady);
 
     await clickCardRefresh(user);
@@ -2380,7 +2706,7 @@ describe('App held snapshot', () => {
       deliveryClient: buildFakeDeliveryClient({ getHeldMessages }),
       destinationsEnabled: true,
     });
-    await user.click(screen.getByRole('tab', { name: strings.tabDelivery }));
+    await user.click(screen.getByRole('tab', { name: strings.tabRouting }));
     await screen.findByText(strings.deliveryStatusReady);
 
     await clickCardRefresh(user);
@@ -2405,7 +2731,7 @@ describe('App held snapshot', () => {
     renderApps({ deliveryClient, destinationsEnabled: true });
     expect((await screen.findAllByText(strings.heldPill({ count: 3 }))).length).toBeGreaterThan(0);
 
-    await user.click(screen.getByRole('tab', { name: strings.tabDelivery }));
+    await user.click(screen.getByRole('tab', { name: strings.tabRouting }));
 
     await waitFor(() => expect(cardRow(strings.heldMessagesLabel)).toHaveTextContent('3'));
     expect(cardRow(strings.unassignedAlertsLabel)).toHaveTextContent('4');
@@ -2560,7 +2886,7 @@ describe('App held snapshot', () => {
       destinationsEnabled: true,
     });
     expect(await within(unprovisioned()).findByText('ghost')).toBeInTheDocument();
-    await user.click(screen.getByRole('tab', { name: strings.tabDelivery }));
+    await user.click(screen.getByRole('tab', { name: strings.tabRouting }));
     await screen.findByText(strings.deliveryStatusReady);
     expect(cardRow(strings.heldMessagesLabel)).toHaveTextContent('3');
 
@@ -2569,7 +2895,7 @@ describe('App held snapshot', () => {
     await settle();
 
     expect(within(unprovisioned()).queryByText('ghost')).not.toBeInTheDocument();
-    // The Provisioning panel is hidden while the Delivery tab is open.
+    // The Apps panel is hidden while the Routing tab is open.
     const appsHeading = screen.getByRole('heading', { name: strings.appsHeading, hidden: true });
     const appsSection = within(appsHeading.closest('section') as HTMLElement);
     expect(appsSection.queryByText(strings.heldLoading)).not.toBeInTheDocument();
@@ -2601,7 +2927,7 @@ describe('App held snapshot', () => {
     expect(
       await within(unprovisioned()).findByText(strings.unregisteredAppsEmptyHeldReady),
     ).toBeInTheDocument();
-    await user.click(screen.getByRole('tab', { name: strings.tabDelivery }));
+    await user.click(screen.getByRole('tab', { name: strings.tabRouting }));
     await screen.findByText(strings.deliveryStatusReady);
 
     await clickCardRefresh(user);
@@ -2637,7 +2963,7 @@ describe('App held snapshot', () => {
     expect(
       await within(unprovisioned()).findByText(strings.unregisteredAppsEmptyHeldReady),
     ).toBeInTheDocument();
-    await user.click(screen.getByRole('tab', { name: strings.tabDelivery }));
+    await user.click(screen.getByRole('tab', { name: strings.tabRouting }));
     await screen.findByText(strings.deliveryStatusReady);
 
     await clickCardRefresh(user);
@@ -2672,7 +2998,7 @@ describe('App held snapshot', () => {
     render(<App client={buildFakeClient()} deliveryClient={deliveryClient} destinationsEnabled />);
     await screen.findByText(strings.usersEmpty);
 
-    await user.click(screen.getByRole('tab', { name: strings.tabDelivery }));
+    await user.click(screen.getByRole('tab', { name: strings.tabRouting }));
 
     expect(await screen.findByText(strings.heldMessagesLabel)).toBeInTheDocument();
     expect(cardRow(strings.heldMessagesLabel)).toHaveTextContent(strings.deliveryStatusChecking);
@@ -2681,8 +3007,8 @@ describe('App held snapshot', () => {
     );
   });
 
-  it('renders the card held loading text, not a crash, on a direct #delivery load', async () => {
-    window.history.replaceState(null, '', '/#delivery');
+  it('renders the card held loading text, not a crash, on a direct #routing load', async () => {
+    window.history.replaceState(null, '', '/#routing');
     const held = deferred<HeldMessages>();
     const deliveryClient = buildFakeDeliveryClient({
       getHeldMessages: vi.fn().mockReturnValue(held.promise),
@@ -2693,6 +3019,413 @@ describe('App held snapshot', () => {
     expect(cardRow(strings.heldMessagesLabel)).toHaveTextContent(strings.deliveryStatusChecking);
     expect(cardRow(strings.unassignedAlertsLabel)).toHaveTextContent(
       strings.deliveryStatusChecking,
+    );
+  });
+});
+
+describe('App shared error banner', () => {
+  const alice = { userId: 'u_abcdefgh23456777', apps: ['urls4irl'], topicPatterns: [] };
+
+  beforeEach(() => {
+    window.history.replaceState(null, '', '/');
+  });
+
+  afterEach(() => {
+    window.history.replaceState(null, '', '/');
+  });
+
+  // The shared banner elements only (the status card's own alerts use another class).
+  function banners(): Element[] {
+    return Array.from(document.querySelectorAll('.app__error'));
+  }
+
+  function onlyBanner(): Element {
+    const found = banners();
+    if (found.length !== 1) {
+      throw new Error(`expected exactly one banner, found ${found.length}`);
+    }
+    return found[0];
+  }
+
+  async function deleteUserRow(userId: string) {
+    const row = (await within(sectionByHeading(strings.usersHeading)).findByText(userId)).closest(
+      'tr',
+    );
+    if (row === null) {
+      throw new Error('user row not found');
+    }
+    await userEvent.click(
+      within(row).getByRole('button', { name: `${strings.deleteAction} ${userId}` }),
+    );
+    await userEvent.click(
+      screen.getByRole('button', { name: `${strings.confirmDeleteAction} ${userId}` }),
+    );
+  }
+
+  async function submitProvision() {
+    await userEvent.clear(screen.getByLabelText(strings.appIdLabel));
+    await userEvent.type(screen.getByLabelText(strings.appIdLabel), 'urls4irl');
+    await userEvent.clear(screen.getByLabelText(strings.emailLabel));
+    await userEvent.type(screen.getByLabelText(strings.emailLabel), 'alice@example.com');
+    await userEvent.click(screen.getByRole('button', { name: strings.provisionAction }));
+  }
+
+  it('shows one alert in main, outside every panel, that stays on other tabs', async () => {
+    const user = userEvent.setup();
+    const client = buildFakeClient({
+      listUsers: vi.fn().mockRejectedValue(new ApiError({ message: 'users down', status: 500 })),
+    });
+    render(<App client={client} deliveryClient={buildFakeDeliveryClient()} destinationsEnabled />);
+
+    const text = strings.usersLoadFailed({ detail: 'users down' });
+    const banner = await screen.findByText(text);
+    expect(banner).toHaveAttribute('role', 'alert');
+    expect(banners().length).toBe(1);
+    expect(screen.getByRole('main')).toContainElement(banner);
+    for (const panel of screen.getAllByRole('tabpanel', { hidden: true })) {
+      expect(panel.contains(banner)).toBe(false);
+    }
+
+    await user.click(screen.getByRole('tab', { name: strings.tabRouting }));
+    expect(screen.getByText(text) === banner).toBe(true);
+    expect(banner.isConnected).toBe(true);
+  });
+
+  it.each([409, 503])(
+    'names the remove-app action on a %i when the refresh also fails',
+    async (status) => {
+      const listUsers = vi
+        .fn()
+        .mockResolvedValueOnce([])
+        .mockRejectedValue(new ApiError({ status: 500, message: 'users down' }));
+      const client = buildFakeClient({
+        listUsers,
+        deprovisionApp: vi.fn().mockRejectedValue(new ApiError({ status, message: 'busy' })),
+      });
+      const personClient = buildFakePersonClient({
+        listApps: vi.fn().mockResolvedValue([
+          {
+            appId: 'urls4irl',
+            displayName: 'URLs4IRL',
+            description: null,
+            createdAt: '2026-07-25T10:00:00Z',
+          },
+        ]),
+      });
+      render(<App client={client} personClient={personClient} appsEnabled />);
+      await screen.findByText('URLs4IRL');
+      await userEvent.click(
+        screen.getByRole('button', { name: `${strings.removeAction} URLs4IRL` }),
+      );
+      await userEvent.click(
+        screen.getByRole('button', { name: `${strings.confirmRemoveAction} URLs4IRL` }),
+      );
+
+      await waitFor(() =>
+        expect(onlyBanner()).toHaveTextContent(
+          strings.removeAppFailed({ appId: 'urls4irl', detail: 'busy' }),
+        ),
+      );
+      expect(listUsers).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it('names the delete-person action when a person delete fails', async () => {
+    const client = buildFakeClient({
+      deleteUser: vi.fn().mockRejectedValue(new ApiError({ status: 500, message: 'boom' })),
+    });
+    const personClient = buildFakePersonClient({
+      listPeople: vi.fn().mockResolvedValue([
+        {
+          personHash: '76gzqgp4byjl6dje',
+          email: 'alice@example.com',
+          createdAt: '2026-07-19T18:12:03Z',
+        },
+      ]),
+    });
+    render(<App client={client} personClient={personClient} />);
+
+    const row = (await screen.findByText('alice@example.com')).closest('tr');
+    if (row === null) {
+      throw new Error('person row not found');
+    }
+    await userEvent.click(
+      within(row).getByRole('button', { name: `${strings.deleteAction} alice@example.com` }),
+    );
+    await userEvent.click(
+      screen.getByRole('button', { name: `${strings.confirmDeleteAction} alice@example.com` }),
+    );
+
+    await waitFor(() =>
+      expect(onlyBanner()).toHaveTextContent(strings.deletePersonFailed({ detail: 'boom' })),
+    );
+  });
+
+  it('renders the alert once, as the first child of main, without tabs', async () => {
+    const client = buildFakeClient({
+      listUsers: vi.fn().mockRejectedValue(new ApiError({ message: 'users down', status: 500 })),
+    });
+    render(<App client={client} />);
+
+    await screen.findByText(strings.usersLoadFailed({ detail: 'users down' }));
+    expect(banners().length).toBe(1);
+    expect(screen.getByRole('main').firstElementChild === onlyBanner()).toBe(true);
+  });
+
+  it('clears a users-load error on a later successful load', async () => {
+    const listUsers = vi
+      .fn()
+      .mockRejectedValueOnce(new ApiError({ status: 500, message: 'users down' }))
+      .mockResolvedValue([alice]);
+    render(<App client={buildFakeClient({ listUsers })} />);
+    await screen.findByText(strings.usersLoadFailed({ detail: 'users down' }));
+
+    await submitProvision();
+    await waitFor(() => expect(banners().length).toBe(0));
+  });
+
+  it('does not clear an action error on a later successful load', async () => {
+    const deleteUser = vi.fn().mockRejectedValue(new ApiError({ status: 500, message: 'boom' }));
+    const actionClient = buildFakeClient({
+      listUsers: vi.fn().mockResolvedValue([alice]),
+      deleteUser,
+    });
+    render(<App client={actionClient} />);
+    await deleteUserRow(alice.userId);
+    const failedText = strings.deleteUserFailed({ detail: 'boom' });
+    await screen.findByText(failedText);
+    const before = onlyBanner();
+
+    await submitProvision();
+    await waitFor(() => expect(actionClient.listUsers).toHaveBeenCalledTimes(2));
+    await settle();
+    expect(onlyBanner() === before).toBe(true);
+    expect(before).toHaveTextContent(failedText);
+  });
+
+  it('announces a repeated identical failure again with a fresh alert element', async () => {
+    const client = buildFakeClient({
+      listUsers: vi.fn().mockResolvedValue([alice]),
+      deleteUser: vi.fn().mockRejectedValue(new ApiError({ status: 500, message: 'boom' })),
+    });
+    render(<App client={client} />);
+
+    await deleteUserRow(alice.userId);
+    await screen.findByText(strings.deleteUserFailed({ detail: 'boom' }));
+    const first = onlyBanner();
+
+    await deleteUserRow(alice.userId);
+    await waitFor(() => expect(client.deleteUser).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(onlyBanner() !== first).toBe(true));
+    expect(onlyBanner()).toHaveTextContent(strings.deleteUserFailed({ detail: 'boom' }));
+  });
+
+  describe('out-of-order refreshUsers', () => {
+    async function renderWithTwoPendingLoads() {
+      const first = deferred<UserSummaryRow[]>();
+      const second = deferred<UserSummaryRow[]>();
+      const listUsers = vi
+        .fn()
+        .mockReturnValueOnce(first.promise)
+        .mockReturnValueOnce(second.promise);
+      render(<App client={buildFakeClient({ listUsers })} />);
+      await submitProvision();
+      await waitFor(() => expect(listUsers).toHaveBeenCalledTimes(2));
+      return { first, second };
+    }
+
+    type UserSummaryRow = { userId: string; apps: string[]; topicPatterns: string[] };
+    const oldUser = { userId: 'u_oldoldoldold2222', apps: [], topicPatterns: [] };
+    const newUser = { userId: 'u_newnewnewnew3333', apps: [], topicPatterns: [] };
+
+    it('ignores an older failure that settles after a newer success', async () => {
+      const { first, second } = await renderWithTwoPendingLoads();
+      await act(async () => {
+        second.resolve([newUser]);
+      });
+      await act(async () => {
+        first.reject(new ApiError({ status: 500, message: 'stale' }));
+      });
+      await settle();
+
+      expect(banners().length).toBe(0);
+      expect(screen.getAllByText(newUser.userId).length > 0).toBe(true);
+    });
+
+    it('keeps the newer failure banner when an older success settles after it', async () => {
+      const { first, second } = await renderWithTwoPendingLoads();
+      await act(async () => {
+        second.reject(new ApiError({ status: 500, message: 'newer down' }));
+      });
+      await act(async () => {
+        first.resolve([oldUser]);
+      });
+      await settle();
+
+      expect(onlyBanner()).toHaveTextContent(strings.usersLoadFailed({ detail: 'newer down' }));
+      expect(screen.queryByText(oldUser.userId)).toBeNull();
+    });
+
+    it('keeps the newer users when an older success settles after a newer success', async () => {
+      const { first, second } = await renderWithTwoPendingLoads();
+      await act(async () => {
+        second.resolve([newUser]);
+      });
+      await act(async () => {
+        first.resolve([oldUser]);
+      });
+      await settle();
+
+      expect(screen.getAllByText(newUser.userId).length > 0).toBe(true);
+      expect(screen.queryByText(oldUser.userId)).toBeNull();
+    });
+
+    it('stays loading when an older call settles while the newest is pending', async () => {
+      const { first, second } = await renderWithTwoPendingLoads();
+      const usersSection = sectionByHeading(strings.usersHeading);
+      await act(async () => {
+        first.resolve([oldUser]);
+      });
+      await settle();
+      expect(within(usersSection).getByText(strings.usersLoading)).toBeInTheDocument();
+
+      await act(async () => {
+        second.resolve([newUser]);
+      });
+      await settle();
+      expect(within(usersSection).queryByText(strings.usersLoading)).toBeNull();
+    });
+  });
+
+  it('leaves an action error untouched by a failing background load, then clears it normally', async () => {
+    const listUsers = vi
+      .fn()
+      .mockResolvedValueOnce([alice])
+      .mockRejectedValueOnce(new ApiError({ status: 500, message: 'users down' }))
+      .mockResolvedValueOnce([alice])
+      .mockRejectedValue(new ApiError({ status: 500, message: 'users down again' }));
+    const deleteUser = vi
+      .fn()
+      .mockRejectedValueOnce(new ApiError({ status: 500, message: 'boom' }))
+      .mockResolvedValue(undefined);
+    render(<App client={buildFakeClient({ listUsers, deleteUser })} />);
+
+    await deleteUserRow(alice.userId);
+    const failedText = strings.deleteUserFailed({ detail: 'boom' });
+    await screen.findByText(failedText);
+    const actionBanner = onlyBanner();
+
+    // A failing refresh is hidden behind the action error.
+    await submitProvision();
+    await waitFor(() => expect(listUsers).toHaveBeenCalledTimes(2));
+    await settle();
+    expect(onlyBanner() === actionBanner).toBe(true);
+    expect(screen.queryByText(/users down/)).toBeNull();
+
+    // A newest successful refresh leaves it alone too, with no users-load banner at any point.
+    await submitProvision();
+    await waitFor(() => expect(listUsers).toHaveBeenCalledTimes(3));
+    await settle();
+    expect(onlyBanner() === actionBanner).toBe(true);
+    expect(actionBanner).toHaveTextContent(failedText);
+    expect(screen.queryByText(/users down/)).toBeNull();
+
+    // A successful action clears it; the next failing refresh writes the users-load banner.
+    await deleteUserRow(alice.userId);
+    await waitFor(() =>
+      expect(onlyBanner()).toHaveTextContent(
+        strings.usersLoadFailed({ detail: 'users down again' }),
+      ),
+    );
+  });
+
+  it('lets an action failure replace a showing users-load error', async () => {
+    const listUsers = vi
+      .fn()
+      .mockResolvedValueOnce([alice])
+      .mockRejectedValue(new ApiError({ status: 500, message: 'users down' }));
+    const deleteUser = vi.fn().mockRejectedValue(new ApiError({ status: 500, message: 'boom' }));
+    render(<App client={buildFakeClient({ listUsers, deleteUser })} />);
+    await within(sectionByHeading(strings.usersHeading)).findByText(alice.userId);
+
+    await submitProvision();
+    const loadText = strings.usersLoadFailed({ detail: 'users down' });
+    await waitFor(() => expect(onlyBanner()).toHaveTextContent(loadText));
+    const loadBanner = onlyBanner();
+
+    await deleteUserRow(alice.userId);
+    const failedText = strings.deleteUserFailed({ detail: 'boom' });
+    await waitFor(() => expect(onlyBanner()).toHaveTextContent(failedText));
+    expect(onlyBanner() !== loadBanner).toBe(true);
+    expect(banners().length).toBe(1);
+    expect(screen.queryByText(loadText)).toBeNull();
+  });
+
+  it('fires the mount load once per client, including after error writes and rerenders', async () => {
+    const okClient = buildFakeClient({ listUsers: vi.fn().mockResolvedValue([alice]) });
+    const { rerender, unmount } = render(<App client={okClient} />);
+    await within(sectionByHeading(strings.usersHeading)).findByText(alice.userId);
+    expect(okClient.listUsers).toHaveBeenCalledTimes(1);
+    rerender(<App client={okClient} />);
+    await settle();
+    expect(okClient.listUsers).toHaveBeenCalledTimes(1);
+    unmount();
+
+    const failingClient = buildFakeClient({
+      listUsers: vi.fn().mockRejectedValue(new ApiError({ status: 500, message: 'users down' })),
+    });
+    render(<App client={failingClient} />);
+    await screen.findByText(strings.usersLoadFailed({ detail: 'users down' }));
+    await settle();
+    expect(failingClient.listUsers).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not reload users after a failed delete writes an error', async () => {
+    const client = buildFakeClient({
+      listUsers: vi.fn().mockResolvedValue([alice]),
+      deleteUser: vi.fn().mockRejectedValue(new ApiError({ status: 500, message: 'boom' })),
+    });
+    render(<App client={client} />);
+    await deleteUserRow(alice.userId);
+    await screen.findByText(strings.deleteUserFailed({ detail: 'boom' }));
+    await settle();
+    expect(client.listUsers).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not reload users after a failed deprovision writes an error', async () => {
+    const client = buildFakeClient({
+      listUsers: vi.fn().mockResolvedValue([alice]),
+      deprovision: vi.fn().mockRejectedValue(new ApiError({ status: 500, message: 'boom' })),
+    });
+    render(<App client={client} />);
+    const row = (
+      await within(sectionByHeading(strings.usersHeading)).findByText(alice.userId)
+    ).closest('tr');
+    if (row === null) {
+      throw new Error('user row not found');
+    }
+    await userEvent.click(
+      within(row).getByRole('button', { name: `${strings.deprovisionAction} urls4irl` }),
+    );
+    await userEvent.click(
+      screen.getByRole('button', { name: `${strings.confirmDeprovisionAction} urls4irl` }),
+    );
+    await screen.findByText(strings.deprovisionFailed({ appId: 'urls4irl', detail: 'boom' }));
+    await settle();
+    expect(client.listUsers).toHaveBeenCalledTimes(1);
+  });
+
+  it('replaces a showing users-load error with a newer failing load', async () => {
+    const listUsers = vi
+      .fn()
+      .mockRejectedValueOnce(new ApiError({ status: 500, message: 'first down' }))
+      .mockRejectedValue(new ApiError({ status: 500, message: 'second down' }));
+    render(<App client={buildFakeClient({ listUsers })} />);
+    await screen.findByText(strings.usersLoadFailed({ detail: 'first down' }));
+
+    await submitProvision();
+    await waitFor(() =>
+      expect(onlyBanner()).toHaveTextContent(strings.usersLoadFailed({ detail: 'second down' })),
     );
   });
 });
@@ -2730,7 +3463,7 @@ describe('App app display names context', () => {
     await waitFor(() => expect(label).toHaveTextContent('URLs4IRL urls4irl'));
   });
 
-  it('supplies names to the Provisioning and the Delivery tabs (tab layout)', async () => {
+  it('supplies names to the user chips and the personal destination badges on the People tab (tab layout)', async () => {
     const deliveryClient = buildFakeDeliveryClient({
       listPersonalDestinations: vi.fn().mockResolvedValue({
         personalDestinations: [
@@ -2766,10 +3499,10 @@ describe('App app display names context', () => {
       />,
     );
 
-    const provisioningChip = (await chip()).closest('.users-table__chip');
-    await waitFor(() => expect(provisioningChip).toHaveTextContent('URLs4IRL urls4irl'));
+    await userEvent.click(screen.getByRole('tab', { name: strings.tabPeople }));
+    const usersChip = (await chip()).closest('.users-table__chip');
+    await waitFor(() => expect(usersChip).toHaveTextContent('URLs4IRL urls4irl'));
 
-    await userEvent.click(screen.getByRole('tab', { name: strings.tabDelivery }));
     const badge = (
       await screen.findAllByText('urls4irl', { selector: '.owner-badge .app-label__id' })
     )[0].closest('.owner-badge');

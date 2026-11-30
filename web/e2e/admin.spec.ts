@@ -35,6 +35,7 @@ const NO_DESTINATION_WARNING = "No enabled destination is selected; this check's
 
 test.describe('admin UI critical flows', () => {
   test('lists users loaded from the API on page load', async ({ page }) => {
+    await mockDelivery(page);
     await page.route('**/delivery/v1/admin/users', async (route) => {
       await route.fulfill({
         status: 200,
@@ -57,7 +58,7 @@ test.describe('admin UI critical flows', () => {
       await route.fulfill({ status: 200, contentType: 'application/json', body: '{"apps":[]}' });
     });
 
-    await page.goto('/');
+    await page.goto('/#people');
 
     await expect(page.getByRole('heading', { name: '4IRL Notifications Admin' })).toBeVisible();
     // Scope to the Users section: the same user id is now mirrored in the
@@ -76,6 +77,7 @@ test.describe('admin UI critical flows', () => {
       page,
     }) => {
       let usersReturned = 0;
+      await mockDelivery(page);
       await page.route('**/delivery/v1/admin/users', async (route) => {
         // Empty before provisioning, one user afterwards. The mobile-layout
         // case keeps the list empty: a user row widens the unrelated Send-test
@@ -125,7 +127,7 @@ test.describe('admin UI critical flows', () => {
       if (withPassword) {
         await page.setViewportSize({ width: 390, height: 844 });
       }
-      await page.goto('/');
+      await page.goto('/#people');
 
       // "App ID" also labels the Add-an-app form, so scope to the Provision
       // section (by its heading) to disambiguate.
@@ -167,6 +169,7 @@ test.describe('admin UI critical flows', () => {
     const EMAIL = 'alice@example.com';
 
     async function mockUsersWithEmail(page: Page): Promise<void> {
+      await mockDelivery(page);
       await page.route('**/delivery/v1/admin/users', async (route) => {
         await route.fulfill({
           status: 200,
@@ -229,7 +232,7 @@ test.describe('admin UI critical flows', () => {
           }),
         });
       });
-      await page.goto('/');
+      await page.goto('/#people');
       const section = usersSectionOf(page);
       const dialog = page.getByRole('dialog');
 
@@ -273,7 +276,7 @@ test.describe('admin UI critical flows', () => {
           }),
         });
       });
-      await page.goto('/');
+      await page.goto('/#people');
       const dialog = page.getByRole('dialog');
 
       await confirmReset(page);
@@ -315,7 +318,7 @@ test.describe('admin UI critical flows', () => {
         });
       });
       await page.setViewportSize({ width: 390, height: 844 });
-      await page.goto('/');
+      await page.goto('/#people');
       const dialog = page.getByRole('dialog');
 
       async function expectFullScreen(): Promise<void> {
@@ -360,6 +363,7 @@ test.describe('admin UI critical flows', () => {
   });
 
   test('lists people from the person service', async ({ page }) => {
+    await mockDelivery(page);
     await page.route('**/delivery/v1/admin/users', async (route) => {
       await route.fulfill({
         status: 200,
@@ -386,7 +390,7 @@ test.describe('admin UI critical flows', () => {
       await route.fulfill({ status: 200, contentType: 'application/json', body: '{"apps":[]}' });
     });
 
-    await page.goto('/');
+    await page.goto('/#people');
 
     await expect(page.getByRole('heading', { name: 'People' })).toBeVisible();
     // exact: true — the row's Delete button ("Delete alice@example.com") would
@@ -395,6 +399,7 @@ test.describe('admin UI critical flows', () => {
   });
 
   test('adding an app mints first, registers it and never shows a token', async ({ page }) => {
+    await mockDelivery(page);
     const mock = await mockProvisioning(page);
 
     await page.goto('/');
@@ -442,6 +447,7 @@ test.describe('admin UI critical flows', () => {
   test('adding an app with no approved delivery key shows the not-bound alert and registers nothing', async ({
     page,
   }) => {
+    await mockDelivery(page);
     const mock = await mockProvisioning(page, { unboundAppIds: ['tasktracker'] });
 
     await page.goto('/');
@@ -454,7 +460,7 @@ test.describe('admin UI critical flows', () => {
     await addSection.getByRole('button', { name: 'Add app' }).click();
 
     await expect(addSection.getByRole('alert')).toHaveText(
-      'tasktracker has no approved delivery key yet. Approve its key request on the Delivery tab, then add it again.',
+      'tasktracker has no approved delivery key yet. Approve its key request under App identities on the Apps tab, then add it again.',
     );
     await expect(addSection.getByRole('status')).toBeEmpty();
     expect(mock.mutations.filter((request) => request.pathname === '/apps')).toEqual([]);
@@ -463,6 +469,7 @@ test.describe('admin UI critical flows', () => {
   });
 
   test('removing an app cascades after confirming', async ({ page }) => {
+    await mockDelivery(page);
     await page.route('**/delivery/v1/admin/users', async (route) => {
       await route.fulfill({
         status: 200,
@@ -534,6 +541,7 @@ test.describe('admin UI critical flows', () => {
   });
 
   test('re-mint dialog Escape closes only the dialog', async ({ page }) => {
+    await mockDelivery(page);
     await page.route('**/delivery/v1/admin/users', async (route) => {
       await route.fulfill({
         status: 200,
@@ -599,6 +607,7 @@ test.describe('admin UI critical flows', () => {
 
   test('remove app dialog is full screen at 390px', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
+    await mockDelivery(page);
     await page.route('**/delivery/v1/admin/users', async (route) => {
       await route.fulfill({
         status: 200,
@@ -653,6 +662,7 @@ test.describe('admin UI critical flows', () => {
   }) => {
     // A user is provisioned into urls4irl (unregistered); tasktracker is the
     // only registered app.
+    await mockDelivery(page);
     await page.route('**/delivery/v1/admin/users', async (route) => {
       await route.fulfill({
         status: 200,
@@ -688,7 +698,7 @@ test.describe('admin UI critical flows', () => {
       });
     });
 
-    await page.goto('/');
+    await page.goto('/#people');
 
     const provisionSection = page
       .locator('section')
@@ -704,7 +714,8 @@ test.describe('admin UI critical flows', () => {
     await appIdField.fill('newapp');
     await expect(page.getByRole('option', { name: /Use unprovisioned app/ })).toBeVisible();
 
-    // The ghost app (urls4irl: in use, unregistered) is listed under Unprovisioned apps.
+    // The ghost app (urls4irl: in use, unregistered) is listed under Unprovisioned apps, on Apps.
+    await openTab({ page, name: 'Apps' });
     const ghostSection = page
       .locator('section')
       .filter({ has: page.getByRole('heading', { name: 'Unprovisioned apps' }) });
@@ -713,6 +724,7 @@ test.describe('admin UI critical flows', () => {
 
   test('sends a test notification and shows a delivered result', async ({ page }) => {
     // Two subscribers on one app so the Send-test section has scoped rows.
+    await mockDelivery(page);
     await page.route('**/delivery/v1/admin/users', async (route) => {
       await route.fulfill({
         status: 200,
@@ -764,7 +776,7 @@ test.describe('admin UI critical flows', () => {
       });
     });
 
-    await page.goto('/');
+    await page.goto('/#activity');
 
     // Scope everything to the Send-test section (by its heading) so the mirrored
     // user id in the Users table below never satisfies a locator by accident.
@@ -789,14 +801,10 @@ test.describe('admin UI critical flows', () => {
   });
 });
 
-/** Selects the Delivery or Heartbeats tab (both stay mounted once visited, so state carries over). */
-async function openTab({
-  page,
-  name,
-}: {
-  page: Page;
-  name: 'Delivery' | 'Heartbeats';
-}): Promise<void> {
+type TabName = 'Apps' | 'People' | 'Routing' | 'Heartbeats' | 'Activity';
+
+/** Selects an admin tab (tabs stay mounted once visited, so state carries over). */
+async function openTab({ page, name }: { page: Page; name: TabName }): Promise<void> {
   const tab = page.getByRole('tab', { name, exact: true });
   // Wait for the initial tab to settle, so a page still applying its hash tab is not re-clicked.
   await expect(page.getByRole('tab', { selected: true })).toHaveCount(1);
@@ -807,9 +815,21 @@ async function openTab({
   await expect(tab).toHaveAttribute('aria-selected', 'true');
 }
 
-/** The tab (Delivery or Heartbeats) an admin table, by CSS selector, lives on. */
-function tabOfTable(table: string): 'Delivery' | 'Heartbeats' {
-  return table.includes('heartbeats') ? 'Heartbeats' : 'Delivery';
+/** The tab an admin table, by CSS selector, lives on. */
+function tabOfTable(table: string): TabName {
+  if (table.includes('heartbeats')) {
+    return 'Heartbeats';
+  }
+  if (table.includes('app-identities') || table.includes('apps')) {
+    return 'Apps';
+  }
+  if (table.includes('users') || table.includes('people') || table.includes('personal')) {
+    return 'People';
+  }
+  if (table.includes('pending-sends') || table.includes('delivery-log')) {
+    return 'Activity';
+  }
+  return 'Routing';
 }
 
 /**
@@ -1573,7 +1593,7 @@ async function actionsFitViolations({
   );
 }
 
-test.describe('admin UI Delivery tab', () => {
+test.describe('admin UI task tabs', () => {
   test.beforeEach(async ({ page }) => {
     await mockProvisioning(page);
   });
@@ -1581,8 +1601,7 @@ test.describe('admin UI Delivery tab', () => {
   test('status card, destination create, send-test, rotate and disable', async ({ page }) => {
     const mock = await mockDelivery(page);
 
-    await page.goto('/');
-    await page.getByRole('tab', { name: 'Delivery' }).click();
+    await page.goto('/#routing');
 
     const statusCard = page.getByRole('region', { name: 'delivery-api' });
     await expect(statusCard.getByText('Ready', { exact: true })).toBeVisible();
@@ -1672,7 +1691,7 @@ test.describe('admin UI Delivery tab', () => {
       ],
     });
 
-    await page.goto('/#delivery');
+    await page.goto('/#routing');
     await expect(page.getByRole('cell', { name: 'hook1', exact: true })).toBeVisible();
     await expect(page.getByText('No routes yet.')).toBeVisible();
 
@@ -1715,7 +1734,7 @@ test.describe('admin UI Delivery tab', () => {
       },
     });
 
-    await page.goto('/#delivery');
+    await page.goto('/#activity');
     const log = page.getByRole('region', { name: 'Delivery log' });
     await expect(log.getByRole('cell', { name: /urls4irl/ })).toBeVisible();
 
@@ -1757,7 +1776,7 @@ test.describe('admin UI Delivery tab', () => {
       ],
     });
 
-    await page.goto('/#delivery');
+    await page.goto('/#activity');
     const pending = page.getByRole('region', { name: 'Pending sends' });
     await expect(pending.getByText('digest-1', { exact: true })).toBeVisible();
     await expect(pending.getByText('digest-2', { exact: true })).toBeVisible();
@@ -1920,8 +1939,8 @@ test.describe('admin UI Delivery tab', () => {
     await expect(checker.getByText(/heartbeat checker has not run recently/)).toBeVisible();
     await expect(page.getByText('No heartbeat checks yet.')).toBeVisible();
 
-    // The Delivery status card keeps its pill and carries no checker fact or warning.
-    await page.getByRole('tab', { name: 'Delivery' }).click();
+    // The Routing status card keeps its pill and carries no checker fact or warning.
+    await page.getByRole('tab', { name: 'Routing' }).click();
     const statusCard = page.getByRole('region', { name: 'delivery-api' });
     await expect(statusCard.getByText('Ready', { exact: true })).toBeVisible();
     await expect(statusCard.getByText('Heartbeat checker')).toHaveCount(0);
@@ -2472,7 +2491,7 @@ test.describe('admin UI Delivery tab', () => {
       ],
     });
 
-    await page.goto('/#delivery');
+    await page.goto('/#apps');
     const section = page.getByRole('region', { name: 'App identities' });
     await expect(section.getByText('2 requests awaiting approval')).toBeVisible();
     // A request already rejected on load has only its status pill, never Approve.
@@ -2558,7 +2577,7 @@ test.describe('admin UI Delivery tab', () => {
       approveError: { status: 409, message: 'request is not pending' },
     });
 
-    await page.goto('/#delivery');
+    await page.goto('/#apps');
     const section = page.getByRole('region', { name: 'App identities' });
     const approve = section.getByRole('button', {
       name: 'Approve identity request for urls4irl',
@@ -2582,7 +2601,7 @@ test.describe('admin UI Delivery tab', () => {
       approveError: { status: 409, message: 'app id overlaps an approved app id' },
     });
 
-    await page.goto('/#delivery');
+    await page.goto('/#apps');
     const section = page.getByRole('region', { name: 'App identities' });
     const approve = section.getByRole('button', {
       name: 'Approve identity request for urls4irl_beta',
@@ -2609,7 +2628,7 @@ test.describe('admin UI Delivery tab', () => {
         personalDestinationWire({ id: 2, label: 'Beta' }),
       ],
     });
-    await page.goto('/#delivery');
+    await page.goto('/#people');
     const section = page.getByRole('region', { name: 'Personal destinations' });
     await expect(section.getByText('2 personal destinations, 0 disabled')).toBeVisible();
 
@@ -2686,7 +2705,7 @@ test.describe('admin UI Delivery tab', () => {
       await route.fallback();
     });
 
-    await page.goto('/#delivery');
+    await page.goto('/#apps');
     const section = page.getByRole('region', { name: 'App identities' });
     await expect(section.getByRole('alert')).toContainText(
       'Could not load app identities (delivery-api unavailable).',
@@ -2719,7 +2738,7 @@ test.describe('admin UI Delivery tab', () => {
     });
 
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto('/#delivery');
+    await page.goto('/#apps');
     const section = page.getByRole('region', { name: 'App identities' });
     const wrappers = section.locator('.app-identities__scroll');
     await expect(wrappers).toHaveCount(2);
@@ -2848,7 +2867,7 @@ test.describe('admin UI Delivery tab', () => {
     });
 
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto('/#delivery');
+    await page.goto('/#apps');
     const section = page.getByRole('region', { name: 'App identities' });
 
     // Approve removes the row; focus moves to the neighbouring request's kebab.
@@ -2911,7 +2930,7 @@ test.describe('admin UI Delivery tab', () => {
         }),
       ],
     });
-    await page.goto('/#delivery');
+    await page.goto('/#apps');
     const section = page.getByRole('region', { name: 'App identities' });
     await section
       .getByRole('button', { name: 'Approve registrar request from 4IRL/hosting', exact: true })
@@ -2943,7 +2962,7 @@ test.describe('admin UI Delivery tab', () => {
       ],
       approveRegistrarError: { status: 409, message: 'prefix already used' },
     });
-    await page.goto('/#delivery');
+    await page.goto('/#apps');
     const section = page.getByRole('region', { name: 'App identities' });
     await section
       .getByRole('button', { name: 'Approve registrar request from 4IRL/hosting', exact: true })
@@ -2967,7 +2986,7 @@ test.describe('admin UI Delivery tab', () => {
       ],
       approveRegistrarError: { status: 409, message: 'request is not pending' },
     });
-    await page.goto('/#delivery');
+    await page.goto('/#apps');
     const section = page.getByRole('region', { name: 'App identities' });
     await section
       .getByRole('button', { name: 'Approve registrar request from 4IRL/hosting', exact: true })
@@ -3002,7 +3021,7 @@ test.describe('admin UI Delivery tab', () => {
         }),
       ],
     });
-    await page.goto('/#delivery');
+    await page.goto('/#apps');
     const section = page.getByRole('region', { name: 'App identities' });
     await expect(section.locator('tr[data-registrar-id="1"]')).toContainText('of 50');
     await section.getByRole('button', { name: 'Delete registrar hosted_', exact: true }).click();
@@ -3050,7 +3069,7 @@ test.describe('admin UI Delivery tab', () => {
         identityBindingWire({ appId: 'plain' }),
       ],
     });
-    await page.goto('/#delivery');
+    await page.goto('/#apps');
     const section = page.getByRole('region', { name: 'App identities' });
     const summary = section.locator('.app-identities__summary');
     const markAll = section.getByRole('button', { name: 'Mark all new apps seen', exact: true });
@@ -3094,7 +3113,7 @@ test.describe('admin UI Delivery tab', () => {
         }),
       ],
     });
-    await page.goto('/#delivery');
+    await page.goto('/#apps');
     const section = page.getByRole('region', { name: 'App identities' });
     await expect(section.locator('.app-identities__summary')).toHaveText('1 new app');
     await expect(section.getByRole('button', { name: 'Mark all new apps seen' })).toHaveCount(0);
@@ -3113,7 +3132,7 @@ test.describe('admin UI Delivery tab', () => {
       ],
       acknowledgeError: { status: 404, message: 'binding does not exist' },
     });
-    await page.goto('/#delivery');
+    await page.goto('/#apps');
     const section = page.getByRole('region', { name: 'App identities' });
     await section.getByRole('button', { name: 'Mark hosted_a seen', exact: true }).click();
 
@@ -3142,7 +3161,7 @@ test.describe('admin UI Delivery tab', () => {
       ],
       acknowledgeAllError: { status: 500, message: 'internal error' },
     });
-    await page.goto('/#delivery');
+    await page.goto('/#apps');
     const section = page.getByRole('region', { name: 'App identities' });
     const markAll = section.getByRole('button', { name: 'Mark all new apps seen', exact: true });
     await markAll.click();
@@ -3173,7 +3192,7 @@ test.describe('admin UI Delivery tab', () => {
       ],
     });
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto('/#delivery');
+    await page.goto('/#apps');
     const section = page.getByRole('region', { name: 'App identities' });
 
     const menu = await openRowMenu({ page, row: 'hosted_a' });
@@ -3201,7 +3220,7 @@ test.describe('admin UI Delivery tab', () => {
     });
 
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto('/#delivery');
+    await page.goto('/#apps');
     const section = page.getByRole('region', { name: 'App identities' });
     const wrapper = section.locator('.app-identities__scroll');
     const widthBefore = await wrapper.evaluate((element) => element.scrollWidth);
@@ -3241,7 +3260,7 @@ test.describe('admin UI Delivery tab', () => {
       cancelError: { status: 503, message: 'delivery-service-unavailable-'.repeat(12) },
     });
 
-    await page.goto('/#delivery');
+    await page.goto('/#activity');
     const pending = page.getByRole('region', { name: 'Pending sends' });
     await pending.getByRole('button', { name: 'Cancel send digest-1', exact: true }).click();
     await page.getByRole('button', { name: 'Confirm cancel send digest-1', exact: true }).click();
@@ -3270,7 +3289,7 @@ test.describe('admin UI Delivery tab', () => {
         response.url().includes('/delivery/v1/admin/scheduled-messages') &&
         response.request().method() === 'GET',
     );
-    await page.goto('/#delivery');
+    await page.goto('/#activity');
     await scheduledMessagesLoaded;
     const pending = page.getByRole('region', { name: 'Pending sends' });
     const wrapper = pending.locator('.pending-sends__scroll');
@@ -3311,7 +3330,7 @@ test.describe('admin UI Delivery tab', () => {
         response.url().includes('/delivery/v1/admin/scheduled-messages') &&
         response.request().method() === 'GET',
     );
-    await page.goto('/#delivery');
+    await page.goto('/#activity');
     await scheduledMessagesLoaded;
     const pending = page.getByRole('region', { name: 'Pending sends' });
     const row = pending.locator('tbody tr').first();
@@ -3327,7 +3346,7 @@ test.describe('admin UI Delivery tab', () => {
     });
 
     await page.setViewportSize({ width: 1280, height: 900 });
-    await page.goto('/#delivery');
+    await page.goto('/#activity');
     const log = page.getByRole('region', { name: 'Delivery log' });
     await log.getByRole('button', { name: 'Delivered', exact: true }).click();
     const row = log.locator('.delivery-log__table > tbody > tr').first();
@@ -3350,7 +3369,7 @@ test.describe('admin UI Delivery tab', () => {
     });
 
     await page.setViewportSize({ width: 1280, height: 900 });
-    await page.goto('/#delivery');
+    await page.goto('/#routing');
     const destinationRow = page.locator('.destinations__table tbody tr').first();
     await expectCenteredInRow({
       badge: destinationRow.locator('.destinations__pill'),
@@ -3407,7 +3426,7 @@ test.describe('admin UI Delivery tab', () => {
     });
 
     await page.setViewportSize({ width: 1280, height: 900 });
-    await page.goto('/#delivery');
+    await page.goto('/#routing');
 
     const managed =
       "Managed by chores4irl's deploy — operator edits are reverted on its next deploy.";
@@ -3449,7 +3468,7 @@ test.describe('admin UI Delivery tab', () => {
     await expect(checkRow.locator('.heartbeats__check .app-label__id')).toHaveText('chores4irl');
 
     // Deleting an app-owned row repeats the note on the confirm.
-    await openTab({ page, name: 'Delivery' });
+    await openTab({ page, name: 'Routing' });
     await page.getByRole('button', { name: 'Delete route 2', exact: true }).click();
     await expect(page.getByRole('dialog').locator('.modal__notice')).toHaveText(managed);
     await page.getByRole('button', { name: 'Cancel Delete route 2', exact: true }).click();
@@ -3515,7 +3534,7 @@ test.describe('admin UI Delivery tab', () => {
     });
 
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto('/#delivery');
+    await page.goto('/#routing');
 
     const expectedBadges = [
       { kind: 'operator', text: 'Owner: Operator' },
@@ -3651,7 +3670,7 @@ test.describe('admin UI Delivery tab', () => {
 
     // App identities (no Owner column): the "approved ... UTC" sub-line under the app id is
     // wholly visible at scroll 0, clear of the sticky kebab column.
-    await openTab({ page, name: 'Delivery' });
+    await openTab({ page, name: 'Apps' });
     const bindingsWrapper = page
       .locator('.app-identities__scroll')
       .filter({ has: page.locator('tr[data-app-id="tasktracker"]') });
@@ -3738,9 +3757,12 @@ test.describe('admin UI Delivery tab', () => {
     ];
   }
 
-  /** The Heartbeats table is the third wrapper; the rest are on the Delivery tab. */
-  function tabOfWrapper(index: number): 'Delivery' | 'Heartbeats' {
-    return index === 2 ? 'Heartbeats' : 'Delivery';
+  /** Destinations and routes (wrappers 0-1) are on Routing, Heartbeats (2) on its own tab, the two app-identities tables (3-4) on Apps. */
+  function tabOfWrapper(index: number): TabName {
+    if (index === 2) {
+      return 'Heartbeats';
+    }
+    return index < 2 ? 'Routing' : 'Apps';
   }
 
   test('admin tables at 390px: titles and the kebab column stay pinned, the first column scrolls and shows every value in full', async ({
@@ -3750,7 +3772,7 @@ test.describe('admin UI Delivery tab', () => {
 
     // Tall enough that the wrapper (75vh) is fully on screen when scrolled to.
     await page.setViewportSize({ width: 390, height: 1000 });
-    await page.goto('/#delivery');
+    await page.goto('/#routing');
     for (const [index, wrapper] of tableWrappers(page).entries()) {
       await openTab({ page, name: tabOfWrapper(index) });
       await expect(wrapper).toBeVisible();
@@ -3794,7 +3816,7 @@ test.describe('admin UI Delivery tab', () => {
     const mock = await mockDelivery(page, manyRowsSeed(6));
 
     await page.setViewportSize({ width: 390, height: 1000 });
-    await page.goto('/#delivery');
+    await page.goto('/#routing');
     for (const [index, wrapper] of tableWrappers(page).entries()) {
       await openTab({ page, name: tabOfWrapper(index) });
       await expect(wrapper).toBeVisible();
@@ -3832,7 +3854,7 @@ test.describe('admin UI Delivery tab', () => {
     const mock = await mockDelivery(page, manyRowsSeed(12));
 
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto('/#delivery');
+    await page.goto('/#routing');
     const wrappers = tableWrappers(page);
     const cases = [
       {
@@ -4016,7 +4038,7 @@ test.describe('admin UI Delivery tab', () => {
     });
 
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto('/#delivery');
+    await page.goto('/#routing');
     // Roomy-layout buttons are not in the DOM at all (not merely hidden): every button in a body
     // row is a kebab.
     await expect(page.locator('.destinations__table tbody button')).toHaveCount(2);
@@ -4110,7 +4132,7 @@ test.describe('admin UI Delivery tab', () => {
     const mock = await mockDelivery(page, manyRowsSeed(16));
 
     await page.setViewportSize({ width: 800, height: 1000 });
-    await page.goto('/#delivery');
+    await page.goto('/#routing');
     // No kebab anywhere: the inline buttons are the row actions, at the compact size.
     await expect(page.locator('.row-menu__trigger')).toHaveCount(0);
     await expectCompactButton(
@@ -4137,7 +4159,7 @@ test.describe('admin UI Delivery tab', () => {
         heartbeats: [heartbeatWire({ id: 1, name: 'nightly_backup' })],
       });
 
-      await page.goto('/#delivery');
+      await page.goto('/#routing');
       expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
       await expectTouchTarget(rowKebab({ page, row: 'hook1' }));
       const menu = await openRowMenu({ page, row: 'hook1' });
@@ -4175,14 +4197,14 @@ test.describe('admin UI Delivery tab', () => {
         ],
       });
 
-      await page.goto('/#delivery');
+      await page.goto('/#routing');
       expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
       await expect(page.locator('.row-menu__trigger')).toHaveCount(0);
+      for (const name of ['Send test to hook1', 'Edit hook1', 'Delete hook1', 'Edit route 1']) {
+        await expectTouchTarget(page.getByRole('button', { name, exact: true }));
+      }
+      await openTab({ page, name: 'Apps' });
       for (const name of [
-        'Send test to hook1',
-        'Edit hook1',
-        'Delete hook1',
-        'Edit route 1',
         'Approve identity request for urls4irl',
         'Unbind tasktracker',
         'Revoke key dak_7Q2m for tasktracker',
@@ -4208,12 +4230,14 @@ test.describe('admin UI Delivery tab', () => {
     });
 
     await page.setViewportSize({ width: 480, height: 900 });
-    await page.goto('/#delivery');
-    // Visit Heartbeats once so its table is mounted too, then come back to Delivery.
+    await page.goto('/#routing');
+    // Visit Heartbeats and Apps once so their tables are mounted too, then come back to Routing.
     await openTab({ page, name: 'Heartbeats' });
     await expect(page.locator('.heartbeats__table tbody tr')).toHaveCount(1);
-    await openTab({ page, name: 'Delivery' });
-    // Four row kebabs; the fifth `.row-menu__trigger` is the delivery-log filter funnel.
+    await openTab({ page, name: 'Apps' });
+    await expect(page.locator('.app-identities__table tbody tr').first()).toBeVisible();
+    await openTab({ page, name: 'Routing' });
+    // Four row kebabs (destination, route, heartbeat, identity request).
     await expect(page.locator('tbody .row-menu__trigger')).toHaveCount(4);
     await expect(
       page.locator(
@@ -4232,6 +4256,7 @@ test.describe('admin UI Delivery tab', () => {
     await page.setViewportSize({ width: 481, height: 900 });
     await expect(page.locator('.row-menu__trigger')).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Delete hook1', exact: true })).toBeVisible();
+    await openTab({ page, name: 'Apps' });
     await expect(
       page.getByRole('button', { name: 'Approve identity request for urls4irl', exact: true }),
     ).toBeVisible();
@@ -4257,7 +4282,7 @@ test.describe('admin UI Delivery tab', () => {
     });
 
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto('/#delivery');
+    await page.goto('/#routing');
 
     // The destination editor.
     const destinationMenu = await openRowMenu({ page, row: 'hook1' });
@@ -4305,7 +4330,7 @@ test.describe('admin UI Delivery tab', () => {
     });
 
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto('/#delivery');
+    await page.goto('/#activity');
     const pending = page.getByRole('region', { name: 'Pending sends' });
     const wrapper = pending.locator('.pending-sends__scroll');
     await expect(wrapper).toBeVisible();
@@ -4351,24 +4376,113 @@ test.describe('admin UI Delivery tab', () => {
       },
     });
 
-    await page.goto('/#delivery');
+    await page.goto('/#routing');
     const statusCard = page.getByRole('region', { name: 'delivery-api' });
     await expect(statusCard.getByText('Schema mismatch', { exact: true })).toBeVisible();
     expect(mock.unmocked).toEqual([]);
   });
 
+  test('old #provisioning and #delivery links land on People and Routing', async ({ page }) => {
+    const mock = await mockDelivery(page);
+
+    await page.goto('/#provisioning');
+    await expect(page.getByRole('tab', { name: 'People', exact: true })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    await expect.poll(() => page.evaluate(() => window.location.hash)).toBe('#people');
+
+    await page.goto('/#delivery');
+    await expect(page.getByRole('tab', { name: 'Routing', exact: true })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    await expect.poll(() => page.evaluate(() => window.location.hash)).toBe('#routing');
+    expect(mock.unmocked).toEqual([]);
+  });
+
+  test('a failed remove-app banner stays above every tab, wraps a long message and pins on scroll at 390px', async ({
+    page,
+  }) => {
+    const apps = Array.from({ length: 30 }, (_, index) => ({
+      app_id: `app${index}`,
+      display_name: `App ${index}`,
+      description: null,
+      created_at: '2026-07-25T10:00:00Z',
+    }));
+    await mockProvisioning(page, {
+      apps,
+      deprovisionAppFailure: { status: 409, message: 'unbroken'.repeat(25) },
+    });
+    const mock = await mockDelivery(page);
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/');
+    // At 390px Remove lives behind the row's kebab.
+    const menu = await openRowMenu({ page, row: 'App 0' });
+    await menu.getByRole('menuitem', { name: 'Remove App 0', exact: true }).click();
+    await page
+      .getByRole('dialog', { name: 'Remove app?' })
+      .getByRole('button', { name: 'Confirm remove App 0', exact: true })
+      .click();
+
+    const banner = page.locator('.app__error');
+    await expect(banner).toHaveCount(1);
+    await expect(banner).toBeVisible();
+    await expect(banner).toContainText('unbroken');
+    await expect(page.locator('[role="tabpanel"] .app__error')).toHaveCount(0);
+
+    // At scroll 0 the banner sits at or below the tab row's bottom: no overlap.
+    const tabListBox = await page.getByRole('tablist').boundingBox();
+    const bannerBox = await banner.boundingBox();
+    if (tabListBox === null || bannerBox === null) {
+      throw new Error('tab row or banner has no bounding box');
+    }
+    expect(bannerBox.y).toBeGreaterThanOrEqual(tabListBox.y + tabListBox.height - 1);
+
+    // The long unbroken message wraps inside the banner (`overflow-wrap: anywhere`): without it
+    // the banner's own box scrolls sideways even though the page does not.
+    const bannerSizes = await banner.evaluate((element) => ({
+      scrollWidth: element.scrollWidth,
+      clientWidth: element.clientWidth,
+    }));
+    expect(bannerSizes.scrollWidth).toBeLessThanOrEqual(bannerSizes.clientWidth);
+
+    // A tab switch keeps the one banner, and it never widens the page.
+    await openTab({ page, name: 'People' });
+    await expect(banner).toHaveCount(1);
+    await expect(banner).toBeVisible();
+    await expectNoPageOverflow(page);
+
+    // Scrolled down on the tall Apps panel, the banner stays pinned to the viewport top.
+    await openTab({ page, name: 'Apps' });
+    await expect(banner).toHaveCount(1);
+    await page.evaluate(() => window.scrollTo(0, 800));
+    // The page really scrolled, so the pin below is not vacuous.
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+    await expect
+      .poll(async () => {
+        const pinned = await banner.boundingBox();
+        return pinned === null ? null : Math.round(pinned.y);
+      })
+      .toBe(0);
+    await expect(banner).toBeInViewport();
+    await expectNoPageOverflow(page);
+    expect(mock.unmocked).toEqual([]);
+  });
+
   test('the inactive tabpanel is hidden in both tab states', async ({ page }) => {
     await mockDelivery(page);
-    const provisioningPanel = page.locator('[role="tabpanel"]#app-panel-provisioning');
-    const deliveryPanel = page.locator('[role="tabpanel"]#app-panel-delivery');
+    const appsPanel = page.locator('[role="tabpanel"]#app-panel-apps');
+    const routingPanel = page.locator('[role="tabpanel"]#app-panel-routing');
 
     await page.goto('/');
-    await expect(provisioningPanel).toBeVisible();
-    await expect(deliveryPanel).toBeHidden();
+    await expect(appsPanel).toBeVisible();
+    await expect(routingPanel).toBeHidden();
 
-    await page.getByRole('tab', { name: 'Delivery' }).click();
-    await expect(deliveryPanel).toBeVisible();
-    await expect(provisioningPanel).toBeHidden();
+    await page.getByRole('tab', { name: 'Routing' }).click();
+    await expect(routingPanel).toBeVisible();
+    await expect(appsPanel).toBeHidden();
   });
 
   test('has no document-level horizontal overflow at 390px', async ({ page }) => {
@@ -4428,10 +4542,7 @@ test.describe('admin UI Delivery tab', () => {
     });
 
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto('/#delivery');
-    // The cell also carries its Owner badge on its second line.
-    await expect(page.getByRole('cell', { name: /^ops_discord Owner: App · / })).toBeVisible();
-    await expect(page.getByRole('cell', { name: 'alerts*', exact: true })).toBeVisible();
+    await page.goto('/#activity');
     const log = page.getByRole('region', { name: 'Delivery log' });
     await log.getByRole('button', { name: 'Show attempts for delivery 7', exact: true }).click();
     await expect(log.getByText(longSnippet.trim())).toBeVisible();
@@ -4494,6 +4605,11 @@ test.describe('admin UI Delivery tab', () => {
 
     // The app-owned destination's Delete confirm carries the managed note: its
     // controls stay at least 44px tall and the page still never scrolls sideways.
+    await openTab({ page, name: 'Routing' });
+    await expectNoPageOverflow(page);
+    // The cell also carries its Owner badge on its second line.
+    await expect(page.getByRole('cell', { name: /^ops_discord Owner: App · / })).toBeVisible();
+    await expect(page.getByRole('cell', { name: 'alerts*', exact: true })).toBeVisible();
     const ownedRow = page
       .locator('.destinations__table tbody tr')
       .filter({ hasText: 'ops_discord' })
@@ -4644,7 +4760,7 @@ test.describe('admin UI Delivery tab', () => {
     );
 
     await page.setViewportSize({ width: 1280, height: 900 });
-    await page.goto('/#delivery');
+    await page.goto('/#routing');
 
     const tables = [
       {
@@ -4674,7 +4790,7 @@ test.describe('admin UI Delivery tab', () => {
       },
     ];
     for (const table of tables) {
-      await openTab({ page, name: table.name === 'Heartbeats' ? 'Heartbeats' : 'Delivery' });
+      await openTab({ page, name: table.name === 'Heartbeats' ? 'Heartbeats' : 'Routing' });
       await expect(table.wrapper).toBeVisible();
       await table.wrapper.scrollIntoViewIfNeeded();
       // The row already names its object: each button shows the bare verb, and is still called
@@ -4710,7 +4826,7 @@ test.describe('admin UI Delivery tab', () => {
     }
 
     // A long test result under Test, and a long error under Delete, do not widen the cell.
-    await openTab({ page, name: 'Delivery' });
+    await openTab({ page, name: 'Routing' });
     await page.getByRole('button', { name: 'Send test to hook1', exact: true }).click();
     await expect(page.getByText(longReason)).toBeVisible();
     await expect
@@ -4721,7 +4837,7 @@ test.describe('admin UI Delivery tab', () => {
       .toEqual([]);
     for (const [index, table] of tables.entries()) {
       const target = ['hook1', 'route 1', 'urls4irl/nightly_backup'][index];
-      await openTab({ page, name: table.name === 'Heartbeats' ? 'Heartbeats' : 'Delivery' });
+      await openTab({ page, name: table.name === 'Heartbeats' ? 'Heartbeats' : 'Routing' });
       await table.wrapper.getByRole('button', { name: `Delete ${target}`, exact: true }).click();
       // Every table confirms in a body-level dialog.
       await page
@@ -4918,13 +5034,27 @@ test.describe('admin UI Delivery tab', () => {
     },
   ];
 
+  /** The tab hash holding a dialog case's table, by its label's leading words. */
+  function dialogHash(label: string): string {
+    if (label.startsWith('heartbeats')) {
+      return 'heartbeats';
+    }
+    if (label.startsWith('app identity')) {
+      return 'apps';
+    }
+    if (label.startsWith('pending sends')) {
+      return 'activity';
+    }
+    return 'routing';
+  }
+
   for (const dialogCase of DIALOG_CASES) {
     test(`${dialogCase.label} at 1280px: the dialog names the action and item, all four exits close it with no mutation, Confirm fires once`, async ({
       page,
     }) => {
       const mock = await mockDelivery(page, CONFIRM_SEED);
       await page.setViewportSize({ width: 1280, height: 900 });
-      await page.goto(dialogCase.label.startsWith('heartbeats') ? '/#heartbeats' : '/#delivery');
+      await page.goto(`/#${dialogHash(dialogCase.label)}`);
 
       const trigger = page.getByRole('button', { name: dialogCase.trigger, exact: true });
       await expect(trigger).toBeVisible();
@@ -5069,7 +5199,7 @@ test.describe('admin UI Delivery tab', () => {
       });
 
       await page.setViewportSize({ width, height });
-      await page.goto('/#delivery');
+      await page.goto('/#routing');
       const wrappers = [
         page.locator('.destinations__scroll'),
         page.locator('.routes__scroll'),
@@ -5080,8 +5210,8 @@ test.describe('admin UI Delivery tab', () => {
       let wholeRows = 0;
       let clippedRows = 0;
       for (const [wrapperIndex, wrapper] of wrappers.entries()) {
-        // The Heartbeats table (the third wrapper) lives on its own tab.
-        await openTab({ page, name: wrapperIndex === 2 ? 'Heartbeats' : 'Delivery' });
+        // Destinations and routes are on Routing, Heartbeats on its own tab, identities on Apps.
+        await openTab({ page, name: tabOfWrapper(wrapperIndex) });
         await expect(wrapper).toBeVisible();
         await wrapper.scrollIntoViewIfNeeded();
         // The trailing cell of every row and of the title row is the shared Actions cell

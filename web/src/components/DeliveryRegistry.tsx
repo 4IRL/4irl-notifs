@@ -18,7 +18,7 @@ interface DeliveryRegistryProps {
 }
 
 /**
- * Destinations and Routes of the Delivery tab. Both read the one shared
+ * Destinations and Routes of the Routing tab. Both read the one shared
  * destinations list; Routes refetch after a destination delete, since delete
  * cascades to routes.
  */

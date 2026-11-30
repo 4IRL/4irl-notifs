@@ -16,9 +16,9 @@ env:
   # web/functions/ to the backends — so no backend hostnames are baked in at build time. The
   # build-time flags VITE_PEOPLE_ENABLED and VITE_APPS_ENABLED turn on the People and Apps views
   # for prod (local dev omits them via unset flags). VITE_DESTINATIONS_ENABLED and
-  # VITE_DELIVERY_LOG_ENABLED and VITE_PENDING_SENDS_ENABLED turn on the Delivery tab (status card,
-  # destinations and routes; delivery log; pending sends). VITE_HEARTBEATS_ENABLED turns on the
-  # Heartbeats section of that tab; it ships with the heartbeats backend, and the section must
+  # VITE_DELIVERY_LOG_ENABLED and VITE_PENDING_SENDS_ENABLED turn on the Routing and Activity tabs
+  # (destinations and routes; delivery log; pending sends). VITE_HEARTBEATS_ENABLED turns on the
+  # Heartbeats tab; it ships with the heartbeats backend, and the tab must
   # never be visible without its backend. VITE_APP_IDENTITIES_ENABLED turns on the App identities
   # section (approve app identity requests, manage keys); it likewise ships with its backend
   # (/v1/admin/app-identity/*). VITE_PERSONAL_DESTINATIONS_ENABLED turns on the Personal

@@ -5,7 +5,7 @@ const { e2ePort, appsOffE2ePort } = webPorts();
 
 // Bakes the people + apps views into the e2e production build; the person
 // service is mocked per-test via page.route (there is no real Worker).
-// Also bakes in the Delivery tab (status card, destinations, log).
+// Also bakes in the Routing and Activity tabs (status card, destinations, log).
 const E2E_ENV = {
   VITE_PEOPLE_ENABLED: 'true',
   VITE_APPS_ENABLED: 'true',

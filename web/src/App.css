@@ -21,11 +21,20 @@
 
 .app__error {
   border: 1px solid var(--danger);
-  background: var(--danger-bg);
+  /* --danger-bg is translucent: back it with the page colour so scrolled content does not show through. */
+  background: linear-gradient(var(--danger-bg), var(--danger-bg)), var(--bg);
   border-radius: var(--radius);
   padding: var(--space-2) var(--space-3);
   color: var(--danger);
   margin: 0;
+  overflow-wrap: anywhere;
+  /* A very long server message scrolls inside the banner instead of filling the viewport. */
+  max-height: 30vh;
+  overflow-y: auto;
+  /* Pinned below the (non-sticky) tab row; above sticky table cells (1-3), below menus (50) and modals (100). */
+  position: sticky;
+  top: 0;
+  z-index: 5;
 }
 
 .app__main {

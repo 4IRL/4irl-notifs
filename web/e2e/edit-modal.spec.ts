@@ -135,7 +135,7 @@ const ROUTE_CASE: FormCase = {
       destinations: [destinationWire({ name: 'hook1', type: 'webhook' })],
       routes: [routeWire({ id: 1 })],
     });
-    await page.goto('/#delivery');
+    await page.goto('/#routing');
     await expect(page.locator('.routes__table tbody tr')).toHaveCount(1);
     return mock;
   },
@@ -171,7 +171,7 @@ const DESTINATION_CASE: FormCase = {
         }),
       ],
     });
-    await page.goto('/#delivery');
+    await page.goto('/#routing');
     await expect(page.locator('.destinations__table tbody tr')).toHaveCount(1);
     return mock;
   },
@@ -440,7 +440,7 @@ for (const viewport of VIEWPORTS) {
             }),
           ],
         });
-        await page.goto('/#delivery');
+        await page.goto('/#routing');
         await expect(page.locator('.destinations__table tbody tr')).toHaveCount(1);
         await openFromRow({ page, compact, row: 'hook1', editName: 'Edit hook1' });
         const dialog = page.getByRole('dialog', { name: 'Edit destination hook1', exact: true });

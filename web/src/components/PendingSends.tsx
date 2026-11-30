@@ -78,7 +78,7 @@ function cancelOutcomeCopy({
 }
 
 /**
- * The Pending sends section of the Delivery tab: the scheduled (not yet
+ * The Pending sends section of the Activity tab: the scheduled (not yet
  * released) messages with a per-row two-step cancel. Mounted lazily by the tab
  * shell. Every list load goes through the shared latest-request helper; reloads
  * after a cancel or on the 30s tick are quiet (no loading state) so open

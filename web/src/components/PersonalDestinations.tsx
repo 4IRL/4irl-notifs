@@ -196,7 +196,7 @@ function CompactDetails({
 }
 
 /**
- * The Personal destinations section of the Delivery tab: the endpoints people registered
+ * The Personal destinations section of the People tab: the endpoints people registered
  * through an app, listed by person hash, which the operator can disable, enable or delete.
  * The list stays in this component (never in the shared destinations state), so Routes and
  * Heartbeats never offer a personal row. Reloads after an action are quiet (no loading state),

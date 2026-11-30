@@ -1,33 +1,34 @@
 interface TabVisibilityFlags {
   destinationsEnabled?: boolean;
+  /** VITE_APPS_ENABLED: the Apps section (Add app, Apps table, Unregistered apps). */
+  appsSectionEnabled?: boolean;
   appIdentitiesEnabled?: boolean;
-  personalDestinationsEnabled?: boolean;
-  pendingSendsEnabled?: boolean;
-  deliveryLogEnabled?: boolean;
   /** `destinationsEnabled && heartbeatsEnabled`, computed by the caller. */
   heartbeatsSectionEnabled?: boolean;
 }
 
 /**
- * Which optional tabs show. Fail closed: an unset flag counts as off, so each tab shows only
- * when a flag is explicitly true. Delivery needs a remaining delivery flag of its own (Heartbeats
- * alone never keeps an empty Delivery tab).
+ * Which tabs show. Fail closed: an unset flag counts as off, so Apps, Routing and Heartbeats show
+ * only when their flag is explicitly true. People and Activity always show (the caller only
+ * renders tabs at all when some delivery flag is on).
  */
 export function tabVisibility({
   destinationsEnabled = false,
+  appsSectionEnabled = false,
   appIdentitiesEnabled = false,
-  personalDestinationsEnabled = false,
-  pendingSendsEnabled = false,
-  deliveryLogEnabled = false,
   heartbeatsSectionEnabled = false,
-}: TabVisibilityFlags): { delivery: boolean; heartbeats: boolean } {
+}: TabVisibilityFlags): {
+  apps: boolean;
+  people: boolean;
+  routing: boolean;
+  heartbeats: boolean;
+  activity: boolean;
+} {
   return {
-    delivery:
-      destinationsEnabled ||
-      appIdentitiesEnabled ||
-      personalDestinationsEnabled ||
-      pendingSendsEnabled ||
-      deliveryLogEnabled,
+    apps: appsSectionEnabled || appIdentitiesEnabled,
+    people: true,
+    routing: destinationsEnabled,
     heartbeats: heartbeatsSectionEnabled,
+    activity: true,
   };
 }
