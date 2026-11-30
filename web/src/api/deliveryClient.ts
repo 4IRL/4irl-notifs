@@ -67,7 +67,7 @@ export interface DeliverySummary {
 }
 
 /** Which kind of target a delivery went to. */
-export type DeliveryTargetKind = 'destination' | 'recipient' | 'personal';
+export type DeliveryTargetKind = 'destination' | 'recipient' | 'personal' | 'broadcast';
 
 /** One delivery attempt. */
 export interface AttemptSummary {
@@ -205,6 +205,8 @@ export interface ScheduledMessageSummary {
    * personal destinations (`@personal_<id>` deliveries), none of which are listed here.
    */
   recipient: boolean;
+  /** True when the message targets `to.broadcast`; `destinations` is then empty. */
+  broadcast: boolean;
   destinations: { name: string; type: DestinationType }[];
 }
 
@@ -672,6 +674,7 @@ interface ScheduledMessageWire {
   deliver_at: string;
   created_at: string;
   recipient: boolean;
+  broadcast?: boolean;
   destinations: { name: string; type: DestinationType }[] | null;
 }
 
@@ -1071,6 +1074,7 @@ function mapScheduledMessage(wire: ScheduledMessageWire): ScheduledMessageSummar
     deliverAt: wire.deliver_at,
     createdAt: wire.created_at,
     recipient: wire.recipient,
+    broadcast: wire.broadcast === true,
     destinations: (wire.destinations ?? []).map(({ name, type }) => ({ name, type })),
   };
 }

@@ -158,7 +158,7 @@ export function deliveryWire({
 }: {
   id: number;
   state?: string;
-  targetKind?: 'destination' | 'recipient' | 'personal';
+  targetKind?: 'destination' | 'recipient' | 'personal' | 'broadcast';
   personHash?: string | null;
   destination?: string;
   deadReason?: string;
@@ -187,10 +187,12 @@ export function scheduledWire({
   id,
   key,
   deliverAt = '2099-01-01T08:00:00Z',
+  broadcast = false,
 }: {
   id: string;
   key: string;
   deliverAt?: string;
+  broadcast?: boolean;
 }): Json {
   return {
     message_id: id,
@@ -200,7 +202,8 @@ export function scheduledWire({
     deliver_at: deliverAt,
     created_at: TIMESTAMP,
     recipient: false,
-    destinations: [{ name: 'hook1', type: 'webhook' }],
+    broadcast,
+    destinations: broadcast ? [] : [{ name: 'hook1', type: 'webhook' }],
   };
 }
 

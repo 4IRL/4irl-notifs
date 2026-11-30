@@ -93,6 +93,13 @@ describe('strings module', () => {
     );
     expect(strings.replayDeliveryDialogTitle).toBe('Replay delivery?');
     expect(strings.replayDeliveryNotice).toBe('Sends the same message to the destination again.');
+    expect(strings.replayBroadcastNotice).toBe(
+      'Sends the same message to every subscriber of the app again.',
+    );
+    expect(strings.deliveryBroadcastPill).toBe('Broadcast');
+    expect(strings.deliveryBroadcastSub).toBe('ntfy · all app subscribers');
+    expect(strings.pendingBroadcastName).toBe('broadcast');
+    expect(strings.pendingBroadcastDetail).toBe('ntfy · all app subscribers');
     expect(strings.dialogItemDestination).toBe('Destination');
     expect(strings.dialogItemRoute).toBe('Route');
     expect(strings.disableDestinationDialogTitle).toBe('Disable destination?');

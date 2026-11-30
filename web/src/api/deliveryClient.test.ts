@@ -496,10 +496,55 @@ describe('delivery api client', () => {
       deliverAt: '2026-10-18T19:00:00Z',
       createdAt: '2026-10-17T21:30:00Z',
       recipient: false,
+      broadcast: false,
       destinations: [{ name: 'ops_discord', type: 'discord' }],
     });
     expect(list.items[1].recipient).toBe(true);
     expect(list.items[1].destinations).toEqual([]);
+  });
+
+  it('listScheduledMessages maps a wire broadcast row', async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse({
+        body: {
+          scheduled_messages: [
+            {
+              message_id: 'msg-11',
+              app_id: 'chores4irl',
+              channel: 'reminder',
+              idempotency_key: 'chore-3',
+              deliver_at: '2026-10-19T19:00:00Z',
+              created_at: '2026-10-17T21:32:00Z',
+              recipient: false,
+              broadcast: true,
+              destinations: null,
+            },
+          ],
+          total: 1,
+        },
+      }),
+    );
+
+    const list = await makeClient().listScheduledMessages({ limit: 50 });
+
+    expect(list.items[0].broadcast).toBe(true);
+    expect(list.items[0].recipient).toBe(false);
+    expect(list.items[0].destinations).toEqual([]);
+  });
+
+  it('listDeliveries maps a wire broadcast target kind', async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse({
+        body: {
+          deliveries: [{ ...deliveryWire, target_kind: 'broadcast', person_hash: null }],
+        },
+      }),
+    );
+
+    const deliveries = await makeClient().listDeliveries({ state: 'dead' });
+
+    expect(deliveries[0].targetKind).toBe('broadcast');
+    expect(deliveries[0].personHash).toBeNull();
   });
 
   it('listScheduledMessages defaults the limit and coerces a null list', async () => {
