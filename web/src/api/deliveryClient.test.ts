@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from './client';
-import { createDeliveryApiClient } from './deliveryClient';
+import { DEFAULT_DELIVERIES_LIMIT, createDeliveryApiClient } from './deliveryClient';
 
 describe('delivery api client', () => {
   const fetchMock = vi.fn();
@@ -374,6 +374,15 @@ describe('delivery api client', () => {
     await client.deleteRoute({ id: 7 });
     expect(lastCall().url).toBe('https://admin.test/delivery/v1/admin/routes/7');
     expect(lastCall().init.method).toBe('DELETE');
+  });
+
+  it('exports DEFAULT_DELIVERIES_LIMIT as 50, the default listDeliveries limit', async () => {
+    expect(DEFAULT_DELIVERIES_LIMIT).toBe(50);
+    fetchMock.mockResolvedValue(jsonResponse({ body: { deliveries: [] } }));
+
+    await makeClient().listDeliveries({ state: 'dead' });
+
+    expect(lastCall().url).toContain(`limit=${DEFAULT_DELIVERIES_LIMIT}`);
   });
 
   it('listDeliveries defaults the limit to 50 and maps the enriched fields', async () => {

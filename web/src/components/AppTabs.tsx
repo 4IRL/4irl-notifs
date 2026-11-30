@@ -5,7 +5,7 @@ import { strings } from '../strings';
 import { tabButtonId, tabPanelId } from '../tabIds';
 import './AppTabs.css';
 
-export type TabId = 'apps' | 'people' | 'routing' | 'heartbeats' | 'activity';
+export type TabId = 'overview' | 'apps' | 'people' | 'routing' | 'heartbeats' | 'activity';
 
 export interface TabPanelApi {
   isActive: boolean;

@@ -1222,7 +1222,7 @@ export function identityErrorCode(rejection: unknown): IdentityErrorCode {
 }
 
 const DELIVERY_PREFIX = '/delivery';
-const DEFAULT_DELIVERIES_LIMIT = 50;
+export const DEFAULT_DELIVERIES_LIMIT = 50;
 const DEFAULT_SCHEDULED_LIMIT = 50;
 const SEND_TEST_WAIT_SECONDS = 10;
 const SEND_TEST_APP_ID = 'admin_test';

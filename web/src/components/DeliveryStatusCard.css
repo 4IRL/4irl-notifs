@@ -52,6 +52,12 @@
   border: 1px solid var(--danger-border);
 }
 
+.status-card__pill--warn {
+  color: var(--accent);
+  background: var(--accent-bg);
+  border: 1px solid var(--accent-border);
+}
+
 .status-card__pill--neutral {
   color: var(--text);
   background: var(--surface-hover);
