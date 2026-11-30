@@ -406,9 +406,14 @@ registrar` (derived id bound normally or by another registrar), `409 registrar a
 registrar), `409 app id overlaps an approved app id`, `409 registration changed, retry` (a race the
 service cannot resolve; retryable), `400 invalid name`. The `name` form may carry an optional `display_name` (1-64 code points after
 trimming, no `Cc`/`Cf` characters; `400 invalid display_name`, and `400 display_name requires name` when sent with `app_id`): it is the
-name `CreateApp` stores and applies on first create only (the app id when absent; a 409 from person-service
-means the row exists and its name is kept; a re-exchange never calls person-service; a name on an exchange
-that only files a pending registrar request is not stored). The `notifs-app`
+name `CreateApp` stores on first create (the app id when absent; a 409 from person-service
+means the row exists and its name is kept until the next exchange). A later exchange for an app the
+registrar owns with a non-blank `display_name` sends `PATCH /apps/{app_id}` unconditionally (idempotent, no
+compare), after the key is issued and outside any transaction, so it overwrites an admin UI edit; a
+failure or a 404 logs one WARN and still issues the key, and the `registrar_issued` line carries
+`display_name_updated=true|false` (never the value; absent for a blank name, and on `registrar_created`,
+`registrar_pending` and a lost create race). A name on an exchange
+that only files a pending registrar request is not stored. The `notifs-app`
 action sends it through `NOTIFS_APP_DISPLAY_NAME`, and a delivery-api that predates the field answers
 `400 invalid JSON body`, which the script reports as `delivery-api not yet upgraded`. The normal flow refuses an id equal to a registrar
 stem or inside a registrar prefix (`409 app id is reserved by a registrar`, checked in `decideClaims` and

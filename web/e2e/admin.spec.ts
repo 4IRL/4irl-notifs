@@ -3465,7 +3465,7 @@ test.describe('admin UI task tabs', () => {
 
     // The Check column keeps the bare app id; only the Owner badge carries the prefix.
     const checkRow = page.locator('.heartbeats__table tbody tr').nth(1);
-    await expect(checkRow.locator('.heartbeats__mono').first()).toHaveText('chores4irl');
+    await expect(checkRow.locator('.heartbeats__check .app-label__id')).toHaveText('chores4irl');
 
     // Deleting an app-owned row repeats the note on the confirm.
     await openTab({ page, name: 'Routing' });

@@ -7,6 +7,7 @@ import { useCopyStatus } from '../hooks/useCopyStatus';
 import { strings } from '../strings';
 import { isValidAppId, isValidEmail } from '../validation';
 import { AppCombobox } from './AppCombobox';
+import { useAppText } from './AppLabel';
 import './ProvisionForm.css';
 
 /** Props for ProvisionForm. `apps` feeds the App-ID combobox's suggestions;
@@ -26,6 +27,7 @@ export function ProvisionForm({ onProvision, apps = [] }: ProvisionFormProps) {
   const [result, setResult] = useState<ProvisionResult | null>(null);
   const { status: copyStatus, copy: handleCopy, clear: clearCopyStatus } = useCopyStatus();
   const password = result?.password;
+  const formatApp = useAppText();
 
   function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -159,7 +161,9 @@ export function ProvisionForm({ onProvision, apps = [] }: ProvisionFormProps) {
               className="provision-form__token-group"
             >
               <h3 id="provision-token-heading">{strings.tokenGroupHeading}</h3>
-              <p>{strings.tokenRevealLead({ userId: result.userId, appId: result.appId })}</p>
+              <p>
+                {strings.tokenRevealLead({ userId: result.userId, appId: formatApp(result.appId) })}
+              </p>
               <p className="provision-form__token">{result.token}</p>
             </div>
           </div>

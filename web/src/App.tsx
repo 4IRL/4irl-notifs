@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { ApiError, isAppNotBound } from './api/client';
 import type {
@@ -23,6 +23,7 @@ import type { HeldCounts } from './heldCounts';
 import { useDestinations } from './hooks/useDestinations';
 import { useReadiness } from './hooks/useReadiness';
 import { useLatestRequest } from './hooks/useLatestRequest';
+import { AppNamesContext } from './components/AppLabel';
 import { AppTabs } from './components/AppTabs';
 import type { TabId } from './components/AppTabs';
 import { DeliveryStatusCard } from './components/DeliveryStatusCard';
@@ -342,7 +343,10 @@ function App({
 
   // app_id -> registry display name, for the test-notification title. Empty
   // without a registry (no personClient), so the title falls back to the app_id.
-  const displayNameByAppId = new Map(apps.map((app) => [app.appId, app.displayName]));
+  const displayNameByAppId = useMemo(
+    () => new Map(apps.map((app) => [app.appId, app.displayName])),
+    [apps],
+  );
 
   // Live subscriber count per app, keyed over every app_id in play (registered
   // AND merely in-use), so both the Apps table and the Unprovisioned-apps
@@ -689,170 +693,172 @@ function App({
   });
 
   return (
-    <div className="app">
-      <header className="app__header">
-        <h1>{strings.appTitle}</h1>
-        <span className="app__badge">{strings.headerBadge}</span>
-      </header>
-      {tabsEnabled ? (
-        <AppTabs
-          onVisit={handleTabVisit}
-          legacyHashes={LEGACY_TAB_HASHES}
-          banner={banner}
-          tabs={[
-            {
-              id: 'apps',
-              label: strings.tabApps,
-              visible: visibleTabs.apps,
-              render: () => (
-                <>
-                  {appIdentitiesEnabled && (
-                    <AppIdentities
-                      client={deliveryClient}
-                      refreshSignal={appRemovedSignal}
-                      onBindingApproved={() => {
-                        void refreshAppsAndHeld();
-                      }}
-                    />
-                  )}
-                  {appsSectionEnabled && (
+    <AppNamesContext.Provider value={displayNameByAppId}>
+      <div className="app">
+        <header className="app__header">
+          <h1>{strings.appTitle}</h1>
+          <span className="app__badge">{strings.headerBadge}</span>
+        </header>
+        {tabsEnabled ? (
+          <AppTabs
+            onVisit={handleTabVisit}
+            legacyHashes={LEGACY_TAB_HASHES}
+            banner={banner}
+            tabs={[
+              {
+                id: 'apps',
+                label: strings.tabApps,
+                visible: visibleTabs.apps,
+                render: () => (
+                  <>
+                    {appIdentitiesEnabled && (
+                      <AppIdentities
+                        client={deliveryClient}
+                        refreshSignal={appRemovedSignal}
+                        onBindingApproved={() => {
+                          void refreshAppsAndHeld();
+                        }}
+                      />
+                    )}
+                    {appsSectionEnabled && (
+                      <div className="app__forms">
+                        <AddAppForm onAddApp={handleAddApp} />
+                      </div>
+                    )}
+                    {appsSectionEnabled && (
+                      <AppsTable
+                        apps={apps}
+                        subscriberCountByApp={subscriberCountByApp}
+                        loading={appsLoading}
+                        error={appsError}
+                        onUpdateApp={handleUpdateApp}
+                        onRemintToken={handleRemintToken}
+                        onRemoveApp={handleRemoveApp}
+                        removingAppIds={removingAppIds}
+                        held={heldForView}
+                      />
+                    )}
+                    {appsSectionEnabled && (
+                      <UnregisteredApps
+                        appIds={unregisteredAppIds}
+                        subscriberCountByApp={subscriberCountByApp}
+                        loading={loading || appsLoading || heldForView?.status === 'loading'}
+                        held={heldForView}
+                        unionEvaluated={unionEvaluated}
+                      />
+                    )}
+                  </>
+                ),
+              },
+              {
+                id: 'people',
+                label: strings.tabPeople,
+                visible: visibleTabs.people,
+                render: () => (
+                  <>
                     <div className="app__forms">
-                      <AddAppForm onAddApp={handleAddApp} />
+                      <ProvisionForm onProvision={handleProvision} apps={apps} />
                     </div>
-                  )}
-                  {appsSectionEnabled && (
-                    <AppsTable
-                      apps={apps}
-                      subscriberCountByApp={subscriberCountByApp}
-                      loading={appsLoading}
-                      error={appsError}
-                      onUpdateApp={handleUpdateApp}
-                      onRemintToken={handleRemintToken}
-                      onRemoveApp={handleRemoveApp}
-                      removingAppIds={removingAppIds}
-                      held={heldForView}
+                    <UsersTable
+                      users={users}
+                      loading={loading}
+                      emailByPersonHash={emailByPersonHash}
+                      onDeprovision={handleDeprovision}
+                      onDelete={handleDelete}
+                      onResetPassword={handleResetPassword}
                     />
-                  )}
-                  {appsSectionEnabled && (
-                    <UnregisteredApps
-                      appIds={unregisteredAppIds}
-                      subscriberCountByApp={subscriberCountByApp}
-                      loading={loading || appsLoading || heldForView?.status === 'loading'}
-                      held={heldForView}
-                      unionEvaluated={unionEvaluated}
-                    />
-                  )}
-                </>
-              ),
-            },
-            {
-              id: 'people',
-              label: strings.tabPeople,
-              visible: visibleTabs.people,
-              render: () => (
-                <>
-                  <div className="app__forms">
-                    <ProvisionForm onProvision={handleProvision} apps={apps} />
-                  </div>
-                  <UsersTable
-                    users={users}
-                    loading={loading}
-                    emailByPersonHash={emailByPersonHash}
-                    onDeprovision={handleDeprovision}
-                    onDelete={handleDelete}
-                    onResetPassword={handleResetPassword}
-                  />
-                  {personClient !== undefined && (
-                    <PeopleTable
-                      people={people}
-                      loading={peopleLoading}
-                      error={peopleError}
-                      onDelete={handleDeletePerson}
-                    />
-                  )}
-                  {personalDestinationsEnabled && (
-                    <PersonalDestinations
-                      client={deliveryClient}
-                      refreshSignal={appRemovedSignal + personDeletedSignal}
-                    />
-                  )}
-                </>
-              ),
-            },
-            {
-              id: 'routing',
-              label: strings.tabRouting,
-              visible: visibleTabs.routing,
-              render: () => (
-                <>
-                  {destinationsEnabled && (
-                    <DeliveryStatusCard
+                    {personClient !== undefined && (
+                      <PeopleTable
+                        people={people}
+                        loading={peopleLoading}
+                        error={peopleError}
+                        onDelete={handleDeletePerson}
+                      />
+                    )}
+                    {personalDestinationsEnabled && (
+                      <PersonalDestinations
+                        client={deliveryClient}
+                        refreshSignal={appRemovedSignal + personDeletedSignal}
+                      />
+                    )}
+                  </>
+                ),
+              },
+              {
+                id: 'routing',
+                label: strings.tabRouting,
+                visible: visibleTabs.routing,
+                render: () => (
+                  <>
+                    {destinationsEnabled && (
+                      <DeliveryStatusCard
+                        result={readiness.result}
+                        onReload={handleStatusCardReload}
+                        held={cardHeld}
+                        onRefreshHeld={startHeldRefresh}
+                      />
+                    )}
+                    {destinationsEnabled && (
+                      <DeliveryRegistry
+                        client={deliveryClient}
+                        destinationsState={destinations.state}
+                        destinationsError={destinations.errorMessage}
+                        reloadDestinations={destinations.reload}
+                        latestDestinations={destinations.latestDestinations}
+                        refreshSignal={appRemovedSignal}
+                      />
+                    )}
+                  </>
+                ),
+              },
+              {
+                id: 'heartbeats',
+                label: strings.tabHeartbeats,
+                visible: visibleTabs.heartbeats,
+                render: () => (
+                  <>
+                    <HeartbeatCheckerBlock
                       result={readiness.result}
-                      onReload={handleStatusCardReload}
-                      held={cardHeld}
-                      onRefreshHeld={startHeldRefresh}
+                      loadedAt={readiness.loadedAt}
+                      reload={reloadReadiness}
+                      refreshSignal={appRemovedSignal}
                     />
-                  )}
-                  {destinationsEnabled && (
-                    <DeliveryRegistry
+                    <Heartbeats
                       client={deliveryClient}
                       destinationsState={destinations.state}
-                      destinationsError={destinations.errorMessage}
-                      reloadDestinations={destinations.reload}
-                      latestDestinations={destinations.latestDestinations}
                       refreshSignal={appRemovedSignal}
                     />
-                  )}
-                </>
-              ),
-            },
-            {
-              id: 'heartbeats',
-              label: strings.tabHeartbeats,
-              visible: visibleTabs.heartbeats,
-              render: () => (
-                <>
-                  <HeartbeatCheckerBlock
-                    result={readiness.result}
-                    loadedAt={readiness.loadedAt}
-                    reload={reloadReadiness}
-                    refreshSignal={appRemovedSignal}
-                  />
-                  <Heartbeats
-                    client={deliveryClient}
-                    destinationsState={destinations.state}
-                    refreshSignal={appRemovedSignal}
-                  />
-                </>
-              ),
-            },
-            {
-              id: 'activity',
-              label: strings.tabActivity,
-              visible: visibleTabs.activity,
-              render: () => (
-                <>
-                  <SendTestNotification
-                    users={users}
-                    loading={loading}
-                    emailByPersonHash={emailByPersonHash}
-                    displayNameByAppId={displayNameByAppId}
-                    onSendTest={handleTestNotify}
-                  />
-                  {pendingSendsEnabled && <PendingSends client={deliveryClient} />}
-                  {deliveryLogEnabled && <DeliveryLog client={deliveryClient} />}
-                </>
-              ),
-            },
-          ]}
-        />
-      ) : (
-        <main className="app__main">
-          {banner}
-          {singlePageContent}
-        </main>
-      )}
-    </div>
+                  </>
+                ),
+              },
+              {
+                id: 'activity',
+                label: strings.tabActivity,
+                visible: visibleTabs.activity,
+                render: () => (
+                  <>
+                    <SendTestNotification
+                      users={users}
+                      loading={loading}
+                      emailByPersonHash={emailByPersonHash}
+                      displayNameByAppId={displayNameByAppId}
+                      onSendTest={handleTestNotify}
+                    />
+                    {pendingSendsEnabled && <PendingSends client={deliveryClient} />}
+                    {deliveryLogEnabled && <DeliveryLog client={deliveryClient} />}
+                  </>
+                ),
+              },
+            ]}
+          />
+        ) : (
+          <main className="app__main">
+            {banner}
+            {singlePageContent}
+          </main>
+        )}
+      </div>
+    </AppNamesContext.Provider>
   );
 }
 

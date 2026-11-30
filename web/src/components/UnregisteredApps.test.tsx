@@ -48,12 +48,12 @@ describe('UnregisteredApps', () => {
     expect(within(group).getByRole('table')).toBeInTheDocument();
 
     const urlsRow = screen
-      .getByText('urls4irl', { selector: '.unregistered-apps__id' })
+      .getByText('urls4irl', { selector: '.unregistered-apps__id .app-label__id' })
       .closest('tr');
     expect(within(urlsRow!).getByText('2')).toBeInTheDocument();
 
     const taskRow = screen
-      .getByText('tasktracker', { selector: '.unregistered-apps__id' })
+      .getByText('tasktracker', { selector: '.unregistered-apps__id .app-label__id' })
       .closest('tr');
     expect(within(taskRow!).getByText('0')).toBeInTheDocument();
   });

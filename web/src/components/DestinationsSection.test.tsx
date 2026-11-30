@@ -468,12 +468,10 @@ describe('owner column', () => {
     const operatorCell = within(rowOf('ops')).getByText(strings.ownerOperator).parentElement;
     expect(operatorCell).toHaveTextContent(`${strings.ownerPrefix}${strings.ownerOperator}`);
 
-    const appBadge = within(rowOf('chores4irl_hook')).getByText(
-      strings.ownerApp({ appId: 'chores4irl' }),
-    );
-    expect(appBadge.parentElement).toHaveTextContent(
-      `${strings.ownerPrefix}${strings.ownerApp({ appId: 'chores4irl' })}`,
-    );
+    const appBadge = within(rowOf('chores4irl_hook'))
+      .getByText('chores4irl')
+      .closest('.owner-badge');
+    expect(appBadge).toHaveTextContent(`${strings.ownerPrefix}${strings.ownerAppLead}chores4irl`);
 
     const unknownBadge = within(rowOf('mystery')).getByText(strings.ownerUnknown);
     expect(unknownBadge.parentElement).toHaveTextContent(
