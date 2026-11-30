@@ -1354,37 +1354,38 @@ describe('App tabs', () => {
   });
 
   it.each([
-    ['destinationsEnabled', { destinationsEnabled: true }],
-    ['deliveryLogEnabled', { deliveryLogEnabled: true }],
-    ['pendingSendsEnabled', { pendingSendsEnabled: true }],
-  ])('renders the tab bar when only %s is on', (_name, flags) => {
+    ['destinationsEnabled', { destinationsEnabled: true }, strings.tabOverview],
+    ['deliveryLogEnabled', { deliveryLogEnabled: true }, strings.tabOverview],
+    ['pendingSendsEnabled', { pendingSendsEnabled: true }, strings.tabPeople],
+  ])('renders the tab bar when only %s is on', (_name, flags, landing) => {
     render(
       <App client={buildFakeClient()} deliveryClient={buildFakeDeliveryClient()} {...flags} />,
     );
 
     expect(screen.getByRole('tablist')).toBeInTheDocument();
-    expect(tab(strings.tabPeople)).toHaveAttribute('aria-selected', 'true');
+    expect(tab(landing)).toHaveAttribute('aria-selected', 'true');
   });
 
-  it('makes no routing request until the Routing tab is first shown', async () => {
+  it('loads readiness once on the Overview landing and makes no listDestinations call until Routing or Heartbeats', async () => {
     const user = userEvent.setup();
     const deliveryClient = buildFakeDeliveryClient();
     render(<App client={buildFakeClient()} deliveryClient={deliveryClient} destinationsEnabled />);
 
-    // Let the provisioning fetches settle so a stray delivery call would show.
-    await screen.findByText(strings.usersEmpty);
-    expect(deliveryClient.getReadiness).not.toHaveBeenCalled();
-
-    await user.click(tab(strings.tabRouting));
     await waitFor(() => expect(deliveryClient.getReadiness).toHaveBeenCalledTimes(1));
     expect(await screen.findByText(strings.deliveryStatusReady)).toBeInTheDocument();
+    expect(deliveryClient.listDestinations).not.toHaveBeenCalled();
 
-    await user.click(tab(strings.tabPeople));
+    await user.click(tab(strings.tabRouting));
+    expect(await screen.findByText(strings.destinationsEmpty)).toBeInTheDocument();
+    expect(deliveryClient.listDestinations).toHaveBeenCalledTimes(1);
+    expect(deliveryClient.getReadiness).toHaveBeenCalledTimes(1);
+
+    await user.click(tab(strings.tabOverview));
     await user.click(tab(strings.tabRouting));
     expect(deliveryClient.getReadiness).toHaveBeenCalledTimes(1);
   });
 
-  it('landing on Apps makes only the identity load, no routing calls until Routing is visited', async () => {
+  it('visiting Apps from the Overview landing makes only the identity load, no routing calls until Routing is visited', async () => {
     const user = userEvent.setup();
     const deliveryClient = buildFakeDeliveryClient();
     render(
@@ -1396,18 +1397,19 @@ describe('App tabs', () => {
       />,
     );
 
-    expect(tab(strings.tabApps)).toHaveAttribute('aria-selected', 'true');
+    expect(tab(strings.tabOverview)).toHaveAttribute('aria-selected', 'true');
+    await user.click(tab(strings.tabApps));
     await waitFor(() => expect(deliveryClient.listIdentityRequests).toHaveBeenCalledTimes(1));
     expect(deliveryClient.listDestinations).not.toHaveBeenCalled();
-    expect(deliveryClient.getReadiness).not.toHaveBeenCalled();
-    expect(deliveryClient.getHeldMessages).not.toHaveBeenCalled();
 
     await user.click(tab(strings.tabRouting));
-    await waitFor(() => expect(deliveryClient.getReadiness).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(deliveryClient.listDestinations).toHaveBeenCalledTimes(1));
+    expect(deliveryClient.getReadiness).toHaveBeenCalledTimes(1);
     expect(deliveryClient.listIdentityRequests).toHaveBeenCalledTimes(1);
   });
 
-  it('landing on People makes only the personal destinations load, no routing calls', async () => {
+  it('visiting People makes only the personal destinations load, no routing calls', async () => {
+    const user = userEvent.setup();
     const deliveryClient = buildFakeDeliveryClient();
     render(
       <App
@@ -1418,15 +1420,16 @@ describe('App tabs', () => {
       />,
     );
 
+    await user.click(tab(strings.tabPeople));
     expect(tab(strings.tabPeople)).toHaveAttribute('aria-selected', 'true');
     await waitFor(() => expect(deliveryClient.listPersonalDestinations).toHaveBeenCalledTimes(1));
     expect(deliveryClient.listIdentityRequests).not.toHaveBeenCalled();
     expect(deliveryClient.listDestinations).not.toHaveBeenCalled();
-    expect(deliveryClient.getReadiness).not.toHaveBeenCalled();
-    expect(deliveryClient.getHeldMessages).not.toHaveBeenCalled();
+    await waitFor(() => expect(deliveryClient.getReadiness).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(deliveryClient.getHeldMessages).toHaveBeenCalledTimes(1));
   });
 
-  it('landing on People with identities off makes no identity call, nor do Activity or Routing visits', async () => {
+  it('visiting People with identities off makes no identity call, nor do Activity or Routing visits', async () => {
     const user = userEvent.setup();
     const deliveryClient = buildFakeDeliveryClient();
     render(
@@ -1438,6 +1441,7 @@ describe('App tabs', () => {
       />,
     );
 
+    await user.click(tab(strings.tabPeople));
     await screen.findByText(strings.usersEmpty);
     await user.click(tab(strings.tabActivity));
     await screen.findByText('No dead deliveries.');
@@ -1454,7 +1458,7 @@ describe('App tabs', () => {
     render(<App client={buildFakeClient()} deliveryClient={deliveryClient} destinationsEnabled />);
 
     expect(tab(strings.tabRouting)).toHaveAttribute('aria-selected', 'true');
-    expect(await screen.findByText(strings.deliveryStatusReady)).toBeInTheDocument();
+    expect(await screen.findByText(strings.destinationsEmpty)).toBeInTheDocument();
   });
 
   it('keeps a provision-token reveal and typed input across tab switches', async () => {
@@ -1467,6 +1471,7 @@ describe('App tabs', () => {
       />,
     );
 
+    await user.click(tab(strings.tabPeople));
     await user.type(screen.getByLabelText(strings.appIdLabel), 'urls4irl');
     await user.type(screen.getByLabelText(strings.emailLabel), 'alice@example.com');
     await user.click(screen.getByRole('button', { name: strings.provisionAction }));
@@ -1482,14 +1487,12 @@ describe('App tabs', () => {
   });
 
   it('keeps a delivery-api outage out of the shared provisioning error banner', async () => {
-    const user = userEvent.setup();
     const deliveryClient = buildFakeDeliveryClient({
       getReadiness: vi.fn().mockResolvedValue({ kind: 'unreachable', message: 'upstream down' }),
     });
     render(<App client={buildFakeClient()} deliveryClient={deliveryClient} destinationsEnabled />);
 
-    await user.click(tab(strings.tabRouting));
-    const delivery = screen.getByRole('tabpanel', { name: strings.tabRouting });
+    const delivery = screen.getByRole('tabpanel', { name: strings.tabOverview });
     expect(await within(delivery).findByRole('alert')).toHaveTextContent('upstream down');
     const peoplePanel = document.getElementById('app-panel-people');
     expect(peoplePanel).not.toBeNull();
@@ -1498,13 +1501,11 @@ describe('App tabs', () => {
     ).not.toBeInTheDocument();
   });
 
-  it('shows the status card only when destinations are enabled', async () => {
-    const user = userEvent.setup();
+  it('shows the status card on Overview only when destinations are enabled', async () => {
     const deliveryClient = buildFakeDeliveryClient();
     render(<App client={buildFakeClient()} deliveryClient={deliveryClient} deliveryLogEnabled />);
 
-    await user.click(tab(strings.tabActivity));
-
+    expect(tab(strings.tabOverview)).toHaveAttribute('aria-selected', 'true');
     expect(screen.queryByRole('tab', { name: strings.tabRouting })).not.toBeInTheDocument();
     expect(screen.queryByText(strings.deliveryStatusHeading)).not.toBeInTheDocument();
     expect(deliveryClient.getReadiness).not.toHaveBeenCalled();
@@ -1515,7 +1516,7 @@ describe('App tabs', () => {
     const deliveryClient = buildFakeDeliveryClient();
     render(<App client={buildFakeClient()} deliveryClient={deliveryClient} destinationsEnabled />);
 
-    await screen.findByText(strings.usersEmpty);
+    await screen.findByText(strings.deliveryStatusReady);
     expect(deliveryClient.listDestinations).not.toHaveBeenCalled();
 
     await user.click(tab(strings.tabRouting));
@@ -1543,7 +1544,7 @@ describe('App tabs', () => {
     const deliveryClient = buildFakeDeliveryClient();
     render(<App client={buildFakeClient()} deliveryClient={deliveryClient} deliveryLogEnabled />);
 
-    await screen.findByText(strings.usersEmpty);
+    expect(tab(strings.tabOverview)).toHaveAttribute('aria-selected', 'true');
     expect(deliveryClient.listDeliveries).not.toHaveBeenCalled();
 
     await user.click(tab(strings.tabActivity));
@@ -1633,7 +1634,7 @@ describe('App tabs', () => {
     ).not.toBeInTheDocument();
   });
 
-  it('lands on Apps when only the apps flag is on, and on People without it', () => {
+  it('lands on Overview whenever it is visible, and on People when it is hidden', () => {
     const { unmount } = render(
       <App
         client={buildFakeClient()}
@@ -1643,8 +1644,8 @@ describe('App tabs', () => {
         destinationsEnabled
       />,
     );
-    expect(tab(strings.tabApps)).toHaveAttribute('aria-selected', 'true');
-    expect(window.location.hash).toBe('#apps');
+    expect(tab(strings.tabOverview)).toHaveAttribute('aria-selected', 'true');
+    expect(window.location.hash).toBe('#overview');
     unmount();
     window.history.replaceState(null, '', '/');
 
@@ -1652,7 +1653,7 @@ describe('App tabs', () => {
       <App
         client={buildFakeClient()}
         deliveryClient={buildFakeDeliveryClient()}
-        destinationsEnabled
+        pendingSendsEnabled
       />,
     );
     expect(tab(strings.tabPeople)).toHaveAttribute('aria-selected', 'true');
@@ -1660,7 +1661,7 @@ describe('App tabs', () => {
 
   describe('tab hashes and keyboard', () => {
     it.each(['#nonsense', '', '#delivery', '#provisioning'])(
-      'with Apps first and Routing hidden, %j lands on the first visible tab without a new history entry',
+      'with Overview first and Routing hidden, %j lands on the first visible tab without a new history entry',
       (hash) => {
         window.history.replaceState(null, '', `/${hash}`);
         const lengthBefore = window.history.length;
@@ -1672,15 +1673,15 @@ describe('App tabs', () => {
           />,
         );
 
-        const expectedTab = hash === '#provisioning' ? strings.tabPeople : strings.tabApps;
-        const expectedHash = hash === '#provisioning' ? '#people' : '#apps';
+        const expectedTab = hash === '#provisioning' ? strings.tabPeople : strings.tabOverview;
+        const expectedHash = hash === '#provisioning' ? '#people' : '#overview';
         expect(tab(expectedTab)).toHaveAttribute('aria-selected', 'true');
         expect(window.location.hash).toBe(expectedHash);
         expect(window.history.length).toBe(lengthBefore);
       },
     );
 
-    it('arrow keys wrap across Apps, People and Activity with Routing hidden', async () => {
+    it('arrow keys wrap across Overview, Apps, People and Activity with Routing hidden', async () => {
       const user = userEvent.setup();
       render(
         <App
@@ -1690,9 +1691,11 @@ describe('App tabs', () => {
         />,
       );
 
-      tab(strings.tabApps).focus();
+      tab(strings.tabOverview).focus();
       await user.keyboard('{ArrowLeft}');
       expect(tab(strings.tabActivity)).toHaveAttribute('aria-selected', 'true');
+      await user.keyboard('{ArrowRight}');
+      expect(tab(strings.tabOverview)).toHaveAttribute('aria-selected', 'true');
       await user.keyboard('{ArrowRight}');
       expect(tab(strings.tabApps)).toHaveAttribute('aria-selected', 'true');
       await user.keyboard('{ArrowRight}');
@@ -1724,9 +1727,9 @@ describe('App tabs', () => {
 
     it.each([
       ['#provisioning', strings.tabPeople, '#people'],
-      ['#delivery', strings.tabRouting, '#routing'],
-      ['#nonsense', strings.tabPeople, '#people'],
-      ['', strings.tabPeople, '#people'],
+      ['#delivery', strings.tabOverview, '#overview'],
+      ['#nonsense', strings.tabOverview, '#overview'],
+      ['', strings.tabOverview, '#overview'],
     ])(
       'resolves %j on load to the right tab and rewrites the hash',
       async (hash, label, canonical) => {
@@ -1740,9 +1743,9 @@ describe('App tabs', () => {
 
     it.each([
       ['#provisioning', strings.tabPeople, '#people'],
-      ['#delivery', strings.tabRouting, '#routing'],
-      ['#nonsense', strings.tabPeople, '#people'],
-      ['', strings.tabPeople, '#people'],
+      ['#delivery', strings.tabOverview, '#overview'],
+      ['#nonsense', strings.tabOverview, '#overview'],
+      ['', strings.tabOverview, '#overview'],
     ])(
       'resolves %j after a hashchange without moving history or focus',
       async (hash, label, canonical) => {
@@ -1761,7 +1764,32 @@ describe('App tabs', () => {
       },
     );
 
-    it('sends a #delivery hash to the first visible tab when Routing is hidden', async () => {
+    it('sends a #delivery hash to #overview when Overview is visible and Routing is hidden', async () => {
+      const lengthBefore = renderAtHash({
+        hash: '#delivery',
+        flags: { deliveryLogEnabled: true },
+      });
+
+      expect(tab(strings.tabOverview)).toHaveAttribute('aria-selected', 'true');
+      expect(window.location.hash).toBe('#overview');
+      expect(window.history.length).toBe(lengthBefore);
+
+      changeHash('#activity');
+      changeHash('#delivery');
+      expect(tab(strings.tabOverview)).toHaveAttribute('aria-selected', 'true');
+      expect(window.location.hash).toBe('#overview');
+    });
+
+    it('lands an empty hash on the first visible tab with replaceState when Overview is hidden', async () => {
+      const lengthBefore = renderAtHash({ hash: '', flags: { pendingSendsEnabled: true } });
+
+      expect(screen.queryByRole('tab', { name: strings.tabOverview })).toBeNull();
+      expect(tab(strings.tabPeople)).toHaveAttribute('aria-selected', 'true');
+      expect(window.location.hash).toBe('#people');
+      expect(window.history.length).toBe(lengthBefore);
+    });
+
+    it('sends a #delivery hash to the first visible tab when Overview and Routing are hidden', async () => {
       const lengthBefore = renderAtHash({
         hash: '#delivery',
         flags: { pendingSendsEnabled: true },
@@ -1844,7 +1872,7 @@ describe('App tabs', () => {
       expect(deliveryClient.getReadiness).toHaveBeenCalledTimes(1);
     });
 
-    it('a first Heartbeats visit makes one getReadiness that a later Routing visit reuses', async () => {
+    it("the Overview landing's getReadiness is reused by Heartbeats and Routing visits", async () => {
       const user = userEvent.setup();
       const deliveryClient = buildFakeDeliveryClient();
       render(
@@ -1856,9 +1884,30 @@ describe('App tabs', () => {
         />,
       );
 
-      await user.click(tab(strings.tabHeartbeats));
       await waitFor(() => expect(deliveryClient.getReadiness).toHaveBeenCalledTimes(1));
+      await user.click(tab(strings.tabHeartbeats));
       await user.click(tab(strings.tabRouting));
+      await user.click(tab(strings.tabOverview));
+      await screen.findByText(strings.deliveryStatusReady);
+
+      expect(deliveryClient.getReadiness).toHaveBeenCalledTimes(1);
+    });
+
+    it('a direct #heartbeats landing loads readiness once and a later Overview visit reuses it', async () => {
+      window.history.replaceState(null, '', '/#heartbeats');
+      const user = userEvent.setup();
+      const deliveryClient = buildFakeDeliveryClient();
+      render(
+        <App
+          client={buildFakeClient()}
+          deliveryClient={deliveryClient}
+          destinationsEnabled
+          heartbeatsEnabled
+        />,
+      );
+
+      await waitFor(() => expect(deliveryClient.getReadiness).toHaveBeenCalledTimes(1));
+      await user.click(tab(strings.tabOverview));
       await screen.findByText(strings.deliveryStatusReady);
 
       expect(deliveryClient.getReadiness).toHaveBeenCalledTimes(1);
@@ -1866,7 +1915,8 @@ describe('App tabs', () => {
   });
 
   describe('App identities section', () => {
-    it('mounts first on the Apps tab, before Add app, and loads on landing', async () => {
+    it('mounts first on the Apps tab, before Add app, and loads on the first Apps visit', async () => {
+      const user = userEvent.setup();
       const deliveryClient = buildFakeDeliveryClient();
       render(
         <App
@@ -1878,6 +1928,7 @@ describe('App tabs', () => {
         />,
       );
 
+      await user.click(tab(strings.tabApps));
       expect(tab(strings.tabApps)).toHaveAttribute('aria-selected', 'true');
       const identities = await screen.findByRole('heading', { name: strings.identitiesHeading });
       const addApp = await screen.findByRole('heading', { name: strings.addAppHeading });
@@ -1890,7 +1941,7 @@ describe('App tabs', () => {
       expect(deliveryClient.listIdentityBindings).toHaveBeenCalledTimes(1);
     });
 
-    it('puts the status card before Destinations on Routing, and Routing makes no identity call', async () => {
+    it('shows the status card on Overview and not on Routing; Routing makes no identity call', async () => {
       const user = userEvent.setup();
       const deliveryClient = buildFakeDeliveryClient();
       render(
@@ -1902,21 +1953,19 @@ describe('App tabs', () => {
         />,
       );
 
-      await screen.findByRole('heading', { name: strings.identitiesHeading });
-      await waitFor(() => expect(deliveryClient.listIdentityRequests).toHaveBeenCalledTimes(1));
+      expect(
+        await screen.findByRole('heading', { name: strings.deliveryStatusHeading }),
+      ).toBeInTheDocument();
+      expect(deliveryClient.listIdentityRequests).not.toHaveBeenCalled();
 
       await user.click(tab(strings.tabRouting));
-      const statusCard = await screen.findByRole('heading', {
-        name: strings.deliveryStatusHeading,
-      });
-      const destinations = await screen.findByRole('heading', {
-        name: strings.destinationsHeading,
-      });
+      await screen.findByRole('heading', { name: strings.destinationsHeading });
+      const routing = screen.getByRole('tabpanel', { name: strings.tabRouting });
 
       expect(
-        statusCard.compareDocumentPosition(destinations) & Node.DOCUMENT_POSITION_FOLLOWING,
-      ).toBeTruthy();
-      expect(deliveryClient.listIdentityRequests).toHaveBeenCalledTimes(1);
+        within(routing).queryByRole('heading', { name: strings.deliveryStatusHeading }),
+      ).toBeNull();
+      expect(deliveryClient.listIdentityRequests).not.toHaveBeenCalled();
     });
 
     it('is absent when the flag is off', async () => {
@@ -1935,11 +1984,13 @@ describe('App tabs', () => {
     });
 
     it('shows the Apps tab with only its flag on, without needing Destinations', async () => {
+      const user = userEvent.setup();
       const deliveryClient = buildFakeDeliveryClient();
       render(
         <App client={buildFakeClient()} deliveryClient={deliveryClient} appIdentitiesEnabled />,
       );
 
+      await user.click(tab(strings.tabApps));
       expect(tab(strings.tabApps)).toHaveAttribute('aria-selected', 'true');
       expect(screen.queryByRole('tab', { name: strings.tabRouting })).toBeNull();
       expect(
@@ -2011,7 +2062,7 @@ describe('App tabs', () => {
         />,
       );
 
-      await screen.findByText(strings.usersEmpty);
+      await screen.findByText(strings.deliveryStatusReady);
       expect(deliveryClient.listHeartbeats).not.toHaveBeenCalled();
 
       await user.click(tab(strings.tabHeartbeats));
@@ -2056,13 +2107,12 @@ describe('App tabs', () => {
         />,
       );
 
-      await screen.findByText(strings.usersEmpty);
-      expect(tab(strings.tabPeople)).toHaveAttribute('aria-selected', 'true');
-      expect(window.location.hash).toBe('#people');
+      expect(tab(strings.tabOverview)).toHaveAttribute('aria-selected', 'true');
+      expect(window.location.hash).toBe('#overview');
       expect(window.history.length).toBe(lengthBefore);
     });
 
-    it('a Heartbeats visit never opens the held gate; the later Routing visit does, once', async () => {
+    it('with Apps off and destinations on, getHeldMessages is called once on load and not again on Heartbeats or Routing visits', async () => {
       const user = userEvent.setup();
       const deliveryClient = buildFakeDeliveryClient();
       render(
@@ -2074,12 +2124,13 @@ describe('App tabs', () => {
         />,
       );
 
+      await waitFor(() => expect(deliveryClient.getHeldMessages).toHaveBeenCalledTimes(1));
       await user.click(tab(strings.tabHeartbeats));
       await screen.findByText(strings.heartbeatsEmpty);
-      expect(deliveryClient.getHeldMessages).not.toHaveBeenCalled();
-
       await user.click(tab(strings.tabRouting));
-      await waitFor(() => expect(deliveryClient.getHeldMessages).toHaveBeenCalledTimes(1));
+      await screen.findByText(strings.destinationsEmpty);
+      await settle();
+      expect(deliveryClient.getHeldMessages).toHaveBeenCalledTimes(1);
     });
 
     it('Heartbeats-then-Routing makes one listDestinations and one getReadiness, with the card ready', async () => {
@@ -2097,6 +2148,8 @@ describe('App tabs', () => {
       await user.click(tab(strings.tabHeartbeats));
       await screen.findByText(strings.heartbeatsEmpty);
       await user.click(tab(strings.tabRouting));
+      await screen.findByText(strings.destinationsEmpty);
+      await user.click(tab(strings.tabOverview));
 
       expect(await screen.findByText(strings.deliveryStatusReady)).toBeInTheDocument();
       expect(screen.queryByText(strings.deliveryStatusChecking)).toBeNull();
@@ -2345,7 +2398,7 @@ describe('App delivery refresh after Remove App and binding approval', () => {
     window.history.replaceState(null, '', '/');
   });
 
-  /** Renders every section, visits Routing and Heartbeats, then returns to Apps (the landing tab). */
+  /** Renders every section, visits Routing and Heartbeats, then returns to Apps. */
   async function renderVisited({
     client,
     deliveryClient,
@@ -2367,6 +2420,7 @@ describe('App delivery refresh after Remove App and binding approval', () => {
         appIdentitiesEnabled
       />,
     );
+    await user.click(screen.getByRole('tab', { name: strings.tabApps }));
     await screen.findByText('URLs4IRL');
     await screen.findByText(strings.identitiesRequestsEmpty);
     await user.click(screen.getByRole('tab', { name: strings.tabRouting }));
@@ -2485,6 +2539,7 @@ describe('App delivery refresh after Remove App and binding approval', () => {
         appIdentitiesEnabled
       />,
     );
+    await user.click(screen.getByRole('tab', { name: strings.tabApps }));
     const approve = await screen.findByRole('button', {
       name: 'Approve identity request for app_1',
     });
@@ -2551,7 +2606,9 @@ describe('App held snapshot', () => {
     } as Partial<PersonApiClient>);
   }
 
-  function renderApps({
+  // With destinations on the tab bar shows and lands on Overview, so open Apps first: the Apps
+  // tables and Unprovisioned section only mount once Apps is visited.
+  async function renderApps({
     deliveryClient,
     personClient = appsPersonClient(),
     client = buildFakeClient(),
@@ -2571,6 +2628,9 @@ describe('App held snapshot', () => {
         destinationsEnabled={destinationsEnabled}
       />,
     );
+    if (destinationsEnabled) {
+      await userEvent.click(screen.getByRole('tab', { name: strings.tabApps }));
+    }
   }
 
   async function clickCardRefresh(user: ReturnType<typeof userEvent.setup>) {
@@ -2592,7 +2652,7 @@ describe('App held snapshot', () => {
     const deliveryClient = buildFakeDeliveryClient({
       getHeldMessages: vi.fn().mockReturnValue(held.promise),
     });
-    renderApps({ deliveryClient });
+    await renderApps({ deliveryClient });
 
     await screen.findByText('URLs4IRL');
     expect(
@@ -2614,7 +2674,7 @@ describe('App held snapshot', () => {
     const deliveryClient = buildFakeDeliveryClient({
       getHeldMessages: vi.fn().mockRejectedValue(rejection),
     });
-    renderApps({ deliveryClient });
+    await renderApps({ deliveryClient });
 
     expect(
       (await screen.findAllByText(strings.heldUnavailableHidden.trim())).length,
@@ -2625,25 +2685,22 @@ describe('App held snapshot', () => {
 
   it('fetches held counts on load when the Apps section is enabled', async () => {
     const deliveryClient = buildFakeDeliveryClient();
-    renderApps({ deliveryClient });
+    await renderApps({ deliveryClient });
 
     await waitFor(() => expect(deliveryClient.getHeldMessages).toHaveBeenCalledTimes(1));
   });
 
-  it('with only the Routing tab enabled, fetches only after the tab is clicked', async () => {
-    const user = userEvent.setup();
+  it('with only the Routing tab enabled, fetches exactly once on load with no tab visit', async () => {
     const deliveryClient = buildFakeDeliveryClient();
     render(<App client={buildFakeClient()} deliveryClient={deliveryClient} destinationsEnabled />);
 
-    await screen.findByText(strings.usersEmpty);
-    expect(deliveryClient.getHeldMessages).not.toHaveBeenCalled();
-
-    await user.click(screen.getByRole('tab', { name: strings.tabRouting }));
     await waitFor(() => expect(deliveryClient.getHeldMessages).toHaveBeenCalledTimes(1));
+    await settle();
+    expect(deliveryClient.getHeldMessages).toHaveBeenCalledTimes(1);
   });
 
   it('makes no held fetch and shows no Held column without a delivery client', async () => {
-    renderApps({});
+    await renderApps({});
 
     await screen.findByText('URLs4IRL');
     expect(screen.queryByText(strings.columnHeld)).not.toBeInTheDocument();
@@ -2651,7 +2708,7 @@ describe('App held snapshot', () => {
 
   it('re-fetches once after removing an app', async () => {
     const deliveryClient = buildFakeDeliveryClient();
-    renderApps({ deliveryClient });
+    await renderApps({ deliveryClient });
     await screen.findByText('URLs4IRL');
     await waitFor(() => expect(deliveryClient.getHeldMessages).toHaveBeenCalledTimes(1));
 
@@ -2667,7 +2724,7 @@ describe('App held snapshot', () => {
 
   it('re-fetches once after adding an app', async () => {
     const deliveryClient = buildFakeDeliveryClient();
-    renderApps({ deliveryClient });
+    await renderApps({ deliveryClient });
     await waitFor(() => expect(deliveryClient.getHeldMessages).toHaveBeenCalledTimes(1));
 
     const form = within(sectionByHeading(strings.addAppHeading));
@@ -2683,9 +2740,9 @@ describe('App held snapshot', () => {
   it('re-fetches once on the status card Refresh', async () => {
     const user = userEvent.setup();
     const deliveryClient = buildFakeDeliveryClient();
-    renderApps({ deliveryClient, destinationsEnabled: true });
+    await renderApps({ deliveryClient, destinationsEnabled: true });
     await waitFor(() => expect(deliveryClient.getHeldMessages).toHaveBeenCalledTimes(1));
-    await user.click(screen.getByRole('tab', { name: strings.tabRouting }));
+    await user.click(screen.getByRole('tab', { name: strings.tabOverview }));
     await screen.findByText(strings.deliveryStatusReady);
 
     await clickCardRefresh(user);
@@ -2702,11 +2759,11 @@ describe('App held snapshot', () => {
       .fn()
       .mockReturnValueOnce(slow.promise)
       .mockResolvedValue(heldPayload({ counts: { urls4irl: 5 } }));
-    renderApps({
+    await renderApps({
       deliveryClient: buildFakeDeliveryClient({ getHeldMessages }),
       destinationsEnabled: true,
     });
-    await user.click(screen.getByRole('tab', { name: strings.tabRouting }));
+    await user.click(screen.getByRole('tab', { name: strings.tabOverview }));
     await screen.findByText(strings.deliveryStatusReady);
 
     await clickCardRefresh(user);
@@ -2728,10 +2785,10 @@ describe('App held snapshot', () => {
         .fn()
         .mockResolvedValue(heldPayload({ counts: { urls4irl: 3 }, unassignedTotal: 4 })),
     });
-    renderApps({ deliveryClient, destinationsEnabled: true });
+    await renderApps({ deliveryClient, destinationsEnabled: true });
     expect((await screen.findAllByText(strings.heldPill({ count: 3 }))).length).toBeGreaterThan(0);
 
-    await user.click(screen.getByRole('tab', { name: strings.tabRouting }));
+    await user.click(screen.getByRole('tab', { name: strings.tabOverview }));
 
     await waitFor(() => expect(cardRow(strings.heldMessagesLabel)).toHaveTextContent('3'));
     expect(cardRow(strings.unassignedAlertsLabel)).toHaveTextContent('4');
@@ -2742,7 +2799,7 @@ describe('App held snapshot', () => {
     const deliveryClient = buildFakeDeliveryClient({
       getHeldMessages: vi.fn().mockReturnValue(held.promise),
     });
-    renderApps({ deliveryClient, personClient: appsPersonClient([urls4irlApp]) });
+    await renderApps({ deliveryClient, personClient: appsPersonClient([urls4irlApp]) });
     await screen.findByText('URLs4IRL');
 
     expect(within(unprovisioned()).getByText(strings.unregisteredAppsLoading)).toBeInTheDocument();
@@ -2771,7 +2828,7 @@ describe('App held snapshot', () => {
     const deliveryClient = buildFakeDeliveryClient({
       getHeldMessages: vi.fn().mockResolvedValue(heldPayload({ counts: { ghost: 2 } })),
     });
-    renderApps({ deliveryClient, personClient });
+    await renderApps({ deliveryClient, personClient });
 
     expect(
       await within(unprovisioned()).findByText(strings.unregisteredAppsEmpty),
@@ -2785,7 +2842,7 @@ describe('App held snapshot', () => {
   });
 
   it('shows the extended empty copy when held is ready, nothing is held and the apps list loaded', async () => {
-    renderApps({
+    await renderApps({
       deliveryClient: buildFakeDeliveryClient(),
       personClient: appsPersonClient([]),
     });
@@ -2803,7 +2860,7 @@ describe('App held snapshot', () => {
     const deliveryClient = buildFakeDeliveryClient({
       getHeldMessages: vi.fn().mockResolvedValue(heldPayload({ counts: { ghost: 2 } })),
     });
-    renderApps({ deliveryClient, personClient });
+    await renderApps({ deliveryClient, personClient });
     await waitFor(() => expect(deliveryClient.getHeldMessages).toHaveBeenCalled());
     await settle();
     expect(within(unprovisioned()).queryByText('ghost')).not.toBeInTheDocument();
@@ -2828,7 +2885,10 @@ describe('App held snapshot', () => {
       .mockResolvedValueOnce([{ ...urls4irlApp }, { ...otherApp }])
       .mockReturnValueOnce(appsRefetch.promise);
     const personClient = buildFakePersonClient({ listApps });
-    renderApps({ deliveryClient: buildFakeDeliveryClient({ getHeldMessages }), personClient });
+    await renderApps({
+      deliveryClient: buildFakeDeliveryClient({ getHeldMessages }),
+      personClient,
+    });
     expect((await screen.findAllByText(strings.heldPill({ count: 3 }))).length).toBeGreaterThan(0);
 
     await userEvent.click(screen.getByRole('button', { name: `${strings.removeAction} URLs4IRL` }));
@@ -2881,12 +2941,12 @@ describe('App held snapshot', () => {
       .fn()
       .mockResolvedValueOnce(heldPayload({ counts: { ghost: 2, urls4irl: 1 } }))
       .mockReturnValueOnce(refetch.promise);
-    renderApps({
+    await renderApps({
       deliveryClient: buildFakeDeliveryClient({ getHeldMessages }),
       destinationsEnabled: true,
     });
     expect(await within(unprovisioned()).findByText('ghost')).toBeInTheDocument();
-    await user.click(screen.getByRole('tab', { name: strings.tabRouting }));
+    await user.click(screen.getByRole('tab', { name: strings.tabOverview }));
     await screen.findByText(strings.deliveryStatusReady);
     expect(cardRow(strings.heldMessagesLabel)).toHaveTextContent('3');
 
@@ -2919,7 +2979,7 @@ describe('App held snapshot', () => {
       .fn()
       .mockResolvedValueOnce(heldPayload({ counts: {} }))
       .mockReturnValueOnce(refetch.promise);
-    renderApps({
+    await renderApps({
       deliveryClient: buildFakeDeliveryClient({ getHeldMessages }),
       personClient: appsPersonClient([]),
       destinationsEnabled: true,
@@ -2927,7 +2987,7 @@ describe('App held snapshot', () => {
     expect(
       await within(unprovisioned()).findByText(strings.unregisteredAppsEmptyHeldReady),
     ).toBeInTheDocument();
-    await user.click(screen.getByRole('tab', { name: strings.tabRouting }));
+    await user.click(screen.getByRole('tab', { name: strings.tabOverview }));
     await screen.findByText(strings.deliveryStatusReady);
 
     await clickCardRefresh(user);
@@ -2955,7 +3015,7 @@ describe('App held snapshot', () => {
       .mockResolvedValueOnce(heldPayload({ counts: {} }))
       .mockReturnValueOnce(first.promise)
       .mockReturnValueOnce(second.promise);
-    renderApps({
+    await renderApps({
       deliveryClient: buildFakeDeliveryClient({ getHeldMessages }),
       personClient: appsPersonClient([]),
       destinationsEnabled: true,
@@ -2963,7 +3023,7 @@ describe('App held snapshot', () => {
     expect(
       await within(unprovisioned()).findByText(strings.unregisteredAppsEmptyHeldReady),
     ).toBeInTheDocument();
-    await user.click(screen.getByRole('tab', { name: strings.tabRouting }));
+    await user.click(screen.getByRole('tab', { name: strings.tabOverview }));
     await screen.findByText(strings.deliveryStatusReady);
 
     await clickCardRefresh(user);
@@ -2989,16 +3049,12 @@ describe('App held snapshot', () => {
     expect(await within(unprovisioned()).findByText('ghost')).toBeInTheDocument();
   });
 
-  it('renders the card held loading text in the first render after the tab is clicked', async () => {
-    const user = userEvent.setup();
+  it('renders the card held loading text on the Overview landing', async () => {
     const held = deferred<HeldMessages>();
     const deliveryClient = buildFakeDeliveryClient({
       getHeldMessages: vi.fn().mockReturnValue(held.promise),
     });
     render(<App client={buildFakeClient()} deliveryClient={deliveryClient} destinationsEnabled />);
-    await screen.findByText(strings.usersEmpty);
-
-    await user.click(screen.getByRole('tab', { name: strings.tabRouting }));
 
     expect(await screen.findByText(strings.heldMessagesLabel)).toBeInTheDocument();
     expect(cardRow(strings.heldMessagesLabel)).toHaveTextContent(strings.deliveryStatusChecking);
@@ -3007,8 +3063,8 @@ describe('App held snapshot', () => {
     );
   });
 
-  it('renders the card held loading text, not a crash, on a direct #routing load', async () => {
-    window.history.replaceState(null, '', '/#routing');
+  it('renders the card held loading text, not a crash, on a direct #overview load', async () => {
+    window.history.replaceState(null, '', '/#overview');
     const held = deferred<HeldMessages>();
     const deliveryClient = buildFakeDeliveryClient({
       getHeldMessages: vi.fn().mockReturnValue(held.promise),

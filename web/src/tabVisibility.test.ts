@@ -7,9 +7,24 @@ const ALL_OFF = {
   appsSectionEnabled: false,
   appIdentitiesEnabled: false,
   heartbeatsSectionEnabled: false,
+  deliveryLogEnabled: false,
 };
 
 describe('tabVisibility', () => {
+  it.each([
+    'destinationsEnabled',
+    'appsSectionEnabled',
+    'appIdentitiesEnabled',
+    'heartbeatsSectionEnabled',
+    'deliveryLogEnabled',
+  ] as const)('shows Overview when only %s is on', (flag) => {
+    expect(tabVisibility({ ...ALL_OFF, [flag]: true }).overview).toBe(true);
+  });
+
+  it('hides Overview when every enabling flag is off', () => {
+    expect(tabVisibility(ALL_OFF).overview).toBe(false);
+  });
+
   it.each(['appsSectionEnabled', 'appIdentitiesEnabled'] as const)(
     'shows Apps when only %s is on',
     (flag) => {
@@ -51,6 +66,7 @@ describe('tabVisibility', () => {
 
   it('counts an unset flag as off', () => {
     expect(tabVisibility({})).toEqual({
+      overview: false,
       apps: false,
       people: true,
       routing: false,

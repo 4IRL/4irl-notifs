@@ -49,7 +49,7 @@ import './App.css';
 // sections.
 const LEGACY_TAB_HASHES: Readonly<Record<string, TabId>> = {
   provisioning: 'people',
-  delivery: 'routing',
+  delivery: 'overview',
 };
 
 /**
@@ -254,12 +254,9 @@ function App({
   }, [refreshApps]);
 
   // Held-message snapshot, fetched once here and shared by the Apps tables and the status card.
-  // Gate: a delivery client AND (the Apps section, or the Destinations section once the Routing
-  // tab has been visited), so a Routing-only build stays lazy until the tab opens.
+  // Gate: a delivery client AND (the Apps section or the Destinations section); no tab visit needed.
   const [visitedTabs, setVisitedTabs] = useState<ReadonlySet<TabId>>(new Set());
-  const gateOpen =
-    deliveryClient !== undefined &&
-    (appsSectionEnabled || (destinationsEnabled && visitedTabs.has('routing')));
+  const gateOpen = deliveryClient !== undefined && (appsSectionEnabled || destinationsEnabled);
   // undefined until the first fetch settles; a re-fetch keeps the previous value until it settles.
   const [held, setHeld] = useState<HeldCounts | undefined>(undefined);
   // True from a mutation/Refresh until the newest held re-fetch settles (Unprovisioned union only).
@@ -310,22 +307,26 @@ function App({
   }, [startHeldRefresh, refreshApps]);
 
   // The one shared destinations load for Routing (Destinations, Routes) and Heartbeats; it starts
-  // once either tab is first visited and reloads when an app removal may have cascaded.
-  const sharedLoadsStarted =
+  // once either tab is first visited and reloads when an app removal may have cascaded. Overview
+  // never starts it.
+  const destinationsStarted =
     visitedTabs.has('routing') || (heartbeatsSectionEnabled && visitedTabs.has('heartbeats'));
   const destinations = useDestinations({
     client: deliveryClient,
     enabled: destinationsEnabled,
-    started: sharedLoadsStarted,
+    started: destinationsStarted,
     refreshSignal: appRemovedSignal,
   });
 
   // The one shared readiness load for the status card and the checker status; it starts once the
-  // Routing or Heartbeats tab is first visited. Only the card's Refresh reloads it for now.
+  // Overview (the default landing) or Heartbeats tab is first visited. Only the card's Refresh
+  // reloads it for now.
+  const readinessStarted =
+    visitedTabs.has('overview') || (heartbeatsSectionEnabled && visitedTabs.has('heartbeats'));
   const readiness = useReadiness({
     client: deliveryClient,
     enabled: destinationsEnabled || heartbeatsSectionEnabled,
-    started: sharedLoadsStarted,
+    started: readinessStarted,
   });
   const reloadReadiness = readiness.reload;
   const handleStatusCardReload = useCallback(() => {
@@ -690,6 +691,7 @@ function App({
     appsSectionEnabled,
     appIdentitiesEnabled,
     heartbeatsSectionEnabled,
+    deliveryLogEnabled,
   });
 
   return (
@@ -705,6 +707,23 @@ function App({
             legacyHashes={LEGACY_TAB_HASHES}
             banner={banner}
             tabs={[
+              {
+                id: 'overview',
+                label: strings.tabOverview,
+                visible: visibleTabs.overview,
+                render: () => (
+                  <>
+                    {destinationsEnabled && (
+                      <DeliveryStatusCard
+                        result={readiness.result}
+                        onRefresh={handleStatusCardReload}
+                        held={cardHeld}
+                        onRefreshHeld={startHeldRefresh}
+                      />
+                    )}
+                  </>
+                ),
+              },
               {
                 id: 'apps',
                 label: strings.tabApps,
@@ -790,14 +809,6 @@ function App({
                 visible: visibleTabs.routing,
                 render: () => (
                   <>
-                    {destinationsEnabled && (
-                      <DeliveryStatusCard
-                        result={readiness.result}
-                        onReload={handleStatusCardReload}
-                        held={cardHeld}
-                        onRefreshHeld={startHeldRefresh}
-                      />
-                    )}
                     {destinationsEnabled && (
                       <DeliveryRegistry
                         client={deliveryClient}
