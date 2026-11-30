@@ -319,6 +319,25 @@ func (service *Service) ResolveRecipient(
 	}, nil
 }
 
+// ResolveBroadcast builds the ntfy destination for a to.broadcast delivery: the
+// app's announcements topic, authenticated with the app's publisher token. The
+// result is synthetic (ID 0, name registry.BroadcastDestinationName), carries no
+// person data and is never persisted. An app with no publisher returns
+// registry.ErrNoPublisher.
+func (service *Service) ResolveBroadcast(ctx context.Context, appID string) (registry.ResolvedDestination, error) {
+	token, tokenErr := service.Token(ctx, appID)
+	if tokenErr != nil {
+		return registry.ResolvedDestination{}, tokenErr
+	}
+	return registry.ResolvedDestination{
+		ID:      0,
+		Name:    registry.BroadcastDestinationName,
+		Type:    registry.TypeNtfy,
+		Config:  map[string]string{"topic": registry.BroadcastTopic(appID)},
+		Secrets: map[string]string{"access_token": token},
+	}, nil
+}
+
 func viewOf(stored StoredPublisher) PublisherView {
 	return PublisherView{
 		AppID:           stored.AppID,

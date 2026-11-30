@@ -386,6 +386,10 @@ func TestListScheduledMessagesReturnsTheExactBody(testInstance *testing.T) {
 				MessageID: sampleMessageID, AppID: "chores4irl", Channel: "reminders", IdempotencyKey: "key-2",
 				DeliverAt: futureDeliverAtTime.Add(time.Hour), CreatedAt: adminTimestamp, Recipient: true,
 			},
+			{
+				MessageID: "33333333-3333-4333-8333-333333333333", AppID: "urls4irl", Channel: "alerts", IdempotencyKey: "key-3",
+				DeliverAt: futureDeliverAtTime.Add(2 * time.Hour), CreatedAt: adminTimestamp, Broadcast: true,
+			},
 		},
 		listScheduledTotal: 312,
 	}
@@ -395,10 +399,12 @@ func TestListScheduledMessagesReturnsTheExactBody(testInstance *testing.T) {
 	assertResponse(testInstance, recorder, http.StatusOK,
 		`{"scheduled_messages":[`+
 			`{"message_id":"`+scheduledMessageID+`","app_id":"urls4irl","channel":"alerts","idempotency_key":"key-1",`+
-			`"deliver_at":"`+futureDeliverAt+`","created_at":"`+adminTimestampJSON+`","recipient":false,`+
+			`"deliver_at":"`+futureDeliverAt+`","created_at":"`+adminTimestampJSON+`","recipient":false,"broadcast":false,`+
 			`"destinations":[{"name":"ops_discord","type":"discord"},{"name":"b_hook","type":"webhook"}]},`+
 			`{"message_id":"`+sampleMessageID+`","app_id":"chores4irl","channel":"reminders","idempotency_key":"key-2",`+
-			`"deliver_at":"2031-01-02T04:04:05Z","created_at":"`+adminTimestampJSON+`","recipient":true,"destinations":[]}`+
+			`"deliver_at":"2031-01-02T04:04:05Z","created_at":"`+adminTimestampJSON+`","recipient":true,"broadcast":false,"destinations":[]},`+
+			`{"message_id":"33333333-3333-4333-8333-333333333333","app_id":"urls4irl","channel":"alerts","idempotency_key":"key-3",`+
+			`"deliver_at":"2031-01-02T05:04:05Z","created_at":"`+adminTimestampJSON+`","recipient":false,"broadcast":true,"destinations":[]}`+
 			`],"total":312}`+"\n")
 	if !reflect.DeepEqual(fake.listScheduledCalls, []int{2}) {
 		testInstance.Fatalf("ListScheduled calls = %v, want [2]", fake.listScheduledCalls)

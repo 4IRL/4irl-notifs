@@ -119,11 +119,21 @@ type Resolver interface {
 	DisableDestination(ctx context.Context, name string, destinationID int64, reason string) error
 }
 
-// RecipientResolver builds the synthetic ntfy destination of a to.recipient
-// delivery. It is satisfied by *publisher.Service; dispatch does not import
-// publisher. It returns registry.ErrNoPublisher when the app has no publisher.
+// RecipientResolver builds the synthetic ntfy destination of a to.recipient or
+// to.broadcast delivery. It is satisfied by *publisher.Service; dispatch does not
+// import publisher. Both methods return registry.ErrNoPublisher when the app has
+// no publisher.
 type RecipientResolver interface {
 	ResolveRecipient(ctx context.Context, appID, personHash, channel string) (registry.ResolvedDestination, error)
+	ResolveBroadcast(ctx context.Context, appID string) (registry.ResolvedDestination, error)
+}
+
+// isSyntheticDelivery reports whether a delivery's destination_name names a
+// destination that has no stored row (@recipient, @broadcast), so a gone answer
+// must never disable anything.
+func isSyntheticDelivery(destinationName string) bool {
+	return destinationName == registry.RecipientDestinationName ||
+		destinationName == registry.BroadcastDestinationName
 }
 
 // PersonalResolver resolves and disables personal destinations for @personal_<id>
@@ -386,7 +396,7 @@ func (worker *Worker) process(ctx context.Context, claim message.Claim) {
 		worker.disablePersonal(ctx, claim, personalID)
 		return
 	}
-	if claim.Delivery.DestinationName != registry.RecipientDestinationName {
+	if !isSyntheticDelivery(claim.Delivery.DestinationName) {
 		worker.disableDestination(ctx, claim, destination.ID)
 	}
 }
@@ -440,6 +450,9 @@ func (worker *Worker) resolve(
 	if claim.Delivery.DestinationName == registry.RecipientDestinationName {
 		return worker.resolveRecipient(ctx, claim)
 	}
+	if claim.Delivery.DestinationName == registry.BroadcastDestinationName {
+		return worker.resolveBroadcast(ctx, claim)
+	}
 	// The personal namespace never reaches the registry: an unparseable
 	// @personal_ name fails closed as deleted.
 	if personal.IsPersonalDeliveryName(claim.Delivery.DestinationName) {
@@ -486,6 +499,26 @@ func (worker *Worker) resolveRecipient(
 	envelope := claim.Message.Envelope
 	resolved, resolveErr := worker.config.Recipients.ResolveRecipient(
 		ctx, envelope.AppID, envelope.ToRecipient, envelope.Channel)
+	switch {
+	case errors.Is(resolveErr, registry.ErrNoPublisher):
+		return registry.ResolvedDestination{}, message.DeadReasonNoPublisher, nil
+	case resolveErr != nil:
+		return registry.ResolvedDestination{}, "", resolveErr
+	}
+	return resolved, "", nil
+}
+
+// resolveBroadcast builds the ntfy destination of a to.broadcast delivery: the
+// app's announcements topic. It fails closed like resolveRecipient: no resolver
+// or an app with no publisher is message.DeadReasonNoPublisher; any other error
+// means the state is unknown.
+func (worker *Worker) resolveBroadcast(
+	ctx context.Context, claim message.Claim,
+) (registry.ResolvedDestination, string, error) {
+	if worker.config.Recipients == nil {
+		return registry.ResolvedDestination{}, message.DeadReasonNoPublisher, nil
+	}
+	resolved, resolveErr := worker.config.Recipients.ResolveBroadcast(ctx, claim.Message.Envelope.AppID)
 	switch {
 	case errors.Is(resolveErr, registry.ErrNoPublisher):
 		return registry.ResolvedDestination{}, message.DeadReasonNoPublisher, nil

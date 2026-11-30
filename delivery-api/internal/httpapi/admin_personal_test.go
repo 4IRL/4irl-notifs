@@ -215,6 +215,8 @@ func TestAdminDeliveryViewTargetKindAndPersonHash(testInstance *testing.T) {
 		{name: "personal", deliveryName: "@personal_7", toRecipient: samplePerson, wantKind: "personal", wantPerson: stringPointer(samplePerson)},
 		{name: "unparseable personal", deliveryName: "@personal_07x", toRecipient: samplePerson, wantKind: "personal", wantPerson: stringPointer(samplePerson)},
 		{name: "recipient with no stored recipient", deliveryName: "@recipient", wantKind: "recipient"},
+		{name: "broadcast", deliveryName: "@broadcast", wantKind: "broadcast"},
+		{name: "broadcast ignores a stray recipient", deliveryName: "@broadcast", toRecipient: samplePerson, wantKind: "broadcast"},
 		{name: "destination ignores a stray recipient", deliveryName: "b_hook", toRecipient: samplePerson, wantKind: "destination"},
 	}
 	for _, testCase := range testCases {
