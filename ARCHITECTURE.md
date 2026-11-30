@@ -753,9 +753,23 @@ Only delivery-api publishes for apps: an app sends through `POST /v1/messages` a
   announcements. Every subscriber is granted **read** on it at `Provision` (always-on per app — no
   per-user opt-out); the publisher writes it via its existing write-only `{app_id}-*` grant (no new
   publisher credential). The read grant is reset at `Deprovision` (and on `DeprovisionApp` teardown).
-  `POST /v1/provision` returns it as `broadcast_topic`. **Sending a broadcast is unsupported:** the
-  publisher is sealed in delivery-api and no delivery-api route publishes to `{app_id}-broadcast`, so apps
-  can receive but not send on it for now (tracked in #174; see the integration guide's broadcast section).
+  `POST /v1/provision` returns it as `broadcast_topic`. **Sending a broadcast** is `POST /v1/messages`
+  with `to.broadcast: true` and the app's `dak_` key (migration `0016`: `messages.to_broadcast boolean`, and
+  the target CHECK now allows at most one of destination, recipient or broadcast). It is a synthetic
+  `@broadcast` delivery, a near-clone of the `@recipient` path: `publisher.Service.ResolveBroadcast` builds
+  the ntfy destination for `{app_id}-broadcast` with the app's sealed publisher token, and `sameContent`
+  compares the flag. A broadcast never holds, and `POST /v1/admin/messages` refuses it (`400`). Admin replay
+  of a dead broadcast is allowed and is not capped.
+  The cap is `internal/broadcastlimit` (10 per app per rolling hour, table `app_broadcasts`, modelled on
+  `resetlimit`: own tx, advisory lock, prune, count, insert): over the cap is `429` with `Retry-After`, and a
+  store failure or a nil limiter is `503` (fails closed). The `appidentity` cleanup sweeper prunes expired
+  rows. A reserved slot is refunded when the submit ends without storing anything (scheduled caps, store
+  errors, a duplicate outcome from a lost race), but not on cancel of a scheduled broadcast, and flipping a
+  scheduled message between broadcast and non-broadcast refunds nothing (each flip to broadcast takes a slot).
+  Schema notes: `messages.to_broadcast` is a non-null boolean; two CHECKs keep a broadcast unrouted
+  (`messages_broadcast_unrouted_check`: no `to_recipient_via` or `to_personal_destination_ids`) and never held
+  (`messages_broadcast_never_held_check`: `held_at` stays NULL); `app_broadcasts(app_id, broadcast_at)` is the
+  limiter's table. See the integration guide's broadcast section.
 - **person-service D1** table `person(person_hash PK, email, created_at, password_set_at)` (plus the
   `password_reset` table; see "Subscriber passwords: storage, claims and flows") — reverse index so an
   operator can map an opaque hash back to an email. Populated by the provisioning-api **dual-write**
