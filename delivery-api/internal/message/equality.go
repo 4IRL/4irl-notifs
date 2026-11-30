@@ -20,6 +20,7 @@ func sameContent(stored Envelope, submitted Envelope) bool {
 	return stored.Channel == submitted.Channel &&
 		stored.ToDestination == submitted.ToDestination &&
 		stored.ToRecipient == submitted.ToRecipient &&
+		stored.ToBroadcast == submitted.ToBroadcast &&
 		sameRouting(stored, submitted) &&
 		stored.Critical == submitted.Critical &&
 		sameDeliverAt(stored.DeliverAt, submitted.DeliverAt) &&

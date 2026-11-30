@@ -66,7 +66,7 @@ func ValidateEnvelope(envelope Envelope) error {
 	if err := ValidateIdempotencyKey(envelope.IdempotencyKey); err != nil {
 		return err
 	}
-	if err := ValidateTo(envelope.ToDestination, envelope.ToRecipient); err != nil {
+	if err := ValidateTo(envelope.ToDestination, envelope.ToRecipient, envelope.ToBroadcast); err != nil {
 		return err
 	}
 	if err := ValidateRecipientRouting(
@@ -109,14 +109,17 @@ func ValidateIdempotencyKey(idempotencyKey string) error {
 	return nil
 }
 
-// ValidateTo checks the delivery target. A destination and a recipient are
-// mutually exclusive. A recipient must be a person_hash or an email; otherwise
-// the destination is either empty (route fan-out) or a valid destination name.
-// It takes both values together because the exclusivity check must see both
-// before either is judged on its own.
-func ValidateTo(toDestination string, toRecipient string) error {
+// ValidateTo checks the delivery target. A destination, a recipient and a
+// broadcast are mutually exclusive. A recipient must be a person_hash or an
+// email; otherwise the destination is either empty (route fan-out) or a valid
+// destination name. It takes all values together because the exclusivity check
+// must see them all before any is judged on its own.
+func ValidateTo(toDestination string, toRecipient string, toBroadcast bool) error {
 	if toDestination != "" && toRecipient != "" {
 		return &ValidationError{Message: "to.destination and to.recipient cannot both be set"}
+	}
+	if toBroadcast && (toDestination != "" || toRecipient != "") {
+		return &ValidationError{Message: "to.broadcast cannot be combined with to.destination or to.recipient"}
 	}
 	if toRecipient != "" {
 		if !personhash.IsHash(toRecipient) && !personhash.ValidEmail(toRecipient) {

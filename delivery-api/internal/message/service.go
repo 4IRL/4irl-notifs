@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/4IRL/4irl-notifs/delivery-api/internal/broadcastlimit"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/envint"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/logthrottle"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/personal"
@@ -154,6 +155,10 @@ type ServiceConfig struct {
 	// MaxHeldTotal caps how many held messages all apps may have together. A
 	// value <= 0 takes DefaultMaxHeldTotal.
 	MaxHeldTotal int
+	// BroadcastLimiter is the per-app broadcast cap. Optional: when nil, every
+	// to.broadcast submit that passes validation is refused with
+	// ErrBroadcastUnavailable (fail closed).
+	BroadcastLimiter BroadcastLimiter
 }
 
 // HoldUnroutedFromEnv reads DELIVERY_HOLD_UNROUTED through getenv. It fails
@@ -217,6 +222,8 @@ type Service struct {
 	maxTotal       int
 	holdUnrouted   bool
 	heldCaps       HeldCaps
+	// broadcastLimiter is nil when no limiter is configured (broadcasts are refused).
+	broadcastLimiter BroadcastLimiter
 	// heldCursor is the keyset cursor ReleaseHeld pages distinct held pairs with;
 	// heldCursorMutex guards it.
 	heldCursor      HeldPair
@@ -253,6 +260,8 @@ func NewService(config ServiceConfig) *Service {
 		holdUnrouted:   config.HoldUnrouted,
 		heldCaps:       HeldCaps{PerApp: config.MaxHeldPerApp, Total: config.MaxHeldTotal},
 		warnThrottle:   logthrottle.New(heldReleaseWarnInterval),
+		// A nil limiter refuses every broadcast.
+		broadcastLimiter: config.BroadcastLimiter,
 	}
 	for destinationType, supported := range config.SupportedTypes {
 		service.supportedTypes[destinationType] = supported
@@ -325,29 +334,63 @@ func (service *Service) Submit(ctx context.Context, envelope Envelope) (StoredMe
 	envelope = normaliseRouting(envelope)
 	now := service.now()
 
+	stored, outcome, reserved, submitErr := service.submit(ctx, envelope, now)
+	// Submit is the single release site. A reserved broadcast slot is given back
+	// when the request ends without storing a new broadcast: an error, or a
+	// duplicate outcome (a concurrent request stored the key first, or a replace
+	// lost the race). A plain replay never reserved, so it has nothing to refund.
+	// Cancelling a scheduled broadcast (DELETE /v1/messages) does not refund its
+	// slot, so an app that cancels loses that slot for up to an hour. Flipping a
+	// scheduled message between broadcast and non-broadcast is not refunded
+	// either: replacing a non-broadcast with a broadcast reserves a slot, and
+	// replacing a broadcast with a non-broadcast does not give one back, so
+	// repeated flips cost one slot per flip to broadcast.
+	if reserved && (submitErr != nil || outcome.Duplicate) {
+		service.releaseBroadcastSlot(ctx, envelope.AppID)
+	}
+	return stored, outcome, submitErr
+}
+
+// submit is Submit after validation and normalisation. reserved reports that
+// this request took a broadcast limiter slot (at most one per request), whatever
+// the result.
+func (service *Service) submit(
+	ctx context.Context, envelope Envelope, now time.Time,
+) (StoredMessage, SubmitOutcome, bool, error) {
+	reserved := false
 	existing, findErr := service.store.GetMessageByKey(ctx, envelope.AppID, envelope.IdempotencyKey)
 	if findErr == nil {
-		stored, outcome, settled, existingErr := service.submitExisting(ctx, envelope, existing, now)
+		stored, outcome, settled, existingReserved, existingErr := service.submitExisting(ctx, envelope, existing, now)
+		reserved = existingReserved
 		if existingErr != nil || settled {
-			return stored, outcome, existingErr
+			return stored, outcome, reserved, existingErr
 		}
 		// The message vanished between the lookup and the replace (a retention
 		// sweep): submit it as a new one.
 	} else if !errors.Is(findErr, ErrMessageNotFound) {
-		return StoredMessage{}, SubmitOutcome{}, findErr
+		return StoredMessage{}, SubmitOutcome{}, false, findErr
 	}
 
 	targets, resolveErr := service.resolveTargets(ctx, envelope)
 	if errors.Is(resolveErr, ErrNoDestinationMatched) && envelope.Hold && service.holdUnrouted &&
-		envelope.ToRecipient == "" && envelope.ToDestination == "" {
+		envelope.ToRecipient == "" && envelope.ToDestination == "" && !envelope.ToBroadcast {
 		// Only the new-message branch holds, and only when the route (not the
-		// body) opted in and the flag is on. Recipient mode and a named
-		// destination never hold (fail closed), and every other resolver error
-		// returns unchanged below.
-		return service.holdMessage(ctx, envelope, now)
+		// body) opted in and the flag is on. Recipient mode, a named
+		// destination and a broadcast never hold (fail closed), and every other
+		// resolver error returns unchanged below.
+		held, heldOutcome, heldErr := service.holdMessage(ctx, envelope, now)
+		return held, heldOutcome, reserved, heldErr
 	}
 	if resolveErr != nil {
-		return StoredMessage{}, SubmitOutcome{}, resolveErr
+		return StoredMessage{}, SubmitOutcome{}, reserved, resolveErr
+	}
+
+	if envelope.ToBroadcast && !reserved {
+		var reserveErr error
+		reserved, reserveErr = service.reserveBroadcastSlot(ctx, envelope.AppID)
+		if reserveErr != nil {
+			return StoredMessage{}, SubmitOutcome{}, false, reserveErr
+		}
 	}
 
 	var stored StoredMessage
@@ -360,19 +403,70 @@ func (service *Service) Submit(ctx context.Context, envelope Envelope) (StoredMe
 		stored, duplicate, insertErr = service.store.InsertMessage(ctx, envelope, targets)
 	}
 	if insertErr != nil {
-		return StoredMessage{}, SubmitOutcome{}, insertErr
+		return StoredMessage{}, SubmitOutcome{}, reserved, insertErr
 	}
 	outcome := newSubmitOutcome(stored, duplicate, false)
 	if !duplicate {
 		service.logger.Info("message accepted",
 			"message_id", stored.ID, "app_id", stored.Envelope.AppID,
 			"channel", stored.Envelope.Channel, "deliveries", len(stored.Deliveries),
-			"scheduled", outcome.Scheduled)
+			"scheduled", outcome.Scheduled, "target_kind", targetKind(envelope))
 		if !outcome.Scheduled {
 			service.wake()
 		}
 	}
-	return stored, outcome, nil
+	return stored, outcome, reserved, nil
+}
+
+// targetKind names how envelope addresses its targets, for the audit log.
+func targetKind(envelope Envelope) string {
+	switch {
+	case envelope.ToBroadcast:
+		return "broadcast"
+	case envelope.ToRecipient != "":
+		return "recipient"
+	case envelope.ToDestination != "":
+		return "destination"
+	default:
+		return "route"
+	}
+}
+
+// reserveBroadcastSlot takes one slot of appID's broadcast cap. It returns
+// reserved=true only after a successful Reserve. A *broadcastlimit.RateLimitedError
+// is returned unchanged; a nil limiter or any other limiter error is
+// ErrBroadcastUnavailable (fail closed), with the cause kept in the chain.
+func (service *Service) reserveBroadcastSlot(ctx context.Context, appID string) (bool, error) {
+	if service.broadcastLimiter == nil {
+		service.logger.Error("broadcast limit unavailable", "app_id", appID, "cause", "limiter not configured")
+		return false, ErrBroadcastUnavailable
+	}
+	reserveErr := service.broadcastLimiter.Reserve(ctx, appID)
+	if reserveErr == nil {
+		return true, nil
+	}
+	var rateLimited *broadcastlimit.RateLimitedError
+	if errors.As(reserveErr, &rateLimited) {
+		service.logger.Warn("broadcast rate limited", "app_id", appID, "retry_after", rateLimited.RetryAfter)
+		return false, reserveErr
+	}
+	// A canceled context means the client went away; the HTTP layer logs that.
+	if !errors.Is(reserveErr, context.Canceled) {
+		service.logger.Error("broadcast limit unavailable", "app_id", appID, "error", reserveErr)
+	}
+	return false, fmt.Errorf("%w: %w", ErrBroadcastUnavailable, reserveErr)
+}
+
+// releaseBroadcastSlot gives one slot back, best effort: it runs on a context
+// detached from the request (which may already be cancelled), bounded by
+// broadcastlimit.ReleaseTimeout, and a failure is logged and never changes the
+// request's result.
+func (service *Service) releaseBroadcastSlot(ctx context.Context, appID string) {
+	releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), broadcastlimit.ReleaseTimeout)
+	defer cancel()
+	if releaseErr := service.broadcastLimiter.Release(releaseCtx, appID); releaseErr != nil {
+		service.logger.Error("broadcast slot release failed", "app_id", appID, "error", releaseErr)
+	}
 }
 
 // holdMessage stores an unrouted message as held. The worker is never woken: a
@@ -394,17 +488,29 @@ func (service *Service) holdMessage(
 
 // submitExisting handles a submit whose key already exists. settled is false
 // only when the message disappeared before it could be replaced, in which case
-// the caller submits it as a new message.
+// the caller submits it as a new message. reserved is true on every return that
+// follows a successful broadcast Reserve (a replace from a non-broadcast to a
+// broadcast), settled or not; it never calls Release, Submit does.
 func (service *Service) submitExisting(
 	ctx context.Context, envelope Envelope, existing StoredMessage, now time.Time,
-) (StoredMessage, SubmitOutcome, bool, error) {
+) (StoredMessage, SubmitOutcome, bool, bool, error) {
 	if DeriveStatus(existing.Deliveries, existing.State()) != StatusScheduled || sameContent(existing.Envelope, envelope) {
-		return existing, newSubmitOutcome(existing, true, false), true, nil
+		return existing, newSubmitOutcome(existing, true, false), true, false, nil
 	}
 
 	targets, resolveErr := service.resolveTargets(ctx, envelope)
 	if resolveErr != nil {
-		return StoredMessage{}, SubmitOutcome{}, true, resolveErr
+		return StoredMessage{}, SubmitOutcome{}, true, false, resolveErr
+	}
+	reserved := false
+	if envelope.ToBroadcast && !existing.Envelope.ToBroadcast {
+		// A broadcast-to-broadcast content replace is not a new broadcast and
+		// reserves nothing.
+		var reserveErr error
+		reserved, reserveErr = service.reserveBroadcastSlot(ctx, envelope.AppID)
+		if reserveErr != nil {
+			return StoredMessage{}, SubmitOutcome{}, true, false, reserveErr
+		}
 	}
 	stored, replaced, replaceErr := service.store.ReplaceScheduledMessage(ctx, envelope, targets, now)
 	if errors.Is(replaceErr, ErrMessageNotFound) {
@@ -412,15 +518,15 @@ func (service *Service) submitExisting(
 		// in the meantime; if so it is the stored message.
 		current, findErr := service.store.GetMessageByKey(ctx, envelope.AppID, envelope.IdempotencyKey)
 		if findErr == nil {
-			return current, newSubmitOutcome(current, true, false), true, nil
+			return current, newSubmitOutcome(current, true, false), true, reserved, nil
 		}
 		if errors.Is(findErr, ErrMessageNotFound) {
-			return StoredMessage{}, SubmitOutcome{}, false, nil
+			return StoredMessage{}, SubmitOutcome{}, false, reserved, nil
 		}
-		return StoredMessage{}, SubmitOutcome{}, true, findErr
+		return StoredMessage{}, SubmitOutcome{}, true, reserved, findErr
 	}
 	if replaceErr != nil {
-		return StoredMessage{}, SubmitOutcome{}, true, replaceErr
+		return StoredMessage{}, SubmitOutcome{}, true, reserved, replaceErr
 	}
 	outcome := newSubmitOutcome(stored, !replaced, replaced)
 	if replaced {
@@ -432,7 +538,7 @@ func (service *Service) submitExisting(
 			service.wake()
 		}
 	}
-	return stored, outcome, true, nil
+	return stored, outcome, true, reserved, nil
 }
 
 // isFuture reports whether deliverAt names an instant strictly after now.
@@ -454,6 +560,13 @@ func newSubmitOutcome(stored StoredMessage, duplicate bool, replaced bool) Submi
 // targets. It fails closed: no match, or a destination type without a sink,
 // stores nothing.
 func (service *Service) resolveTargets(ctx context.Context, envelope Envelope) ([]DeliveryTarget, error) {
+	if envelope.ToBroadcast {
+		broadcastTarget, broadcastErr := service.broadcastNtfyTarget(ctx, envelope)
+		if broadcastErr != nil {
+			return nil, broadcastErr
+		}
+		return []DeliveryTarget{broadcastTarget}, nil
+	}
 	if envelope.ToRecipient != "" {
 		return service.resolveRecipientTargets(ctx, envelope)
 	}
@@ -550,12 +663,38 @@ func (service *Service) resolveRecipientTargets(ctx context.Context, envelope En
 // recipientNtfyTarget runs the ntfy-leg checks (sink, topic length, display,
 // publisher) and returns the synthetic @recipient target.
 func (service *Service) recipientNtfyTarget(ctx context.Context, envelope Envelope) (DeliveryTarget, error) {
+	return service.ntfyLegTarget(ctx, envelope, ntfyLeg{
+		topic:           personhash.PersonChannelTopic(envelope.AppID, envelope.ToRecipient, envelope.Channel),
+		topicTooLong:    "app_id and channel are too long for a recipient topic",
+		destinationName: registry.RecipientDestinationName,
+	})
+}
+
+// broadcastNtfyTarget runs the same checks as recipientNtfyTarget (through
+// ntfyLegTarget) and returns the synthetic @broadcast target.
+func (service *Service) broadcastNtfyTarget(ctx context.Context, envelope Envelope) (DeliveryTarget, error) {
+	return service.ntfyLegTarget(ctx, envelope, ntfyLeg{
+		topic:           registry.BroadcastTopic(envelope.AppID),
+		topicTooLong:    `app_id is too long for a broadcast topic (app_id + "-broadcast" must be at most 64 characters)`,
+		destinationName: registry.BroadcastDestinationName,
+	})
+}
+
+// ntfyLeg is what differs between the recipient and broadcast ntfy legs.
+type ntfyLeg struct {
+	topic           string
+	topicTooLong    string
+	destinationName string
+}
+
+// ntfyLegTarget runs the shared ntfy-leg checks in order (sink, topic length,
+// display, publisher) and returns the synthetic target named by leg.
+func (service *Service) ntfyLegTarget(ctx context.Context, envelope Envelope, leg ntfyLeg) (DeliveryTarget, error) {
 	if !service.supportedTypes[registry.TypeNtfy] {
 		return DeliveryTarget{}, ErrUnsupportedDestinationType
 	}
-	topic := personhash.PersonChannelTopic(envelope.AppID, envelope.ToRecipient, envelope.Channel)
-	if len(topic) > maxNtfyTopicLength {
-		return DeliveryTarget{}, &ValidationError{Message: "app_id and channel are too long for a recipient topic"}
+	if len(leg.topic) > maxNtfyTopicLength {
+		return DeliveryTarget{}, &ValidationError{Message: leg.topicTooLong}
 	}
 	if !envelope.Display.HasRenderableText() {
 		return DeliveryTarget{}, &ValidationError{Message: errMsgDisplayRequired}
@@ -572,7 +711,7 @@ func (service *Service) recipientNtfyTarget(ctx context.Context, envelope Envelo
 	}
 	return DeliveryTarget{
 		DestinationID:   nil,
-		DestinationName: registry.RecipientDestinationName,
+		DestinationName: leg.destinationName,
 		DestinationType: registry.TypeNtfy,
 	}, nil
 }

@@ -395,6 +395,50 @@ func TestListHeldPairsPagesByKeysetAndExcludesIneligibleRows(testInstance *testi
 	}
 }
 
+// TestHeldReleaseCandidatesNeverIncludeABroadcast is a non-regression control,
+// not a proof of the NOT to_broadcast predicate: it passes without it, because
+// held_at IS NOT NULL is already required and the messages_broadcast_never_held
+// CHECK forbids a held broadcast. It pins that stored broadcasts stay out of the
+// held-release queries while a comparable held row is still returned.
+func TestHeldReleaseCandidatesNeverIncludeABroadcast(testInstance *testing.T) {
+	ctx, store, _, _ := newMessageStore(testInstance)
+	held := routeHeld(ctx, testInstance, store, "a", "x", "bc-held", scheduleBase, nil)
+	immediate, _, err := store.InsertMessage(ctx, heldBroadcastEnvelope("bc-immediate", "a", nil), []message.DeliveryTarget{broadcastTarget})
+	if err != nil {
+		testInstance.Fatalf("insert immediate broadcast: %v", err)
+	}
+	later := scheduleBase.Add(time.Hour)
+	scheduled, _, err := store.InsertScheduledMessage(
+		ctx, heldBroadcastEnvelope("bc-scheduled", "a", &later), []message.DeliveryTarget{broadcastTarget}, appCaps(1000))
+	if err != nil {
+		testInstance.Fatalf("insert scheduled broadcast: %v", err)
+	}
+
+	pairs, err := store.ListHeldPairs(ctx, message.HeldPair{}, 10)
+	if err != nil || !slices.Equal(pairs, []message.HeldPair{{AppID: "a", Channel: "x"}}) {
+		testInstance.Fatalf("ListHeldPairs = %+v, err %v; want only a/x", pairs, err)
+	}
+	listed, err := store.ListReleasableHeld(ctx, pairs, 10)
+	if err != nil {
+		testInstance.Fatalf("ListReleasableHeld: %v", err)
+	}
+	for _, stored := range listed {
+		if stored.ID == immediate.ID || stored.ID == scheduled.ID || stored.Envelope.ToBroadcast {
+			testInstance.Errorf("held-release candidates include broadcast %s", stored.ID)
+		}
+	}
+	if len(listed) != 1 || listed[0].ID != held.ID {
+		testInstance.Errorf("candidates = %d, want exactly the comparable held row %s", len(listed), held.ID)
+	}
+}
+
+func heldBroadcastEnvelope(key string, appID string, deliverAt *time.Time) message.Envelope {
+	envelope := broadcastEnvelope(key, deliverAt)
+	envelope.AppID = appID
+	envelope.Channel = "x"
+	return envelope
+}
+
 func TestListReleasableHeldOrdersByHeldAtThenIDAndFiltersPairs(testInstance *testing.T) {
 	ctx, store, _, pool := newMessageStore(testInstance)
 	late := routeHeld(ctx, testInstance, store, "a", "x", "r-late", scheduleBase.Add(2*time.Hour), nil)

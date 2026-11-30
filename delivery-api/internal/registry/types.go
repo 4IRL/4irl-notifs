@@ -35,6 +35,21 @@ const (
 // can collide with it.
 const RecipientDestinationName = "@recipient"
 
+// BroadcastDestinationName is the synthetic destination_name of a to.broadcast
+// delivery; '@' is outside destinationNamePattern, so no operator destination
+// can collide with it.
+const BroadcastDestinationName = "@broadcast"
+
+// broadcastTopicSuffix is appended to an app id to form its broadcast ntfy topic.
+const broadcastTopicSuffix = "-broadcast"
+
+// BroadcastTopic is the ntfy topic every to.broadcast message of appID is
+// published to. It can exceed ntfy's 64-character topic cap for a long app id;
+// callers check the length.
+func BroadcastTopic(appID string) string {
+	return appID + broadcastTopicSuffix
+}
+
 // Sentinel errors returned by the registry service and store. Handlers map
 // them to HTTP statuses at a single chokepoint.
 var (

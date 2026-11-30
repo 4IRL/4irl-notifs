@@ -1086,6 +1086,77 @@ func TestRecipientRoutingRoundTripsThroughInsertAndReplace(testInstance *testing
 	}
 }
 
+var broadcastTarget = message.DeliveryTarget{
+	DestinationID: nil, DestinationName: registry.BroadcastDestinationName, DestinationType: registry.TypeNtfy,
+}
+
+func broadcastEnvelope(idempotencyKey string, deliverAt *time.Time) message.Envelope {
+	envelope := sampleEnvelope(idempotencyKey)
+	envelope.ToDestination = ""
+	envelope.ToBroadcast = true
+	envelope.DeliverAt = deliverAt
+	return envelope
+}
+
+func TestBroadcastFlagRoundTripsThroughInsertScanAndReplace(testInstance *testing.T) {
+	ctx, store, registryStore, _ := newMessageStore(testInstance)
+	pager := seedTarget(ctx, testInstance, registryStore, "pager")
+	deliverAt := scheduleBase.Add(time.Hour)
+
+	immediate, duplicate, err := store.InsertMessage(ctx, broadcastEnvelope("bc-now", nil), []message.DeliveryTarget{broadcastTarget})
+	if err != nil || duplicate {
+		testInstance.Fatalf("InsertMessage broadcast = duplicate %v, err %v", duplicate, err)
+	}
+	if !immediate.Envelope.ToBroadcast || !mustGet(ctx, testInstance, store, immediate.ID).Envelope.ToBroadcast {
+		testInstance.Errorf("immediate broadcast did not round-trip ToBroadcast")
+	}
+
+	scheduled := mustInsertScheduled(ctx, testInstance, store, scheduledEnvelope("bc-flip", deliverAt), pager)
+	if mustGet(ctx, testInstance, store, scheduled.ID).Envelope.ToBroadcast {
+		testInstance.Fatalf("a destination message read back as a broadcast")
+	}
+	if _, replaced, replaceErr := store.ReplaceScheduledMessage(
+		ctx, broadcastEnvelope("bc-flip", &deliverAt), []message.DeliveryTarget{broadcastTarget}, scheduleBase,
+	); replaceErr != nil || !replaced {
+		testInstance.Fatalf("replace to broadcast = replaced %v, err %v; want true", replaced, replaceErr)
+	}
+	got := mustGet(ctx, testInstance, store, scheduled.ID)
+	if !got.Envelope.ToBroadcast || got.Envelope.ToDestination != "" ||
+		len(got.Deliveries) != 1 || got.Deliveries[0].DestinationName != registry.BroadcastDestinationName {
+		testInstance.Errorf("after destination->broadcast = %+v, want a broadcast with one @broadcast delivery", got)
+	}
+
+	if _, replaced, replaceErr := store.ReplaceScheduledMessage(
+		ctx, scheduledEnvelope("bc-flip", deliverAt), []message.DeliveryTarget{pager}, scheduleBase,
+	); replaceErr != nil || !replaced {
+		testInstance.Fatalf("replace back to destination = replaced %v, err %v; want true", replaced, replaceErr)
+	}
+	if got = mustGet(ctx, testInstance, store, scheduled.ID); got.Envelope.ToBroadcast || got.Envelope.ToDestination != "pager" {
+		testInstance.Errorf("after broadcast->destination = %+v, want a pager message that is not a broadcast", got.Envelope)
+	}
+}
+
+func TestListScheduledReportsABroadcastWithNoDestinations(testInstance *testing.T) {
+	ctx, store, registryStore, _ := newMessageStore(testInstance)
+	pager := seedTarget(ctx, testInstance, registryStore, "pager")
+	normalAt := scheduleBase.Add(time.Hour)
+	broadcastAt := scheduleBase.Add(2 * time.Hour)
+	normal := mustInsertScheduled(ctx, testInstance, store, scheduledEnvelope("normal", normalAt), pager)
+	broadcast := mustInsertScheduled(ctx, testInstance, store, broadcastEnvelope("bc", &broadcastAt), broadcastTarget)
+
+	listed, total, err := store.ListScheduled(ctx, 10)
+	if err != nil || total != 2 || len(listed) != 2 {
+		testInstance.Fatalf("ListScheduled = %d entries, total %d, err %v; want 2 and 2", len(listed), total, err)
+	}
+	if listed[0].MessageID != normal.ID || listed[0].Broadcast || len(listed[0].Destinations) != 1 {
+		testInstance.Errorf("first entry = %+v, want the normal message, not a broadcast, with its destination", listed[0])
+	}
+	if listed[1].MessageID != broadcast.ID || !listed[1].Broadcast || listed[1].Recipient ||
+		listed[1].Destinations == nil || len(listed[1].Destinations) != 0 {
+		testInstance.Errorf("second entry = %+v, want a broadcast with an empty non-nil destinations list", listed[1])
+	}
+}
+
 func TestReplaceScheduledToAnImmediateTimeReleasesTheMessage(testInstance *testing.T) {
 	ctx, store, registryStore, _ := newMessageStore(testInstance)
 	pager := seedTarget(ctx, testInstance, registryStore, "pager")

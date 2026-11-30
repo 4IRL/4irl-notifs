@@ -32,7 +32,7 @@ GROUP BY message_id ORDER BY min(next_attempt_at), message_id LIMIT $2`
 
 	// scheduledListSQL lists scheduled messages by deliver_at, then id.
 	scheduledListSQL = `SELECT m.id::text, m.app_id, m.channel, m.idempotency_key, m.deliver_at, m.created_at,
-m.to_recipient IS NOT NULL
+m.to_recipient IS NOT NULL, m.to_broadcast
 FROM messages m
 WHERE m.id IN (SELECT d.message_id FROM message_deliveries d WHERE d.state = 'scheduled')
 ORDER BY m.deliver_at, m.id LIMIT $1`
@@ -147,11 +147,13 @@ func (store *PGStore) ReplaceScheduledMessage(
 
 		if _, updateErr := tx.Exec(ctx,
 			`UPDATE messages SET channel = $2, to_destination = $3, to_recipient = $4, deliver_at = $5,
-  critical = $6, payload = $7, display = $8, to_recipient_via = $9, to_personal_destination_ids = $10
+  critical = $6, payload = $7, display = $8, to_recipient_via = $9, to_personal_destination_ids = $10,
+  to_broadcast = $11
 WHERE id = $1::text::uuid`,
 			messageID, envelope.Channel, nullIfEmpty(envelope.ToDestination), nullIfEmpty(envelope.ToRecipient),
 			deliverAt, envelope.Critical, payload, displayJSON,
-			nullIfEmpty(string(envelope.ToRecipientVia)), nullIfNoIDs(envelope.ToPersonalDestinationIDs)); updateErr != nil {
+			nullIfEmpty(string(envelope.ToRecipientVia)), nullIfNoIDs(envelope.ToPersonalDestinationIDs),
+			envelope.ToBroadcast); updateErr != nil {
 			return pgutil.WrapDBError("replace message", updateErr)
 		}
 		if _, deleteErr := tx.Exec(ctx,
@@ -362,7 +364,7 @@ func (store *PGStore) ListScheduled(ctx context.Context, limit int) ([]Scheduled
 			var deliverAt *time.Time
 			if scanErr := rows.Scan(
 				&scheduled.MessageID, &scheduled.AppID, &scheduled.Channel, &scheduled.IdempotencyKey,
-				&deliverAt, &scheduled.CreatedAt, &scheduled.Recipient,
+				&deliverAt, &scheduled.CreatedAt, &scheduled.Recipient, &scheduled.Broadcast,
 			); scanErr != nil {
 				return pgutil.WrapDBError("list scheduled messages", scanErr)
 			}
@@ -391,7 +393,7 @@ func attachScheduledDestinations(ctx context.Context, tx pgx.Tx, listed []Schedu
 	positions := make(map[string]int, len(listed))
 	ids := make([]string, 0, len(listed))
 	for index, scheduled := range listed {
-		if scheduled.Recipient {
+		if scheduled.Recipient || scheduled.Broadcast {
 			continue
 		}
 		positions[scheduled.MessageID] = index
