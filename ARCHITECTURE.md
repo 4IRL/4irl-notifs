@@ -633,7 +633,10 @@ sequenceDiagram
     an `X-Requested-With` header, else `403 {"error":"cross-site request refused"}`; a request with a body
     must be `Content-Type: application/json`, else `415 {"error":"unsupported media type"}`. The guard runs
     before auth, so an unauthenticated cross-site write is 403, not 401.
-  - The Routing, Activity and Heartbeats tabs are gated by `VITE_DESTINATIONS_ENABLED=true` (Routing: status card, Destinations, Routes) and
+  - The admin UI lands on the Overview tab (empty, unknown and legacy `#delivery` hashes all resolve to `#overview`). Overview holds the
+    delivery-api status card and a "Needs attention" list (down heartbeat checks, a stalled heartbeat checker, pending identity requests,
+    unprovisioned apps, dead deliveries), each row linking to the tab where it is fixed; it shows when any of the destinations, heartbeats, app identities, apps or delivery log flags is on.
+  - The Routing, Activity and Heartbeats tabs are gated by `VITE_DESTINATIONS_ENABLED=true` (Routing: Destinations, Routes) and
     `VITE_PENDING_SENDS_ENABLED=true` (Activity: Pending sends) and `VITE_DELIVERY_LOG_ENABLED=true` (Activity: Delivery Log)
     and `VITE_HEARTBEATS_ENABLED=true` (Heartbeats tab; requires `VITE_DESTINATIONS_ENABLED`)
     and `VITE_APP_IDENTITIES_ENABLED=true` (App identities: approve or reject an app's identity request,
@@ -644,8 +647,8 @@ sequenceDiagram
     `DELETE /delivery/v1/admin/scheduled-messages/{id}`, a non-GET that the existing `/delivery` Access
     Bypass and the Pages Function allowlist already cover.
   - Held messages in the UI (counts only; the UI cannot list, inspect or cancel an individual held
-    message). `App` reads `GET /delivery/v1/admin/held-messages` once, when a delivery client exists and
-    either the Apps section is on or the Routing tab (with destinations on) has been visited, and shares
+    message). `App` reads `GET /delivery/v1/admin/held-messages` once on page load, when a delivery client exists and
+    either the Apps section or destinations is on (no tab visit needed), and shares
     the snapshot: the Apps table gets a Held column (a `N held` pill, a plain `0`; a `Held:` sub-line in
     the compact layout), Unprovisioned apps lists an app that has held messages but no registry row (the
     list is only extended once the registry has loaded and no re-fetch is pending), and the delivery-api
