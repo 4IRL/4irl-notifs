@@ -80,6 +80,7 @@ type adminDeliveryJSON struct {
 	AppID           string `json:"app_id"`
 	Channel         string `json:"channel"`
 	DestinationType string `json:"destination_type"`
+	TargetKind      string `json:"target_kind"`
 	CreatedAt       string `json:"created_at"`
 	UpdatedAt       string `json:"updated_at"`
 }

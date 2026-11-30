@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import {
   SMOKE_APP_ID,
   SMOKE_EMAIL,
+  buildBroadcastEnvelope,
   buildEnvelope,
   derivedUserId,
   personChannelTopic,
@@ -49,6 +50,7 @@ function makeWorld({ overrides = {}, ntfy = null } = {}) {
   const logs = [];
   const hash = personHash(SMOKE_EMAIL);
   let messageBody = null;
+  let broadcastBody = null;
   const defaults = {
     'GET /readyz': () => response(200, { ok: true }),
     [`POST /v1/admin/apps/${SMOKE_APP_ID}/deprovision`]: () => response(200, {}),
@@ -59,7 +61,15 @@ function makeWorld({ overrides = {}, ntfy = null } = {}) {
         publisher: { app_id: SMOKE_APP_ID, publisher_user_id: 'smoketest-publisher' },
       }),
     'POST /v1/messages': (request) => {
-      messageBody = JSON.parse(request.body).display.body;
+      const sent = JSON.parse(request.body);
+      if (sent.to.broadcast) {
+        return response(202, {
+          message: {
+            id: 'msg_2',
+            deliveries: [{ id: 'del_2', destination: '@broadcast', state: 'delivered' }],
+          },
+        });
+      }
       return response(202, {
         message: { id: 'msg_1', deliveries: [{ id: 'del_1', state: 'delivered' }] },
       });
@@ -77,15 +87,32 @@ function makeWorld({ overrides = {}, ntfy = null } = {}) {
       body: init.body,
     };
     requests.push(request);
+    // Remember what each submit asked the topic to carry, whatever the stubbed answer is.
+    if (init.method === 'POST' && parsed.pathname === '/v1/messages') {
+      const submitted = JSON.parse(init.body);
+      if (submitted.to.broadcast) {
+        broadcastBody = submitted.display.body;
+      } else {
+        messageBody = submitted.display.body;
+      }
+    }
     if (parsed.origin === NTFY) {
       ntfyPolls += 1;
+      const isBroadcastTopic = parsed.pathname === `/${SMOKE_APP_ID}-broadcast/json`;
       if (ntfy) {
-        return response(200, ntfy({ poll: ntfyPolls, messageBody }));
+        return response(
+          200,
+          ntfy({
+            poll: ntfyPolls,
+            messageBody: isBroadcastTopic ? broadcastBody : messageBody,
+            broadcast: isBroadcastTopic,
+          }),
+        );
       }
       const line = JSON.stringify({
         event: 'message',
         title: '4IRL smoke test',
-        message: messageBody,
+        message: isBroadcastTopic ? broadcastBody : messageBody,
       });
       return response(200, `${line}\n`);
     }
@@ -179,6 +206,25 @@ describe('pure helpers', () => {
       'to',
     ]);
     assert.deepEqual(envelope.to, { recipient: SMOKE_EMAIL });
+    assert.deepEqual(envelope.display, { title: '4IRL smoke test', body: 'b' });
+  });
+
+  it('builds the broadcast envelope with to.broadcast and no recipient', () => {
+    const envelope = buildBroadcastEnvelope({
+      appId: 'smoketest',
+      channel: 'all',
+      idempotencyKey: 'smoke-bcast-1',
+      body: 'b',
+    });
+    assert.deepEqual(Object.keys(envelope).sort(), [
+      'app_id',
+      'channel',
+      'display',
+      'idempotency_key',
+      'payload',
+      'to',
+    ]);
+    assert.deepEqual(envelope.to, { broadcast: true });
     assert.deepEqual(envelope.display, { title: '4IRL smoke test', body: 'b' });
   });
 
@@ -366,7 +412,10 @@ describe('runSmokeTest', () => {
         assert.equal(request.headers.Authorization, undefined, key);
       }
     }
-    const polls = world.requests.filter((request) => request.url.startsWith(NTFY));
+    const polls = world.requests.filter(
+      (request) =>
+        request.url.startsWith(NTFY) && request.path !== `/${SMOKE_APP_ID}-broadcast/json`,
+    );
     assert.ok(polls.length >= 1);
     const topic = `${SMOKE_APP_ID}-${personHash(SMOKE_EMAIL)}-all`;
     for (const poll of polls) {
@@ -446,7 +495,88 @@ describe('runSmokeTest', () => {
           : `${JSON.stringify({ event: 'message', title: '4IRL smoke test', message: messageBody })}\n`,
     });
     assert.equal(await run(world), 0);
-    assert.equal(world.requests.filter((request) => request.url.startsWith(NTFY)).length, 3);
+    // Three polls for the recipient topic, then one for the broadcast topic.
+    assert.equal(world.requests.filter((request) => request.url.startsWith(NTFY)).length, 4);
+  });
+
+  it('submits the broadcast envelope and reads the app broadcast topic with the subscriber token', async () => {
+    const world = makeWorld();
+    assert.equal(await run(world), 0);
+    const submits = world.requests.filter((request) => request.path === '/v1/messages');
+    assert.equal(submits.length, 2);
+    assert.equal(new URL(submits[1].url).search, '?wait=10');
+    assert.equal(submits[1].headers.Authorization, `Bearer ${DAK}`);
+    const sent = JSON.parse(submits[1].body);
+    assert.match(sent.idempotency_key, /^smoke-bcast-\d+$/);
+    assert.deepEqual(
+      sent,
+      buildBroadcastEnvelope({
+        appId: SMOKE_APP_ID,
+        channel: 'all',
+        idempotencyKey: sent.idempotency_key,
+        body: sent.display.body,
+      }),
+    );
+    const broadcastPolls = world.requests.filter(
+      (request) =>
+        request.url.startsWith(NTFY) && request.path === `/${SMOKE_APP_ID}-broadcast/json`,
+    );
+    assert.ok(broadcastPolls.length >= 1);
+    for (const poll of broadcastPolls) {
+      assert.equal(new URL(poll.url).search, '?poll=1&since=all');
+      assert.equal(poll.headers.Authorization, `Bearer ${SUBSCRIBER_TOKEN}`);
+    }
+  });
+
+  const broadcastDeliveryCases = [
+    { name: 'zero deliveries', deliveries: [] },
+    { name: 'the wrong destination', deliveries: [{ destination: 'x', state: 'delivered' }] },
+    { name: 'a non-delivered state', deliveries: [{ destination: '@broadcast', state: 'failed' }] },
+  ];
+  for (const { name, deliveries } of broadcastDeliveryCases) {
+    it(`fails the broadcast step on ${name} and still cleans up`, async () => {
+      const world = makeWorld({
+        overrides: {
+          'POST /v1/messages': (request) =>
+            JSON.parse(request.body).to.broadcast
+              ? response(202, { message: { id: 'msg_2', deliveries } })
+              : response(202, {
+                  message: { id: 'msg_1', deliveries: [{ id: 'd1', state: 'delivered' }] },
+                }),
+        },
+      });
+      assert.equal(await run(world), 1);
+      assert.match(world.logs.at(-1), /^FAIL: submit broadcast: /);
+      assert.ok(sentOf(world).includes(DELETE_USER));
+    });
+  }
+
+  it('fails the broadcast step on a 429 and still cleans up', async () => {
+    const world = makeWorld({
+      overrides: {
+        'POST /v1/messages': (request) =>
+          JSON.parse(request.body).to.broadcast
+            ? response(429, { error: 'broadcast rate limit exceeded' })
+            : response(202, {
+                message: { id: 'msg_1', deliveries: [{ id: 'd1', state: 'delivered' }] },
+              }),
+      },
+    });
+    assert.equal(await run(world), 1);
+    assert.match(world.logs.at(-1), /^FAIL: submit broadcast: 429/);
+    assert.ok(sentOf(world).includes(APP_DEPROVISION));
+  });
+
+  it('fails reading the broadcast topic when only the recipient topic has the message', async () => {
+    const world = makeWorld({
+      ntfy: ({ broadcast, messageBody }) =>
+        broadcast
+          ? ''
+          : `${JSON.stringify({ event: 'message', title: '4IRL smoke test', message: messageBody })}\n`,
+    });
+    assert.equal(await run(world), 1);
+    assert.match(world.logs.at(-1), /^FAIL: read broadcast topic: /);
+    assert.ok(sentOf(world).includes(DELETE_USER));
   });
 
   it('fails readyz with the make local-up hint once the fake clock passes the deadline', async () => {

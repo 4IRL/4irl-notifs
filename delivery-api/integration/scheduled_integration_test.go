@@ -80,6 +80,7 @@ type scheduledMessageJSON struct {
 	DeliverAt      string                     `json:"deliver_at"`
 	CreatedAt      string                     `json:"created_at"`
 	Recipient      bool                       `json:"recipient"`
+	Broadcast      bool                       `json:"broadcast"`
 	Destinations   []scheduledDestinationJSON `json:"destinations"`
 }
 
