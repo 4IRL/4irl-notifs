@@ -53,6 +53,14 @@ type ResetAttemptSweeper interface {
 	DeleteExpiredResetAttempts(ctx context.Context, now time.Time, window time.Duration) (int64, error)
 }
 
+// BroadcastSweeper deletes broadcast rows that aged out of the cap window. It is satisfied by
+// *broadcastlimit.PGStore.
+type BroadcastSweeper interface {
+	// DeleteExpiredBroadcasts deletes every app_broadcasts row older than now-window and returns
+	// how many. It refuses a window that is not positive.
+	DeleteExpiredBroadcasts(ctx context.Context, now time.Time, window time.Duration) (int64, error)
+}
+
 // ReplayCleanupConfig configures RunReplayCleanup. Store and Interval are required; Now is
 // time.Now and Logger is slog.Default() when left zero. RejectedStore is optional: when set,
 // the same ticker also sweeps rejected registration requests older than RejectedRequestWindow.
@@ -72,7 +80,11 @@ type ReplayCleanupConfig struct {
 	// ticker also deletes reset-attempt rows older than ResetWindow.
 	ResetStore  ResetAttemptSweeper
 	ResetWindow time.Duration
-	Interval    time.Duration
+	// BroadcastStore is optional: when set (with a positive BroadcastWindow, else it is not swept) the
+	// same ticker also deletes broadcast rows older than BroadcastWindow.
+	BroadcastStore  BroadcastSweeper
+	BroadcastWindow time.Duration
+	Interval        time.Duration
 
 	// Now supplies the sweep time, so tests can run on a fake clock.
 	Now    func() time.Time
@@ -145,6 +157,13 @@ func RunReplayCleanup(ctx context.Context, config ReplayCleanupConfig) {
 		resetStore = nil
 	}
 
+	// Same fail-closed rule for the broadcast sweep.
+	broadcastStore, broadcastWindow := config.BroadcastStore, config.BroadcastWindow
+	if broadcastStore != nil && broadcastWindow <= 0 {
+		logger.Error("broadcast cleanup not started: invalid window", "window", broadcastWindow)
+		broadcastStore = nil
+	}
+
 	sweep := func() {
 		sweepTime := now()
 		runSweep("oidc replay cleanup", func() (int64, error) {
@@ -169,6 +188,11 @@ func RunReplayCleanup(ctx context.Context, config ReplayCleanupConfig) {
 			runSweep("reset attempt cleanup", func() (int64, error) {
 				return resetStore.DeleteExpiredResetAttempts(ctx, sweepTime, resetWindow)
 			}, "reset attempt cleanup deleted old rows")
+		}
+		if broadcastStore != nil {
+			runSweep("broadcast cleanup", func() (int64, error) {
+				return broadcastStore.DeleteExpiredBroadcasts(ctx, sweepTime, broadcastWindow)
+			}, "broadcast cleanup deleted old rows")
 		}
 	}
 
