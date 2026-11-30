@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/4IRL/4irl-notifs/delivery-api/internal/broadcastlimit"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/message"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/personal"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/registry"
@@ -45,6 +46,9 @@ const (
 	errMsgScheduledCapacityReached       = "scheduled message capacity reached"
 	errMsgTooManyHeld                    = "too many held messages"
 	errMsgHeldCapacityReached            = "held message capacity reached"
+	errMsgBroadcastAdminRefused          = "to.broadcast is only accepted on POST /v1/messages with an app key"
+	errMsgBroadcastRateLimited           = "broadcast rate limit exceeded"
+	errMsgBroadcastUnavailable           = "broadcast limit unavailable"
 )
 
 // Query parameter and path value names, and list defaults.
@@ -125,6 +129,7 @@ type messageToRequestBody struct {
 	// null (unset, meaning ntfy).
 	Via                    *string `json:"via"`
 	PersonalDestinationIDs []int64 `json:"personal_destination_ids"`
+	Broadcast              bool    `json:"broadcast"`
 }
 
 // messageView is the JSON form of a stored message. It deliberately omits the
@@ -183,6 +188,7 @@ const (
 	targetKindDestination = "destination"
 	targetKindRecipient   = "recipient"
 	targetKindPersonal    = "personal"
+	targetKindBroadcast   = "broadcast"
 )
 
 // deliveryTargetKind classifies a delivery by its name. Anything in the personal namespace, even an
@@ -191,6 +197,8 @@ func deliveryTargetKind(name string) string {
 	switch {
 	case name == registry.RecipientDestinationName:
 		return targetKindRecipient
+	case name == registry.BroadcastDestinationName:
+		return targetKindBroadcast
 	case personal.IsPersonalDeliveryName(name):
 		return targetKindPersonal
 	default:
@@ -240,6 +248,7 @@ type scheduledMessageView struct {
 	DeliverAt      time.Time                  `json:"deliver_at"`
 	CreatedAt      time.Time                  `json:"created_at"`
 	Recipient      bool                       `json:"recipient"`
+	Broadcast      bool                       `json:"broadcast"`
 	Destinations   []scheduledDestinationView `json:"destinations"`
 }
 
@@ -314,15 +323,20 @@ func (server *Server) requireMessages(handler http.HandlerFunc) http.HandlerFunc
 // route passes true (an unrouted message is held when the service flag is on),
 // the operator send-test passes false. The body decoder rejects unknown fields,
 // so a body "hold" field is a 400 on both routes.
-func (server *Server) handleCreateMessage(hold bool) http.HandlerFunc {
+//
+// allowBroadcast is decided the same way: the app-key route passes true, the
+// operator route passes false, so an operator can't page every user of an app.
+func (server *Server) handleCreateMessage(hold, allowBroadcast bool) http.HandlerFunc {
 	return func(responseWriter http.ResponseWriter, request *http.Request) {
-		server.createMessage(responseWriter, request, hold)
+		server.createMessage(responseWriter, request, hold, allowBroadcast)
 	}
 }
 
-// createMessage is the shared body of both submit routes; hold comes from the
-// route registration only.
-func (server *Server) createMessage(responseWriter http.ResponseWriter, request *http.Request, hold bool) {
+// createMessage is the shared body of both submit routes; hold and
+// allowBroadcast come from the route registration only.
+func (server *Server) createMessage(
+	responseWriter http.ResponseWriter, request *http.Request, hold, allowBroadcast bool,
+) {
 	wait, waitOK := parseWait(responseWriter, request)
 	if !waitOK {
 		return
@@ -330,6 +344,11 @@ func (server *Server) createMessage(responseWriter http.ResponseWriter, request 
 
 	var body createMessageRequestBody
 	if !decodeJSON(responseWriter, request, &body, maxMessageBodyBytes) {
+		return
+	}
+
+	if body.To != nil && body.To.Broadcast && !allowBroadcast {
+		writeError(responseWriter, http.StatusBadRequest, errMsgBroadcastAdminRefused)
 		return
 	}
 
@@ -347,6 +366,7 @@ func (server *Server) createMessage(responseWriter http.ResponseWriter, request 
 		envelope.ToDestination = body.To.Destination
 		envelope.ToRecipient = body.To.Recipient
 		envelope.ToPersonalDestinationIDs = body.To.PersonalDestinationIDs
+		envelope.ToBroadcast = body.To.Broadcast
 		if body.To.Via != nil {
 			if *body.To.Via == "" {
 				server.writeMessageError(responseWriter, request, &message.ValidationError{Message: errMsgInvalidVia})
@@ -654,6 +674,7 @@ func newScheduledMessageView(scheduled message.ScheduledMessage) scheduledMessag
 		DeliverAt:      scheduled.DeliverAt.UTC(),
 		CreatedAt:      scheduled.CreatedAt.UTC(),
 		Recipient:      scheduled.Recipient,
+		Broadcast:      scheduled.Broadcast,
 		Destinations:   destinations,
 	}
 }
@@ -681,7 +702,7 @@ func newDeliveryView(delivery message.Delivery) deliveryView {
 func newAdminDeliveryView(delivery message.AdminDelivery) adminDeliveryView {
 	targetKind := deliveryTargetKind(delivery.DestinationName)
 	var personHash *string
-	if targetKind != targetKindDestination && delivery.ToRecipient != "" {
+	if (targetKind == targetKindRecipient || targetKind == targetKindPersonal) && delivery.ToRecipient != "" {
 		personHash = &delivery.ToRecipient
 	}
 	return adminDeliveryView{
@@ -726,6 +747,7 @@ func utcOrNil(value *time.Time) *time.Time {
 // leaks.
 func (server *Server) writeMessageError(responseWriter http.ResponseWriter, request *http.Request, err error) {
 	var validationErr *message.ValidationError
+	var rateLimitedErr *broadcastlimit.RateLimitedError
 	switch {
 	case errors.As(err, &validationErr):
 		writeError(responseWriter, http.StatusBadRequest, validationErr.Message)
@@ -755,6 +777,15 @@ func (server *Server) writeMessageError(responseWriter http.ResponseWriter, requ
 		writeError(responseWriter, http.StatusTooManyRequests, errMsgTooManyHeld)
 	case errors.Is(err, message.ErrHeldCapacityReached):
 		writeError(responseWriter, http.StatusTooManyRequests, errMsgHeldCapacityReached)
+	case errors.As(err, &rateLimitedErr):
+		setRetryAfter(responseWriter, rateLimitedErr.RetryAfter)
+		writeError(responseWriter, http.StatusTooManyRequests, errMsgBroadcastRateLimited)
+	case errors.Is(err, message.ErrBroadcastUnavailable):
+		// The message service logs any cause other than a client cancel at error level.
+		if errors.Is(err, context.Canceled) {
+			server.logger.Debug("broadcast request ended early", "path", request.URL.Path)
+		}
+		writeError(responseWriter, http.StatusServiceUnavailable, errMsgBroadcastUnavailable)
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		// The client went away or the request ran out of time: not a server fault,
 		// and a client that can disconnect at will must not be able to flood the

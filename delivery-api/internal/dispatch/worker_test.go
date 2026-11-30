@@ -220,6 +220,8 @@ type fakeRecipients struct {
 	destination registry.ResolvedDestination
 	err         error
 	seen        []recipientArguments
+
+	broadcastSeen []string
 }
 
 func (recipients *fakeRecipients) ResolveRecipient(
@@ -232,6 +234,29 @@ func (recipients *fakeRecipients) ResolveRecipient(
 		return registry.ResolvedDestination{}, recipients.err
 	}
 	return recipients.destination, nil
+}
+
+func (recipients *fakeRecipients) ResolveBroadcast(
+	_ context.Context, appID string,
+) (registry.ResolvedDestination, error) {
+	recipients.mutex.Lock()
+	defer recipients.mutex.Unlock()
+	recipients.broadcastSeen = append(recipients.broadcastSeen, appID)
+	if recipients.err != nil {
+		return registry.ResolvedDestination{}, recipients.err
+	}
+	return registry.ResolvedDestination{
+		Name:    registry.BroadcastDestinationName,
+		Type:    registry.TypeNtfy,
+		Config:  map[string]string{"topic": registry.BroadcastTopic(appID)},
+		Secrets: map[string]string{"access_token": "tk_abcdefghijklmnopqrstuvwxyz012"},
+	}, nil
+}
+
+func (recipients *fakeRecipients) broadcastAppsSeen() []string {
+	recipients.mutex.Lock()
+	defer recipients.mutex.Unlock()
+	return append([]string(nil), recipients.broadcastSeen...)
 }
 
 func (recipients *fakeRecipients) argumentsSeen() []recipientArguments {
@@ -1362,6 +1387,139 @@ func TestWorkerNeverDisablesADestinationForAGoneRecipientDelivery(t *testing.T) 
 	harnessInstance.stop(t)
 	if calls := harnessInstance.resolver.disableCalls(); len(calls) != 0 {
 		t.Errorf("DisableDestination calls = %+v, want none for a synthetic recipient destination", calls)
+	}
+}
+
+// newBroadcastClaim is a claim for a to.broadcast delivery: the synthetic destination name, no destination
+// id and no recipient on the envelope.
+func newBroadcastClaim(deliveryID int64) message.Claim {
+	claim := newClaim(deliveryID, registry.BroadcastDestinationName)
+	claim.Delivery.DestinationID = nil
+	claim.Delivery.DestinationType = registry.TypeNtfy
+	claim.Message.Envelope.ToRecipient = ""
+	return claim
+}
+
+func TestWorkerDeliversABroadcastRowThroughTheNtfySink(t *testing.T) {
+	harnessInstance := newRecipientHarness(t, nil)
+	var delivered registry.ResolvedDestination
+	harnessInstance.ntfySink.deliver = func(_ context.Context, destination registry.ResolvedDestination, _ sink.Request) sink.Outcome {
+		delivered = destination
+		return sink.Outcome{StatusCode: 200}
+	}
+	harnessInstance.queue.add(newBroadcastClaim(210))
+	harnessInstance.start()
+
+	result := harnessInstance.waitForRecords(t, 1)[0]
+	harnessInstance.stop(t)
+	if result.NextState != message.StateDelivered || result.Record.Outcome != message.OutcomeSuccess {
+		t.Fatalf("result = %+v, want delivered/success", result)
+	}
+	if seen := harnessInstance.recipients.broadcastAppsSeen(); len(seen) != 1 || seen[0] != "urls4irl" {
+		t.Errorf("ResolveBroadcast apps = %+v, want [urls4irl]", seen)
+	}
+	if got := harnessInstance.recipients.argumentsSeen(); len(got) != 0 {
+		t.Errorf("ResolveRecipient calls = %+v, want none", got)
+	}
+	if got := harnessInstance.resolver.resolveCallCount(); got != 0 {
+		t.Errorf("Resolver.Resolve calls = %d, want 0", got)
+	}
+	if got := harnessInstance.ntfySink.callCount(); got != 1 {
+		t.Fatalf("ntfy sink calls = %d, want 1", got)
+	}
+	if delivered.Config["topic"] != "urls4irl-broadcast" || len(delivered.Config) != 1 {
+		t.Errorf("destination config = %+v, want only topic urls4irl-broadcast", delivered.Config)
+	}
+	if delivered.Secrets["access_token"] != "tk_abcdefghijklmnopqrstuvwxyz012" || len(delivered.Secrets) != 1 {
+		t.Errorf("destination secrets keys = %d, want only the access_token", len(delivered.Secrets))
+	}
+}
+
+func TestWorkerDeadLettersABroadcastRowWithoutAPublisher(t *testing.T) {
+	tests := []struct {
+		name   string
+		mutate func(config *WorkerConfig)
+		setup  func(harnessInstance *harness)
+	}{
+		{
+			name: "the app has no publisher",
+			setup: func(harnessInstance *harness) {
+				harnessInstance.recipients.err = fmt.Errorf("wrapped: %w", registry.ErrNoPublisher)
+			},
+		},
+		{
+			name:   "no recipient resolver is configured",
+			mutate: func(config *WorkerConfig) { config.Recipients = nil },
+		},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			harnessInstance := newRecipientHarness(t, testCase.mutate)
+			if testCase.setup != nil {
+				testCase.setup(harnessInstance)
+			}
+			harnessInstance.queue.add(newBroadcastClaim(211))
+			harnessInstance.start()
+			defer harnessInstance.stop(t)
+
+			result := harnessInstance.waitForRecords(t, 1)[0]
+			if result.NextState != message.StateDead || result.DeadReason == nil ||
+				*result.DeadReason != message.DeadReasonNoPublisher {
+				t.Fatalf("result = %+v, want dead/%s", result, message.DeadReasonNoPublisher)
+			}
+			record := result.Record
+			if record.Outcome != message.OutcomeTerminal || record.StatusCode != nil ||
+				record.Error == nil || *record.Error != errorTextNoPublisher {
+				t.Errorf("record = %+v, want terminal, no status and error %q", record, errorTextNoPublisher)
+			}
+			if got := harnessInstance.ntfySink.callCount(); got != 0 {
+				t.Errorf("ntfy sink calls = %d, want 0", got)
+			}
+		})
+	}
+}
+
+func TestWorkerLeavesTheLeaseWhenBroadcastResolutionFailsUnexpectedly(t *testing.T) {
+	harnessInstance := newRecipientHarness(t, nil)
+	harnessInstance.recipients.err = errors.New("store unavailable")
+	broken := newBroadcastClaim(212)
+	spent := newBroadcastClaim(213)
+	spent.Delivery.BudgetStartedAt = testClockStart.Add(-2 * MaxBudgetAge)
+	harnessInstance.queue.add(broken, spent)
+	harnessInstance.start()
+
+	results := harnessInstance.waitForRecords(t, 1)
+	harnessInstance.stop(t)
+	if len(results) != 1 || results[0].DeadReason == nil || *results[0].DeadReason != message.DeadReasonBudgetExhausted {
+		t.Fatalf("results = %+v, want only the spent-budget row dead/%s", results, message.DeadReasonBudgetExhausted)
+	}
+	if len(harnessInstance.recipients.broadcastAppsSeen()) == 0 {
+		t.Errorf("ResolveBroadcast was never called for the broken claim")
+	}
+	if after := harnessInstance.queue.recordedResults(); len(after) != 1 {
+		t.Errorf("recorded %d attempts after stop, want still 1", len(after))
+	}
+	if got := harnessInstance.ntfySink.callCount(); got != 0 {
+		t.Errorf("ntfy sink calls = %d, want 0", got)
+	}
+}
+
+func TestWorkerNeverDisablesADestinationForAGoneBroadcastDelivery(t *testing.T) {
+	harnessInstance := newRecipientHarness(t, nil)
+	harnessInstance.ntfySink.deliver = func(context.Context, registry.ResolvedDestination, sink.Request) sink.Outcome {
+		return sink.Outcome{Gone: true}
+	}
+	harnessInstance.queue.add(newBroadcastClaim(214))
+	harnessInstance.start()
+	defer harnessInstance.stop(t)
+
+	result := harnessInstance.waitForRecords(t, 1)[0]
+	if result.Record.Outcome != message.OutcomeGone {
+		t.Fatalf("outcome = %q, want %q", result.Record.Outcome, message.OutcomeGone)
+	}
+	harnessInstance.stop(t)
+	if calls := harnessInstance.resolver.disableCalls(); len(calls) != 0 {
+		t.Errorf("DisableDestination calls = %+v, want none for a synthetic broadcast destination", calls)
 	}
 }
 

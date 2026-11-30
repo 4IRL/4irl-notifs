@@ -10,10 +10,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/4IRL/4irl-notifs/delivery-api/internal/broadcastlimit"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/message"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/registry"
 )
@@ -301,6 +303,102 @@ func TestSubmitAcceptsARecipientBody(testInstance *testing.T) {
 	if len(fake.submitCalls) != 1 || fake.submitCalls[0].ToRecipient != "alice@example.com" {
 		testInstance.Fatalf("Submit calls = %+v, want the recipient forwarded to the service", fake.submitCalls)
 	}
+}
+
+func TestSubmitBroadcastFlagOnTheAppRoute(testInstance *testing.T) {
+	for _, flag := range []bool{true, false} {
+		testInstance.Run(strconv.FormatBool(flag), func(subTest *testing.T) {
+			fake := &fakeMessages{submitResult: sampleStoredMessage()}
+			body := `{"app_id":"urls4irl","to":{"broadcast":` + strconv.FormatBool(flag) +
+				`},"channel":"alerts","idempotency_key":"key-1","payload":{}}`
+
+			recorder := serveMessages(fake, nil, http.MethodPost, "/v1/messages", body)
+
+			if recorder.Code != http.StatusAccepted {
+				subTest.Fatalf("status = %d, body = %s", recorder.Code, recorder.Body.String())
+			}
+			if len(fake.submitCalls) != 1 || fake.submitCalls[0].ToBroadcast != flag {
+				subTest.Fatalf("Submit calls = %+v, want ToBroadcast=%v", fake.submitCalls, flag)
+			}
+		})
+	}
+}
+
+func TestAdminRouteRefusesBroadcast(testInstance *testing.T) {
+	fake := &fakeMessages{submitResult: sampleStoredMessage()}
+	body := `{"app_id":"urls4irl","to":{"broadcast":true},"channel":"alerts","idempotency_key":"key-1","payload":{}}`
+
+	recorder := serveMessages(fake, nil, http.MethodPost, "/v1/admin/messages", body)
+
+	assertResponse(testInstance, recorder, http.StatusBadRequest,
+		`{"error":"to.broadcast is only accepted on POST /v1/messages with an app key"}`+"\n")
+	if len(fake.submitCalls) != 0 {
+		testInstance.Fatalf("Submit calls = %+v, want none", fake.submitCalls)
+	}
+}
+
+func TestAdminRouteAcceptsBroadcastFalse(testInstance *testing.T) {
+	fake := &fakeMessages{submitResult: sampleStoredMessage()}
+	body := `{"app_id":"urls4irl","to":{"broadcast":false,"destination":"ops_webhook"},"channel":"alerts","idempotency_key":"key-1","payload":{}}`
+
+	recorder := serveMessages(fake, nil, http.MethodPost, "/v1/admin/messages", body)
+
+	if recorder.Code != http.StatusAccepted {
+		testInstance.Fatalf("status = %d, body = %s", recorder.Code, recorder.Body.String())
+	}
+	if len(fake.submitCalls) != 1 || fake.submitCalls[0].ToBroadcast {
+		testInstance.Fatalf("Submit calls = %+v, want one with ToBroadcast=false", fake.submitCalls)
+	}
+}
+
+// TestBroadcastErrorsHeadersAndLogLevels pins the 429 Retry-After header and that a limiter
+// outage logs only a debug line, and only for a client cancel (the message service owns the error line, message.Service.reserveBroadcastSlot).
+func TestBroadcastErrorsHeadersAndLogLevels(testInstance *testing.T) {
+	newLogger := func(buffer *bytes.Buffer) *slog.Logger {
+		return slog.New(slog.NewTextHandler(buffer, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	}
+
+	testInstance.Run("rate limited sets Retry-After", func(subTest *testing.T) {
+		var logBuffer bytes.Buffer
+		err := &broadcastlimit.RateLimitedError{RetryAfter: 90 * time.Second}
+
+		recorder := serveMessages(failingMessages(err), newLogger(&logBuffer), http.MethodPost, "/v1/messages", validSubmitBody)
+
+		assertResponse(subTest, recorder, http.StatusTooManyRequests, `{"error":"broadcast rate limit exceeded"}`+"\n")
+		seconds, parseErr := strconv.Atoi(recorder.Header().Get("Retry-After"))
+		if parseErr != nil || seconds <= 0 {
+			subTest.Fatalf("Retry-After = %q, want a positive integer", recorder.Header().Get("Retry-After"))
+		}
+		if logBuffer.Len() != 0 {
+			subTest.Fatalf("log = %q, want none for a 429", logBuffer.String())
+		}
+	})
+
+	testInstance.Run("canceled logs at debug only", func(subTest *testing.T) {
+		var logBuffer bytes.Buffer
+		err := fmt.Errorf("%w: %w", message.ErrBroadcastUnavailable, context.Canceled)
+
+		recorder := serveMessages(failingMessages(err), newLogger(&logBuffer), http.MethodPost, "/v1/messages", validSubmitBody)
+
+		assertResponse(subTest, recorder, http.StatusServiceUnavailable, `{"error":"broadcast limit unavailable"}`+"\n")
+		logged := logBuffer.String()
+		if !strings.Contains(logged, "broadcast request ended early") || !strings.Contains(logged, "level=DEBUG") ||
+			strings.Contains(logged, "level=ERROR") {
+			subTest.Fatalf("log = %q, want only a debug 'broadcast request ended early'", logged)
+		}
+	})
+
+	testInstance.Run("deadline writes no log line", func(subTest *testing.T) {
+		var logBuffer bytes.Buffer
+		err := fmt.Errorf("%w: %w", message.ErrBroadcastUnavailable, context.DeadlineExceeded)
+
+		recorder := serveMessages(failingMessages(err), newLogger(&logBuffer), http.MethodPost, "/v1/messages", validSubmitBody)
+
+		assertResponse(subTest, recorder, http.StatusServiceUnavailable, `{"error":"broadcast limit unavailable"}`+"\n")
+		if logBuffer.Len() != 0 {
+			subTest.Fatalf("log = %q, want none", logBuffer.String())
+		}
+	})
 }
 
 func TestSubmitForwardsViaAndPersonalDestinationIDsOnBothRoutes(testInstance *testing.T) {
@@ -806,6 +904,10 @@ func TestWriteMessageErrorBranches(testInstance *testing.T) {
 		{name: "wrapped too many held", err: fmt.Errorf("insert: %w", message.ErrTooManyHeld), wantStatus: 429, wantBody: `{"error":"too many held messages"}`},
 		{name: "held capacity reached", err: message.ErrHeldCapacityReached, wantStatus: 429, wantBody: `{"error":"held message capacity reached"}`},
 		{name: "wrapped sentinel", err: fmt.Errorf("replay: %w", message.ErrDeliveryNotDead), wantStatus: 409, wantBody: `{"error":"delivery not dead"}`},
+		{name: "broadcast rate limited", err: &broadcastlimit.RateLimitedError{RetryAfter: 90 * time.Second}, wantStatus: 429, wantBody: `{"error":"broadcast rate limit exceeded"}`},
+		{name: "broadcast unavailable", err: message.ErrBroadcastUnavailable, wantStatus: 503, wantBody: `{"error":"broadcast limit unavailable"}`},
+		{name: "broadcast unavailable on deadline", err: fmt.Errorf("%w: %w", message.ErrBroadcastUnavailable, context.DeadlineExceeded), wantStatus: 503, wantBody: `{"error":"broadcast limit unavailable"}`},
+		{name: "broadcast unavailable on cancel", err: fmt.Errorf("%w: %w", message.ErrBroadcastUnavailable, context.Canceled), wantStatus: 503, wantBody: `{"error":"broadcast limit unavailable"}`},
 		{name: "anything else", err: errors.New("boom"), wantStatus: 500, wantBody: `{"error":"internal error"}`},
 		{name: "personal lookup failure", err: fmt.Errorf("list opted-in personal destinations: %w", errors.New("db down")), wantStatus: 500, wantBody: `{"error":"internal error"}`},
 	}

@@ -341,6 +341,38 @@ func TestResolveRecipientBuildsAnNtfyDestinationFromTheAppToken(testInstance *te
 	}
 }
 
+func TestResolveBroadcastBuildsAnNtfyDestinationFromTheAppToken(testInstance *testing.T) {
+	service := NewService(newFakeStore(),
+		&fakeMinter{grants: []provisionclient.PublisherGrant{grantFor("urls4irl", firstToken)}}, newSealer(testInstance), allowAll{}, nil)
+	if _, mintErr := service.Mint(context.Background(), "urls4irl", false); mintErr != nil {
+		testInstance.Fatalf("Mint: %v", mintErr)
+	}
+
+	got, resolveErr := service.ResolveBroadcast(context.Background(), "urls4irl")
+	if resolveErr != nil {
+		testInstance.Fatalf("ResolveBroadcast: %v", resolveErr)
+	}
+	want := registry.ResolvedDestination{
+		ID:      0,
+		Name:    registry.BroadcastDestinationName,
+		Type:    registry.TypeNtfy,
+		Config:  map[string]string{"topic": "urls4irl-broadcast"},
+		Secrets: map[string]string{"access_token": firstToken},
+	}
+	if !reflect.DeepEqual(got, want) {
+		testInstance.Errorf("ResolveBroadcast = %+v, want %+v", got, want)
+	}
+}
+
+func TestResolveBroadcastWithoutPublisherIsErrNoPublisher(testInstance *testing.T) {
+	service := NewService(newFakeStore(), nil, newSealer(testInstance), allowAll{}, nil)
+
+	_, resolveErr := service.ResolveBroadcast(context.Background(), "ghost")
+	if !errors.Is(resolveErr, registry.ErrNoPublisher) {
+		testInstance.Errorf("ResolveBroadcast err = %v, want ErrNoPublisher", resolveErr)
+	}
+}
+
 func TestResolveRecipientWithoutPublisherIsErrNoPublisher(testInstance *testing.T) {
 	service := NewService(newFakeStore(), nil, newSealer(testInstance), allowAll{}, nil)
 
