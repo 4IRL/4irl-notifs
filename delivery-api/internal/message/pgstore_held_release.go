@@ -16,7 +16,7 @@ import (
 const (
 	// heldCandidatePredicate selects the held messages the releaser may touch.
 	heldCandidatePredicate = `held_at IS NOT NULL AND cancelled_at IS NULL
-AND to_destination IS NULL AND to_recipient IS NULL`
+AND to_destination IS NULL AND to_recipient IS NULL AND NOT to_broadcast`
 
 	// heldPairsSQL pages through the distinct held (app_id, channel) pairs.
 	heldPairsSQL = `SELECT DISTINCT app_id, channel FROM messages

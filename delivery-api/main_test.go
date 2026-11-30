@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/appidentity"
+	"github.com/4IRL/4irl-notifs/delivery-api/internal/broadcastlimit"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/dispatch"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/heartbeat"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/httpapi"
@@ -1759,6 +1760,22 @@ func TestNewResetWiringSharesOneStoreAndTheLimitWindow(testInstance *testing.T) 
 	}
 	if wiring.window != resetlimit.Window {
 		testInstance.Errorf("window = %v, want %v", wiring.window, resetlimit.Window)
+	}
+}
+
+func TestNewBroadcastWiringSharesOneStoreAndTheCapWindow(testInstance *testing.T) {
+	store := broadcastlimit.NewPGStore(nil)
+
+	wiring := newBroadcastWiring(store)
+
+	if wiring.limiter != message.BroadcastLimiter(store) {
+		testInstance.Error("limiter is not the store handed in")
+	}
+	if wiring.sweeper != appidentity.BroadcastSweeper(store) {
+		testInstance.Error("sweeper is not the same store as the limiter")
+	}
+	if wiring.window != broadcastlimit.Window {
+		testInstance.Errorf("window = %v, want %v", wiring.window, broadcastlimit.Window)
 	}
 }
 

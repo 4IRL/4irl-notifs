@@ -39,6 +39,9 @@ type fakeServiceStore struct {
 	getByKeyResult  StoredMessage
 	getByKeyErr     error
 	getByKeyCalls   int
+	// getByKeySeq, when set, scripts GetMessageByKey one step per call (the last
+	// repeats) and overrides the three fields above.
+	getByKeySeq []getByKeyStep
 
 	listResult []AdminDelivery
 	listErr    error
@@ -54,6 +57,12 @@ type fakeServiceStore struct {
 	scheduledStoreScript
 	heldStoreScript
 	heldReleaseStoreScript
+}
+
+// getByKeyStep is one scripted GetMessageByKey result.
+type getByKeyStep struct {
+	message StoredMessage
+	err     error
 }
 
 type insertCall struct {
@@ -96,6 +105,10 @@ func (fake *fakeServiceStore) GetMessageByKey(context.Context, string, string) (
 	fake.mutex.Lock()
 	defer fake.mutex.Unlock()
 	fake.getByKeyCalls++
+	if len(fake.getByKeySeq) > 0 {
+		step := fake.getByKeySeq[min(fake.getByKeyCalls-1, len(fake.getByKeySeq)-1)]
+		return step.message, step.err
+	}
 	if fake.getByKeyErr != nil {
 		return StoredMessage{}, fake.getByKeyErr
 	}

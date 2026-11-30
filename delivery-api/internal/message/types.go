@@ -131,6 +131,9 @@ var (
 	// every cause (unknown, disabled, not opted in, no sink) so it never
 	// confirms which id exists.
 	ErrPersonalDestinationUnavailable = errors.New("personal destination not available for recipient")
+	// ErrBroadcastUnavailable reports that a to.broadcast message cannot be
+	// accepted (the broadcast limiter is not available); it fails closed.
+	ErrBroadcastUnavailable = errors.New("broadcast limit unavailable")
 )
 
 // RecipientVia selects which legs a to.recipient message takes. The zero value
@@ -196,6 +199,9 @@ type Envelope struct {
 	IdempotencyKey string
 	ToDestination  string
 	ToRecipient    string
+	// ToBroadcast sends the message once to the app's broadcast topic; it is
+	// exclusive with ToDestination and ToRecipient.
+	ToBroadcast bool
 	// ToRecipientVia selects the recipient legs; "" means unset (ntfy).
 	ToRecipientVia RecipientVia
 	// ToPersonalDestinationIDs names the personal destinations for via personal
@@ -341,7 +347,9 @@ type ScheduledMessage struct {
 	DeliverAt      time.Time
 	CreatedAt      time.Time
 	Recipient      bool
-	Destinations   []ScheduledDestination
+	// Broadcast is true for a to.broadcast message, whose Destinations is empty.
+	Broadcast    bool
+	Destinations []ScheduledDestination
 }
 
 // SubmitOutcome reports how Service.Submit treated an envelope. Duplicate and

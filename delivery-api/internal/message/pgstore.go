@@ -69,7 +69,7 @@ const (
 	messageColumns = `id::text, app_id, channel, idempotency_key,
 	COALESCE(to_destination, ''), COALESCE(to_recipient, ''), deliver_at, critical, payload, display, created_at, cancelled_at,
 	held_at, held_cancelled_at, released_at, release_failed_at, COALESCE(release_failed_reason, ''),
-	COALESCE(to_recipient_via, ''), to_personal_destination_ids`
+	COALESCE(to_recipient_via, ''), to_personal_destination_ids, to_broadcast`
 
 	deliveryColumns = `id, message_id::text, destination_id, destination_name, destination_type, state, dead_reason,
 	attempt_count, budget_attempts, budget_started_at, next_attempt_at, last_status_code, delivered_at,
@@ -206,14 +206,15 @@ func (store *PGStore) insertOnce(
 		var messageID string
 		insertErr := tx.QueryRow(ctx,
 			`INSERT INTO messages (app_id, channel, idempotency_key, to_destination, to_recipient, deliver_at, critical, payload, display,
-  to_recipient_via, to_personal_destination_ids)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+  to_recipient_via, to_personal_destination_ids, to_broadcast)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
 ON CONFLICT (app_id, idempotency_key) DO NOTHING
 RETURNING id::text`,
 			envelope.AppID, envelope.Channel, envelope.IdempotencyKey,
 			nullIfEmpty(envelope.ToDestination), nullIfEmpty(envelope.ToRecipient),
 			envelope.DeliverAt, envelope.Critical, payload, displayJSON,
 			nullIfEmpty(string(envelope.ToRecipientVia)), nullIfNoIDs(envelope.ToPersonalDestinationIDs),
+			envelope.ToBroadcast,
 		).Scan(&messageID)
 		if errors.Is(insertErr, pgx.ErrNoRows) {
 			existing, loadErr := queryMessage(ctx, tx, `app_id = $1 AND idempotency_key = $2`,
@@ -761,6 +762,7 @@ func scanMessage(row pgutil.RowScanner) (StoredMessage, error) {
 		&stored.Envelope.Critical, &payload, &displayJSON, &stored.CreatedAt, &stored.CancelledAt,
 		&stored.HeldAt, &stored.HeldCancelledAt, &stored.ReleasedAt, &stored.ReleaseFailedAt, &stored.ReleaseFailedReason,
 		&stored.Envelope.ToRecipientVia, &stored.Envelope.ToPersonalDestinationIDs,
+		&stored.Envelope.ToBroadcast,
 	); scanErr != nil {
 		return StoredMessage{}, scanErr
 	}

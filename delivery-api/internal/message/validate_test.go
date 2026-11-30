@@ -100,8 +100,9 @@ func TestValidateIdempotencyKey(testInstance *testing.T) {
 }
 
 const (
-	invalidRecipientMessage = "to.recipient must be an email or person_hash"
-	bothSetMessage          = "to.destination and to.recipient cannot both be set"
+	invalidRecipientMessage   = "to.recipient must be an email or person_hash"
+	bothSetMessage            = "to.destination and to.recipient cannot both be set"
+	broadcastExclusiveMessage = "to.broadcast cannot be combined with to.destination or to.recipient"
 )
 
 func TestValidateTo(testInstance *testing.T) {
@@ -109,6 +110,7 @@ func TestValidateTo(testInstance *testing.T) {
 		name          string
 		toDestination string
 		toRecipient   string
+		toBroadcast   bool
 		wantMessage   string
 	}{
 		{name: "neither set"},
@@ -149,10 +151,20 @@ func TestValidateTo(testInstance *testing.T) {
 			name: "both set wins over a bad recipient", toDestination: "ops_webhook", toRecipient: "someone",
 			wantMessage: bothSetMessage,
 		},
+		{name: "broadcast alone", toBroadcast: true},
+		{
+			name: "broadcast with destination", toDestination: "ops_webhook", toBroadcast: true,
+			wantMessage: broadcastExclusiveMessage,
+		},
+		{
+			name: "broadcast with recipient", toRecipient: "alice@example.com", toBroadcast: true,
+			wantMessage: broadcastExclusiveMessage,
+		},
 	}
 	for _, testCase := range testCases {
 		testInstance.Run(testCase.name, func(subTest *testing.T) {
-			wantValidationMessage(subTest, ValidateTo(testCase.toDestination, testCase.toRecipient), testCase.wantMessage)
+			wantValidationMessage(
+				subTest, ValidateTo(testCase.toDestination, testCase.toRecipient, testCase.toBroadcast), testCase.wantMessage)
 		})
 	}
 }
@@ -384,6 +396,47 @@ func validEnvelope() Envelope {
 		Channel:        "alerts",
 		IdempotencyKey: "key-1",
 		Payload:        json.RawMessage(`{"a":1}`),
+	}
+}
+
+func TestValidateEnvelopeBroadcastRouting(testInstance *testing.T) {
+	testCases := []struct {
+		name        string
+		mutate      func(*Envelope)
+		wantMessage string
+	}{
+		{name: "broadcast alone", mutate: func(envelope *Envelope) { envelope.ToBroadcast = true }},
+		{
+			name: "broadcast with via",
+			mutate: func(envelope *Envelope) {
+				envelope.ToBroadcast = true
+				envelope.ToRecipientVia = RecipientViaNtfy
+			},
+			wantMessage: "to.via requires to.recipient",
+		},
+		{
+			name: "broadcast with ids",
+			mutate: func(envelope *Envelope) {
+				envelope.ToBroadcast = true
+				envelope.ToPersonalDestinationIDs = []int64{1}
+			},
+			wantMessage: "to.via requires to.recipient",
+		},
+		{
+			name: "broadcast with destination",
+			mutate: func(envelope *Envelope) {
+				envelope.ToBroadcast = true
+				envelope.ToDestination = "ops_webhook"
+			},
+			wantMessage: broadcastExclusiveMessage,
+		},
+	}
+	for _, testCase := range testCases {
+		testInstance.Run(testCase.name, func(subTest *testing.T) {
+			envelope := validEnvelope()
+			testCase.mutate(&envelope)
+			wantValidationMessage(subTest, ValidateEnvelope(envelope), testCase.wantMessage)
+		})
 	}
 }
 

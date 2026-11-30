@@ -175,7 +175,7 @@ func (service *Service) allTypesSupported(destinations []registry.ResolvedDestin
 func (service *Service) releaseOneHeld(
 	ctx context.Context, candidate StoredMessage, destinations []registry.ResolvedDestination, now time.Time,
 ) (heldOutcome, error) {
-	if candidate.Envelope.ToDestination != "" || candidate.Envelope.ToRecipient != "" {
+	if candidate.Envelope.ToDestination != "" || candidate.Envelope.ToRecipient != "" || candidate.Envelope.ToBroadcast {
 		service.warnHeldMessage(candidate.ID, errors.New("held message carries a direct address; left held"), now)
 		return heldOutcomeStayed, nil
 	}

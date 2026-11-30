@@ -95,3 +95,36 @@ func TestSameDisplayTreatsNilAsTheZeroDisplay(testInstance *testing.T) {
 		})
 	}
 }
+
+func TestSameContentComparesTheBroadcastFlag(testInstance *testing.T) {
+	base := Envelope{Channel: "alerts", Payload: json.RawMessage(`{"a":1}`)}
+	withBroadcast := base
+	withBroadcast.ToBroadcast = true
+	withDestination := base
+	withDestination.ToDestination = "ops_webhook"
+	otherChannel := base
+	otherChannel.Channel = "other"
+	critical := base
+	critical.Critical = true
+	testCases := []struct {
+		name      string
+		stored    Envelope
+		submitted Envelope
+		want      bool
+	}{
+		{name: "identical", stored: base, submitted: base, want: true},
+		{name: "identical broadcasts", stored: withBroadcast, submitted: withBroadcast, want: true},
+		{name: "broadcast flipped on", stored: base, submitted: withBroadcast},
+		{name: "broadcast flipped off", stored: withBroadcast, submitted: base},
+		{name: "destination differs", stored: base, submitted: withDestination},
+		{name: "channel differs", stored: base, submitted: otherChannel},
+		{name: "critical differs", stored: base, submitted: critical},
+	}
+	for _, testCase := range testCases {
+		testInstance.Run(testCase.name, func(subTest *testing.T) {
+			if got := sameContent(testCase.stored, testCase.submitted); got != testCase.want {
+				subTest.Fatalf("sameContent = %v, want %v", got, testCase.want)
+			}
+		})
+	}
+}

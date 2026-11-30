@@ -23,6 +23,7 @@ import (
 
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/appidentity"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/appteardown"
+	"github.com/4IRL/4irl-notifs/delivery-api/internal/broadcastlimit"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/database"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/dispatch"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/heartbeat"
@@ -433,6 +434,9 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 	minter, appProvisioning, adminProvisioning := provisionInterfaces(provisionClient)
 	publisherStore := publisher.NewPGStore(pool)
 	resetWired := newResetWiring(resetlimit.NewPGStore(pool))
+	// broadcastWired.limiter feeds message.ServiceConfig.BroadcastLimiter; the same store backs the sweeper
+	// below, so rows never accumulate.
+	broadcastWired := newBroadcastWiring(broadcastlimit.NewPGStore(pool))
 	publisherService := publisher.NewService(publisherStore, minter, sealer, appIdentityService, logger)
 	appTeardown := buildAppTeardown(provisionClient, appIdentityService, publisherService, appteardown.NewPGStore(pool), logger)
 	// Recipients is set only when the ntfy sink is configured: a nil interface (not a typed-nil
@@ -454,6 +458,7 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 		Store:              messageStore,
 		Resolver:           registryService,
 		Publishers:         publisherService,
+		BroadcastLimiter:   broadcastWired.limiter,
 		PersonalTargets:    personalService,
 		SupportedTypes:     supportedTypes,
 		Wake:               worker.Wake,
@@ -538,16 +543,18 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 		// sweep: different tables on different criteria than the message retention sweeper above.
 		func(backgroundCtx context.Context) {
 			appidentity.RunReplayCleanup(backgroundCtx, appidentity.ReplayCleanupConfig{
-				Store:         appIdentityStore,
-				RejectedStore: appIdentityStore,
-				PendingStore:  appIdentityStore,
-				PendingTTL:    oidcConfig.PendingRequestTTL,
-				MintStore:     publisherStore,
-				MintWindow:    publisher.MintRateWindow,
-				ResetStore:    resetWired.sweeper,
-				ResetWindow:   resetWired.window,
-				Interval:      appidentity.DefaultReplayCleanupInterval,
-				Logger:        logger,
+				Store:           appIdentityStore,
+				RejectedStore:   appIdentityStore,
+				PendingStore:    appIdentityStore,
+				PendingTTL:      oidcConfig.PendingRequestTTL,
+				MintStore:       publisherStore,
+				MintWindow:      publisher.MintRateWindow,
+				ResetStore:      resetWired.sweeper,
+				ResetWindow:     resetWired.window,
+				BroadcastStore:  broadcastWired.sweeper,
+				BroadcastWindow: broadcastWired.window,
+				Interval:        appidentity.DefaultReplayCleanupInterval,
+				Logger:          logger,
 			})
 		},
 	)
@@ -580,6 +587,20 @@ type resetWiring struct {
 // window shorter than the one the limit counts over.
 func newResetWiring(store *resetlimit.PGStore) resetWiring {
 	return resetWiring{limiter: store, sweeper: store, window: resetlimit.Window}
+}
+
+// broadcastWiring ties one broadcast counter to both of its consumers: the per-app broadcast cap and the
+// cleanup sweep, with the window the cap counts over.
+type broadcastWiring struct {
+	limiter message.BroadcastLimiter
+	sweeper appidentity.BroadcastSweeper
+	window  time.Duration
+}
+
+// newBroadcastWiring hands the same store to the limiter and to the sweeper, so the sweep never prunes a
+// window shorter than the one the cap counts over.
+func newBroadcastWiring(store *broadcastlimit.PGStore) broadcastWiring {
+	return broadcastWiring{limiter: store, sweeper: store, window: broadcastlimit.Window}
 }
 
 // newProberWiring builds the prober configuration with the production interval and concurrency and a fresh
