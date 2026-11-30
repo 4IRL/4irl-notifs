@@ -5,6 +5,7 @@ interface TabVisibilityFlags {
   appIdentitiesEnabled?: boolean;
   /** `destinationsEnabled && heartbeatsEnabled`, computed by the caller. */
   heartbeatsSectionEnabled?: boolean;
+  deliveryLogEnabled?: boolean;
 }
 
 /**
@@ -17,7 +18,9 @@ export function tabVisibility({
   appsSectionEnabled = false,
   appIdentitiesEnabled = false,
   heartbeatsSectionEnabled = false,
+  deliveryLogEnabled = false,
 }: TabVisibilityFlags): {
+  overview: boolean;
   apps: boolean;
   people: boolean;
   routing: boolean;
@@ -25,6 +28,12 @@ export function tabVisibility({
   activity: boolean;
 } {
   return {
+    overview:
+      destinationsEnabled ||
+      heartbeatsSectionEnabled ||
+      appIdentitiesEnabled ||
+      appsSectionEnabled ||
+      deliveryLogEnabled,
     apps: appsSectionEnabled || appIdentitiesEnabled,
     people: true,
     routing: destinationsEnabled,

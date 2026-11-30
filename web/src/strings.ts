@@ -311,6 +311,102 @@ export const strings = {
   tabRouting: 'Routing',
   tabActivity: 'Activity',
   tabHeartbeats: 'Heartbeats',
+  tabOverview: 'Overview',
+
+  // Overview tab: Needs attention list.
+  attentionHeading: 'Needs attention',
+  attentionChecking: 'Checking…',
+  attentionSummary: ({ needing, unavailable }: { needing: number; unavailable: number }): string =>
+    `${needing === 1 ? '1 item needs attention' : `${needing} items need attention`}${
+      unavailable > 0 ? `, ${unavailable} unavailable` : ''
+    }`,
+  attentionUnavailableOnly: ({ unavailable }: { unavailable: number }): string =>
+    `${unavailable} unavailable, nothing else needs attention`,
+  attentionAllClear: 'All clear',
+  attentionPillDown: 'Down',
+  attentionPillStalled: 'Stalled',
+  attentionPillPending: 'Pending',
+  attentionPillUnprovisioned: 'Unprovisioned',
+  attentionPillDead: 'Dead',
+  attentionPillUnavailable: 'Unavailable',
+  attentionPillChecking: 'Checking…',
+  attentionUnprovisionedHintRefresh: 'Use Refresh, or reload the page.',
+  attentionUnprovisionedHintReload: 'Reload the page.',
+  attentionOpen: ({ tab }: { tab: string }): string => `Open ${tab}`,
+  // Row text for one attention item. `countText` is the count, or '50+' when capped.
+  attentionRowReady: ({
+    key,
+    count,
+    countText,
+  }: {
+    key: 'down' | 'stalled' | 'pending' | 'unprovisioned' | 'dead';
+    count: number;
+    countText: string;
+  }): string => {
+    const one = count === 1;
+    switch (key) {
+      case 'down':
+        return `${countText} down ${one ? 'check' : 'checks'}`;
+      case 'stalled':
+        return 'Heartbeat checker stalled';
+      case 'pending':
+        return `${countText} pending identity ${one ? 'request' : 'requests'}`;
+      case 'unprovisioned':
+        return `${countText} unprovisioned ${one ? 'app' : 'apps'}`;
+      case 'dead':
+        return `${countText} dead ${one ? 'delivery' : 'deliveries'}`;
+    }
+  },
+  attentionRowUnavailable: (
+    key: 'down' | 'stalled' | 'pending' | 'unprovisioned' | 'dead',
+  ): string => {
+    switch (key) {
+      case 'down':
+        return 'Down checks unavailable';
+      case 'stalled':
+        return 'Heartbeat checker status unavailable';
+      case 'pending':
+        return 'Identity requests unavailable';
+      case 'unprovisioned':
+        return 'Unprovisioned apps unavailable';
+      case 'dead':
+        return 'Dead deliveries unavailable';
+    }
+  },
+  attentionRowLoading: (key: 'down' | 'stalled' | 'pending' | 'unprovisioned' | 'dead'): string => {
+    switch (key) {
+      case 'down':
+        return 'Down checks';
+      case 'stalled':
+        return 'Heartbeat checker';
+      case 'pending':
+        return 'Identity requests';
+      case 'unprovisioned':
+        return 'Unprovisioned apps';
+      case 'dead':
+        return 'Dead deliveries';
+    }
+  },
+  // Hidden accessible-name suffix appended to the visible link text.
+  attentionLinkSuffix: ({
+    key,
+    status,
+    count,
+    countText,
+  }: {
+    key: 'down' | 'stalled' | 'pending' | 'unprovisioned' | 'dead';
+    status: 'loading' | 'unavailable' | 'ready';
+    count: number;
+    countText: string;
+  }): string => {
+    if (status === 'loading') {
+      return `, ${strings.attentionRowLoading(key).toLowerCase()} checking`;
+    }
+    if (status === 'unavailable') {
+      return `, ${strings.attentionRowUnavailable(key).toLowerCase()}`;
+    }
+    return `, ${strings.attentionRowReady({ key, count, countText }).toLowerCase()}`;
+  },
 
   // Routing tab: delivery-api status card.
   deliveryStatusHeading: 'delivery-api',

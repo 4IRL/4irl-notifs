@@ -26,7 +26,7 @@ export function StatusCardHost({
   return (
     <DeliveryStatusCard
       result={readiness.result}
-      onReload={() => void readiness.reload({ quiet: false })}
+      onRefresh={() => void readiness.reload({ quiet: false })}
       held={held}
       onRefreshHeld={onRefreshHeld}
     />

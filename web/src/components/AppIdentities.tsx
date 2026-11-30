@@ -13,6 +13,7 @@ import { useExclusive } from '../hooks/useExclusive';
 import { useFocusRegistry } from '../hooks/useFocusRegistry';
 import { useCompactTable } from '../hooks/useCompactTable';
 import { useLatestRequest } from '../hooks/useLatestRequest';
+import { pendingIdentityCount } from '../needsAttention';
 import { strings } from '../strings';
 import { ConfirmButton } from './ConfirmButton';
 import { ConfirmActions, ConfirmItem, ConfirmNotice } from './ConfirmDialog';
@@ -1195,9 +1196,7 @@ export function AppIdentities({
   }
 
   // Only requests an action is offered on count as awaiting approval.
-  const pendingCount = requests.filter(
-    (candidate) => candidate.status === 'pending' && candidate.kind !== 'unknown',
-  ).length;
+  const pendingCount = pendingIdentityCount(requests);
   const showContent = !loading && error === null;
   const newCount = bindings.filter(isNewBinding).length;
   const ackAllBusy = isBusy('ack-all');

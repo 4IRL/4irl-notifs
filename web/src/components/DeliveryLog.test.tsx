@@ -1,5 +1,6 @@
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { StrictMode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '../api/client';
@@ -1236,5 +1237,149 @@ describe('DeliveryLog Release failed filter', () => {
     expect(await screen.findByRole('status')).toHaveTextContent('Replay queued');
     await waitFor(() => expect(listDeliveries).toHaveBeenCalledTimes(2));
     expect(listDeliveries).toHaveBeenLastCalledWith({ state: 'dead' });
+  });
+});
+
+describe('DeliveryLog deadFilterRequest', () => {
+  function pressed(label: string): HTMLElement {
+    return screen.getByRole('button', { name: label });
+  }
+
+  async function settle() {
+    await waitFor(() => expect(screen.queryByText(strings.deliveryLogLoading)).toBeNull());
+  }
+
+  function callCount(client: DeliveryApiClient): number {
+    return vi.mocked(client.listDeliveries).mock.calls.length;
+  }
+
+  it('selects Dead from Pending and loads dead deliveries', async () => {
+    const user = userEvent.setup();
+    const client = buildClient({ listDeliveries: vi.fn().mockResolvedValue(TWO_DEAD) });
+    const view = render(<DeliveryLog client={client} deadFilterRequest={0} />);
+    await user.click(await screen.findByRole('button', { name: strings.deliveryLogFilterPending }));
+    await settle();
+    view.rerender(<DeliveryLog client={client} deadFilterRequest={1} />);
+    await settle();
+    expect(pressed(strings.deliveryLogFilterDead)).toHaveAttribute('aria-pressed', 'true');
+    expect(client.listDeliveries).toHaveBeenLastCalledWith({ state: 'dead' });
+  });
+
+  it('selects Dead from Release failed', async () => {
+    const user = userEvent.setup();
+    const client = buildClient();
+    const view = render(<DeliveryLog client={client} deadFilterRequest={0} />);
+    await user.click(
+      await screen.findByRole('button', { name: strings.deliveryLogFilterReleaseFailed }),
+    );
+    view.rerender(<DeliveryLog client={client} deadFilterRequest={1} />);
+    await settle();
+    expect(pressed(strings.deliveryLogFilterDead)).toHaveAttribute('aria-pressed', 'true');
+    expect(client.listDeliveries).toHaveBeenLastCalledWith({ state: 'dead' });
+  });
+
+  it('reloads without changing the filter when already on Dead', async () => {
+    const client = buildClient({ listDeliveries: vi.fn().mockResolvedValue(TWO_DEAD) });
+    const view = render(<DeliveryLog client={client} deadFilterRequest={0} />);
+    await screen.findByText('ops_discord');
+    const callsBefore = callCount(client);
+    view.rerender(<DeliveryLog client={client} deadFilterRequest={1} />);
+    await waitFor(() => expect(callCount(client)).toBe(callsBefore + 1));
+    await settle();
+    expect(pressed(strings.deliveryLogFilterDead)).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('collapses the expanded row and clears the replay message on an already-Dead bump', async () => {
+    const user = userEvent.setup();
+    const client = buildClient({
+      listDeliveries: vi.fn().mockResolvedValueOnce(TWO_DEAD).mockResolvedValue([TWO_DEAD[1]]),
+      listAttempts: vi.fn().mockResolvedValue([]),
+      replayDelivery: vi
+        .fn()
+        .mockResolvedValue(buildDelivery({ id: 412, state: 'pending', deadReason: null })),
+    });
+    const view = render(<DeliveryLog client={client} deadFilterRequest={0} />);
+    await user.click(
+      await screen.findByRole('button', { name: strings.replayDelivery({ id: 412 }) }),
+    );
+    const dialog = screen.getByRole('dialog', { name: strings.replayDeliveryDialogTitle });
+    await user.click(
+      within(dialog).getByRole('button', { name: strings.confirmReplayDelivery({ id: 412 }) }),
+    );
+    expect(await screen.findByRole('status')).toHaveTextContent('Replay queued');
+    await user.click(
+      await screen.findByRole('button', { name: strings.showAttempts({ id: 409 }) }),
+    );
+    await screen.findByText(strings.attemptsEmpty);
+
+    view.rerender(<DeliveryLog client={client} deadFilterRequest={1} />);
+    await settle();
+    expect(screen.queryByText(strings.attemptsEmpty)).toBeNull();
+    expect(screen.getByRole('status').textContent).toBe('');
+  });
+
+  it('makes no extra call when mounted with a non-zero value', async () => {
+    const client = buildClient({ listDeliveries: vi.fn().mockResolvedValue(TWO_DEAD) });
+    render(<DeliveryLog client={client} deadFilterRequest={7} />);
+    await screen.findByText('ops_discord');
+    expect(client.listDeliveries).toHaveBeenCalledTimes(1);
+  });
+
+  it('ends on Dead after two consecutive bumps from Pending', async () => {
+    const user = userEvent.setup();
+    const client = buildClient();
+    const view = render(<DeliveryLog client={client} deadFilterRequest={0} />);
+    await user.click(await screen.findByRole('button', { name: strings.deliveryLogFilterPending }));
+    await settle();
+    view.rerender(<DeliveryLog client={client} deadFilterRequest={1} />);
+    view.rerender(<DeliveryLog client={client} deadFilterRequest={2} />);
+    await settle();
+    expect(pressed(strings.deliveryLogFilterDead)).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByText(strings.deliveryLogLoading)).toBeNull();
+  });
+
+  it('shows the latest response after two bumps in one act while already on Dead', async () => {
+    const client = buildClient({
+      listDeliveries: vi
+        .fn()
+        .mockResolvedValueOnce(TWO_DEAD)
+        .mockResolvedValue([buildDelivery({ id: 77, destination: 'latest_hook' })]),
+    });
+    const view = render(<DeliveryLog client={client} deadFilterRequest={0} />);
+    await screen.findByText('ops_discord');
+    act(() => {
+      view.rerender(<DeliveryLog client={client} deadFilterRequest={1} />);
+      view.rerender(<DeliveryLog client={client} deadFilterRequest={2} />);
+    });
+    expect(await screen.findByText('latest_hook')).toBeInTheDocument();
+    await settle();
+    expect(screen.queryByText('ops_discord')).toBeNull();
+  });
+
+  it('issues one load per bump under StrictMode', async () => {
+    const client = buildClient({ listDeliveries: vi.fn().mockResolvedValue(TWO_DEAD) });
+    const view = render(
+      <StrictMode>
+        <DeliveryLog client={client} deadFilterRequest={0} />
+      </StrictMode>,
+    );
+    await screen.findByText('ops_discord');
+    await settle();
+    const base = callCount(client);
+    view.rerender(
+      <StrictMode>
+        <DeliveryLog client={client} deadFilterRequest={1} />
+      </StrictMode>,
+    );
+    await waitFor(() => expect(callCount(client)).toBe(base + 1));
+    await settle();
+    view.rerender(
+      <StrictMode>
+        <DeliveryLog client={client} deadFilterRequest={2} />
+      </StrictMode>,
+    );
+    await waitFor(() => expect(callCount(client)).toBe(base + 2));
+    await settle();
+    expect(callCount(client)).toBe(base + 2);
   });
 });

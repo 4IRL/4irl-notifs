@@ -23,6 +23,7 @@ import type { HeldCounts } from './heldCounts';
 import { useDestinations } from './hooks/useDestinations';
 import { useReadiness } from './hooks/useReadiness';
 import { useLatestRequest } from './hooks/useLatestRequest';
+import { useNeedsAttention } from './hooks/useNeedsAttention';
 import { AppNamesContext } from './components/AppLabel';
 import { AppTabs } from './components/AppTabs';
 import type { TabId } from './components/AppTabs';
@@ -32,6 +33,8 @@ import { AppIdentities } from './components/AppIdentities';
 import { DeliveryRegistry } from './components/DeliveryRegistry';
 import { HeartbeatCheckerBlock } from './components/HeartbeatCheckerBlock';
 import { Heartbeats } from './components/Heartbeats';
+import { NeedsAttention } from './components/NeedsAttention';
+import { OverviewPanel } from './components/OverviewPanel';
 import { PendingSends } from './components/PendingSends';
 import { PersonalDestinations } from './components/PersonalDestinations';
 import { ProvisionForm } from './components/ProvisionForm';
@@ -49,7 +52,7 @@ import './App.css';
 // sections.
 const LEGACY_TAB_HASHES: Readonly<Record<string, TabId>> = {
   provisioning: 'people',
-  delivery: 'routing',
+  delivery: 'overview',
 };
 
 /**
@@ -120,6 +123,11 @@ function App({
 }: AppProps) {
   const [users, setUsers] = useState<UserSummary[]>([]);
   const [loading, setLoading] = useState(true);
+  // Whether the newest users load failed. Written only by refreshUsers (newest call only); never
+  // derived from the banner, which an action error can replace.
+  const [usersLoadFailed, setUsersLoadFailed] = useState(false);
+  // Counter: each bump asks the mounted Delivery Log for the Dead filter (the Overview link).
+  const [deadFilterRequest, setDeadFilterRequest] = useState(0);
   // Bumped when a removal may have deleted checks/routes/destinations; the Delivery sections reload on change.
   const [appRemovedSignal, setAppRemovedSignal] = useState(0);
   // Bumped after a People delete, which removes that person's personal destinations server-side.
@@ -177,11 +185,14 @@ function App({
       .then((nextUsers) => {
         if (isLatest()) {
           setUsers(nextUsers);
+          setUsersLoadFailed(false);
           clearUsersLoadError();
         }
       })
       .catch((rejection: unknown) => {
         if (isLatest()) {
+          // Set even when raiseError's source gate skips the banner write.
+          setUsersLoadFailed(true);
           raiseError({
             text: strings.usersLoadFailed({
               detail: rejection instanceof ApiError ? rejection.message : strings.genericError,
@@ -254,12 +265,9 @@ function App({
   }, [refreshApps]);
 
   // Held-message snapshot, fetched once here and shared by the Apps tables and the status card.
-  // Gate: a delivery client AND (the Apps section, or the Destinations section once the Routing
-  // tab has been visited), so a Routing-only build stays lazy until the tab opens.
+  // Gate: a delivery client AND (the Apps section or the Destinations section); no tab visit needed.
   const [visitedTabs, setVisitedTabs] = useState<ReadonlySet<TabId>>(new Set());
-  const gateOpen =
-    deliveryClient !== undefined &&
-    (appsSectionEnabled || (destinationsEnabled && visitedTabs.has('routing')));
+  const gateOpen = deliveryClient !== undefined && (appsSectionEnabled || destinationsEnabled);
   // undefined until the first fetch settles; a re-fetch keeps the previous value until it settles.
   const [held, setHeld] = useState<HeldCounts | undefined>(undefined);
   // True from a mutation/Refresh until the newest held re-fetch settles (Unprovisioned union only).
@@ -310,27 +318,28 @@ function App({
   }, [startHeldRefresh, refreshApps]);
 
   // The one shared destinations load for Routing (Destinations, Routes) and Heartbeats; it starts
-  // once either tab is first visited and reloads when an app removal may have cascaded.
-  const sharedLoadsStarted =
+  // once either tab is first visited and reloads when an app removal may have cascaded. Overview
+  // never starts it.
+  const destinationsStarted =
     visitedTabs.has('routing') || (heartbeatsSectionEnabled && visitedTabs.has('heartbeats'));
   const destinations = useDestinations({
     client: deliveryClient,
     enabled: destinationsEnabled,
-    started: sharedLoadsStarted,
+    started: destinationsStarted,
     refreshSignal: appRemovedSignal,
   });
 
   // The one shared readiness load for the status card and the checker status; it starts once the
-  // Routing or Heartbeats tab is first visited. Only the card's Refresh reloads it for now.
+  // Overview (the default landing) or Heartbeats tab is first visited. Reloads: the card's
+  // Refresh and the Overview reactivation edge (via refreshOverview) and the Heartbeats ticks.
+  const readinessStarted =
+    visitedTabs.has('overview') || (heartbeatsSectionEnabled && visitedTabs.has('heartbeats'));
   const readiness = useReadiness({
     client: deliveryClient,
     enabled: destinationsEnabled || heartbeatsSectionEnabled,
-    started: sharedLoadsStarted,
+    started: readinessStarted,
   });
   const reloadReadiness = readiness.reload;
-  const handleStatusCardReload = useCallback(() => {
-    void reloadReadiness({ quiet: false });
-  }, [reloadReadiness]);
 
   const handleTabVisit = useCallback((tabId: TabId) => {
     setVisitedTabs((previous) => (previous.has(tabId) ? previous : new Set(previous).add(tabId)));
@@ -383,6 +392,48 @@ function App({
   const unregisteredAppIds = [...new Set([...inUseAppIds, ...heldOnlyAppIds])]
     .filter((appId) => !registeredAppIds.has(appId))
     .sort();
+
+  const attention = useNeedsAttention({
+    client: deliveryClient,
+    started: visitedTabs.has('overview'),
+    heartbeatsSectionEnabled,
+    appIdentitiesEnabled,
+    deliveryLogEnabled,
+    appsSectionEnabled,
+    readinessResult: readiness.result,
+    unprovisioned: {
+      failed: usersLoadFailed || appsError !== null || held?.status === 'unavailable',
+      evaluated: unionEvaluated && !loading && !usersLoadFailed,
+      refreshing: heldRefreshing,
+      count: unregisteredAppIds.length,
+    },
+  });
+  const reloadAttention = attention.reload;
+
+  // One Overview refresh: readiness plus every attention source. A non-quiet call (the card's
+  // Refresh) also retries a failed users or apps load; the quiet reactivation edge never does.
+  const refreshOverview = useCallback(
+    ({ quiet }: { quiet: boolean }): Promise<unknown> => {
+      const loads: Promise<unknown>[] = [reloadReadiness({ quiet }), reloadAttention()];
+      if (!quiet && usersLoadFailed) {
+        loads.push(refreshUsers());
+      }
+      if (!quiet && appsError !== null) {
+        loads.push(refreshApps());
+      }
+      return Promise.all(loads);
+    },
+    [reloadReadiness, reloadAttention, usersLoadFailed, appsError, refreshUsers, refreshApps],
+  );
+  const handleStatusCardRefresh = useCallback(() => {
+    void refreshOverview({ quiet: false });
+  }, [refreshOverview]);
+  const handleOverviewReactivate = useCallback(() => {
+    void refreshOverview({ quiet: true });
+  }, [refreshOverview]);
+  const requestDeadFilter = useCallback(() => {
+    setDeadFilterRequest((count) => count + 1);
+  }, []);
 
   const handleProvision = useCallback(
     async (params: ProvisionParams): Promise<ProvisionResult> => {
@@ -690,6 +741,7 @@ function App({
     appsSectionEnabled,
     appIdentitiesEnabled,
     heartbeatsSectionEnabled,
+    deliveryLogEnabled,
   });
 
   return (
@@ -705,6 +757,29 @@ function App({
             legacyHashes={LEGACY_TAB_HASHES}
             banner={banner}
             tabs={[
+              {
+                id: 'overview',
+                label: strings.tabOverview,
+                visible: visibleTabs.overview,
+                render: ({ isActive, onNavigate }) => (
+                  <OverviewPanel isActive={isActive} onReactivate={handleOverviewReactivate}>
+                    {destinationsEnabled && (
+                      <DeliveryStatusCard
+                        result={readiness.result}
+                        onRefresh={handleStatusCardRefresh}
+                        held={cardHeld}
+                        onRefreshHeld={startHeldRefresh}
+                      />
+                    )}
+                    <NeedsAttention
+                      items={attention.items}
+                      canRefresh={destinationsEnabled}
+                      onNavigate={onNavigate}
+                      onRequestDeadFilter={requestDeadFilter}
+                    />
+                  </OverviewPanel>
+                ),
+              },
               {
                 id: 'apps',
                 label: strings.tabApps,
@@ -791,14 +866,6 @@ function App({
                 render: () => (
                   <>
                     {destinationsEnabled && (
-                      <DeliveryStatusCard
-                        result={readiness.result}
-                        onReload={handleStatusCardReload}
-                        held={cardHeld}
-                        onRefreshHeld={startHeldRefresh}
-                      />
-                    )}
-                    {destinationsEnabled && (
                       <DeliveryRegistry
                         client={deliveryClient}
                         destinationsState={destinations.state}
@@ -845,7 +912,9 @@ function App({
                       onSendTest={handleTestNotify}
                     />
                     {pendingSendsEnabled && <PendingSends client={deliveryClient} />}
-                    {deliveryLogEnabled && <DeliveryLog client={deliveryClient} />}
+                    {deliveryLogEnabled && (
+                      <DeliveryLog client={deliveryClient} deadFilterRequest={deadFilterRequest} />
+                    )}
                   </>
                 ),
               },

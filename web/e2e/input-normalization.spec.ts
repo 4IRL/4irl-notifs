@@ -69,7 +69,7 @@ for (const viewport of VIEWPORTS) {
     test('add app: lowercase typing, caret and posted body', async ({ page }) => {
       const mock = await mockProvisioning(page);
       await mockDelivery(page);
-      await page.goto('/');
+      await page.goto('/#apps');
       const addSection = page
         .locator('section')
         .filter({ has: page.getByRole('heading', { name: 'Add an app' }) });

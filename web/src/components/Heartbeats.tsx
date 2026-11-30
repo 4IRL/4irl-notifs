@@ -6,6 +6,7 @@ import { useExclusive } from '../hooks/useExclusive';
 import { useFocusRegistry } from '../hooks/useFocusRegistry';
 import { useCompactTable } from '../hooks/useCompactTable';
 import { useLatestRequest } from '../hooks/useLatestRequest';
+import { downCheckCount } from '../needsAttention';
 import { strings } from '../strings';
 import { AppLabel } from './AppLabel';
 import { ConfirmButton } from './ConfirmButton';
@@ -801,7 +802,7 @@ export function Heartbeats({
     editingId !== null &&
     liveEditing === undefined &&
     editSnapshot !== null;
-  const downCount = checks.filter((check) => rowStateOf({ check, now }) === 'down').length;
+  const downCount = downCheckCount({ checks, now });
   const showTable = !loading && checks.length > 0;
 
   // Add stays blocked only while the shared destinations list is loading or failed

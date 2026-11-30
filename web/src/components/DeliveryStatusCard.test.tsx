@@ -13,13 +13,13 @@ import { DeliveryStatusCard as StatusCard } from './DeliveryStatusCard';
 // The card is driven through props; the host feeds it from `useReadiness` like App does.
 
 describe('DeliveryStatusCard props', () => {
-  it('renders the given result and calls onReload then onRefreshHeld on Refresh', async () => {
+  it('renders the given result and calls onRefresh then onRefreshHeld on Refresh', async () => {
     const user = userEvent.setup();
     const calls: string[] = [];
     render(
       <StatusCard
         result={{ kind: 'unavailable' }}
-        onReload={() => calls.push('reload')}
+        onRefresh={() => calls.push('refresh')}
         held={{ status: 'loading' }}
         onRefreshHeld={() => calls.push('held')}
       />,
@@ -27,14 +27,14 @@ describe('DeliveryStatusCard props', () => {
 
     expect(screen.getByText(strings.deliveryStatusUnavailable)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: strings.deliveryStatusRefresh }));
-    expect(calls).toEqual(['reload', 'held']);
+    expect(calls).toEqual(['refresh', 'held']);
   });
 
   it('shows Checking for a null result', () => {
     render(
       <StatusCard
         result={null}
-        onReload={() => undefined}
+        onRefresh={() => undefined}
         held={{ status: 'loading' }}
         onRefreshHeld={() => undefined}
       />,

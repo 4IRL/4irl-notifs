@@ -21,6 +21,60 @@ describe('app label strings', () => {
   });
 });
 
+describe('needs attention strings', () => {
+  it('builds the summary with singular and plural forms', () => {
+    expect(strings.attentionSummary({ needing: 1, unavailable: 0 })).toBe('1 item needs attention');
+    expect(strings.attentionSummary({ needing: 3, unavailable: 0 })).toBe('3 items need attention');
+    expect(strings.attentionSummary({ needing: 2, unavailable: 1 })).toBe(
+      '2 items need attention, 1 unavailable',
+    );
+  });
+
+  it('builds the unavailable-only summary', () => {
+    expect(strings.attentionUnavailableOnly({ unavailable: 2 })).toBe(
+      '2 unavailable, nothing else needs attention',
+    );
+  });
+
+  it('builds ready row text with singular and plural forms', () => {
+    const row = (key: 'down' | 'pending' | 'unprovisioned' | 'dead', count: number, text = '') =>
+      strings.attentionRowReady({ key, count, countText: text || String(count) });
+    expect(row('down', 1)).toBe('1 down check');
+    expect(row('down', 2)).toBe('2 down checks');
+    expect(row('pending', 1)).toBe('1 pending identity request');
+    expect(row('pending', 4)).toBe('4 pending identity requests');
+    expect(row('unprovisioned', 1)).toBe('1 unprovisioned app');
+    expect(row('unprovisioned', 2)).toBe('2 unprovisioned apps');
+    expect(row('dead', 1)).toBe('1 dead delivery');
+    expect(row('dead', 50, '50+')).toBe('50+ dead deliveries');
+    expect(strings.attentionRowReady({ key: 'stalled', count: 1, countText: '1' })).toBe(
+      'Heartbeat checker stalled',
+    );
+  });
+
+  it('builds unavailable and loading rows', () => {
+    expect(strings.attentionRowUnavailable('stalled')).toBe('Heartbeat checker status unavailable');
+    expect(strings.attentionRowUnavailable('dead')).toBe('Dead deliveries unavailable');
+    expect(strings.attentionRowLoading('down')).toBe('Down checks');
+    expect(strings.attentionRowLoading('unprovisioned')).toBe('Unprovisioned apps');
+  });
+
+  it('builds the link text and hidden suffix', () => {
+    expect(strings.attentionOpen({ tab: strings.tabHeartbeats })).toBe('Open Heartbeats');
+    const suffix = (
+      key: 'down' | 'stalled' | 'pending' | 'dead',
+      status: 'loading' | 'unavailable' | 'ready',
+      count = 0,
+      countText = String(count),
+    ) => strings.attentionLinkSuffix({ key, status, count, countText });
+    expect(suffix('down', 'ready', 2)).toBe(', 2 down checks');
+    expect(suffix('stalled', 'ready', 1)).toBe(', heartbeat checker stalled');
+    expect(suffix('dead', 'ready', 50, '50+')).toBe(', 50+ dead deliveries');
+    expect(suffix('pending', 'unavailable')).toBe(', identity requests unavailable');
+    expect(suffix('dead', 'loading')).toBe(', dead deliveries checking');
+  });
+});
+
 describe('strings module', () => {
   it('exposes the app heading and section titles', () => {
     expect(strings.appTitle).toBe('4IRL Notifications Admin');

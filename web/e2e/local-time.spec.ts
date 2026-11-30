@@ -147,7 +147,7 @@ for (const zone of ZONES) {
     }) => {
       await mockDelivery(page, DELIVERY_SEED);
       await mockProvisioning(page, PROVISIONING_SEED);
-      await page.goto('/');
+      await page.goto('/#apps');
       await openAppsTab(page);
       await expect(page.locator('section.apps-table time').first()).toHaveText(zone.appCreated);
       await openPeopleTab(page);
@@ -173,7 +173,7 @@ for (const zone of ZONES) {
       test('the Apps and People tables have no horizontal page overflow', async ({ page }) => {
         await mockDelivery(page, DELIVERY_SEED);
         await mockProvisioning(page, PROVISIONING_SEED);
-        await page.goto('/');
+        await page.goto('/#apps');
         await openAppsTab(page);
         await expect(page.locator('section.apps-table time').first()).toHaveText(zone.appCreated);
         await expectNoPageOverflow(page);

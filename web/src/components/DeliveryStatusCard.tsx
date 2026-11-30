@@ -14,7 +14,7 @@ interface DeliveryStatusCardProps {
   /** The shared readiness result; null while a check is in flight. */
   result: ReadinessResult | null;
   /** Clears and reloads the shared readiness result. */
-  onReload: () => void;
+  onRefresh: () => void;
   /** The App-level held snapshot, shared with the Apps tables. */
   held: HeldCounts;
   /** Re-fetches the held snapshot; called alongside the readiness reload. */
@@ -61,7 +61,7 @@ function pillFor(result: ReadinessResult | null): { label: string; modifier: str
  */
 export function DeliveryStatusCard({
   result,
-  onReload,
+  onRefresh,
   held,
   onRefreshHeld,
 }: DeliveryStatusCardProps) {
@@ -92,7 +92,7 @@ export function DeliveryStatusCard({
           className="status-card__refresh"
           busy={checking}
           onClick={() => {
-            onReload();
+            onRefresh();
             onRefreshHeld();
           }}
         />
