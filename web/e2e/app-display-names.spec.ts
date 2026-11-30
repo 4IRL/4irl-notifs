@@ -87,7 +87,7 @@ test.describe('App display names, wide layout', () => {
 test.describe('App display names, compact layout', () => {
   test.beforeEach(async ({ page }) => {
     await setup(page, { width: 420, height: 900 });
-    await page.goto('/');
+    await page.goto('/#apps');
   });
 
   test('the Apps table shows the id with the name beneath, and the menu dialog names both', async ({

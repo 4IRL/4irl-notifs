@@ -90,7 +90,7 @@ test.describe('held counts on desktop', () => {
       },
     });
 
-    await page.goto('/');
+    await page.goto('/#apps');
     const apps = appsSection(page);
     await expect(apps.getByRole('columnheader', { name: 'Held' })).toBeVisible();
     const urls4irlRow = apps.getByRole('row', { name: /urls4irl/ });
@@ -108,7 +108,7 @@ test.describe('held counts on desktop', () => {
     expect(mock.unmocked).toEqual([]);
   });
 
-  test('a 503 from held-messages shows the unavailable state on Apps and the status card only', async ({
+  test('a 503 from held-messages shows the unavailable state on Apps and the Overview status card only', async ({
     page,
   }) => {
     const mock = await setup({
@@ -122,7 +122,7 @@ test.describe('held counts on desktop', () => {
       },
     });
 
-    await page.goto('/');
+    await page.goto('/#apps');
     const apps = appsSection(page);
     await expectUnavailableCell(apps.getByRole('row', { name: /urls4irl/ }).locator('.held-count'));
     await expectUnavailableCell(
@@ -130,12 +130,14 @@ test.describe('held counts on desktop', () => {
     );
     await expect(page.getByRole('alert')).toHaveCount(0);
 
-    await page.getByRole('tab', { name: 'Routing' }).click();
+    await page.getByRole('tab', { name: 'Overview' }).click();
     const card = statusCard(page);
     await expect(card.getByText('Ready', { exact: true })).toBeVisible();
     await expectUnavailableCell(factValue({ card, label: 'Held messages' }));
     await expectUnavailableCell(factValue({ card, label: 'Unassigned heartbeat alerts' }));
     await expect(card.getByRole('alert')).toHaveCount(0);
+    // The Needs attention list uses no alerts either.
+    await expect(page.getByRole('alert')).toHaveCount(0);
 
     // Release failures degrade independently: this source still loads.
     await page.getByRole('tab', { name: 'Activity' }).click();
@@ -161,7 +163,7 @@ test.describe('held counts on desktop', () => {
       },
     });
 
-    await page.goto('/');
+    await page.goto('/#apps');
     await expect(
       appsSection(page)
         .getByRole('row', { name: /urls4irl/ })
@@ -173,7 +175,7 @@ test.describe('held counts on desktop', () => {
     await log.getByRole('button', { name: 'Release failed', exact: true }).click();
     await expect(log.getByText('Release failures are unavailable on this backend.')).toBeVisible();
     await expect(page.getByRole('alert')).toHaveCount(0);
-    await page.getByRole('tab', { name: 'Routing' }).click();
+    await page.getByRole('tab', { name: 'Overview' }).click();
     await expect(factValue({ card: statusCard(page), label: 'Held messages' })).toHaveText('3');
     expect(mock.unmocked).toEqual([]);
   });
@@ -196,7 +198,7 @@ test.describe('held counts on desktop', () => {
       },
     });
 
-    await page.goto('/#routing');
+    await page.goto('/#overview');
     const card = statusCard(page);
     await expect(card.getByText('Unreachable', { exact: true })).toBeVisible();
     await expect(factValue({ card, label: 'Held messages' })).toHaveText('3');
@@ -207,7 +209,7 @@ test.describe('held counts on desktop', () => {
   test('status card Refresh issues a second held-messages read', async ({ page }) => {
     const mock = await setup({ page });
 
-    await page.goto('/#routing');
+    await page.goto('/#overview');
     const card = statusCard(page);
     await expect(factValue({ card, label: 'Held messages' })).toHaveText('0');
     await expect.poll(() => heldReads(mock)).toBe(1);
@@ -266,7 +268,7 @@ test.describe('held counts at 390px', () => {
       },
     });
 
-    await page.goto('/');
+    await page.goto('/#apps');
     const apps = appsSection(page);
     await expect(
       apps.getByRole('row', { name: /urls4irl/ }).locator('.held-count__pill'),
@@ -287,7 +289,7 @@ test.describe('held counts at 390px', () => {
   test('unavailable sub-line carries a hidden word of at most 1px', async ({ page }) => {
     const mock = await setup({ page, seed: { heldMessagesStatus: 503 } });
 
-    await page.goto('/');
+    await page.goto('/#apps');
     const cell = appsSection(page)
       .getByRole('row', { name: /urls4irl/ })
       .locator('.held-count');

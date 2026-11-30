@@ -12,7 +12,7 @@ import {
 const REFRESH_BY_TAB = [
   { tab: 'Activity', names: ['Refresh pending sends', 'Refresh log'] },
   { tab: 'Apps', names: ['Refresh app identities'] },
-  { tab: 'Routing', names: ['Refresh status'] },
+  { tab: 'Overview', names: ['Refresh status'] },
   { tab: 'Heartbeats', names: ['Refresh heartbeats'] },
 ];
 

@@ -197,7 +197,7 @@ async function setupApp(page: Page): Promise<Fixture> {
   const mock = await mockProvisioning(page, {
     apps: [appWire({ appId: 'urls4irl', displayName: 'URLs4IRL', description: 'Shared URL app' })],
   });
-  await page.goto('/');
+  await page.goto('/#apps');
   await expect(page.locator('section.apps-table tbody tr')).toContainText('URLs4IRL');
   return mock;
 }

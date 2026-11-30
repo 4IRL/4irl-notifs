@@ -402,7 +402,7 @@ test.describe('admin UI critical flows', () => {
     await mockDelivery(page);
     const mock = await mockProvisioning(page);
 
-    await page.goto('/');
+    await page.goto('/#apps');
 
     // "App ID" also labels the ProvisionForm input, so scope to the Add-an-app
     // section (by its heading) to disambiguate.
@@ -450,7 +450,7 @@ test.describe('admin UI critical flows', () => {
     await mockDelivery(page);
     const mock = await mockProvisioning(page, { unboundAppIds: ['tasktracker'] });
 
-    await page.goto('/');
+    await page.goto('/#apps');
 
     const addSection = page
       .locator('section')
@@ -524,7 +524,7 @@ test.describe('admin UI critical flows', () => {
       });
     });
 
-    await page.goto('/');
+    await page.goto('/#apps');
 
     // exact: true — the Edit/Remove buttons in the actions cell also contain
     // "URLs4IRL" and would otherwise make this ambiguous.
@@ -586,7 +586,7 @@ test.describe('admin UI critical flows', () => {
       });
     });
 
-    await page.goto('/');
+    await page.goto('/#apps');
     await page.getByRole('button', { name: 'Edit URLs4IRL', exact: true }).click();
     const trigger = page.getByRole('button', { name: 'Revoke & re-mint', exact: true });
     await trigger.click();
@@ -635,7 +635,7 @@ test.describe('admin UI critical flows', () => {
       });
     });
 
-    await page.goto('/');
+    await page.goto('/#apps');
     // At 390px Remove lives behind the row's kebab.
     const menu = await openRowMenu({ page, row: 'URLs4IRL' });
     await menu.getByRole('menuitem', { name: 'Remove URLs4IRL', exact: true }).click();
@@ -801,7 +801,7 @@ test.describe('admin UI critical flows', () => {
   });
 });
 
-type TabName = 'Apps' | 'People' | 'Routing' | 'Heartbeats' | 'Activity';
+type TabName = 'Overview' | 'Apps' | 'People' | 'Routing' | 'Heartbeats' | 'Activity';
 
 /** Selects an admin tab (tabs stay mounted once visited, so state carries over). */
 async function openTab({ page, name }: { page: Page; name: TabName }): Promise<void> {
@@ -1601,10 +1601,13 @@ test.describe('admin UI task tabs', () => {
   test('status card, destination create, send-test, rotate and disable', async ({ page }) => {
     const mock = await mockDelivery(page);
 
-    await page.goto('/#routing');
+    await page.goto('/#overview');
 
     const statusCard = page.getByRole('region', { name: 'delivery-api' });
     await expect(statusCard.getByText('Ready', { exact: true })).toBeVisible();
+
+    // Destination work stays on Routing.
+    await page.getByRole('tab', { name: 'Routing', exact: true }).click();
     await expect(page.getByText('No destinations yet.')).toBeVisible();
 
     // Create a webhook destination.
@@ -1917,6 +1920,12 @@ test.describe('admin UI task tabs', () => {
       checker.getByText('Checker status unavailable: delivery-api did not report readiness.'),
     ).toBeVisible();
     await expect(checker.getByText(/^Stalled · last run /)).toHaveCount(0);
+
+    // The Overview Needs attention list shows the unavailable row.
+    await page.getByRole('tab', { name: 'Overview', exact: true }).click();
+    await expect(
+      page.getByText('Heartbeat checker status unavailable', { exact: true }),
+    ).toBeVisible();
     expect(mock.unmocked).toEqual([]);
   });
 
@@ -1939,8 +1948,11 @@ test.describe('admin UI task tabs', () => {
     await expect(checker.getByText(/heartbeat checker has not run recently/)).toBeVisible();
     await expect(page.getByText('No heartbeat checks yet.')).toBeVisible();
 
-    // The Routing status card keeps its pill and carries no checker fact or warning.
-    await page.getByRole('tab', { name: 'Routing' }).click();
+    // The Overview Needs attention list shows the stalled row.
+    await page.getByRole('tab', { name: 'Overview', exact: true }).click();
+    await expect(page.getByText('Heartbeat checker stalled', { exact: true })).toBeVisible();
+
+    // The Overview status card keeps its pill and carries no checker fact or warning.
     const statusCard = page.getByRole('region', { name: 'delivery-api' });
     await expect(statusCard.getByText('Ready', { exact: true })).toBeVisible();
     await expect(statusCard.getByText('Heartbeat checker')).toHaveCount(0);
@@ -4376,13 +4388,15 @@ test.describe('admin UI task tabs', () => {
       },
     });
 
-    await page.goto('/#routing');
+    await page.goto('/#overview');
     const statusCard = page.getByRole('region', { name: 'delivery-api' });
     await expect(statusCard.getByText('Schema mismatch', { exact: true })).toBeVisible();
     expect(mock.unmocked).toEqual([]);
   });
 
-  test('old #provisioning and #delivery links land on People and Routing', async ({ page }) => {
+  test('old #provisioning goes to People; #delivery, / and #nonsense go to Overview', async ({
+    page,
+  }) => {
     const mock = await mockDelivery(page);
 
     await page.goto('/#provisioning');
@@ -4392,12 +4406,14 @@ test.describe('admin UI task tabs', () => {
     );
     await expect.poll(() => page.evaluate(() => window.location.hash)).toBe('#people');
 
-    await page.goto('/#delivery');
-    await expect(page.getByRole('tab', { name: 'Routing', exact: true })).toHaveAttribute(
-      'aria-selected',
-      'true',
-    );
-    await expect.poll(() => page.evaluate(() => window.location.hash)).toBe('#routing');
+    for (const url of ['/#delivery', '/', '/#nonsense']) {
+      await page.goto(url);
+      await expect(page.getByRole('tab', { name: 'Overview', exact: true })).toHaveAttribute(
+        'aria-selected',
+        'true',
+      );
+      await expect.poll(() => page.evaluate(() => window.location.hash)).toBe('#overview');
+    }
     expect(mock.unmocked).toEqual([]);
   });
 
@@ -4417,7 +4433,7 @@ test.describe('admin UI task tabs', () => {
     const mock = await mockDelivery(page);
 
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto('/');
+    await page.goto('/#apps');
     // At 390px Remove lives behind the row's kebab.
     const menu = await openRowMenu({ page, row: 'App 0' });
     await menu.getByRole('menuitem', { name: 'Remove App 0', exact: true }).click();
@@ -4473,15 +4489,18 @@ test.describe('admin UI task tabs', () => {
 
   test('the inactive tabpanel is hidden in both tab states', async ({ page }) => {
     await mockDelivery(page);
+    const overviewPanel = page.locator('[role="tabpanel"]#app-panel-overview');
     const appsPanel = page.locator('[role="tabpanel"]#app-panel-apps');
     const routingPanel = page.locator('[role="tabpanel"]#app-panel-routing');
 
     await page.goto('/');
-    await expect(appsPanel).toBeVisible();
+    await expect(overviewPanel).toBeVisible();
+    await expect(appsPanel).toBeHidden();
     await expect(routingPanel).toBeHidden();
 
     await page.getByRole('tab', { name: 'Routing' }).click();
     await expect(routingPanel).toBeVisible();
+    await expect(overviewPanel).toBeHidden();
     await expect(appsPanel).toBeHidden();
   });
 
@@ -4552,6 +4571,11 @@ test.describe('admin UI task tabs', () => {
       clientWidth: document.documentElement.clientWidth,
     }));
     expect(overflow.scrollWidth).toBeLessThanOrEqual(overflow.clientWidth);
+
+    // The Overview tab (status card plus Needs attention list) never widens the page either.
+    await openTab({ page, name: 'Overview' });
+    await expectNoPageOverflow(page);
+    await openTab({ page, name: 'Activity' });
 
     // The table wrapper itself scrolls instead of the page.
     const wrapper = await page.locator('.delivery-log__scroll').evaluate((element) => ({
