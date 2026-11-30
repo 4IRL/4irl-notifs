@@ -5,7 +5,7 @@ import type { Locator, Page, Route } from '@playwright/test';
 // (not a spec), so several spec files can import it without importing each other.
 
 // ---------------------------------------------------------------------------
-// Delivery tab. delivery-api is reached through the same-origin `/delivery/*`
+// Routing and Activity tabs. delivery-api is reached through the same-origin `/delivery/*`
 // Pages Function; here every `/delivery/**` request is answered by a small
 // stateful mock, and any request the mock does not know fails the test.
 // ---------------------------------------------------------------------------
@@ -644,6 +644,12 @@ export interface ProvisioningSeed {
   apps?: Json[];
   /** App ids whose publisher mint returns 404 `app has no approved binding` (default none). */
   unboundAppIds?: string[];
+  /**
+   * When set, the app cascade deprovision (`POST /delivery/v1/admin/apps/{id}/deprovision`)
+   * replies with this status and `{ error: message }` and leaves `apps` unchanged (default: the
+   * success path).
+   */
+  deprovisionAppFailure?: { status: number; message: string };
 }
 
 /** A request log like `DeliveryMock`'s, plus the live seeded state (mutated by the handlers). */
@@ -836,6 +842,14 @@ export async function mockProvisioning(
         // delivery-api requires the body's app_id to equal the path id.
         if (body.app_id !== pathAppId) {
           await reply({ route, status: 400, body: { error: 'app_id in body must match path' } });
+          return;
+        }
+        if (seed.deprovisionAppFailure !== undefined) {
+          await reply({
+            route,
+            status: seed.deprovisionAppFailure.status,
+            body: { error: seed.deprovisionAppFailure.message },
+          });
           return;
         }
         mock.apps = mock.apps.filter((candidate) => candidate.app_id !== pathAppId);

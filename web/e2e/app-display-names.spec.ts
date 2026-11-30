@@ -42,7 +42,7 @@ async function setup(page: Page, viewport: { width: number; height: number }) {
 test.describe('App display names, wide layout', () => {
   test.beforeEach(async ({ page }) => {
     await setup(page, { width: 1280, height: 900 });
-    await page.goto('/');
+    await page.goto('/#people');
   });
 
   test('a user chip shows the name beside the id, and the deprovision dialog names both', async ({
@@ -63,7 +63,7 @@ test.describe('App display names, wide layout', () => {
   });
 
   test('a long name truncates inside an owner badge and keeps the full id', async ({ page }) => {
-    await page.goto('/#delivery');
+    await page.goto('/#routing');
     const badge = page.locator('.owner-badge--app', { hasText: 'chores4irl' }).first();
     await expect(badge).toBeVisible();
     await expect(badge.locator('.app-label__id')).toHaveText('chores4irl');
@@ -97,6 +97,7 @@ test.describe('App display names, compact layout', () => {
     await expect(lead.locator('.apps-table__id')).toHaveText('urls4irl');
     await expect(lead.locator('.admin-table__sub').first()).toHaveText('URLs4IRL');
 
+    await page.getByRole('tab', { name: 'People' }).click();
     const users = page.locator('section.users-table');
     await users.getByRole('button', { name: `Actions for ${EMAIL}`, exact: true }).click();
     await expect(rowMenu({ page, row: EMAIL })).toBeVisible();

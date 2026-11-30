@@ -320,7 +320,7 @@ function renderRequestStatusPill(request: IdentityRequest): JSX.Element {
 }
 
 /**
- * The App identities section of the Delivery tab: approve or reject the identity
+ * The App identities section of the Apps tab: approve or reject the identity
  * requests an app's deploy files, and manage the approved bindings and their
  * keys. Only a key's hint is ever shown. Reloads after a mutation are quiet (no
  * loading state) so open confirms and focus survive them.

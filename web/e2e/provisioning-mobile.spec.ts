@@ -25,7 +25,7 @@ const SEED = {
 
 type TableName = 'users' | 'people' | 'apps';
 
-/** Each Provisioning table's section: Users and People share a row label (the email). */
+/** Each table's section: Users and People share a row label (the email) and the People tab. */
 function section(page: Page, name: TableName): Locator {
   return page.locator(`section.${name}-table`);
 }
@@ -37,11 +37,23 @@ async function setup(
   await page.setViewportSize(viewport);
   await mockDelivery(page);
   const mock = await mockProvisioning(page, SEED);
-  await page.goto('/');
+  await page.goto('/#people');
   await expect(section(page, 'users').getByRole('heading', { name: 'Users' })).toBeVisible();
   await expect(section(page, 'people').getByRole('heading', { name: 'People' })).toBeVisible();
+  await showSection(page, 'apps');
   await expect(section(page, 'apps').getByRole('heading', { name: 'Apps' })).toBeVisible();
   return mock;
+}
+
+const TAB_OF: Record<TableName, string> = { users: 'People', people: 'People', apps: 'Apps' };
+
+/** Makes the tab that owns this table the selected one (a no-op when it already is). */
+async function showSection(page: Page, name: TableName): Promise<void> {
+  const tab = page.getByRole('tab', { name: TAB_OF[name], exact: true });
+  if ((await tab.getAttribute('aria-selected')) !== 'true') {
+    await tab.click();
+  }
+  await expect(section(page, name)).toBeVisible();
 }
 
 function kebabIn({ page, name, row }: { page: Page; name: TableName; row: string }): Locator {
@@ -57,6 +69,7 @@ async function openMenuIn({
   name: TableName;
   row: string;
 }): Promise<Locator> {
+  await showSection(page, name);
   await kebabIn({ page, name, row }).click();
   const menu = rowMenu({ page, row });
   await expect(menu).toBeVisible();
@@ -72,6 +85,7 @@ test.describe('Provisioning at 420px', () => {
 
   test('one kebab per row, no inline buttons, no page overflow', async ({ page }) => {
     for (const name of ['users', 'people', 'apps'] as const) {
+      await showSection(page, name);
       await expect(section(page, name).locator('tbody tr')).toHaveCount(1);
       await expect(section(page, name).locator('tbody .row-menu__trigger')).toHaveCount(1);
       await expect(section(page, name).locator('tbody button:not(.row-menu__trigger)')).toHaveCount(
@@ -92,6 +106,7 @@ test.describe('Provisioning at 420px', () => {
     await page.keyboard.press('Escape');
     await expect(menu).toBeHidden();
 
+    await showSection(page, 'users');
     await kebabIn({ page, name: 'users', row: EMAIL }).focus();
     await page.keyboard.press('Enter');
     await expect(menu).toBeVisible();
@@ -211,6 +226,7 @@ test.describe('Provisioning at 1280px', () => {
 
   test('inline buttons, no kebab', async ({ page }) => {
     await expect(page.locator('.row-menu__trigger')).toHaveCount(0);
+    await showSection(page, 'users');
     const users = section(page, 'users');
     await expect(
       users.getByRole('button', { name: `Reset password for ${EMAIL}`, exact: true }),
@@ -220,6 +236,8 @@ test.describe('Provisioning at 1280px', () => {
     await expect(
       section(page, 'people').getByRole('button', { name: `Delete ${EMAIL}`, exact: true }),
     ).toBeVisible();
+    await expectNoPageOverflow(page);
+    await showSection(page, 'apps');
     const apps = section(page, 'apps');
     await expect(apps.getByRole('button', { name: 'Edit URLs4IRL', exact: true })).toBeVisible();
     await expect(apps.getByRole('button', { name: 'Remove URLs4IRL', exact: true })).toBeVisible();
@@ -232,20 +250,21 @@ for (const viewport of [
   { name: '1280px', width: 1280, height: 900 },
 ]) {
   test.describe(`row centring at ${viewport.name}`, () => {
-    test('Provisioning tables centre every cell on the row', async ({ page }) => {
+    test('Users, People and Apps tables centre every cell on the row', async ({ page }) => {
       await setup(page, viewport);
       for (const name of ['users', 'people', 'apps'] as const) {
+        await showSection(page, name);
         await expectCellsCenteredInRow({ row: section(page, name).locator('tbody tr').first() });
       }
     });
 
-    test('Delivery Destinations table centres every cell on the row', async ({ page }) => {
+    test('Routing Destinations table centres every cell on the row', async ({ page }) => {
       await page.setViewportSize(viewport);
       await mockProvisioning(page);
       await mockDelivery(page, {
         destinations: [destinationWire({ name: 'hook1', type: 'webhook' })],
       });
-      await page.goto('/#delivery');
+      await page.goto('/#routing');
       await expectCellsCenteredInRow({
         row: page.locator('.destinations__table tbody tr').first(),
       });
@@ -325,7 +344,7 @@ test.describe('Tab row at 320px', () => {
   test('End selects the last tab, clear of the fade, without moving the page', async ({ page }) => {
     await addPageSpacer({ page, scrollTo: 120 });
     // The test's own focus() may scroll the page to the tab; measure after it.
-    await page.getByRole('tab', { name: 'Provisioning' }).focus();
+    await page.getByRole('tab', { name: 'People', exact: true }).focus();
     const scrollBefore = await page.evaluate(() => window.scrollY);
     await page.keyboard.press('End');
     const last = page.getByRole('tab').last();

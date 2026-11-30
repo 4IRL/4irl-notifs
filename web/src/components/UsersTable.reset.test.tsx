@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../api/client';
 import type { ResetPasswordResult, UserSummary } from '../api/client';
 import { strings } from '../strings';
+import { tabButtonId } from '../tabIds';
 import { UsersTable } from './UsersTable';
 
 const PASSWORD = 'abcd-efgh-ijkm-npqr';
@@ -53,8 +54,8 @@ function renderTable({
 }) {
   const build = (nextUsers: UserSummary[], map: Map<string, string>) => (
     <div>
-      <button type="button" id="app-tab-provisioning">
-        Provisioning
+      <button type="button" id={tabButtonId('people')}>
+        People
       </button>
       <div data-testid="panel">
         <UsersTable
@@ -212,7 +213,7 @@ describe('UsersTable operator password reset', () => {
       expect(screen.getByRole('heading', { name: strings.usersHeading })).toHaveFocus();
     });
 
-    it('focuses the Provisioning tab when the row leaves while the panel is hidden', async () => {
+    it('focuses the People tab when the row leaves while the panel is hidden', async () => {
       const user = userEvent.setup();
       const { rerenderWith, panel } = renderTable({ onResetPassword: resetOk() });
       await user.click(resetTrigger(ALICE));
@@ -221,7 +222,7 @@ describe('UsersTable operator password reset', () => {
       rerenderWith([bobRow]);
 
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-      expect(screen.getByRole('button', { name: 'Provisioning' })).toHaveFocus();
+      expect(screen.getByRole('button', { name: 'People' })).toHaveFocus();
     });
 
     it('resolves appId and email from the live row at Confirm, not from open time', async () => {
@@ -488,7 +489,7 @@ describe('UsersTable operator password reset', () => {
       expect(screen.getByRole('heading', { name: strings.usersHeading })).toHaveFocus();
     });
 
-    it('closes onto the Provisioning tab when the panel is hidden, then the heading once visible', async () => {
+    it('closes onto the People tab when the panel is hidden, then the heading once visible', async () => {
       const user = userEvent.setup();
       const { panel } = renderTable({ onResetPassword: resetOk() });
       await resetThrough(user, ALICE);
@@ -496,7 +497,7 @@ describe('UsersTable operator password reset', () => {
 
       panel().hidden = true;
       await user.keyboard('{Escape}');
-      expect(screen.getByRole('button', { name: 'Provisioning' })).toHaveFocus();
+      expect(screen.getByRole('button', { name: 'People' })).toHaveFocus();
 
       panel().hidden = false;
       await user.click(resetTrigger(ALICE));
@@ -582,7 +583,7 @@ describe('UsersTable operator password reset', () => {
       expect(within(dialog()).getByRole('alert')).toHaveTextContent(strings.resetPasswordFailed);
     });
 
-    it('focuses the Provisioning tab on Close when the panel is hidden', async () => {
+    it('focuses the People tab on Close when the panel is hidden', async () => {
       const user = userEvent.setup();
       const { panel } = renderTable({
         onResetPassword: vi.fn().mockRejectedValue(new ApiError({ status: 500, message: 'x' })),
@@ -593,7 +594,7 @@ describe('UsersTable operator password reset', () => {
       panel().hidden = true;
       await user.click(closeActionButton());
 
-      expect(screen.getByRole('button', { name: 'Provisioning' })).toHaveFocus();
+      expect(screen.getByRole('button', { name: 'People' })).toHaveFocus();
     });
   });
 

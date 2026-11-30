@@ -3,6 +3,7 @@ import type { RefObject } from 'react';
 
 import { ApiError } from '../api/client';
 import type { ResetPasswordParams, ResetPasswordResult, UserSummary } from '../api/client';
+import { tabButtonId } from '../tabIds';
 import { strings } from '../strings';
 import { useCopyStatus } from './useCopyStatus';
 
@@ -73,13 +74,13 @@ export function useResetPassword({
     return email === undefined ? null : { displayName: email, appId: row.apps[0], email };
   }
 
-  /** Points the fallback at the Users heading when it is visible, else the Provisioning tab. */
+  /** Points the fallback at the Users heading when it is visible, else the People tab. */
   function resolveFallback() {
     const heading = headingRef.current;
     fallbackFocusRef.current =
       heading !== null && heading.closest('[hidden]') === null
         ? heading
-        : document.getElementById('app-tab-provisioning');
+        : document.getElementById(tabButtonId('people'));
   }
 
   function clearResetTimeout() {

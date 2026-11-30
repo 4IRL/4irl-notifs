@@ -22,7 +22,7 @@ const peopleEnabled = import.meta.env.VITE_PEOPLE_ENABLED === 'true';
 const appsEnabled = import.meta.env.VITE_APPS_ENABLED === 'true';
 const personClient = peopleEnabled || appsEnabled ? createPersonApiClient({}) : undefined;
 
-// The Delivery tab reaches delivery-api through the same-origin `/delivery/*`
+// The admin tabs reach delivery-api through the same-origin `/delivery/*`
 // Pages Function. Its status card + Destinations/Routes, its Pending sends and
 // its Delivery Log are gated on their own build flags; the client exists only
 // when any is on.

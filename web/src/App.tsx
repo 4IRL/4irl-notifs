@@ -45,6 +45,13 @@ import { strings } from './strings';
 import { tabVisibility } from './tabVisibility';
 import './App.css';
 
+// Old bookmarks: the retired Provisioning and Delivery tabs map to the tabs that now hold their
+// sections.
+const LEGACY_TAB_HASHES: Readonly<Record<string, TabId>> = {
+  provisioning: 'people',
+  delivery: 'routing',
+};
+
 /**
  * Maps the delivery-api "app has no approved binding" 404 to the neutral
  * not-bound copy; any other rejection (including any other 404) is returned
@@ -63,6 +70,14 @@ function mapNotBoundRejection({
   return rejection;
 }
 
+type SharedErrorSource = 'users-load' | 'action';
+
+interface SharedError {
+  text: string;
+  source: SharedErrorSource;
+  seq: number;
+}
+
 /**
  * Props for App. The API client is injected so tests can supply a double.
  * personClient is optional: locally there is no person-service Worker, so the
@@ -75,7 +90,7 @@ interface AppProps {
   client: ApiClient;
   personClient?: PersonApiClient;
   appsEnabled?: boolean;
-  /** delivery-api client; the Delivery tab renders only with it AND a flag on. */
+  /** delivery-api client; the tabs render only with it AND a delivery flag on. */
   deliveryClient?: DeliveryApiClient;
   /** VITE_DESTINATIONS_ENABLED: status card, Destinations and Routes. */
   destinationsEnabled?: boolean;
@@ -112,7 +127,31 @@ function App({
   // appIds with a removal running: the ref dedupes synchronously, the state drives rendering.
   const inFlightRemovalsRef = useRef<Set<string>>(new Set());
   const [removingAppIds, setRemovingAppIds] = useState<ReadonlySet<string>>(new Set());
-  const [error, setError] = useState<string | null>(null);
+  // Shared banner error. `source` lets a background users load clear or skip only its own error;
+  // `seq` is unique and increasing so each failure re-mounts the alert and is announced again.
+  const [error, setErrorState] = useState<SharedError | null>(null);
+  const errorSeqRef = useRef(0);
+  // Latest-wins id for refreshUsers: only the newest call may write on settle.
+  const usersRequestIdRef = useRef(0);
+  // Stable (empty deps) so refreshUsers' identity, and the mount effect, never depend on the error.
+  const raiseError = useCallback(
+    ({ text, source }: { text: string; source: SharedErrorSource }) => {
+      errorSeqRef.current += 1;
+      const seq = errorSeqRef.current;
+      setErrorState((previous) =>
+        source === 'users-load' && previous !== null && previous.source !== 'users-load'
+          ? previous
+          : { text, source, seq },
+      );
+    },
+    [],
+  );
+  const clearError = useCallback(() => {
+    setErrorState(null);
+  }, []);
+  const clearUsersLoadError = useCallback(() => {
+    setErrorState((previous) => (previous?.source === 'users-load' ? null : previous));
+  }, []);
   const [people, setPeople] = useState<PersonSummary[]>([]);
   const [peopleLoading, setPeopleLoading] = useState(personClient !== undefined);
   const [peopleError, setPeopleError] = useState<string | null>(null);
@@ -129,21 +168,34 @@ function App({
   // re-entering the loading state. Written as a promise chain (not async/await)
   // so every setState is inside a promise callback and therefore provably
   // asynchronous to the react-hooks/set-state-in-effect lint rule.
-  const refreshUsers = useCallback(
-    (): Promise<void> =>
-      client
-        .listUsers()
-        .then((nextUsers) => {
+  const refreshUsers = useCallback((): Promise<void> => {
+    usersRequestIdRef.current += 1;
+    const requestId = usersRequestIdRef.current;
+    const isLatest = (): boolean => requestId === usersRequestIdRef.current;
+    return client
+      .listUsers()
+      .then((nextUsers) => {
+        if (isLatest()) {
           setUsers(nextUsers);
-        })
-        .catch((rejection: unknown) => {
-          setError(rejection instanceof ApiError ? rejection.message : strings.genericError);
-        })
-        .finally(() => {
+          clearUsersLoadError();
+        }
+      })
+      .catch((rejection: unknown) => {
+        if (isLatest()) {
+          raiseError({
+            text: strings.usersLoadFailed({
+              detail: rejection instanceof ApiError ? rejection.message : strings.genericError,
+            }),
+            source: 'users-load',
+          });
+        }
+      })
+      .finally(() => {
+        if (isLatest()) {
           setLoading(false);
-        }),
-    [client],
-  );
+        }
+      });
+  }, [client, raiseError, clearUsersLoadError]);
 
   useEffect(() => {
     void refreshUsers();
@@ -202,12 +254,12 @@ function App({
   }, [refreshApps]);
 
   // Held-message snapshot, fetched once here and shared by the Apps tables and the status card.
-  // Gate: a delivery client AND (the Apps section, or the Destinations section once the Delivery
-  // tab has been visited), so a Delivery-only build stays lazy until the tab opens.
+  // Gate: a delivery client AND (the Apps section, or the Destinations section once the Routing
+  // tab has been visited), so a Routing-only build stays lazy until the tab opens.
   const [visitedTabs, setVisitedTabs] = useState<ReadonlySet<TabId>>(new Set());
   const gateOpen =
     deliveryClient !== undefined &&
-    (appsSectionEnabled || (destinationsEnabled && visitedTabs.has('delivery')));
+    (appsSectionEnabled || (destinationsEnabled && visitedTabs.has('routing')));
   // undefined until the first fetch settles; a re-fetch keeps the previous value until it settles.
   const [held, setHeld] = useState<HeldCounts | undefined>(undefined);
   // True from a mutation/Refresh until the newest held re-fetch settles (Unprovisioned union only).
@@ -257,10 +309,10 @@ function App({
     return refreshApps();
   }, [startHeldRefresh, refreshApps]);
 
-  // The one shared destinations load for Delivery (Destinations, Routes) and Heartbeats; it starts
+  // The one shared destinations load for Routing (Destinations, Routes) and Heartbeats; it starts
   // once either tab is first visited and reloads when an app removal may have cascaded.
   const sharedLoadsStarted =
-    visitedTabs.has('delivery') || (heartbeatsSectionEnabled && visitedTabs.has('heartbeats'));
+    visitedTabs.has('routing') || (heartbeatsSectionEnabled && visitedTabs.has('heartbeats'));
   const destinations = useDestinations({
     client: deliveryClient,
     enabled: destinationsEnabled,
@@ -269,7 +321,7 @@ function App({
   });
 
   // The one shared readiness load for the status card and the checker status; it starts once the
-  // Delivery or Heartbeats tab is first visited. Only the card's Refresh reloads it for now.
+  // Routing or Heartbeats tab is first visited. Only the card's Refresh reloads it for now.
   const readiness = useReadiness({
     client: deliveryClient,
     enabled: destinationsEnabled || heartbeatsSectionEnabled,
@@ -352,19 +404,28 @@ function App({
       void client
         .deprovision({ userId, appId })
         .then(() => {
-          setError(null);
+          clearError();
           return refreshUsers();
         })
         .catch((rejection: unknown) => {
           if (rejection instanceof ApiError && rejection.status === 404) {
             // 404 covers both a vanished user and one with no grant in this app.
-            setError(strings.deprovisionNotFound);
+            raiseError({
+              text: strings.deprovisionFailed({ appId, detail: strings.deprovisionNotFound }),
+              source: 'action',
+            });
             return;
           }
-          setError(rejection instanceof ApiError ? rejection.message : strings.genericError);
+          raiseError({
+            text: strings.deprovisionFailed({
+              appId,
+              detail: rejection instanceof ApiError ? rejection.message : strings.genericError,
+            }),
+            source: 'action',
+          });
         });
     },
-    [client, refreshUsers],
+    [client, refreshUsers, raiseError, clearError],
   );
 
   // Thin pass-through, like handleTestNotify: UsersTable owns the reveal and
@@ -379,14 +440,19 @@ function App({
       void client
         .deleteUser({ userId })
         .then(() => {
-          setError(null);
+          clearError();
           return refreshUsers();
         })
         .catch((rejection: unknown) => {
-          setError(rejection instanceof ApiError ? rejection.message : strings.genericError);
+          raiseError({
+            text: strings.deleteUserFailed({
+              detail: rejection instanceof ApiError ? rejection.message : strings.genericError,
+            }),
+            source: 'action',
+          });
         });
     },
-    [client, refreshUsers],
+    [client, refreshUsers, raiseError, clearError],
   );
 
   // People-row delete = full teardown. The People row carries the personHash;
@@ -398,16 +464,21 @@ function App({
       void client
         .deleteUser({ userId: `u_${personHash}` })
         .then(() => {
-          setError(null);
+          clearError();
           setPersonDeletedSignal((value) => value + 1);
           return Promise.all([refreshUsers(), refreshPeople()]);
         })
         .then(() => undefined)
         .catch((rejection: unknown) => {
-          setError(rejection instanceof ApiError ? rejection.message : strings.genericError);
+          raiseError({
+            text: strings.deletePersonFailed({
+              detail: rejection instanceof ApiError ? rejection.message : strings.genericError,
+            }),
+            source: 'action',
+          });
         });
     },
-    [client, refreshUsers, refreshPeople],
+    [client, refreshUsers, refreshPeople, raiseError, clearError],
   );
 
   // Add app = mint first, then register. Any mint error aborts before the app
@@ -519,10 +590,16 @@ function App({
             await Promise.all([refreshAppsAndHeld(), refreshUsers()]);
           }
           // After the refresh, so a refresh failure cannot overwrite the server's reason.
-          setError(rejection instanceof ApiError ? rejection.message : strings.genericError);
+          raiseError({
+            text: strings.removeAppFailed({
+              appId,
+              detail: rejection instanceof ApiError ? rejection.message : strings.genericError,
+            }),
+            source: 'action',
+          });
           return false;
         }
-        setError(null);
+        clearError();
         setAppRemovedSignal((value) => value + 1);
         await Promise.all([refreshAppsAndHeld(), refreshUsers()]);
         return true;
@@ -531,19 +608,22 @@ function App({
         setRemovingAppIds(new Set(inFlightRemovalsRef.current));
       }
     },
-    [client, refreshAppsAndHeld, refreshUsers],
+    [client, refreshAppsAndHeld, refreshUsers, raiseError, clearError],
   );
 
-  // The Provisioning content. With tabs it is the Provisioning panel's body
-  // (the shared error banner is its first child, so it never shows on the
-  // Delivery tab); without tabs it is the page's <main> content, unchanged.
-  const provisioningContent = (
+  // The shared error banner: rendered once, outside every panel (AppTabs' banner slot, or the
+  // first child of the no-tabs <main>). Keyed by seq so a repeated identical failure re-mounts
+  // the alert and is announced again.
+  const banner = error !== null && (
+    <p key={error.seq} role="alert" className="app__error">
+      {error.text}
+    </p>
+  );
+
+  // The no-tabs page: today's single page in today's order, after the banner. With tabs the same
+  // sections are split across the Apps, People and Activity panels below.
+  const singlePageContent = (
     <>
-      {error !== null && (
-        <p role="alert" className="app__error">
-          {error}
-        </p>
-      )}
       <div className="app__forms">
         <ProvisionForm onProvision={handleProvision} apps={apps} />
         {appsSectionEnabled && <AddAppForm onAddApp={handleAddApp} />}
@@ -607,10 +687,8 @@ function App({
 
   const visibleTabs = tabVisibility({
     destinationsEnabled,
+    appsSectionEnabled,
     appIdentitiesEnabled,
-    personalDestinationsEnabled,
-    pendingSendsEnabled,
-    deliveryLogEnabled,
     heartbeatsSectionEnabled,
   });
 
@@ -624,17 +702,92 @@ function App({
         {tabsEnabled ? (
           <AppTabs
             onVisit={handleTabVisit}
+            legacyHashes={LEGACY_TAB_HASHES}
+            banner={banner}
             tabs={[
               {
-                id: 'provisioning',
-                label: strings.tabProvisioning,
-                visible: true,
-                render: () => provisioningContent,
+                id: 'apps',
+                label: strings.tabApps,
+                visible: visibleTabs.apps,
+                render: () => (
+                  <>
+                    {appIdentitiesEnabled && (
+                      <AppIdentities
+                        client={deliveryClient}
+                        refreshSignal={appRemovedSignal}
+                        onBindingApproved={() => {
+                          void refreshAppsAndHeld();
+                        }}
+                      />
+                    )}
+                    {appsSectionEnabled && (
+                      <div className="app__forms">
+                        <AddAppForm onAddApp={handleAddApp} />
+                      </div>
+                    )}
+                    {appsSectionEnabled && (
+                      <AppsTable
+                        apps={apps}
+                        subscriberCountByApp={subscriberCountByApp}
+                        loading={appsLoading}
+                        error={appsError}
+                        onUpdateApp={handleUpdateApp}
+                        onRemintToken={handleRemintToken}
+                        onRemoveApp={handleRemoveApp}
+                        removingAppIds={removingAppIds}
+                        held={heldForView}
+                      />
+                    )}
+                    {appsSectionEnabled && (
+                      <UnregisteredApps
+                        appIds={unregisteredAppIds}
+                        subscriberCountByApp={subscriberCountByApp}
+                        loading={loading || appsLoading || heldForView?.status === 'loading'}
+                        held={heldForView}
+                        unionEvaluated={unionEvaluated}
+                      />
+                    )}
+                  </>
+                ),
               },
               {
-                id: 'delivery',
-                label: strings.tabDelivery,
-                visible: visibleTabs.delivery,
+                id: 'people',
+                label: strings.tabPeople,
+                visible: visibleTabs.people,
+                render: () => (
+                  <>
+                    <div className="app__forms">
+                      <ProvisionForm onProvision={handleProvision} apps={apps} />
+                    </div>
+                    <UsersTable
+                      users={users}
+                      loading={loading}
+                      emailByPersonHash={emailByPersonHash}
+                      onDeprovision={handleDeprovision}
+                      onDelete={handleDelete}
+                      onResetPassword={handleResetPassword}
+                    />
+                    {personClient !== undefined && (
+                      <PeopleTable
+                        people={people}
+                        loading={peopleLoading}
+                        error={peopleError}
+                        onDelete={handleDeletePerson}
+                      />
+                    )}
+                    {personalDestinationsEnabled && (
+                      <PersonalDestinations
+                        client={deliveryClient}
+                        refreshSignal={appRemovedSignal + personDeletedSignal}
+                      />
+                    )}
+                  </>
+                ),
+              },
+              {
+                id: 'routing',
+                label: strings.tabRouting,
+                visible: visibleTabs.routing,
                 render: () => (
                   <>
                     {destinationsEnabled && (
@@ -643,15 +796,6 @@ function App({
                         onReload={handleStatusCardReload}
                         held={cardHeld}
                         onRefreshHeld={startHeldRefresh}
-                      />
-                    )}
-                    {appIdentitiesEnabled && (
-                      <AppIdentities
-                        client={deliveryClient}
-                        refreshSignal={appRemovedSignal}
-                        onBindingApproved={() => {
-                          void refreshAppsAndHeld();
-                        }}
                       />
                     )}
                     {destinationsEnabled && (
@@ -664,14 +808,6 @@ function App({
                         refreshSignal={appRemovedSignal}
                       />
                     )}
-                    {personalDestinationsEnabled && (
-                      <PersonalDestinations
-                        client={deliveryClient}
-                        refreshSignal={appRemovedSignal + personDeletedSignal}
-                      />
-                    )}
-                    {pendingSendsEnabled && <PendingSends client={deliveryClient} />}
-                    {deliveryLogEnabled && <DeliveryLog client={deliveryClient} />}
                   </>
                 ),
               },
@@ -695,10 +831,31 @@ function App({
                   </>
                 ),
               },
+              {
+                id: 'activity',
+                label: strings.tabActivity,
+                visible: visibleTabs.activity,
+                render: () => (
+                  <>
+                    <SendTestNotification
+                      users={users}
+                      loading={loading}
+                      emailByPersonHash={emailByPersonHash}
+                      displayNameByAppId={displayNameByAppId}
+                      onSendTest={handleTestNotify}
+                    />
+                    {pendingSendsEnabled && <PendingSends client={deliveryClient} />}
+                    {deliveryLogEnabled && <DeliveryLog client={deliveryClient} />}
+                  </>
+                ),
+              },
             ]}
           />
         ) : (
-          <main className="app__main">{provisioningContent}</main>
+          <main className="app__main">
+            {banner}
+            {singlePageContent}
+          </main>
         )}
       </div>
     </AppNamesContext.Provider>

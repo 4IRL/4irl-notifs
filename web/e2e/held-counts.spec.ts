@@ -130,7 +130,7 @@ test.describe('held counts on desktop', () => {
     );
     await expect(page.getByRole('alert')).toHaveCount(0);
 
-    await page.getByRole('tab', { name: 'Delivery' }).click();
+    await page.getByRole('tab', { name: 'Routing' }).click();
     const card = statusCard(page);
     await expect(card.getByText('Ready', { exact: true })).toBeVisible();
     await expectUnavailableCell(factValue({ card, label: 'Held messages' }));
@@ -138,6 +138,7 @@ test.describe('held counts on desktop', () => {
     await expect(card.getByRole('alert')).toHaveCount(0);
 
     // Release failures degrade independently: this source still loads.
+    await page.getByRole('tab', { name: 'Activity' }).click();
     const log = page.getByRole('region', { name: 'Delivery log' });
     await log.getByRole('button', { name: 'Release failed', exact: true }).click();
     await expect(log.getByRole('table', { name: 'Release failures' })).toBeVisible();
@@ -167,11 +168,12 @@ test.describe('held counts on desktop', () => {
         .locator('.held-count__pill'),
     ).toHaveText('3 held');
 
-    await page.getByRole('tab', { name: 'Delivery' }).click();
+    await page.getByRole('tab', { name: 'Activity' }).click();
     const log = page.getByRole('region', { name: 'Delivery log' });
     await log.getByRole('button', { name: 'Release failed', exact: true }).click();
     await expect(log.getByText('Release failures are unavailable on this backend.')).toBeVisible();
     await expect(page.getByRole('alert')).toHaveCount(0);
+    await page.getByRole('tab', { name: 'Routing' }).click();
     await expect(factValue({ card: statusCard(page), label: 'Held messages' })).toHaveText('3');
     expect(mock.unmocked).toEqual([]);
   });
@@ -194,7 +196,7 @@ test.describe('held counts on desktop', () => {
       },
     });
 
-    await page.goto('/#delivery');
+    await page.goto('/#routing');
     const card = statusCard(page);
     await expect(card.getByText('Unreachable', { exact: true })).toBeVisible();
     await expect(factValue({ card, label: 'Held messages' })).toHaveText('3');
@@ -205,7 +207,7 @@ test.describe('held counts on desktop', () => {
   test('status card Refresh issues a second held-messages read', async ({ page }) => {
     const mock = await setup({ page });
 
-    await page.goto('/#delivery');
+    await page.goto('/#routing');
     const card = statusCard(page);
     await expect(factValue({ card, label: 'Held messages' })).toHaveText('0');
     await expect.poll(() => heldReads(mock)).toBe(1);
@@ -217,7 +219,7 @@ test.describe('held counts on desktop', () => {
 
   test('Release failed: empty state', async ({ page }) => {
     const emptyMock = await setup({ page });
-    await page.goto('/#delivery');
+    await page.goto('/#activity');
     const log = page.getByRole('region', { name: 'Delivery log' });
     await log.getByRole('button', { name: 'Release failed', exact: true }).click();
     await expect(log.getByText(/^No release failures\./)).toBeVisible();
@@ -233,7 +235,7 @@ test.describe('held counts on desktop', () => {
     );
     const mock = await setup({ page, seed: { heldFailures: { failures, total: 63 } } });
 
-    await page.goto('/#delivery');
+    await page.goto('/#activity');
     const log = page.getByRole('region', { name: 'Delivery log' });
     await log.getByRole('button', { name: 'Release failed', exact: true }).click();
     await expect(log.getByText('Showing the newest 50 of 63 release failures.')).toBeVisible();
@@ -321,7 +323,7 @@ test.describe('held counts at 390px', () => {
       },
     });
 
-    await page.goto('/#delivery');
+    await page.goto('/#activity');
     const log = page.getByRole('region', { name: 'Delivery log' });
     await log.getByRole('button', { name: 'Filter deliveries', exact: true }).click();
     await page.getByRole('menuitemradio', { name: 'Release failed', exact: true }).click();
