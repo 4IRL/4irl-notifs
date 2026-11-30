@@ -336,8 +336,12 @@ test.describe('Tab row at 320px', () => {
       clientWidth: element.clientWidth,
     }));
     expect(overflow.scrollWidth).toBeGreaterThan(overflow.clientWidth);
+    // setup() selects Apps, which sits after Overview and may scroll the row; start from scroll 0.
+    await tablistOf(page).evaluate((element) => {
+      element.scrollLeft = 0;
+    });
     await expect.poll(() => fadeOpacity(fadeOf({ page, side: 'end' }))).toBe('1');
-    expect(await fadeOpacity(fadeOf({ page, side: 'start' }))).toBe('0');
+    await expect.poll(() => fadeOpacity(fadeOf({ page, side: 'start' }))).toBe('0');
     await expectNoPageOverflow(page);
   });
 
