@@ -17,6 +17,7 @@ export const SMOKE_CHANNEL = 'all';
 export const SMOKE_TITLE = '4IRL smoke test';
 export const SUBMIT_WAIT_SECONDS = 10;
 
+const BROADCAST_DESTINATION = '@broadcast';
 const READY_TIMEOUT_MS = 30000;
 const READY_INTERVAL_MS = 1000;
 const REQUEST_TIMEOUT_MS = 15000;
@@ -55,6 +56,18 @@ export function buildEnvelope({ appId, email, channel, idempotencyKey, body }) {
   return {
     app_id: appId,
     to: { recipient: email },
+    channel,
+    idempotency_key: idempotencyKey,
+    payload: { n: 1 },
+    display: { title: SMOKE_TITLE, body },
+  };
+}
+
+/** The POST /v1/messages envelope for a to.broadcast message. */
+export function buildBroadcastEnvelope({ appId, channel, idempotencyKey, body }) {
+  return {
+    app_id: appId,
+    to: { broadcast: true },
     channel,
     idempotency_key: idempotencyKey,
     payload: { n: 1 },
@@ -273,6 +286,73 @@ export async function runSmokeTest({
     }
     if (!found) {
       throw new StepError('read subscriber topic', `message not found on ${topic}`);
+    }
+
+    // 8. Deliver a to.broadcast message and read it from the app's broadcast topic.
+    const broadcastMs = now();
+    const broadcastBody = `notif-smoke-test broadcast ${Math.floor(broadcastMs / 1000)}`;
+    const broadcastSubmitted = await call(
+      'POST',
+      `${deliveryUrl}/v1/messages?wait=${SUBMIT_WAIT_SECONDS}`,
+      {
+        token: state.dak,
+        body: buildBroadcastEnvelope({
+          appId: SMOKE_APP_ID,
+          channel: SMOKE_CHANNEL,
+          idempotencyKey: `smoke-bcast-${broadcastMs}`,
+          body: broadcastBody,
+        }),
+        timeoutMs: SUBMIT_WAIT_SECONDS * 1000 + SUBMIT_EXTRA_TIMEOUT_MS,
+      },
+    );
+    if (broadcastSubmitted.status !== 202) {
+      throw new StepError('submit broadcast', errorSummary(broadcastSubmitted));
+    }
+    const broadcastDeliveries = broadcastSubmitted.payload?.message?.deliveries;
+    if (!Array.isArray(broadcastDeliveries) || broadcastDeliveries.length !== 1) {
+      throw new StepError(
+        'submit broadcast',
+        `expected exactly 1 delivery, got ${broadcastDeliveries?.length}`,
+      );
+    }
+    if (
+      broadcastDeliveries[0].destination !== BROADCAST_DESTINATION ||
+      broadcastDeliveries[0].state !== 'delivered'
+    ) {
+      throw new StepError(
+        'submit broadcast',
+        `delivery ${broadcastDeliveries[0].destination} state ${broadcastDeliveries[0].state}`,
+      );
+    }
+    const broadcastTopic = `${SMOKE_APP_ID}-broadcast`;
+    const broadcastDeadline = now() + NTFY_POLL_TIMEOUT_MS;
+    let broadcastFound = false;
+    for (;;) {
+      try {
+        const polled = await call('GET', `${ntfyUrl}/${broadcastTopic}/json?poll=1&since=all`, {
+          token: subscriberToken,
+        });
+        broadcastFound = polled.text
+          .split('\n')
+          .filter((line) => line.trim() !== '')
+          .some((line) => {
+            try {
+              const event = JSON.parse(line);
+              return event.title === SMOKE_TITLE && event.message === broadcastBody;
+            } catch {
+              return false;
+            }
+          });
+      } catch {
+        broadcastFound = false;
+      }
+      if (broadcastFound || now() >= broadcastDeadline) {
+        break;
+      }
+      await sleep(NTFY_POLL_INTERVAL_MS);
+    }
+    if (!broadcastFound) {
+      throw new StepError('read broadcast topic', `message not found on ${broadcastTopic}`);
     }
   } catch (error) {
     if (error instanceof StepError) {
