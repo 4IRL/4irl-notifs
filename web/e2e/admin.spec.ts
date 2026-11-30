@@ -4523,8 +4523,16 @@ test.describe('admin UI task tabs', () => {
           ownerAppId: LONG_OWNER_APP_ID,
         }),
       ],
-      deliveries: { dead: [deliveryWire({ id: 7 })] },
-      scheduled: [scheduledWire({ id: 'msg-1', key: `digest-${'x'.repeat(40)}` })],
+      deliveries: {
+        dead: [
+          deliveryWire({ id: 7 }),
+          deliveryWire({ id: 8, targetKind: 'broadcast', destination: '@broadcast' }),
+        ],
+      },
+      scheduled: [
+        scheduledWire({ id: 'msg-1', key: `digest-${'x'.repeat(40)}` }),
+        scheduledWire({ id: 'msg-2', key: 'announce-all', broadcast: true }),
+      ],
       cancelError: { status: 503, message: 'delivery-service-unavailable-'.repeat(12) },
       attempts: {
         7: [
@@ -4544,6 +4552,7 @@ test.describe('admin UI task tabs', () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto('/#activity');
     const log = page.getByRole('region', { name: 'Delivery log' });
+    await expect(log.getByText('Broadcast', { exact: true })).toBeVisible();
     await log.getByRole('button', { name: 'Show attempts for delivery 7', exact: true }).click();
     await expect(log.getByText(longSnippet.trim())).toBeVisible();
 

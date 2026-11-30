@@ -482,6 +482,16 @@ export function DeliveryLog({ client }: DeliveryLogProps): JSX.Element {
                               })}
                             </span>
                           </>
+                        ) : delivery.targetKind === 'broadcast' ? (
+                          <>
+                            <span className="delivery-log__pill delivery-log__pill--neutral">
+                              {strings.deliveryBroadcastPill}
+                            </span>{' '}
+                            <span className="delivery-log__mono">{delivery.destination}</span>
+                            <span className="delivery-log__sub">
+                              {strings.deliveryBroadcastSub}
+                            </span>
+                          </>
                         ) : (
                           <>
                             <span className="delivery-log__name">{delivery.destination}</span>
@@ -517,7 +527,11 @@ export function DeliveryLog({ client }: DeliveryLogProps): JSX.Element {
                               dialogTitle={strings.replayDeliveryDialogTitle}
                               dialogItem={{ label: strings.dialogItemDelivery, value: `${id}` }}
                               tone="primary"
-                              confirmNotice={strings.replayDeliveryNotice}
+                              confirmNotice={
+                                delivery.targetKind === 'broadcast'
+                                  ? strings.replayBroadcastNotice
+                                  : strings.replayDeliveryNotice
+                              }
                               className="delivery-log__button"
                               busy={busyIds[id] === true}
                               busyLabel={strings.replayingDelivery}

@@ -313,6 +313,51 @@ describe('DeliveryLog', () => {
     expect(screen.getAllByText(strings.deliveryPersonalPill)).toHaveLength(1);
   });
 
+  it('marks a broadcast delivery with a Broadcast pill, @broadcast and the sub line, no hash', async () => {
+    const client = buildClient({
+      listDeliveries: vi.fn().mockResolvedValue([
+        buildDelivery({
+          id: 41,
+          destination: '@broadcast',
+          targetKind: 'broadcast',
+          personHash: null,
+        }),
+        buildDelivery({ id: 42 }),
+        buildDelivery({ id: 43, destination: '@recipient', targetKind: 'recipient' }),
+      ]),
+    });
+    render(<DeliveryLog client={client} />);
+
+    expect(await screen.findByText(strings.deliveryBroadcastPill)).toBeInTheDocument();
+    expect(screen.getAllByText(strings.deliveryBroadcastPill)).toHaveLength(1);
+    expect(screen.getAllByText('@broadcast')).toHaveLength(1);
+    expect(screen.getAllByText(strings.deliveryBroadcastSub)).toHaveLength(1);
+    expect(screen.queryAllByText(strings.deliveryPersonalPill)).toHaveLength(0);
+    expect(screen.getByText('chores_hook')).toBeInTheDocument();
+  });
+
+  it('offers Replay on a dead broadcast with the broadcast confirm notice', async () => {
+    const user = userEvent.setup();
+    const client = buildClient({
+      listDeliveries: vi.fn().mockResolvedValue([
+        buildDelivery({
+          id: 44,
+          destination: '@broadcast',
+          targetKind: 'broadcast',
+          deadReason: 'no_publisher',
+        }),
+      ]),
+    });
+    render(<DeliveryLog client={client} />);
+
+    await user.click(
+      await screen.findByRole('button', { name: strings.replayDelivery({ id: 44 }) }),
+    );
+    const dialog = screen.getByRole('dialog', { name: strings.replayDeliveryDialogTitle });
+    expect(within(dialog).getByText(strings.replayBroadcastNotice)).toBeInTheDocument();
+    expect(within(dialog).queryByText(strings.replayDeliveryNotice)).toBeNull();
+  });
+
   it('shows opted out with no Replay and the person opted out hint', async () => {
     const client = buildClient({
       listDeliveries: vi.fn().mockResolvedValue([

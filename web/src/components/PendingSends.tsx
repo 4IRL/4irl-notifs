@@ -275,6 +275,14 @@ export function PendingSends({ client }: PendingSendsProps): JSX.Element {
   }
 
   function renderDestinations(item: ScheduledMessageSummary): JSX.Element {
+    if (item.broadcast) {
+      return (
+        <>
+          <span className="pending-sends__name">{strings.pendingBroadcastName}</span>
+          <span className="pending-sends__sub">{strings.pendingBroadcastDetail}</span>
+        </>
+      );
+    }
     if (item.recipient) {
       return (
         <>

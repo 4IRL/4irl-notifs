@@ -46,6 +46,8 @@ interface ChannelWarningParams {
   channel: string;
 }
 
+const broadcastAudience = 'ntfy · all app subscribers';
+
 export const strings = {
   appTitle: '4IRL Notifications Admin',
 
@@ -82,6 +84,7 @@ export const strings = {
   appRemovedResult: ({ appId }: { appId: string }): string => `Removed ${appId}.`,
   replayDeliveryDialogTitle: 'Replay delivery?',
   replayDeliveryNotice: 'Sends the same message to the destination again.',
+  replayBroadcastNotice: 'Sends the same message to every subscriber of the app again.',
   dialogItemDestination: 'Destination',
   dialogItemRoute: 'Route',
   disableDestinationDialogTitle: 'Disable destination?',
@@ -570,6 +573,8 @@ export const strings = {
   personOptedOut: 'person opted out',
   deliveryPersonalEndpoint: ({ id }: { id: string }): string => `#${id}`,
   deliveryPersonalPill: 'Personal',
+  deliveryBroadcastPill: 'Broadcast',
+  deliveryBroadcastSub: broadcastAudience,
   deliveryPersonalSub: ({ type, hash }: { type: string; hash: string | null }): string =>
     hash === null ? type : `${type} · ${hash}`,
 
@@ -593,6 +598,8 @@ export const strings = {
   pendingStateScheduled: 'Scheduled',
   pendingStateDue: 'Due',
   pendingReleasing: 'releasing',
+  pendingBroadcastName: 'broadcast',
+  pendingBroadcastDetail: broadcastAudience,
   pendingRecipientName: 'recipient',
   pendingRecipientDetail: 'ntfy · personal topic',
   cancelSend: 'Cancel send',

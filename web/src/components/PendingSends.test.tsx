@@ -39,6 +39,7 @@ function buildScheduled(
     deliverAt: '2099-01-01T08:00:00Z',
     createdAt: '2026-10-17T21:30:00Z',
     recipient: false,
+    broadcast: false,
     destinations: [{ name: 'ops_discord', type: 'discord' }],
     ...overrides,
   };
@@ -212,6 +213,7 @@ describe('PendingSends', () => {
     // The recipient row lists the personal topic, not a destination.
     expect(screen.getByText(strings.pendingRecipientName)).toBeInTheDocument();
     expect(screen.getByText(strings.pendingRecipientDetail)).toBeInTheDocument();
+    expect(screen.queryByText(strings.pendingBroadcastName)).toBeNull();
 
     const time = screen.getByText('2099-10-18 19:00 UTC');
     expect(time.tagName).toBe('TIME');
@@ -222,6 +224,22 @@ describe('PendingSends', () => {
     expect(created).toHaveAttribute('datetime', '2026-10-17T20:15:44.000Z');
     expect(created).toHaveAttribute('title', '2026-10-17T20:15:44.000Z');
     expect(status()).toBeEmptyDOMElement();
+  });
+
+  it('lists a scheduled broadcast with its name and detail and no destination', async () => {
+    const client = buildClient({
+      listScheduledMessages: vi
+        .fn()
+        .mockResolvedValue(
+          listOf([buildScheduled({ messageId: 'bc', broadcast: true, destinations: [] })]),
+        ),
+    });
+    render(<PendingSends client={client} />);
+
+    expect(await screen.findByText(strings.pendingBroadcastName)).toBeInTheDocument();
+    expect(screen.getByText(strings.pendingBroadcastDetail)).toBeInTheDocument();
+    expect(screen.queryByText('ops_discord')).toBeNull();
+    expect(screen.queryByText(strings.pendingRecipientName)).toBeNull();
   });
 
   it('shows the empty state', async () => {
