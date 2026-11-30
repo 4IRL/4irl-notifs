@@ -21,6 +21,16 @@ const serverSource = readRepoFile('delivery-api/internal/httpapi/server.go');
 const DOOR_HEADING = '## Provisioning your users through the door';
 const LOGIN_HEADING = '## Subscriber login — the generated password';
 const BROADCAST_HEADING = '## Broadcast / site-wide announcements';
+// The section must describe sending a broadcast through delivery-api, and must no longer call it
+// unsupported or link the old tracking issue. Forbidden entries are exact phrases.
+const BROADCAST_REQUIRED_NEEDLES = [
+  'to.broadcast',
+  'POST /v1/messages',
+  '429',
+  'Retry-After',
+  '/v1/admin/messages',
+];
+const BROADCAST_FORBIDDEN_PHRASES = ['issues/174', '#174', 'not available yet', 'unsupported'];
 
 const DOOR_ROUTES = [
   'provision',
@@ -387,14 +397,17 @@ export function identifierProblems(docText) {
 export function broadcastProblems(docText) {
   const section = fencedSectionOf(docText, BROADCAST_HEADING);
   if (section === null) return ['broadcast section missing'];
-  return ['#174', 'issues/174'].filter((needle) => !section.includes(needle));
+  const missing = BROADCAST_REQUIRED_NEEDLES.filter((needle) => !section.includes(needle));
+  const lowered = section.toLowerCase();
+  const stale = BROADCAST_FORBIDDEN_PHRASES.filter((phrase) => lowered.includes(phrase));
+  return [...missing, ...stale];
 }
 
 test('door sections contain no real identifiers', () => {
   assert.deepEqual(identifierProblems(guideDoc), []);
 });
 
-test('the broadcast section links the tracking issue #174', () => {
+test('the broadcast section documents sending with the cap and no longer says unsupported', () => {
   assert.deepEqual(broadcastProblems(guideDoc), []);
 });
 
@@ -606,8 +619,17 @@ test('negative self-test: identifier, broadcast, floor and comment checks fire',
   assert.ok(identifierProblems(sectionDoc('team.cloudflareaccess.com')).length > 0);
 
   const broadcast = (body) => `${BROADCAST_HEADING}\n\n${body}\n`;
-  assert.deepEqual(broadcastProblems(broadcast('see #174 at issues/174')), []);
-  assert.deepEqual(broadcastProblems(broadcast('no link')), ['#174', 'issues/174']);
+  const complete =
+    'Send to.broadcast on POST /v1/messages; over the cap is 429 with Retry-After. ' +
+    'POST /v1/admin/messages refuses it. A 503 means the limit unavailable.';
+  assert.deepEqual(broadcastProblems(broadcast(complete)), []);
+  assert.deepEqual(broadcastProblems(broadcast(complete.replace('429', '4xx'))), ['429']);
+  assert.deepEqual(broadcastProblems(broadcast(`${complete} See issues/174.`)), ['issues/174']);
+  assert.deepEqual(broadcastProblems(broadcast(`${complete} It is Unsupported.`)), ['unsupported']);
+  assert.deepEqual(broadcastProblems(broadcast(`${complete} Tracked in #174.`)), ['#174']);
+  assert.deepEqual(broadcastProblems(broadcast(`${complete} not available yet`)), [
+    'not available yet',
+  ]);
   assert.deepEqual(broadcastProblems('nothing'), ['broadcast section missing']);
 
   // A heading hidden in an HTML comment does not satisfy the floor.

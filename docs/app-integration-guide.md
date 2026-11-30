@@ -774,7 +774,7 @@ Every row except the exchange and `/readyz` also returns the key errors above (`
 | Method and path                                              | Request                       | Success                                                  | Errors                                                                          |
 | ------------------------------------------------------------ | ----------------------------- | -------------------------------------------------------- | ------------------------------------------------------------------------------- |
 | `POST /v1/app-identity/exchange` (Access token only, no key) | `{"app_id","token":"<GitHub OIDC JWT>"}` or, for a registrar workflow, `{"name","token":"<GitHub OIDC JWT>"}` (exactly one of `app_id` / `name`); the `name` form may add `display_name` (stored on create and updated by each later exchange for an owned app, see "Display name") | `202 {"status":"pending","request_id"}` (awaits operator approval) or `200 {"status":"issued","app_id","key","key_id"}` (the plaintext key, once; `app_id` is `prefix + name` in registrar form) | 400 malformed body, `invalid app_id` (including the reserved id `everyone`), `token is required`, `invalid name`, `invalid display_name`, `display_name requires name` or `send exactly one of app_id or name`, 401 `invalid identity token`, 403 `identity does not match the approved binding` / `app id is not owned by this registrar`, 409 `app id is reserved by a registrar` (normal form, id inside a registrar prefix) / `registrar app limit reached` / `app id overlaps an approved app id` / `registration changed, retry`, 429 `too many pending identity requests`, 502 / 503 `app registry unavailable` (registrar auto-create, person-service), 503 `identity unavailable`. The `notifs-app` action calls this for you. |
-| `POST /v1/messages` (optional `?wait=0..10`)                 | envelope JSON (see Envelope)  | `202 {"message":{…},"duplicate":bool,"replaced":bool}` (status `unrouted`, with `deliveries: []`, when holding is on and no route matched) | 400 validation, 409 `destination disabled`, 413, 422 `no destination matched` (holding off) / `app has no ntfy publisher` / `personal destination not available for recipient`, 429 (`too many held messages`, `held message capacity reached`, scheduled caps), 503 `messages unavailable` |
+| `POST /v1/messages` (optional `?wait=0..10`)                 | envelope JSON (see Envelope)  | `202 {"message":{…},"duplicate":bool,"replaced":bool}` (status `unrouted`, with `deliveries: []`, when holding is on and no route matched) | 400 validation, 409 `destination disabled`, 413, 422 `no destination matched` (holding off) / `app has no ntfy publisher` / `personal destination not available for recipient`, 429 (`broadcast rate limit exceeded` + `Retry-After`, `too many held messages`, `held message capacity reached`, scheduled caps), 503 `messages unavailable` / `broadcast limit unavailable`. `to.broadcast: true` sends an app-wide broadcast (see "Broadcast / site-wide announcements") |
 | `GET /v1/messages/{id}?app_id=<app>`                         | none                          | `200 {"message":{…}}`                                    | 400 `app_id is required`, 404 `message not found`                               |
 | `GET /v1/messages?app_id=<app>&idempotency_key=<key>`        | none                          | `200 {"message":{…}}`                                    | 400, 404                                                                        |
 | `DELETE /v1/messages/{id}?app_id=<app>` or `DELETE /v1/messages?app_id=<app>&idempotency_key=<key>` | none | `200 {"message_id","cancelled":bool,"status"}` (idempotent) | 400                                          |
@@ -933,7 +933,7 @@ The HTTP status stays `200` even when `heartbeat_checker.stale` or `heartbeat_pr
 | `POST /v1/admin/apps/{app_id}/deprovision`           | `{ "app_id" }` repeating the path app_id (confirmation)                                       | `200 {"app_id","removed","unbound","deleted":{"checks","routes","destinations","orphaned_routes","orphaned_checks","held_messages","personal_opt_ins","personal_destinations"}}` (irreversible, idempotent) | 400 `invalid app_id`, `invalid JSON body` or `body app_id must repeat the path app_id` (missing or different), 409 `publisher mint already in progress, retry`, 502 `provisioning-api teardown failed`, 503 `app teardown unavailable` (or `provisioning unavailable` when teardown is not configured) |
 | `GET /v1/admin/apps/{app_id}/ntfy-publisher`         | none                                                                                          | `200 {"publisher":{…}}` (never the token)        | 404 when none is stored                                                      |
 | `DELETE /v1/admin/apps/{app_id}/ntfy-publisher`      | none                                                                                          | `204` (idempotent)                               |                                                                              |
-| `POST /v1/admin/messages`                            | the `POST /v1/messages` envelope, any `app_id` (optional `?wait=0..10`)                       | `202`, same as `POST /v1/messages`               | as `POST /v1/messages`, no key needed (admin send-test uses it)              |
+| `POST /v1/admin/messages`                            | the `POST /v1/messages` envelope, any `app_id` (optional `?wait=0..10`)                       | `202`, same as `POST /v1/messages`               | as `POST /v1/messages`, no key needed (admin send-test uses it), plus 400 `to.broadcast is only accepted on POST /v1/messages with an app key` |
 | `GET /v1/admin/app-identity/requests`                | none                                                                                          | `200 {"requests":[…]}` (pending first, then rejected from the last 30 days); each carries `"kind":"app"\|"registrar"` and `"app_id": string\|null` (null for a registrar request) |                                                  |
 | `POST /v1/admin/app-identity/requests/{id}/approve`  | none                                                                                          | `201 {"binding":{…}}` (the request is deleted)   | 400 `invalid request id`, 404 `request does not exist`, 409 `request is not pending` / `request is a registrar request` / `app id is reserved by a registrar` / `app id is reserved` (the people directory's `everyone`) / `app already bound` / `workflow identity already bound` / `app id overlaps an approved app id` / `registration request changed during approval`, 502 / 503 `app registry unavailable` |
 | `POST /v1/admin/app-identity/requests/{id}/approve-registrar` | `{"prefix":"hosted_"}` (strict JSON)                                                 | `201 {"registrar":{id, prefix, github_repository, github_repository_id, github_owner_id, workflow_path, git_ref, environment, approved_at, app_count, app_limit}}` (the request and its sibling pending requests are deleted; pending app requests inside the prefix are rejected) | 400 `invalid request id` / `invalid prefix` (grammar `^[a-z0-9][a-z0-9_]{0,30}_$`, any prefix starting with `platform_`, stem `everyone`), 404 `request does not exist`, 409 `request is not pending` / `request is not a registrar request` / `prefix already used` / `prefix overlaps an approved app id or registrar` / `workflow identity already bound` |
@@ -1031,8 +1031,16 @@ with `"state":"up"`.
 
 - **Safe to retry with the same body:** a network error, a timeout, any `5xx`, and `503`. Keep the same
   `idempotency_key`; a duplicate comes back flagged `"duplicate": true` and never sends twice.
+- **Retry after waiting:** `429 "broadcast rate limit exceeded"` carries `Retry-After`; wait that many
+  seconds, then retry with the same `idempotency_key` (a broadcast that was accepted in the meantime comes
+  back as a duplicate, so it never sends twice). Also `503 "broadcast limit unavailable"`, which has no
+  `Retry-After`: retry with backoff and the same `idempotency_key` (nothing was stored, and a failed attempt
+  normally does not use a slot).
 - **Do not retry unchanged:** `400`, `404`, `409`, `413`, `422` (fix the request or the operator setup
-  first), and `429` (a scheduled-message cap, not a transient error).
+  first), and `429` `too many scheduled messages` / `scheduled message capacity reached` (a
+  scheduled-message cap, not a transient error; it has no `Retry-After`). The held-message `429` texts
+  (`too many held messages`, `held message capacity reached`) are not retried unchanged either, so tell the
+  `429`s apart by error text, not by status alone.
 - **A `202` is not delivery.** Without `?wait`, or when a delivery is still `pending`, read
   `GET /v1/messages/{id}?app_id=` until each `deliveries[].state` is final (`delivered` or `dead`).
 - **A `dead` delivery is a destination problem, not a reason to resend.** `dead_reason` and
@@ -1340,10 +1348,48 @@ Authorization: Bearer tk_<subscriber-token>
 
 The grant is removed when the user is deprovisioned, so a departed user stops receiving broadcasts.
 
-**Sending** a broadcast has no supported path through delivery-api today: there is no delivery-api
-route for it and apps hold no publisher credential. This is tracked in
-[4IRL/4irl-notifs#174](https://github.com/4IRL/4irl-notifs/issues/174). Until that lands, do not plan
-site-wide announcements on this service.
+**Sending** goes through delivery-api with your `dak_` key. Post the envelope to `POST /v1/messages` with
+`to.broadcast: true` (no `to.destination`, no `to.recipient`); delivery-api publishes it once to
+`{app_id}-broadcast` with the app's sealed publisher token:
+
+```json
+{
+  "app_id": "urls4irl",
+  "channel": "announcements",
+  "idempotency_key": "maintenance-2026-12-01",
+  "to": { "broadcast": true },
+  "payload": {},
+  "display": { "title": "Scheduled maintenance", "body": "The site is read-only from 02:00 UTC." }
+}
+```
+
+- **Reach:** every user subscribed to `{app_id}-broadcast` (Announcements), within ntfy's cache window.
+  A user who subscribes later may still see a recent one.
+- **Requirements:** a renderable `display` (a title or body) and an app ntfy publisher (mint it first, see
+  "Mint or rotate the publisher"); without a publisher the send is `422 app has no ntfy publisher`.
+  `app_id` plus `-broadcast` must fit in 64 characters, otherwise `400`.
+- **One delivery row:** the message has a single synthetic `@broadcast` delivery. There is no recipient
+  count, because ntfy does not report how many subscribers received it.
+- **Cap:** 10 broadcasts per app per rolling hour. Over the cap is
+  `429 {"error":"broadcast rate limit exceeded"}` and it always carries `Retry-After` (whole seconds, at
+  least 1). If the limiter store is unavailable the send is refused with
+  `503 {"error":"broadcast limit unavailable"}` (no `Retry-After`; nothing is stored). The scheduled-message
+  caps are also `429`s but carry no `Retry-After` and have other texts (`too many scheduled messages`,
+  `scheduled message capacity reached`): tell them apart by the body text.
+- **Idempotency:** a replay of the same `idempotency_key` returns the stored message with
+  `"duplicate": true`, never sends twice and does not count toward the cap.
+- **Scheduling:** `deliver_at` works; the slot is taken when the message is accepted, and cancelling a
+  scheduled broadcast does not give it back. A scheduled message refused by the scheduled-message caps does
+  not use a slot, and neither does a request that ends as a duplicate or fails after reserving.
+- **Switching costs a slot:** changing a scheduled message into a broadcast takes a slot; changing a
+  scheduled broadcast back into a normal message does not return it, and switching to broadcast again takes
+  another. Avoid flipping a scheduled message back and forth.
+- **Retries:** delivery is at least once, so after a retry of a failed publish subscribers may see a repeat.
+- **Operator route:** `POST /v1/admin/messages` refuses `to.broadcast` with `400`; only an app key sends
+  a broadcast. An operator replay of a dead broadcast is allowed and does not count toward the cap.
+- **Authorize your own users.** Anyone who can trigger your backend to send a broadcast reaches every
+  subscriber of the app. Decide in your app which of your users may do so; delivery-api only checks your
+  key and the cap.
 
 ---
 
@@ -1376,7 +1422,8 @@ token alone is no longer enough.
 | `app_id`          | yes      | `^[a-z0-9][a-z0-9_]{0,62}$`                                                                |
 | `channel`         | yes      | `^[a-z0-9][a-z0-9_]{0,31}$` (exact name, no wildcards)                                     |
 | `idempotency_key` | yes      | 1-200 printable, non-space ASCII characters                                                |
-| `to`              | no       | `{"destination": "<name>"}` or `{"recipient": "<email or person_hash>"}`, never both; empty fans out through the routes |
+| `to`              | no       | `{"destination": "<name>"}`, `{"recipient": "<email or person_hash>"}` or `{"broadcast": true}`, never a combination; empty fans out through the routes |
+| `to.broadcast`    | no       | `true` publishes once to `{app_id}-broadcast` (see "Broadcast / site-wide announcements"); app key on `POST /v1/messages` only (`POST /v1/admin/messages` refuses it); `false` counts as absent; not combined with `to.destination`, `to.recipient`, `to.via` or `to.personal_destination_ids` |
 | `to.via`          | no       | with `to.recipient` only: `ntfy` (default when absent or `null`), `personal` or `both`; case-sensitive, an empty string is `400` (see "Recipients" and "Choosing where a recipient message goes") |
 | `to.personal_destination_ids` | no | with `to.recipient` only: ids of the person's personal destinations; required (1-50 unique positive integers) for `via` `personal` and `both`, refused for `ntfy`; `[]` counts as absent |
 | `critical`        | no       | boolean, recorded only (see `critical` below)                                              |
@@ -1387,7 +1434,10 @@ token alone is no longer enough.
 Validation is checked in a fixed order (`app_id`, `channel`, `idempotency_key`, `to`, `deliver_at`,
 `payload`, `display`) and the first failure is returned as `400 {"error":"<message>"}`, for example
 `invalid app_id`, `invalid channel`, `invalid idempotency_key`, `invalid to.destination`,
-`to.destination and to.recipient cannot both be set`, `to.recipient must be an email or person_hash`,
+`to.destination and to.recipient cannot both be set`,
+`to.broadcast cannot be combined with to.destination or to.recipient`,
+`app_id is too long for a broadcast topic (app_id + "-broadcast" must be at most 64 characters)`,
+`to.recipient must be an email or person_hash`,
 `to.via requires to.recipient` (also returned for `to.personal_destination_ids` without a recipient),
 `invalid to.via`, `to.personal_destination_ids not allowed for to.via ntfy`,
 `to.personal_destination_ids required for to.via`, `invalid to.personal_destination_ids` (non-positive,
@@ -1531,6 +1581,7 @@ status `unrouted` in the `202` response; `onboard verify` reports it as `fail: u
 | Status | Body `error`                                                                 | Meaning                                                    |
 | ------ | ---------------------------------------------------------------------------- | ---------------------------------------------------------- |
 | 400    | a validation message above, `invalid JSON body`, `invalid wait`, `unknown destination` | Fix the request                                  |
+| 400    | `to.broadcast is only accepted on POST /v1/messages with an app key`         | `POST /v1/admin/messages` refuses `to.broadcast` |
 | 401    | `app key required`, `invalid app key`                                        | Missing or malformed `Authorization: Bearer dak_...`, or an unknown, revoked, unbound or past-grace key |
 | 403    | `app_id does not match app key`                                              | The `app_id` names another app than the key's              |
 | 409    | `destination disabled`                                                       | `to.destination` is disabled                               |
@@ -1538,9 +1589,11 @@ status `unrouted` in the `202` response; `onboard verify` reports it as `fail: u
 | 422    | `no destination matched`, `app has no ntfy publisher`, `destination type not yet supported`, `personal destination not available for recipient` | No route/destination/publisher can take it. With holding on, an app-key send that matches no route is `202 unrouted` instead (see Unrouted messages), but the operator send-test still gets `no destination matched` |
 | 429    | `too many held messages`                                                     | The app already holds the maximum held messages (see Unrouted messages) |
 | 429    | `held message capacity reached`                                              | All apps together hold the maximum held messages (see Unrouted messages) |
+| 429    | `broadcast rate limit exceeded` + `Retry-After`                              | The app sent 10 broadcasts in the last hour; wait `Retry-After` seconds, retry with the same key |
 | 429    | `too many scheduled messages`                                                | The app already holds the maximum scheduled messages (see Deferred send) |
 | 429    | `scheduled message capacity reached`                                         | All apps together hold the maximum scheduled messages (see Deferred send) |
 | 503    | `messages unavailable`, `identity unavailable`                               | delivery-api is up but cannot accept messages, or cannot check the key (fails closed) |
+| 503    | `broadcast limit unavailable`                                                | The broadcast limiter is unavailable (fails closed, no `Retry-After`); retry with backoff and the same key |
 | 500    | `internal error`                                                             | Retry later; the cause is logged server-side               |
 
 Through Cloudflare Access an unauthorized token gets a Cloudflare `403`/redirect before reaching the API.
@@ -2344,7 +2397,8 @@ Notes:
 - [ ] Send notifications through delivery-api (`to.recipient`), with a `Title`.
 - [ ] User's client subscribes to `{app_id}-{person_hash}-all` with the subscriber token.
 - [ ] Clients subscribe to `{app_id}-broadcast` (read grant added automatically at provision, returned as
-      `broadcast_topic`). Sending broadcasts is not available yet (#174).
+      `broadcast_topic`). Broadcasts are sent with `to.broadcast: true` on `POST /v1/messages` (10 per app
+      per hour; see "Broadcast / site-wide announcements").
 - [ ] On opt-out / account deletion: call `POST /v1/apps/{app_id}/deprovision` with the `person_hash`.
 - [ ] Always display a `password` returned by provision (shown once, never stored or logged,
       `Cache-Control: no-store` honoured), and offer "Generate a new password" via
