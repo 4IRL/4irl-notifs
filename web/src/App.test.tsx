@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ComponentProps } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -6,8 +6,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
 import { ApiError } from './api/client';
 import type { ApiClient } from './api/client';
+import { DEFAULT_DELIVERIES_LIMIT } from './api/deliveryClient';
 import type { DeliveryApiClient, DestinationSummary, HeldMessages } from './api/deliveryClient';
 import type { PersonApiClient } from './api/personClient';
+import { TICK_MS } from './components/heartbeatRowState';
 import { strings } from './strings';
 
 // buildFakeClient returns an ApiClient test double with vi.fn() methods,
@@ -1380,12 +1382,15 @@ describe('App tabs', () => {
     expect(deliveryClient.listDestinations).toHaveBeenCalledTimes(1);
     expect(deliveryClient.getReadiness).toHaveBeenCalledTimes(1);
 
+    // Returning to Overview runs one quiet refresh (the edge); re-opening Routing adds nothing.
     await user.click(tab(strings.tabOverview));
+    await waitFor(() => expect(deliveryClient.getReadiness).toHaveBeenCalledTimes(2));
     await user.click(tab(strings.tabRouting));
-    expect(deliveryClient.getReadiness).toHaveBeenCalledTimes(1);
+    await settle();
+    expect(deliveryClient.getReadiness).toHaveBeenCalledTimes(2);
   });
 
-  it('visiting Apps from the Overview landing makes only the identity load, no routing calls until Routing is visited', async () => {
+  it('visiting Apps from the Overview landing adds only the Apps identity load, no routing calls until Routing is visited', async () => {
     const user = userEvent.setup();
     const deliveryClient = buildFakeDeliveryClient();
     render(
@@ -1398,14 +1403,17 @@ describe('App tabs', () => {
     );
 
     expect(tab(strings.tabOverview)).toHaveAttribute('aria-selected', 'true');
-    await user.click(tab(strings.tabApps));
+    // The Overview attention list makes the first identity load; the Apps section makes the second.
     await waitFor(() => expect(deliveryClient.listIdentityRequests).toHaveBeenCalledTimes(1));
+    await user.click(tab(strings.tabApps));
+    await waitFor(() => expect(deliveryClient.listIdentityRequests).toHaveBeenCalledTimes(2));
     expect(deliveryClient.listDestinations).not.toHaveBeenCalled();
 
     await user.click(tab(strings.tabRouting));
     await waitFor(() => expect(deliveryClient.listDestinations).toHaveBeenCalledTimes(1));
+    await settle();
     expect(deliveryClient.getReadiness).toHaveBeenCalledTimes(1);
-    expect(deliveryClient.listIdentityRequests).toHaveBeenCalledTimes(1);
+    expect(deliveryClient.listIdentityRequests).toHaveBeenCalledTimes(2);
   });
 
   it('visiting People makes only the personal destinations load, no routing calls', async () => {
@@ -1545,11 +1553,16 @@ describe('App tabs', () => {
     render(<App client={buildFakeClient()} deliveryClient={deliveryClient} deliveryLogEnabled />);
 
     expect(tab(strings.tabOverview)).toHaveAttribute('aria-selected', 'true');
-    expect(deliveryClient.listDeliveries).not.toHaveBeenCalled();
+    // Only the Overview attention source loads (capped Dead count); the log itself waits for Activity.
+    await waitFor(() => expect(deliveryClient.listDeliveries).toHaveBeenCalledTimes(1));
+    expect(deliveryClient.listDeliveries).toHaveBeenLastCalledWith({
+      state: 'dead',
+      limit: DEFAULT_DELIVERIES_LIMIT,
+    });
 
     await user.click(tab(strings.tabActivity));
     expect(await screen.findByText('No dead deliveries.')).toBeInTheDocument();
-    expect(deliveryClient.listDeliveries).toHaveBeenCalledTimes(1);
+    expect(deliveryClient.listDeliveries).toHaveBeenCalledTimes(2);
     expect(deliveryClient.listDestinations).not.toHaveBeenCalled();
     expect(deliveryClient.getReadiness).not.toHaveBeenCalled();
     expect(deliveryClient.getHeldMessages).not.toHaveBeenCalled();
@@ -1890,7 +1903,11 @@ describe('App tabs', () => {
       await user.click(tab(strings.tabOverview));
       await screen.findByText(strings.deliveryStatusReady);
 
-      expect(deliveryClient.getReadiness).toHaveBeenCalledTimes(1);
+      // Heartbeats and Routing visits reuse the landing's load; only the Overview return (the
+      // quiet edge) adds one.
+      await waitFor(() => expect(deliveryClient.getReadiness).toHaveBeenCalledTimes(2));
+      await settle();
+      expect(deliveryClient.getReadiness).toHaveBeenCalledTimes(2);
     });
 
     it('a direct #heartbeats landing loads readiness once and a later Overview visit reuses it', async () => {
@@ -1937,7 +1954,8 @@ describe('App tabs', () => {
         identities.compareDocumentPosition(addApp) & Node.DOCUMENT_POSITION_FOLLOWING,
       ).toBeTruthy();
       expect(await screen.findByText(strings.identitiesRequestsEmpty)).toBeInTheDocument();
-      expect(deliveryClient.listIdentityRequests).toHaveBeenCalledTimes(1);
+      // One from the Overview attention list (the landing), one from the Apps section.
+      expect(deliveryClient.listIdentityRequests).toHaveBeenCalledTimes(2);
       expect(deliveryClient.listIdentityBindings).toHaveBeenCalledTimes(1);
     });
 
@@ -1956,7 +1974,8 @@ describe('App tabs', () => {
       expect(
         await screen.findByRole('heading', { name: strings.deliveryStatusHeading }),
       ).toBeInTheDocument();
-      expect(deliveryClient.listIdentityRequests).not.toHaveBeenCalled();
+      // The Overview attention list makes the one identity call; Routing adds none.
+      await waitFor(() => expect(deliveryClient.listIdentityRequests).toHaveBeenCalledTimes(1));
 
       await user.click(tab(strings.tabRouting));
       await screen.findByRole('heading', { name: strings.destinationsHeading });
@@ -1965,7 +1984,7 @@ describe('App tabs', () => {
       expect(
         within(routing).queryByRole('heading', { name: strings.deliveryStatusHeading }),
       ).toBeNull();
-      expect(deliveryClient.listIdentityRequests).not.toHaveBeenCalled();
+      expect(deliveryClient.listIdentityRequests).toHaveBeenCalledTimes(1);
     });
 
     it('is absent when the flag is off', async () => {
@@ -2063,7 +2082,8 @@ describe('App tabs', () => {
       );
 
       await screen.findByText(strings.deliveryStatusReady);
-      expect(deliveryClient.listHeartbeats).not.toHaveBeenCalled();
+      // The Overview attention list makes the first call (down checks); the section the second.
+      await waitFor(() => expect(deliveryClient.listHeartbeats).toHaveBeenCalledTimes(1));
 
       await user.click(tab(strings.tabHeartbeats));
       const checker = await screen.findByRole('heading', { name: strings.heartbeatCheckerLabel });
@@ -2073,7 +2093,7 @@ describe('App tabs', () => {
         checker.compareDocumentPosition(heartbeats) & Node.DOCUMENT_POSITION_FOLLOWING,
       ).toBeTruthy();
       expect(await screen.findByText(strings.heartbeatsEmpty)).toBeInTheDocument();
-      expect(deliveryClient.listHeartbeats).toHaveBeenCalledTimes(1);
+      expect(deliveryClient.listHeartbeats).toHaveBeenCalledTimes(2);
       expect(document.querySelectorAll('#heartbeats-heading')).toHaveLength(1);
       expect(document.querySelector('#app-panel-heartbeats #heartbeats-heading')).not.toBeNull();
 
@@ -2081,7 +2101,7 @@ describe('App tabs', () => {
       expect(screen.getByRole('tabpanel', { name: strings.tabRouting })).not.toContainElement(
         screen.getByRole('heading', { name: strings.heartbeatsHeading, hidden: true }),
       );
-      expect(deliveryClient.listHeartbeats).toHaveBeenCalledTimes(1);
+      expect(deliveryClient.listHeartbeats).toHaveBeenCalledTimes(2);
     });
 
     it('has no Heartbeats tab when heartbeatsEnabled is false', () => {
@@ -2133,7 +2153,8 @@ describe('App tabs', () => {
       expect(deliveryClient.getHeldMessages).toHaveBeenCalledTimes(1);
     });
 
-    it('Heartbeats-then-Routing makes one listDestinations and one getReadiness, with the card ready', async () => {
+    it('a direct Heartbeats-first landing makes one listDestinations and one getReadiness for Heartbeats and Routing, with the card ready on Overview', async () => {
+      window.history.replaceState(null, '', '/#heartbeats');
       const user = userEvent.setup();
       const deliveryClient = buildFakeDeliveryClient();
       render(
@@ -2457,13 +2478,13 @@ describe('App delivery refresh after Remove App and binding approval', () => {
         listApps: vi.fn().mockImplementation(() => Promise.resolve([{ ...urls4irlApp }])),
       }),
     });
-    expect(deliveryFetchCounts(deliveryClient)).toEqual([1, 1, 1, 1, 1]);
+    expect(deliveryFetchCounts(deliveryClient)).toEqual([1, 1, 2, 2, 1]);
 
     await removeUrls4irl(user);
 
-    await waitFor(() => expect(deliveryFetchCounts(deliveryClient)).toEqual([2, 2, 2, 2, 2]));
+    await waitFor(() => expect(deliveryFetchCounts(deliveryClient)).toEqual([2, 2, 3, 3, 2]));
     await settle();
-    expect(deliveryFetchCounts(deliveryClient)).toEqual([2, 2, 2, 2, 2]);
+    expect(deliveryFetchCounts(deliveryClient)).toEqual([2, 2, 3, 3, 2]);
   });
 
   it.each([400, 502])('re-requests none of the lists after a %i failure', async (status) => {
@@ -2487,7 +2508,7 @@ describe('App delivery refresh after Remove App and binding approval', () => {
       ),
     ).toBeInTheDocument();
     await settle();
-    expect(deliveryFetchCounts(deliveryClient)).toEqual([1, 1, 1, 1, 1]);
+    expect(deliveryFetchCounts(deliveryClient)).toEqual([1, 1, 2, 2, 1]);
   });
 
   it.each([409, 503])('re-requests all four lists after a %i failure', async (status) => {
@@ -2504,9 +2525,9 @@ describe('App delivery refresh after Remove App and binding approval', () => {
 
     await removeUrls4irl(user);
 
-    await waitFor(() => expect(deliveryFetchCounts(deliveryClient)).toEqual([2, 2, 2, 2, 2]));
+    await waitFor(() => expect(deliveryFetchCounts(deliveryClient)).toEqual([2, 2, 3, 3, 2]));
     await settle();
-    expect(deliveryFetchCounts(deliveryClient)).toEqual([2, 2, 2, 2, 2]);
+    expect(deliveryFetchCounts(deliveryClient)).toEqual([2, 2, 3, 3, 2]);
     expect(personClient.listApps).toHaveBeenCalledTimes(2);
     expect(client.listUsers).toHaveBeenCalledTimes(2);
   });
@@ -3620,5 +3641,625 @@ describe('App app display names context', () => {
     await waitFor(() => expect(failing.listApps).toHaveBeenCalled());
     await screen.findByText(strings.appsLoadError);
     expect(label()).toHaveTextContent('Renamed App urls4irl');
+  });
+});
+
+describe('App Overview needs attention', () => {
+  const STALE_READINESS = {
+    kind: 'ok' as const,
+    schemaVersion: 4,
+    expectedSchemaVersion: 4,
+    heartbeatChecker: { lastTickAt: '2026-10-19T09:00:00Z', stale: true },
+    lastMigrationFailure: null,
+  };
+  const deadRow = {
+    id: 7,
+    messageId: '01JA9X0000000000000007Q',
+    appId: 'chores4irl',
+    channel: 'digest',
+    destination: 'chores_hook',
+    destinationType: 'webhook' as const,
+    state: 'dead' as const,
+    deadReason: 'budget_exhausted',
+    attemptCount: 8,
+    lastStatusCode: 503,
+    nextAttemptAt: null,
+    deliveredAt: null,
+    createdAt: '2026-10-17T07:00:00Z',
+    updatedAt: '2026-10-17T08:12:44Z',
+    targetKind: 'destination' as const,
+    personHash: null,
+  };
+  const ghostUser = { userId: 'u_ghostghostgh2222', apps: ['ghost'], topicPatterns: [] };
+  const urls4irlApp = {
+    appId: 'urls4irl',
+    displayName: 'URLs4IRL',
+    description: null,
+    createdAt: '2026-07-25T10:00:00Z',
+  };
+
+  beforeEach(() => {
+    window.history.replaceState(null, '', '/');
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    window.history.replaceState(null, '', '/');
+  });
+
+  function tab(name: string) {
+    return screen.getByRole('tab', { name });
+  }
+
+  function callCount(mock: unknown): number {
+    return vi.mocked(mock as () => unknown).mock.calls.length;
+  }
+
+  function deadCallCount(deliveryClient: DeliveryApiClient): number {
+    return vi
+      .mocked(deliveryClient.listDeliveries)
+      .mock.calls.filter(([params]) => params.state === 'dead').length;
+  }
+
+  function attentionCounts(deliveryClient: DeliveryApiClient) {
+    return [
+      callCount(deliveryClient.listHeartbeats),
+      callCount(deliveryClient.listIdentityRequests),
+      callCount(deliveryClient.listDeliveries),
+    ];
+  }
+
+  function allSourcesProps(deliveryClient: DeliveryApiClient) {
+    return {
+      client: buildFakeClient(),
+      deliveryClient,
+      destinationsEnabled: true,
+      heartbeatsEnabled: true,
+      appIdentitiesEnabled: true,
+      deliveryLogEnabled: true,
+    };
+  }
+
+  async function clickRefresh(user: ReturnType<typeof userEvent.setup>) {
+    const button = screen.getByRole('button', { name: strings.deliveryStatusRefresh });
+    await waitFor(() => expect(button).not.toHaveAttribute('aria-disabled', 'true'));
+    await user.click(button);
+  }
+
+  function ghostPersonClient(overrides: Partial<PersonApiClient> = {}) {
+    return buildFakePersonClient({
+      listApps: vi.fn().mockImplementation(() => Promise.resolve([{ ...urls4irlApp }])),
+      ...overrides,
+    });
+  }
+
+  it('makes exactly one call per enabled source on the first Overview landing', async () => {
+    const deliveryClient = buildFakeDeliveryClient();
+    render(<App {...allSourcesProps(deliveryClient)} />);
+    await settle();
+
+    expect(attentionCounts(deliveryClient)).toEqual([1, 1, 1]);
+    expect(deliveryClient.listDeliveries).toHaveBeenCalledWith({
+      state: 'dead',
+      limit: DEFAULT_DELIVERIES_LIMIT,
+    });
+    expect(deliveryClient.getReadiness).toHaveBeenCalledTimes(1);
+  });
+
+  it('People then Overview runs one quiet refresh and touches no users, apps or held load', async () => {
+    const user = userEvent.setup();
+    const deliveryClient = buildFakeDeliveryClient();
+    const client = buildFakeClient();
+    const personClient = ghostPersonClient();
+    render(
+      <App
+        {...allSourcesProps(deliveryClient)}
+        client={client}
+        personClient={personClient}
+        appsEnabled
+      />,
+    );
+    await settle();
+    await user.click(tab(strings.tabPeople));
+    await settle();
+    await user.click(tab(strings.tabOverview));
+    expect(screen.queryByText(strings.deliveryStatusChecking)).toBeNull();
+    await settle();
+
+    expect(attentionCounts(deliveryClient)).toEqual([2, 2, 2]);
+    expect(deliveryClient.getReadiness).toHaveBeenCalledTimes(2);
+    expect(deliveryClient.getHeldMessages).toHaveBeenCalledTimes(1);
+    expect(client.listUsers).toHaveBeenCalledTimes(1);
+    expect(personClient.listApps).toHaveBeenCalledTimes(1);
+  });
+
+  it('card Refresh reloads every source, readiness and the held counts once', async () => {
+    const user = userEvent.setup();
+    const second = deferred<unknown>();
+    const deliveryClient = buildFakeDeliveryClient({
+      getReadiness: vi
+        .fn()
+        .mockResolvedValueOnce(STALE_READINESS)
+        .mockReturnValueOnce(second.promise),
+    });
+    render(
+      <App {...allSourcesProps(deliveryClient)} personClient={ghostPersonClient()} appsEnabled />,
+    );
+    await settle();
+    await clickRefresh(user);
+    // A non-quiet refresh nulls the readiness result: the card pill shows Checking until it settles.
+    await waitFor(() => expect(deliveryClient.getReadiness).toHaveBeenCalledTimes(2));
+    expect(screen.getAllByText(strings.deliveryStatusChecking).length > 0).toBe(true);
+    await act(async () => {
+      second.resolve(STALE_READINESS);
+    });
+    await settle();
+
+    expect(attentionCounts(deliveryClient)).toEqual([2, 2, 2]);
+    expect(deliveryClient.getReadiness).toHaveBeenCalledTimes(2);
+    expect(deliveryClient.getHeldMessages).toHaveBeenCalledTimes(2);
+  });
+
+  it('a Heartbeats tick reloads readiness only, never an attention source', async () => {
+    const deliveryClient = buildFakeDeliveryClient();
+    render(<App {...allSourcesProps(deliveryClient)} />);
+    await settle();
+    expect(screen.queryByText(strings.attentionChecking)).toBeNull();
+    expect(deliveryClient.getReadiness).toHaveBeenCalledTimes(1);
+
+    vi.useFakeTimers({
+      toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'],
+    });
+    await act(async () => {
+      fireEvent.click(tab(strings.tabHeartbeats));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    const baseline = attentionCounts(deliveryClient);
+    const readinessBaseline = callCount(deliveryClient.getReadiness);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(TICK_MS);
+    });
+
+    expect(callCount(deliveryClient.getReadiness)).toBe(readinessBaseline + 1);
+    expect(attentionCounts(deliveryClient)).toEqual(baseline);
+  });
+
+  it.each([
+    { destinationsEnabled: true, hint: strings.attentionUnprovisionedHintRefresh },
+    { destinationsEnabled: false, hint: strings.attentionUnprovisionedHintReload },
+  ])(
+    'shows the recovery hint when listUsers rejects (destinations $destinationsEnabled)',
+    async ({ destinationsEnabled, hint }) => {
+      render(
+        <App
+          client={buildFakeClient({ listUsers: vi.fn().mockRejectedValue(new Error('down')) })}
+          personClient={ghostPersonClient()}
+          deliveryClient={buildFakeDeliveryClient()}
+          appsEnabled
+          destinationsEnabled={destinationsEnabled}
+          deliveryLogEnabled
+        />,
+      );
+
+      expect(await screen.findByText(hint)).toBeInTheDocument();
+      const otherHint =
+        hint === strings.attentionUnprovisionedHintRefresh
+          ? strings.attentionUnprovisionedHintReload
+          : strings.attentionUnprovisionedHintRefresh;
+      expect(screen.queryByText(otherHint)).toBeNull();
+    },
+  );
+
+  it('makes no getReadiness call at the Overview edge in an apps-only build', async () => {
+    const user = userEvent.setup();
+    const deliveryClient = buildFakeDeliveryClient();
+    render(
+      <App
+        client={buildFakeClient()}
+        personClient={ghostPersonClient()}
+        deliveryClient={deliveryClient}
+        appsEnabled
+        pendingSendsEnabled
+      />,
+    );
+    await settle();
+    await user.click(tab(strings.tabApps));
+    await user.click(tab(strings.tabOverview));
+    await settle();
+
+    expect(deliveryClient.getReadiness).not.toHaveBeenCalled();
+  });
+
+  it('keeps the Stalled row and the checker block on their last value while a Refresh is pending', async () => {
+    const user = userEvent.setup();
+    const second = deferred<typeof STALE_READINESS>();
+    const deliveryClient = buildFakeDeliveryClient({
+      getReadiness: vi
+        .fn()
+        .mockResolvedValueOnce(STALE_READINESS)
+        .mockResolvedValueOnce(STALE_READINESS)
+        .mockReturnValueOnce(second.promise),
+    });
+    render(
+      <App
+        client={buildFakeClient()}
+        deliveryClient={deliveryClient}
+        destinationsEnabled
+        heartbeatsEnabled
+      />,
+    );
+    const stalledLink = 'Open Heartbeats, heartbeat checker stalled';
+    expect(await screen.findByRole('link', { name: stalledLink })).toBeInTheDocument();
+    // Mount the checker block, then come back: the edge makes the second (quiet) readiness call.
+    await user.click(tab(strings.tabHeartbeats));
+    await user.click(tab(strings.tabOverview));
+    await waitFor(() => expect(deliveryClient.getReadiness).toHaveBeenCalledTimes(2));
+    await settle();
+
+    await clickRefresh(user);
+    await waitFor(() => expect(deliveryClient.getReadiness).toHaveBeenCalledTimes(3));
+    expect(screen.getByRole('link', { name: stalledLink })).toBeInTheDocument();
+    await user.click(tab(strings.tabHeartbeats));
+    const panel = screen.getByRole('tabpanel', { name: strings.tabHeartbeats });
+    expect(within(panel).getAllByText(strings.heartbeatCheckerStateStalled).length > 0).toBe(true);
+
+    await act(async () => {
+      second.resolve({ ...STALE_READINESS, heartbeatChecker: { lastTickAt: 'x', stale: false } });
+    });
+    await waitFor(() =>
+      expect(screen.queryByRole('link', { name: stalledLink, hidden: true })).toBeNull(),
+    );
+  });
+
+  it('keeps the previous counts while a reload is in flight and ignores a stale response', async () => {
+    const user = userEvent.setup();
+    const refresh = deferred<unknown[]>();
+    const edge = deferred<unknown[]>();
+    const listDeliveries = vi
+      .fn()
+      .mockResolvedValueOnce([deadRow])
+      .mockReturnValueOnce(refresh.promise)
+      .mockReturnValueOnce(edge.promise);
+    render(
+      <App
+        client={buildFakeClient()}
+        deliveryClient={buildFakeDeliveryClient({ listDeliveries })}
+        destinationsEnabled
+        deliveryLogEnabled
+      />,
+    );
+    const deadLink = 'Open Activity, 1 dead delivery';
+    expect(await screen.findByRole('link', { name: deadLink })).toBeInTheDocument();
+
+    await clickRefresh(user);
+    await waitFor(() => expect(listDeliveries).toHaveBeenCalledTimes(2));
+    expect(screen.getByRole('link', { name: deadLink })).toBeInTheDocument();
+    expect(screen.queryByText(strings.attentionAllClear)).toBeNull();
+
+    await user.click(tab(strings.tabPeople));
+    await user.click(tab(strings.tabOverview));
+    await waitFor(() => expect(listDeliveries).toHaveBeenCalledTimes(3));
+    await act(async () => {
+      edge.resolve([]);
+    });
+    expect(await screen.findByText(strings.attentionAllClear)).toBeInTheDocument();
+    await act(async () => {
+      refresh.resolve([deadRow]);
+    });
+    await settle();
+    expect(screen.getByText(strings.attentionAllClear)).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: deadLink })).toBeNull();
+  });
+
+  it('a first Overview visit after a #heartbeats landing makes one call per source and no extra readiness', async () => {
+    window.history.replaceState(null, '', '/#heartbeats');
+    const user = userEvent.setup();
+    const deliveryClient = buildFakeDeliveryClient({
+      getReadiness: vi.fn().mockResolvedValue(STALE_READINESS),
+    });
+    render(<App {...allSourcesProps(deliveryClient)} />);
+    await screen.findByText(strings.heartbeatsEmpty);
+    await settle();
+    expect(deliveryClient.getReadiness).toHaveBeenCalledTimes(1);
+    const before = attentionCounts(deliveryClient);
+
+    await user.click(tab(strings.tabOverview));
+    await settle();
+
+    // Heartbeats' own list plus the attention source: only the attention sources add one each.
+    expect(attentionCounts(deliveryClient)).toEqual([before[0] + 1, before[1] + 1, before[2] + 1]);
+    expect(deliveryClient.getReadiness).toHaveBeenCalledTimes(1);
+    expect(
+      screen.getByRole('link', { name: 'Open Heartbeats, heartbeat checker stalled' }),
+    ).toBeInTheDocument();
+  });
+
+  it.each(['listUsers', 'listApps'] as const)(
+    'card Refresh retries a failed %s once and the row recovers',
+    async (failing) => {
+      const user = userEvent.setup();
+      const client = buildFakeClient({
+        listUsers:
+          failing === 'listUsers'
+            ? vi.fn().mockRejectedValueOnce(new Error('down')).mockResolvedValue([ghostUser])
+            : vi.fn().mockResolvedValue([ghostUser]),
+      });
+      const personClient = buildFakePersonClient({
+        listApps:
+          failing === 'listApps'
+            ? vi.fn().mockRejectedValueOnce(new Error('down')).mockResolvedValue([])
+            : vi.fn().mockResolvedValue([]),
+      });
+      render(
+        <App
+          client={client}
+          personClient={personClient}
+          deliveryClient={buildFakeDeliveryClient()}
+          appsEnabled
+          destinationsEnabled
+        />,
+      );
+      expect(
+        await screen.findByRole('link', { name: 'Open Apps, unprovisioned apps unavailable' }),
+      ).toBeInTheDocument();
+
+      await clickRefresh(user);
+
+      expect(
+        await screen.findByRole('link', { name: 'Open Apps, 1 unprovisioned app' }),
+      ).toBeInTheDocument();
+      await settle();
+      expect(callCount(client.listUsers)).toBe(failing === 'listUsers' ? 2 : 1);
+      expect(callCount(personClient.listApps)).toBe(failing === 'listApps' ? 2 : 1);
+    },
+  );
+
+  it('makes no extra users or apps call on a healthy Refresh, nor at the edge while failed', async () => {
+    const user = userEvent.setup();
+    const client = buildFakeClient();
+    const personClient = ghostPersonClient();
+    render(
+      <App
+        client={client}
+        personClient={personClient}
+        deliveryClient={buildFakeDeliveryClient()}
+        appsEnabled
+        destinationsEnabled
+      />,
+    );
+    await settle();
+    await clickRefresh(user);
+    await settle();
+    expect(client.listUsers).toHaveBeenCalledTimes(1);
+    expect(personClient.listApps).toHaveBeenCalledTimes(1);
+
+    const failingClient = buildFakeClient({ listUsers: vi.fn().mockRejectedValue(new Error('x')) });
+    const failingPerson = ghostPersonClient();
+    cleanup();
+    render(
+      <App
+        client={failingClient}
+        personClient={failingPerson}
+        deliveryClient={buildFakeDeliveryClient()}
+        appsEnabled
+        destinationsEnabled
+      />,
+    );
+    await screen.findByRole('link', { name: 'Open Apps, unprovisioned apps unavailable' });
+    await settle();
+    await user.click(tab(strings.tabPeople));
+    await user.click(tab(strings.tabOverview));
+    await settle();
+    expect(failingClient.listUsers).toHaveBeenCalledTimes(1);
+    expect(failingPerson.listApps).toHaveBeenCalledTimes(1);
+  });
+
+  describe('Dead deliveries link', () => {
+    function deadClient() {
+      return buildFakeDeliveryClient({
+        listDeliveries: vi
+          .fn()
+          .mockImplementation(({ state }: { state: string }) =>
+            Promise.resolve(state === 'dead' ? [deadRow] : []),
+          ),
+      });
+    }
+    const deadLink = 'Open Activity, 1 dead delivery';
+
+    it('puts an already visited Activity back on the Dead filter and reloads it once', async () => {
+      const user = userEvent.setup();
+      const deliveryClient = deadClient();
+      render(
+        <App
+          client={buildFakeClient()}
+          deliveryClient={deliveryClient}
+          destinationsEnabled
+          deliveryLogEnabled
+        />,
+      );
+      await user.click(tab(strings.tabActivity));
+      await user.click(
+        await screen.findByRole('button', { name: strings.deliveryLogFilterPending }),
+      );
+      await settle();
+      await user.click(tab(strings.tabOverview));
+      await settle();
+      const baseline = deadCallCount(deliveryClient);
+
+      await user.click(await screen.findByRole('link', { name: deadLink }));
+      await settle();
+
+      expect(tab(strings.tabActivity)).toHaveAttribute('aria-selected', 'true');
+      expect(screen.getByRole('button', { name: strings.deliveryLogFilterDead })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      );
+      expect(deadCallCount(deliveryClient)).toBe(baseline + 1);
+      expect(deliveryClient.listDeliveries).toHaveBeenLastCalledWith({ state: 'dead' });
+    });
+
+    it('loads Activity once, on the Dead filter, when it was never visited', async () => {
+      const user = userEvent.setup();
+      const deliveryClient = deadClient();
+      render(
+        <App
+          client={buildFakeClient()}
+          deliveryClient={deliveryClient}
+          destinationsEnabled
+          deliveryLogEnabled
+        />,
+      );
+      const link = await screen.findByRole('link', { name: deadLink });
+      await settle();
+      const baseline = deadCallCount(deliveryClient);
+
+      await user.click(link);
+      await settle();
+
+      expect(deadCallCount(deliveryClient)).toBe(baseline + 1);
+      expect(screen.getByRole('button', { name: strings.deliveryLogFilterDead })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      );
+    });
+  });
+
+  it('an Overview link selects Heartbeats without a history entry and focuses its tab', async () => {
+    const user = userEvent.setup();
+    render(
+      <App
+        client={buildFakeClient()}
+        deliveryClient={buildFakeDeliveryClient({
+          getReadiness: vi.fn().mockResolvedValue(STALE_READINESS),
+        })}
+        destinationsEnabled
+        heartbeatsEnabled
+      />,
+    );
+    const link = await screen.findByRole('link', {
+      name: 'Open Heartbeats, heartbeat checker stalled',
+    });
+    const historyLength = window.history.length;
+
+    await user.click(link);
+
+    expect(window.location.hash).toBe('#heartbeats');
+    expect(window.history.length).toBe(historyLength);
+    expect(document.activeElement === tab(strings.tabHeartbeats)).toBe(true);
+  });
+
+  describe('usersLoadFailed ordering', () => {
+    function unavailableLink() {
+      return screen.queryByRole('link', { name: 'Open Apps, unprovisioned apps unavailable' });
+    }
+    function countLink() {
+      return screen.queryByRole('link', { name: 'Open Apps, 1 unprovisioned app' });
+    }
+
+    function renderOverviewApp(client: ApiClient) {
+      render(
+        <App
+          client={client}
+          personClient={ghostPersonClient()}
+          deliveryClient={buildFakeDeliveryClient()}
+          appsEnabled
+          destinationsEnabled
+        />,
+      );
+    }
+
+    // A successful removal makes one more refreshUsers call; the Apps tab holds the Remove button.
+    async function removeApp(user: ReturnType<typeof userEvent.setup>) {
+      await user.click(tab(strings.tabApps));
+      await user.click(
+        await screen.findByRole('button', { name: `${strings.removeAction} URLs4IRL` }),
+      );
+      await user.click(
+        screen.getByRole('button', { name: `${strings.confirmRemoveAction} URLs4IRL` }),
+      );
+    }
+
+    it('shows unavailable when the load fails', async () => {
+      renderOverviewApp(buildFakeClient({ listUsers: vi.fn().mockRejectedValue(new Error('x')) }));
+      await waitFor(() => expect(unavailableLink()).not.toBeNull());
+    });
+
+    it('stays unavailable after an action error replaces the banner', async () => {
+      const user = userEvent.setup();
+      renderOverviewApp(
+        buildFakeClient({
+          listUsers: vi.fn().mockRejectedValue(new Error('x')),
+          deprovisionApp: vi
+            .fn()
+            .mockRejectedValue(new ApiError({ status: 400, message: 'said 400' })),
+        }),
+      );
+      await settle();
+      await removeApp(user);
+      expect(
+        await screen.findByText(strings.removeAppFailed({ appId: 'urls4irl', detail: 'said 400' })),
+      ).toBeInTheDocument();
+      await user.click(tab(strings.tabOverview));
+
+      expect(unavailableLink()).not.toBeNull();
+    });
+
+    it('shows the count after the newest refreshUsers succeeds', async () => {
+      const user = userEvent.setup();
+      renderOverviewApp(
+        buildFakeClient({
+          listUsers: vi.fn().mockRejectedValueOnce(new Error('x')).mockResolvedValue([ghostUser]),
+        }),
+      );
+      await waitFor(() => expect(unavailableLink()).not.toBeNull());
+      await removeApp(user);
+      await user.click(tab(strings.tabOverview));
+
+      await waitFor(() => expect(countLink()).not.toBeNull());
+      expect(unavailableLink()).toBeNull();
+    });
+
+    async function renderTwoPending() {
+      const user = userEvent.setup();
+      const first = deferred<unknown[]>();
+      const second = deferred<unknown[]>();
+      const listUsers = vi
+        .fn()
+        .mockReturnValueOnce(first.promise)
+        .mockReturnValueOnce(second.promise);
+      renderOverviewApp(buildFakeClient({ listUsers }));
+      await removeApp(user);
+      await waitFor(() => expect(listUsers).toHaveBeenCalledTimes(2));
+      await user.click(tab(strings.tabOverview));
+      return { first, second };
+    }
+
+    it('keeps the count when a stale older failure settles after a newer success', async () => {
+      const { first, second } = await renderTwoPending();
+      await act(async () => {
+        second.resolve([ghostUser]);
+      });
+      await act(async () => {
+        first.reject(new Error('stale'));
+      });
+      await settle();
+
+      expect(countLink()).not.toBeNull();
+      expect(unavailableLink()).toBeNull();
+    });
+
+    it('stays unavailable when a stale older success settles after a newer failure', async () => {
+      const { first, second } = await renderTwoPending();
+      await act(async () => {
+        second.reject(new Error('newer'));
+      });
+      await act(async () => {
+        first.resolve([ghostUser]);
+      });
+      await settle();
+
+      expect(unavailableLink()).not.toBeNull();
+      expect(countLink()).toBeNull();
+    });
   });
 });
