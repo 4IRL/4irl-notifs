@@ -15,9 +15,11 @@ package httpapi
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/migrate"
@@ -173,6 +175,13 @@ type ServerConfig struct {
 	// untyped nil when absent (a typed-nil would bypass the guard); nil answers 503.
 	HeldSummary      HeldMessageSummarizer
 	UnassignedAlerts UnassignedAlertLister
+	// WatchdogReports backs POST /v1/watchdog/report and GET /v1/admin/watchdog. When nil, both answer 503
+	// (fail closed). Callers must leave this an untyped nil when no store exists: a typed-nil pointer is a
+	// non-nil interface and would bypass that guard.
+	WatchdogReports WatchdogReports
+	// WatchdogReportToken is the shared secret the Worker presents as a bearer token. Empty means unset: the
+	// POST route then answers 503 (fail closed). Only its SHA-256 digest is kept.
+	WatchdogReportToken string
 	// Now supplies the time the heartbeat views derive their state at; defaults to
 	// time.Now. Tests set it to run on a fixed clock.
 	Now func() time.Time
@@ -210,6 +219,14 @@ type Server struct {
 	heldSummary      HeldMessageSummarizer
 	unassignedAlerts UnassignedAlertLister
 	now              func() time.Time
+	// watchdogReports backs the watchdog report routes; watchdogTokenDigest is the SHA-256 of the report
+	// token (watchdogTokenSet false means unset). The Once values keep the unset-token and missing-check
+	// Warns to one per process.
+	watchdogReports         WatchdogReports
+	watchdogTokenDigest     [sha256.Size]byte
+	watchdogTokenSet        bool
+	watchdogTokenUnsetLog   sync.Once
+	watchdogCheckMissingLog sync.Once
 	// held backs the held block of GET /readyz; nil omits the block.
 	held HeldReporter
 	mux  *http.ServeMux
@@ -280,7 +297,12 @@ func NewServer(config ServerConfig) *Server {
 		unassignedAlerts:     config.UnassignedAlerts,
 		now:                  config.Now,
 		held:                 config.Held,
+		watchdogReports:      config.WatchdogReports,
 		mux:                  http.NewServeMux(),
+	}
+	if config.WatchdogReportToken != "" {
+		server.watchdogTokenDigest = sha256.Sum256([]byte(config.WatchdogReportToken))
+		server.watchdogTokenSet = true
 	}
 	if server.now == nil {
 		server.now = time.Now
@@ -382,6 +404,11 @@ func (server *Server) routes() {
 	server.mux.HandleFunc("DELETE /v1/admin/heartbeats/{id}", server.requireHeartbeats(server.handleDeleteCheck))
 	server.mux.HandleFunc("POST /v1/admin/heartbeats/{id}/pause", server.requireHeartbeats(server.handlePauseCheck))
 	server.mux.HandleFunc("POST /v1/admin/heartbeats/{id}/resume", server.requireHeartbeats(server.handleResumeCheck))
+
+	// The watchdog Worker's report route sits outside /v1/admin (the admin proxy never exposes it) and takes
+	// a dedicated bearer secret on top of the whole-host Access app; the admin read route needs no secret.
+	server.mux.HandleFunc("POST /v1/watchdog/report", server.requireWatchdogReports(server.requireWatchdogToken(server.handleWatchdogReport)))
+	server.mux.HandleFunc("GET /v1/admin/watchdog", server.requireWatchdogReports(server.handleWatchdogStatus))
 
 	// The exchange is app-facing but takes no app key: its GitHub OIDC token is the credential.
 	server.mux.HandleFunc("POST /v1/app-identity/exchange", server.requireAppIdentity(server.handleExchange))
