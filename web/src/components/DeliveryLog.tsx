@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { JSX } from 'react';
 
+import { ApiError } from '../api/client';
 import type {
   AttemptSummary,
   DeliveryApiClient,
@@ -14,7 +15,8 @@ import { useLatestRequest } from '../hooks/useLatestRequest';
 import { strings } from '../strings';
 import { ChoiceMenu } from './ChoiceMenu';
 import { ConfirmButton } from './ConfirmButton';
-import { formatTimeOfDay } from './formatLocalTime';
+import { deadReasonCopy } from './deadReasonCopy';
+import { formatDateTimeZone, formatTimeOfDay } from './formatLocalTime';
 import { LocalTime } from './LocalTime';
 import { RefreshButton } from './RefreshButton';
 import { ReleaseFailures } from './ReleaseFailures';
@@ -36,6 +38,7 @@ type AttemptsState =
 const HEADING_KEY = 'heading';
 const COLUMN_COUNT = 7;
 const DESTINATION_DELETED = 'destination_deleted';
+const DESTINATION_PENDING_CODE = 'destination_pending';
 const OPTED_OUT = 'opted_out';
 const PERSONAL_NAME_PREFIX = '@personal_';
 
@@ -46,6 +49,7 @@ const RELEASE_FAILED = 'release_failed';
 const FILTERS: { value: LogFilter; label: string }[] = [
   { value: 'dead', label: strings.deliveryLogFilterDead },
   { value: 'pending', label: strings.deliveryLogFilterPending },
+  { value: 'parked', label: strings.deliveryLogFilterParked },
   { value: 'delivered', label: strings.deliveryLogFilterDelivered },
   { value: RELEASE_FAILED, label: strings.deliveryLogFilterReleaseFailed },
 ];
@@ -77,7 +81,16 @@ function FunnelGlyph(): JSX.Element {
 const STATE_LABELS: Record<DeliveryState, string> = {
   dead: strings.deliveryStateDead,
   pending: strings.deliveryStatePending,
+  parked: strings.deliveryStateParked,
   delivered: strings.deliveryStateDelivered,
+};
+
+// The pill's CSS modifier per state; parked uses the neutral pill (no `--parked` modifier).
+const STATE_PILL_MODIFIERS: Record<DeliveryState, string> = {
+  dead: 'dead',
+  pending: 'pending',
+  parked: 'neutral',
+  delivered: 'delivered',
 };
 
 function spaced(text: string): string {
@@ -107,6 +120,7 @@ function formatClock(timestamp: string): string {
 export function DeliveryLog({ client, deadFilterRequest }: DeliveryLogProps): JSX.Element {
   const compact = useCompactTable();
   const hintId = useId();
+  const blockedIdPrefix = useId();
   const [filter, setFilter] = useState<LogFilter>(DEAD_FILTER);
   const [deliveries, setDeliveries] = useState<DeliverySummary[]>([]);
   const [loading, setLoading] = useState(true);
@@ -115,6 +129,9 @@ export function DeliveryLog({ client, deadFilterRequest }: DeliveryLogProps): JS
   const [attemptsState, setAttemptsState] = useState<AttemptsState>({ status: 'loading' });
   const [busyIds, setBusyIds] = useState<Record<number, true>>({});
   const [rowErrors, setRowErrors] = useState<Record<number, string>>({});
+  // Rows whose replay just returned 409 destination_pending: they render the blocked Replay
+  // until the next successful list load (default empty = the server snapshot rules).
+  const [blockedIds, setBlockedIds] = useState<Record<number, true>>({});
   const [replayResult, setReplayResult] = useState<string | null>(null);
   // Release failures have their own state so a late response from the other source can never
   // change the loading, error or empty state of the current filter.
@@ -142,6 +159,8 @@ export function DeliveryLog({ client, deadFilterRequest }: DeliveryLogProps): JS
         }
         if (outcome.ok) {
           setDeliveries(outcome.value);
+          setBlockedIds({});
+          setRowErrors({});
           setError(null);
         } else {
           setDeliveries([]);
@@ -309,6 +328,10 @@ export function DeliveryLog({ client, deadFilterRequest }: DeliveryLogProps): JS
           ...current,
           [id]: messageOf({ rejection, fallback: strings.genericError }),
         }));
+        if (rejection instanceof ApiError && rejection.code === DESTINATION_PENDING_CODE) {
+          setBlockedIds((current) => ({ ...current, [id]: true }));
+          requestFocus(`replay:${id}`);
+        }
       })
       .finally(() => {
         busyRef.current.delete(id);
@@ -431,6 +454,7 @@ export function DeliveryLog({ client, deadFilterRequest }: DeliveryLogProps): JS
           <>
             {strings.deliveryLogHint({ state: filter })}
             {filter === 'dead' && ` ${strings.deliveryLogReplayHint}`}
+            {filter === 'parked' && ` ${strings.deliveryLogParkedHint}`}
           </>
         )}
       </p>
@@ -478,18 +502,28 @@ export function DeliveryLog({ client, deadFilterRequest }: DeliveryLogProps): JS
                   delivery.state === 'dead' &&
                   delivery.deadReason !== DESTINATION_DELETED &&
                   delivery.deadReason !== OPTED_OUT;
+                const replayBlocked =
+                  replayable && (delivery.destinationPending || blockedIds[id] === true);
+                const blockedId = `${blockedIdPrefix}-${id}`;
                 return (
                   <Fragment key={id}>
                     <tr>
                       <td>
                         <span
-                          className={`delivery-log__pill delivery-log__pill--${delivery.state}`}
+                          className={`delivery-log__pill delivery-log__pill--${STATE_PILL_MODIFIERS[delivery.state]}`}
                         >
                           {STATE_LABELS[delivery.state]}
                         </span>
+                        {delivery.state === 'parked' && delivery.parkedUntil !== null && (
+                          <span className="delivery-log__sub">
+                            {strings.parkedExpires({
+                              at: formatDateTimeZone({ timestamp: delivery.parkedUntil }),
+                            })}
+                          </span>
+                        )}
                         {delivery.deadReason !== null && (
                           <span className="delivery-log__sub delivery-log__wrap">
-                            {spaced(delivery.deadReason)}
+                            {deadReasonCopy({ reason: delivery.deadReason })}
                           </span>
                         )}
                       </td>
@@ -570,17 +604,21 @@ export function DeliveryLog({ client, deadFilterRequest }: DeliveryLogProps): JS
                               className="delivery-log__button"
                               busy={busyIds[id] === true}
                               busyLabel={strings.replayingDelivery}
+                              blocked={replayBlocked}
+                              blockedDescribedBy={blockedId}
+                              registerTrigger={(element) =>
+                                registerControl({ key: `replay:${id}`, element })
+                              }
                               onConfirm={() => handleReplay(id)}
                             />
                           )}
-                          {delivery.state === 'dead' && !replayable && (
-                            <span className="delivery-log__sub">
-                              {
-                                delivery.deadReason === OPTED_OUT
-                                  ? strings.personOptedOut
-                                  : strings.destinationWasDeleted /* the only other non-replayable reason */
-                              }
+                          {replayBlocked && (
+                            <span id={blockedId} className="delivery-log__sub">
+                              {strings.replayNeedsDestinationUrl}
                             </span>
+                          )}
+                          {delivery.state === 'dead' && delivery.deadReason === OPTED_OUT && (
+                            <span className="delivery-log__sub">{strings.personOptedOut}</span>
                           )}
                         </div>
                         {rowError !== undefined && (

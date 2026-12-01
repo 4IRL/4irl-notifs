@@ -270,6 +270,9 @@ type AdminDelivery struct {
 	Delivery
 	AppID   string
 	Channel string
+	// DestinationPending is true when the delivery's destination still exists and has no
+	// URL (sealed secrets); false for a null destination_id.
+	DestinationPending bool
 	// ToRecipient is the parent message's person hash; empty for a to.destination message.
 	ToRecipient string
 }

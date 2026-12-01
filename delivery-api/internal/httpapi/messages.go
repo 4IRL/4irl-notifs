@@ -194,6 +194,8 @@ type adminDeliveryView struct {
 	UpdatedAt  time.Time `json:"updated_at"`
 	// ParkedUntil is the first-park expiry (RFC 3339); null until parked.
 	ParkedUntil *time.Time `json:"parked_until"`
+	// DestinationPending is true while the destination exists with no URL (admin only).
+	DestinationPending bool `json:"destination_pending"`
 }
 
 // Delivery target kinds reported in adminDeliveryView.TargetKind.
@@ -727,16 +729,17 @@ func newAdminDeliveryView(delivery message.AdminDelivery) adminDeliveryView {
 		personHash = &delivery.ToRecipient
 	}
 	return adminDeliveryView{
-		TargetKind:      targetKind,
-		PersonHash:      personHash,
-		deliveryView:    newDeliveryView(delivery.Delivery, deliveryAudienceAdmin),
-		ParkedUntil:     utcOrNil(delivery.ParkedUntil),
-		MessageID:       delivery.MessageID,
-		AppID:           delivery.AppID,
-		Channel:         delivery.Channel,
-		DestinationType: delivery.DestinationType,
-		CreatedAt:       delivery.CreatedAt.UTC(),
-		UpdatedAt:       delivery.UpdatedAt.UTC(),
+		TargetKind:         targetKind,
+		PersonHash:         personHash,
+		deliveryView:       newDeliveryView(delivery.Delivery, deliveryAudienceAdmin),
+		ParkedUntil:        utcOrNil(delivery.ParkedUntil),
+		DestinationPending: delivery.DestinationPending,
+		MessageID:          delivery.MessageID,
+		AppID:              delivery.AppID,
+		Channel:            delivery.Channel,
+		DestinationType:    delivery.DestinationType,
+		CreatedAt:          delivery.CreatedAt.UTC(),
+		UpdatedAt:          delivery.UpdatedAt.UTC(),
 	}
 }
 

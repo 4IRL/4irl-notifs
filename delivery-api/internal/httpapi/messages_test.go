@@ -717,7 +717,7 @@ func TestListDeliveriesReturnsTheExactBody(testInstance *testing.T) {
 
 	const adminSuffix = `,"message_id":"` + sampleMessageID + `","app_id":"urls4irl","channel":"alerts",` +
 		`"destination_type":"webhook","target_kind":"destination","person_hash":null,` +
-		`"created_at":"2026-10-16T11:00:00Z","updated_at":"` + adminTimestampJSON + `","parked_until":null}`
+		`"created_at":"2026-10-16T11:00:00Z","updated_at":"` + adminTimestampJSON + `","parked_until":null,"destination_pending":false}`
 	assertResponse(testInstance, recorder, http.StatusOK,
 		`{"deliveries":[`+withAdminFields(pendingDeliveryJSON, adminSuffix)+`,`+
 			withAdminFields(deadDeliveryJSON, adminSuffix)+`,`+withAdminFields(deliveredDeliveryJSON, adminSuffix)+`]}`+"\n")
@@ -851,7 +851,7 @@ func TestReplayReturnsTheExactBody(testInstance *testing.T) {
 			`"last_status_code":400,"next_attempt_at":"2026-10-16T12:00:30Z","delivered_at":null,`+
 			`"message_id":"`+sampleMessageID+`","app_id":"urls4irl","channel":"alerts","destination_type":"webhook",`+
 			`"target_kind":"destination","person_hash":null,`+
-			`"created_at":"2026-10-16T11:00:00Z","updated_at":"`+adminTimestampJSON+`","parked_until":null}}`+"\n")
+			`"created_at":"2026-10-16T11:00:00Z","updated_at":"`+adminTimestampJSON+`","parked_until":null,"destination_pending":false}}`+"\n")
 	if !reflect.DeepEqual(fake.replayCalls, []int64{12}) {
 		testInstance.Fatalf("Replay calls = %v, want [12]", fake.replayCalls)
 	}

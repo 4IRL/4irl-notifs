@@ -8,7 +8,7 @@ import { ApiError } from './client';
 
 export type DestinationType = 'ntfy' | 'discord' | 'webhook';
 
-export type DeliveryState = 'pending' | 'delivered' | 'dead';
+export type DeliveryState = 'pending' | 'parked' | 'delivered' | 'dead';
 
 /** Who owns a registry object. `unknown` is the fail-closed reading of a missing,
  *  unrecognised or inconsistent wire owner; it is never shown as `operator`. */
@@ -81,6 +81,10 @@ export interface DeliverySummary {
   targetKind: DeliveryTargetKind;
   /** The message's recipient hash for recipient and personal rows, else null. */
   personHash: string | null;
+  /** True while the destination exists with no URL (a snapshot; a missing flag reads false). */
+  destinationPending: boolean;
+  /** The first-park expiry; null until the delivery was parked. */
+  parkedUntil: string | null;
 }
 
 /** Which kind of target a delivery went to. */
@@ -691,6 +695,8 @@ interface DeliveryWire {
   updated_at: string;
   target_kind: DeliveryTargetKind;
   person_hash: string | null;
+  destination_pending?: boolean;
+  parked_until?: string | null;
 }
 
 interface ScheduledMessageWire {
@@ -1124,6 +1130,8 @@ function mapDelivery(wire: DeliveryWire): DeliverySummary {
     updatedAt: wire.updated_at,
     targetKind: wire.target_kind,
     personHash: wire.person_hash,
+    destinationPending: wire.destination_pending === true,
+    parkedUntil: wire.parked_until ?? null,
   };
 }
 
@@ -1568,10 +1576,26 @@ export function createDeliveryApiClient({
     },
 
     async replayDelivery({ deliveryId }: DeliveryIdParam): Promise<DeliverySummary> {
-      const wire = (await request({
-        path: `/v1/admin/deliveries/${deliveryId}/replay`,
-        method: 'POST',
-      })) as { delivery: DeliveryWire };
+      let wire: { delivery: DeliveryWire };
+      try {
+        wire = (await request({
+          path: `/v1/admin/deliveries/${deliveryId}/replay`,
+          method: 'POST',
+        })) as { delivery: DeliveryWire };
+      } catch (rejection) {
+        if (
+          rejection instanceof ApiError &&
+          rejection.status === 409 &&
+          rejection.code === 'destination_pending'
+        ) {
+          throw new ApiError({
+            status: rejection.status,
+            code: rejection.code,
+            message: strings.replayNeedsDestinationUrl,
+          });
+        }
+        throw rejection;
+      }
       return mapDelivery(wire.delivery);
     },
 

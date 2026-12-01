@@ -47,6 +47,8 @@ function buildDelivery(overrides: Partial<DeliverySummary> & { id: number }): De
     updatedAt: '2026-10-17T08:12:44Z',
     targetKind: 'destination',
     personHash: null,
+    destinationPending: false,
+    parkedUntil: null,
     ...overrides,
   };
 }
@@ -278,7 +280,7 @@ describe('DeliveryLog', () => {
     expect(screen.getByText('second row error')).toBeInTheDocument();
   });
 
-  it('offers no Replay on a destination_deleted row and shows the hint instead', async () => {
+  it('offers no Replay on a destination_deleted row and shows only the new reason copy', async () => {
     const client = buildClient({
       listDeliveries: vi
         .fn()
@@ -286,7 +288,8 @@ describe('DeliveryLog', () => {
     });
     render(<DeliveryLog client={client} />);
 
-    expect(await screen.findByText(strings.destinationWasDeleted)).toBeInTheDocument();
+    expect(await screen.findByText('destination deleted; cannot be replayed')).toBeInTheDocument();
+    expect(screen.getAllByText(strings.deadReasonDestinationDeleted)).toHaveLength(1);
     expect(screen.queryByRole('button', { name: strings.replayDelivery({ id: 5 }) })).toBeNull();
   });
 
@@ -375,7 +378,7 @@ describe('DeliveryLog', () => {
 
     expect(await screen.findByText('opted out')).toBeInTheDocument();
     expect(screen.getByText(strings.personOptedOut)).toBeInTheDocument();
-    expect(screen.queryByText(strings.destinationWasDeleted)).toBeNull();
+    expect(screen.queryByText(strings.deadReasonDestinationDeleted)).toBeNull();
     expect(screen.queryByRole('button', { name: strings.replayDelivery({ id: 30 }) })).toBeNull();
   });
 
@@ -391,7 +394,7 @@ describe('DeliveryLog', () => {
       await screen.findByRole('button', { name: strings.replayDelivery({ id: 31 }) }),
     ).toBeInTheDocument();
     expect(screen.queryByText(strings.personOptedOut)).toBeNull();
-    expect(screen.queryByText(strings.destinationWasDeleted)).toBeNull();
+    expect(screen.queryByText(strings.deadReasonDestinationDeleted)).toBeNull();
   });
 
   it('offers no Replay on non-dead rows', async () => {
@@ -646,11 +649,13 @@ describe('DeliveryLog filter menu', () => {
     expect(items.map((item) => item.textContent)).toEqual([
       strings.deliveryLogFilterDead,
       strings.deliveryLogFilterPending,
+      strings.deliveryLogFilterParked,
       strings.deliveryLogFilterDelivered,
       strings.deliveryLogFilterReleaseFailed,
     ]);
     expect(items.map((item) => item.getAttribute('aria-checked'))).toEqual([
       'true',
+      'false',
       'false',
       'false',
       'false',
@@ -702,9 +707,9 @@ describe('DeliveryLog filter menu', () => {
     expect(screen.queryByRole('menu')).toBeNull();
     expect(funnel).toHaveFocus();
 
-    // The first ArrowDown opens the menu on the current choice (Dead); two more reach Delivered.
+    // The first ArrowDown opens the menu on the current choice (Dead); three more reach Delivered.
     await user.keyboard('{ArrowDown}');
-    await user.keyboard('{ArrowDown}{ArrowDown}{Enter}');
+    await user.keyboard('{ArrowDown}{ArrowDown}{ArrowDown}{Enter}');
     expect(await screen.findByText('No delivered deliveries.')).toBeInTheDocument();
     expect(client.listDeliveries).toHaveBeenLastCalledWith({ state: 'delivered' });
     expect(funnel).toHaveFocus();
@@ -1381,5 +1386,253 @@ describe('DeliveryLog deadFilterRequest', () => {
     await waitFor(() => expect(callCount(client)).toBe(base + 2));
     await settle();
     expect(callCount(client)).toBe(base + 2);
+  });
+});
+
+const PENDING_DEAD = buildDelivery({
+  id: 60,
+  deadReason: 'destination_never_registered',
+  destinationPending: true,
+});
+
+function replayName(id: number) {
+  return { name: strings.replayDelivery({ id }) };
+}
+
+describe('DeliveryLog parked state', () => {
+  it('requests state=parked from the chip, shows the hint and the empty text', async () => {
+    const user = userEvent.setup();
+    const client = buildClient();
+    render(<DeliveryLog client={client} />);
+
+    await screen.findByText('No dead deliveries.');
+    await user.click(screen.getByRole('button', { name: strings.deliveryLogFilterParked }));
+
+    expect(await screen.findByText('No parked deliveries.')).toBeInTheDocument();
+    expect(client.listDeliveries).toHaveBeenLastCalledWith({ state: 'parked' });
+    expect(screen.getByText(/Showing the newest 50 parked deliveries/)).toHaveTextContent(
+      strings.deliveryLogParkedHint,
+    );
+  });
+
+  it('lists the chips in order Dead, Pending, Parked, Delivered, Release failed', async () => {
+    render(<DeliveryLog client={buildClient()} />);
+
+    await screen.findByText('No dead deliveries.');
+    const chips = within(screen.getByRole('group', { name: strings.deliveryLogFilterLabel }))
+      .getAllByRole('button')
+      .map((chip) => chip.textContent);
+    expect(chips).toEqual([
+      strings.deliveryLogFilterDead,
+      strings.deliveryLogFilterPending,
+      strings.deliveryLogFilterParked,
+      strings.deliveryLogFilterDelivered,
+      strings.deliveryLogFilterReleaseFailed,
+    ]);
+  });
+
+  it('shows a parked row with the neutral pill, the expiry and no Replay', async () => {
+    const user = userEvent.setup();
+    const client = buildClient({
+      listDeliveries: vi.fn().mockResolvedValue([
+        buildDelivery({
+          id: 61,
+          state: 'parked',
+          deadReason: null,
+          parkedUntil: '2026-10-24T12:00:00Z',
+          destinationPending: true,
+        }),
+      ]),
+    });
+    render(<DeliveryLog client={client} />);
+
+    await user.click(screen.getByRole('button', { name: strings.deliveryLogFilterParked }));
+    const pill = await screen.findByText(strings.deliveryStateParked, {
+      selector: 'span.delivery-log__pill',
+    });
+    expect(pill).toHaveClass('delivery-log__pill--neutral');
+    expect(pill).not.toHaveClass('delivery-log__pill--parked');
+    expect(
+      screen.getByText(strings.parkedExpires({ at: '2026-10-24 12:00 UTC' })),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', replayName(61))).toBeNull();
+    expect(screen.queryByText(strings.replayNeedsDestinationUrl)).toBeNull();
+  });
+
+  it('omits the expiry sub-line when parkedUntil is null', async () => {
+    const user = userEvent.setup();
+    const client = buildClient({
+      listDeliveries: vi
+        .fn()
+        .mockResolvedValue([
+          buildDelivery({ id: 62, state: 'parked', deadReason: null, parkedUntil: null }),
+        ]),
+    });
+    render(<DeliveryLog client={client} />);
+
+    await user.click(screen.getByRole('button', { name: strings.deliveryLogFilterParked }));
+    await screen.findByText(strings.deliveryStateParked, { selector: 'span.delivery-log__pill' });
+    expect(screen.queryByText(/expires/)).toBeNull();
+  });
+
+  it('reads the never-registered reason in plain words', async () => {
+    const client = buildClient({
+      listDeliveries: vi
+        .fn()
+        .mockResolvedValue([buildDelivery({ id: 63, deadReason: 'destination_never_registered' })]),
+    });
+    render(<DeliveryLog client={client} />);
+
+    expect(await screen.findByText('destination never registered')).toBeInTheDocument();
+  });
+});
+
+describe('DeliveryLog blocked Replay', () => {
+  it('is focusable, aria-disabled and described, and opens nothing on click, Enter or Space', async () => {
+    const user = userEvent.setup();
+    const client = buildClient({ listDeliveries: vi.fn().mockResolvedValue([PENDING_DEAD]) });
+    render(<DeliveryLog client={client} />);
+
+    const replay = await screen.findByRole('button', replayName(60));
+    expect(replay).toHaveAttribute('aria-disabled', 'true');
+    expect(replay).toHaveAccessibleDescription(strings.replayNeedsDestinationUrl);
+
+    await user.click(replay);
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    replay.focus();
+    expect(replay).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await user.keyboard(' ');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(client.replayDelivery).not.toHaveBeenCalled();
+  });
+
+  it('replays normally when the destination is not pending', async () => {
+    const user = userEvent.setup();
+    const client = buildClient({
+      listDeliveries: vi
+        .fn()
+        .mockResolvedValue([buildDelivery({ id: 64, deadReason: 'destination_never_registered' })]),
+      replayDelivery: vi
+        .fn()
+        .mockResolvedValue(buildDelivery({ id: 64, state: 'pending', deadReason: null })),
+    });
+    render(<DeliveryLog client={client} />);
+
+    const replay = await screen.findByRole('button', replayName(64));
+    expect(replay).not.toHaveAttribute('aria-disabled');
+    await user.click(replay);
+    await user.click(
+      screen.getByRole('button', { name: strings.confirmReplayDelivery({ id: 64 }) }),
+    );
+
+    expect(client.replayDelivery).toHaveBeenCalledWith({ deliveryId: 64 });
+  });
+
+  it('shows a 409 destination_pending inline, then blocks the row and keeps focus on the same Replay', async () => {
+    const user = userEvent.setup();
+    const client = buildClient({
+      listDeliveries: vi
+        .fn()
+        .mockResolvedValue([buildDelivery({ id: 65, deadReason: 'destination_disabled' })]),
+      replayDelivery: vi.fn().mockRejectedValue(
+        new ApiError({
+          status: 409,
+          code: 'destination_pending',
+          message: strings.replayNeedsDestinationUrl,
+        }),
+      ),
+    });
+    render(<DeliveryLog client={client} />);
+
+    const replay = await screen.findByRole('button', replayName(65));
+    await user.click(replay);
+    await user.click(
+      screen.getByRole('button', { name: strings.confirmReplayDelivery({ id: 65 }) }),
+    );
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(strings.replayNeedsDestinationUrl);
+    await waitFor(() => expect(replay).toHaveAttribute('aria-disabled', 'true'));
+    expect(screen.getByRole('button', replayName(65))).toBe(replay);
+    expect(replay).toHaveAccessibleDescription(strings.replayNeedsDestinationUrl);
+    await waitFor(() => expect(document.activeElement).toBe(replay));
+
+    await user.click(replay);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(client.replayDelivery).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not block a row after a different 409 error', async () => {
+    const user = userEvent.setup();
+    const client = buildClient({
+      listDeliveries: vi
+        .fn()
+        .mockResolvedValue([buildDelivery({ id: 66, deadReason: 'destination_disabled' })]),
+      replayDelivery: vi
+        .fn()
+        .mockRejectedValue(new ApiError({ message: 'delivery not dead', status: 409 })),
+    });
+    render(<DeliveryLog client={client} />);
+
+    await user.click(await screen.findByRole('button', replayName(66)));
+    await user.click(
+      screen.getByRole('button', { name: strings.confirmReplayDelivery({ id: 66 }) }),
+    );
+
+    await screen.findByRole('alert');
+    expect(screen.getByRole('button', replayName(66))).not.toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it('keeps the snapshot until Refresh, then follows the new flag', async () => {
+    const user = userEvent.setup();
+    const listDeliveries = vi
+      .fn()
+      .mockResolvedValueOnce([PENDING_DEAD])
+      .mockResolvedValue([{ ...PENDING_DEAD, destinationPending: false }]);
+    render(<DeliveryLog client={buildClient({ listDeliveries })} />);
+
+    const replay = await screen.findByRole('button', replayName(60));
+    expect(replay).toHaveAttribute('aria-disabled', 'true');
+    // The mocked flag has flipped, but nothing reloads the log.
+    expect(screen.getByRole('button', replayName(60))).toHaveAttribute('aria-disabled', 'true');
+    expect(listDeliveries).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole('button', { name: strings.deliveryLogRefresh }));
+    await waitFor(() =>
+      expect(screen.getByRole('button', replayName(60))).not.toHaveAttribute('aria-disabled'),
+    );
+  });
+
+  it('clears the 409 override and the alert on Refresh when the flag is now false', async () => {
+    const user = userEvent.setup();
+    const client = buildClient({
+      listDeliveries: vi
+        .fn()
+        .mockResolvedValue([buildDelivery({ id: 67, deadReason: 'destination_disabled' })]),
+      replayDelivery: vi
+        .fn()
+        .mockRejectedValue(
+          new ApiError({ status: 409, code: 'destination_pending', message: 'x' }),
+        ),
+    });
+    render(<DeliveryLog client={client} />);
+
+    await user.click(await screen.findByRole('button', replayName(67)));
+    await user.click(
+      screen.getByRole('button', { name: strings.confirmReplayDelivery({ id: 67 }) }),
+    );
+    await screen.findByRole('alert');
+    await waitFor(() =>
+      expect(screen.getByRole('button', replayName(67))).toHaveAttribute('aria-disabled', 'true'),
+    );
+
+    await user.click(screen.getByRole('button', { name: strings.deliveryLogRefresh }));
+
+    await waitFor(() =>
+      expect(screen.getByRole('button', replayName(67))).not.toHaveAttribute('aria-disabled'),
+    );
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 });

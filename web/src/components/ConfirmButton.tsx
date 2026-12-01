@@ -37,6 +37,12 @@ interface ConfirmButtonProps {
   /** `aria-label` of the trigger only while `busy` (the visible busy text must be contained in it). */
   busyAriaLabel?: string;
   /**
+   * While true the trigger is aria-disabled (still focusable), never opens the dialog and is
+   * described by the element with id `blockedDescribedBy`.
+   */
+  blocked?: boolean;
+  blockedDescribedBy?: string;
+  /**
    * Ref callback for the trigger button: called with the element when it mounts and with `null`
    * when it unmounts, so a parent can focus a row's trigger.
    */
@@ -71,6 +77,8 @@ export function ConfirmButton({
   triggerAriaLabel,
   confirmAriaLabel,
   busyAriaLabel,
+  blocked = false,
+  blockedDescribedBy,
   registerTrigger,
   dialogTitle,
   dialogItem,
@@ -95,7 +103,7 @@ export function ConfirmButton({
 
   // An open dialog closes when the action becomes busy (state adjusted during
   // render, the supported alternative to an effect-driven reset).
-  if (busy && confirming) {
+  if ((busy || blocked) && confirming) {
     setConfirming(false);
   }
 
@@ -110,9 +118,10 @@ export function ConfirmButton({
         type="button"
         className={className}
         aria-label={busy ? busyAriaLabel : triggerAriaLabel}
-        aria-disabled={busy ? 'true' : undefined}
+        aria-disabled={busy || blocked ? 'true' : undefined}
+        aria-describedby={blocked ? blockedDescribedBy : undefined}
         onClick={() => {
-          if (busy) {
+          if (busy || blocked) {
             return;
           }
           firedRef.current = false;

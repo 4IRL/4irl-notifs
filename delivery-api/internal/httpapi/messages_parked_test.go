@@ -72,6 +72,48 @@ func TestGetMessageShowsParkedDeliveryAsPending(testInstance *testing.T) {
 	}
 }
 
+func TestAppGetMessageDeliveryHasNoAdminOnlyKeys(testInstance *testing.T) {
+	stored := sampleStoredMessage()
+	stored.Deliveries = []message.Delivery{parkedDelivery()}
+	fake := &fakeMessages{getResult: stored}
+
+	recorder := serveMessages(fake, nil, http.MethodGet, "/v1/messages/"+sampleMessageID+"?app_id=urls4irl", "")
+
+	var decoded map[string]any
+	if decodeErr := json.Unmarshal(recorder.Body.Bytes(), &decoded); decodeErr != nil {
+		testInstance.Fatalf("decode body %s: %v", recorder.Body.String(), decodeErr)
+	}
+	messageObject, _ := decoded["message"].(map[string]any)
+	deliveries, _ := messageObject["deliveries"].([]any)
+	if len(deliveries) != 1 {
+		testInstance.Fatalf("deliveries = %v, want 1", deliveries)
+	}
+	delivery, _ := deliveries[0].(map[string]any)
+	for _, key := range []string{"destination_pending", "parked_until"} {
+		if _, present := delivery[key]; present {
+			testInstance.Errorf("app delivery object has admin-only key %q: %v", key, delivery)
+		}
+	}
+}
+
+func TestAdminDeliveryListAndReplayCarryDestinationPending(testInstance *testing.T) {
+	admin := message.AdminDelivery{
+		Delivery: parkedDelivery(), AppID: "urls4irl", Channel: "alerts", DestinationPending: true,
+	}
+	fake := &fakeMessages{listDeliveriesResult: []message.AdminDelivery{admin}, replayResult: admin}
+
+	for _, path := range []string{"/v1/admin/deliveries?state=parked", "/v1/admin/deliveries/21/replay"} {
+		method := http.MethodGet
+		if strings.HasSuffix(path, "/replay") {
+			method = http.MethodPost
+		}
+		recorder := serveMessages(fake, nil, method, path, "")
+		if !strings.Contains(recorder.Body.String(), `"destination_pending":true`) {
+			testInstance.Errorf("%s body = %s; want destination_pending true", path, recorder.Body.String())
+		}
+	}
+}
+
 func TestAdminDeliveryListAndReplayShowParkedAndParkedUntil(testInstance *testing.T) {
 	admin := message.AdminDelivery{Delivery: parkedDelivery(), AppID: "urls4irl", Channel: "alerts"}
 	fake := &fakeMessages{listDeliveriesResult: []message.AdminDelivery{admin}, replayResult: admin}

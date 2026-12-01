@@ -122,17 +122,17 @@ test.describe('Mobile chrome at 420px', () => {
     await trigger.focus();
     await page.keyboard.press('ArrowDown');
     const items = menu(page).getByRole('menuitemradio');
-    await expect(items).toHaveCount(4);
+    await expect(items).toHaveCount(5);
     await expect(items.nth(0)).toBeFocused();
 
     await page.keyboard.press('ArrowDown');
     await expect(items.nth(1)).toBeFocused();
     await page.keyboard.press('End');
-    await expect(items.nth(3)).toBeFocused();
+    await expect(items.nth(4)).toBeFocused();
     await page.keyboard.press('ArrowDown');
     await expect(items.nth(0)).toBeFocused();
     await page.keyboard.press('ArrowUp');
-    await expect(items.nth(3)).toBeFocused();
+    await expect(items.nth(4)).toBeFocused();
     await page.keyboard.press('Home');
     await expect(items.nth(0)).toBeFocused();
 
@@ -157,7 +157,7 @@ test.describe('Mobile chrome at 420px', () => {
   test('ArrowUp opens on the last item', async ({ page }) => {
     await funnel(page).focus();
     await page.keyboard.press('ArrowUp');
-    await expect(menu(page).getByRole('menuitemradio').nth(3)).toBeFocused();
+    await expect(menu(page).getByRole('menuitemradio').nth(4)).toBeFocused();
   });
 
   test('Tab dismisses the menu', async ({ page }) => {

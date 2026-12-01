@@ -81,11 +81,12 @@ const (
 	adminDeliveryColumns = `d.id, d.message_id::text, d.destination_id, d.destination_name, d.destination_type,
 	d.state, d.dead_reason, d.attempt_count, d.budget_attempts, d.budget_started_at, d.next_attempt_at,
 	d.last_status_code, d.delivered_at, d.created_at, d.updated_at, d.parked_until, m.app_id, m.channel,
-	COALESCE(m.to_recipient, '')`
+	(d.destination_id IS NOT NULL AND dest.sealed_secrets IS NULL), COALESCE(m.to_recipient, '')`
 
-	// adminDeliveryFrom joins a delivery to its message only; destinations are
-	// never joined, so a deleted destination keeps its row.
-	adminDeliveryFrom = `message_deliveries d JOIN messages m ON m.id = d.message_id`
+	// adminDeliveryFrom joins a delivery to its message, and LEFT joins its
+	// destination (for the pending flag only), so a deleted destination keeps its row.
+	adminDeliveryFrom = `message_deliveries d JOIN messages m ON m.id = d.message_id
+	LEFT JOIN destinations dest ON dest.id = d.destination_id`
 
 	attemptColumns = `id, delivery_id, attempt_number, outcome, status_code, latency_ms, error, response_snippet, started_at`
 
@@ -862,7 +863,7 @@ func scanAdminDelivery(row pgutil.RowScanner) (AdminDelivery, error) {
 		&delivery.DestinationType, &delivery.State, &delivery.DeadReason, &delivery.AttemptCount,
 		&delivery.BudgetAttempts, &delivery.BudgetStartedAt, &delivery.NextAttemptAt,
 		&delivery.LastStatusCode, &delivery.DeliveredAt, &delivery.CreatedAt, &delivery.UpdatedAt,
-		&delivery.ParkedUntil, &delivery.AppID, &delivery.Channel, &delivery.ToRecipient,
+		&delivery.ParkedUntil, &delivery.AppID, &delivery.Channel, &delivery.DestinationPending, &delivery.ToRecipient,
 	); scanErr != nil {
 		return AdminDelivery{}, scanErr
 	}

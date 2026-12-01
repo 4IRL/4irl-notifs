@@ -170,6 +170,8 @@ export function deliveryWire({
   personHash = null,
   destination = 'hook1',
   deadReason = 'max_attempts',
+  destinationPending,
+  parkedUntil,
 }: {
   id: number;
   state?: string;
@@ -177,8 +179,12 @@ export function deliveryWire({
   personHash?: string | null;
   destination?: string;
   deadReason?: string;
+  destinationPending?: boolean;
+  parkedUntil?: string | null;
 }): Json {
   return {
+    ...(destinationPending === undefined ? {} : { destination_pending: destinationPending }),
+    ...(parkedUntil === undefined ? {} : { parked_until: parkedUntil }),
     target_kind: targetKind,
     person_hash: personHash,
     id,
@@ -909,6 +915,7 @@ export async function mockDelivery(page: Page, seed: DeliveryMockSeed = {}): Pro
   const deliveries: Record<string, Json[]> = {
     dead: [],
     pending: [],
+    parked: [],
     delivered: [],
     ...seed.deliveries,
   };

@@ -588,6 +588,62 @@ describe('delivery api client', () => {
     expect(replayed.state).toBe('pending');
   });
 
+  it('maps destination_pending and parked_until, and reads them as false and null when absent', async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse({
+        body: {
+          deliveries: [
+            {
+              ...deliveryWire,
+              state: 'parked',
+              destination_pending: true,
+              parked_until: '2026-10-24T12:00:00Z',
+            },
+            { ...deliveryWire },
+          ],
+        },
+      }),
+    );
+
+    const [parked, plain] = await makeClient().listDeliveries({ state: 'parked' });
+
+    expect(parked.state).toBe('parked');
+    expect(parked.destinationPending).toBe(true);
+    expect(parked.parkedUntil).toBe('2026-10-24T12:00:00Z');
+    expect(plain.destinationPending).toBe(false);
+    expect(plain.parkedUntil).toBeNull();
+  });
+
+  it('replayDelivery maps a 409 destination_pending to the set-a-URL message and keeps the code', async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse({
+        status: 409,
+        body: { error: 'destination has no URL', code: 'destination_pending' },
+      }),
+    );
+
+    const rejection = await makeClient()
+      .replayDelivery({ deliveryId: 42 })
+      .catch((error: unknown) => error);
+
+    expect(rejection).toBeInstanceOf(ApiError);
+    expect((rejection as ApiError).message).toBe('Set a URL for this destination first');
+    expect((rejection as ApiError).code).toBe('destination_pending');
+    expect((rejection as ApiError).status).toBe(409);
+  });
+
+  it('replayDelivery leaves any other 409 message untouched', async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse({ status: 409, body: { error: 'delivery not dead' } }),
+    );
+
+    const rejection = await makeClient()
+      .replayDelivery({ deliveryId: 42 })
+      .catch((error: unknown) => error);
+
+    expect((rejection as ApiError).message).toBe('delivery not dead');
+  });
+
   it('listScheduledMessages maps the wire shape and coerces a null list to []', async () => {
     fetchMock.mockResolvedValue(
       jsonResponse({
