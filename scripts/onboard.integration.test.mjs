@@ -54,6 +54,12 @@ const APP_REPO_MANIFEST_FILE = 'notifs.json';
 const DESTINATION_NAME = `${APP_ID}_push`;
 const DESTINATION_TOPIC = `${APP_ID}-push`; // must start with "<app_id>-" to match PublisherTopicPattern
 const NTFY_TOKEN_ENV_VAR = 'ONBOARD_IT_NTFY_TOKEN';
+const RUNTIME_BUSINESS_NAME = `${APP_ID}_rt_business`;
+const RUNTIME_HEALTH_NAME = `${APP_ID}_rt_health`;
+const DIRECT_NAME = `${APP_ID}_direct`;
+const HOOK_NAME = `${APP_ID}_hook`;
+const HOOK_URL_ENV_VAR = 'ONBOARD_IT_HOOK_URL';
+const HOOK_URL = 'https://discord.com/api/webhooks/1/onboard-it-hook';
 const CHANNEL = 'it';
 const HEARTBEAT_NAME = 'nightly_backup';
 
@@ -61,16 +67,19 @@ function manifestPathFor(dir, fileName = `${APP_ID}.json`) {
   return path.join(dir, fileName);
 }
 
-function writeFullManifest(dir, fileName) {
+// `kind` is optional on the {env:} form; `extraDestinations` adds runtime entries.
+function writeFullManifest(dir, fileName, { kind, extraDestinations = [] } = {}) {
   const manifest = {
     app_id: APP_ID,
     destinations: [
       {
         name: DESTINATION_NAME,
         type: 'ntfy',
+        ...(kind ? { kind } : {}),
         config: { topic: DESTINATION_TOPIC },
         secrets: { access_token: { env: NTFY_TOKEN_ENV_VAR } },
       },
+      ...extraDestinations,
     ],
     routes: [{ channel: CHANNEL, destinations: [DESTINATION_NAME] }],
     heartbeats: [
@@ -83,6 +92,16 @@ function writeFullManifest(dir, fileName) {
 function writeEmptyManifest(dir, fileName) {
   fs.writeFileSync(manifestPathFor(dir, fileName), JSON.stringify({ app_id: APP_ID }));
 }
+
+// A manifest holding only the given destinations (no routes, no heartbeats).
+function writeDestinationsManifest(dir, destinations, fileName) {
+  fs.writeFileSync(
+    manifestPathFor(dir, fileName),
+    JSON.stringify({ app_id: APP_ID, destinations }),
+  );
+}
+
+const runtimeEntry = (name, type, kind) => ({ name, type, kind, registered: 'runtime' });
 
 function envFor(ntfyToken) {
   return { ONBOARD_URL: INTEGRATION_URL, [NTFY_TOKEN_ENV_VAR]: ntfyToken };
@@ -98,6 +117,21 @@ async function adminList(resource) {
   });
   assert.equal(result.status, 200, `list ${resource}: ${JSON.stringify(result.payload)}`);
   return result.payload[resource === 'heartbeats' ? 'checks' : resource];
+}
+
+/** A direct call to the app-scoped API with the app's own delivery key (what an app does at
+ * runtime, outside any manifest). */
+async function appRequest({ key, method, pathname, body }) {
+  const response = await fetch(`${INTEGRATION_URL}${pathname}`, {
+    method,
+    headers: {
+      Authorization: `Bearer ${key}`,
+      ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    signal: AbortSignal.timeout(PROVISIONING_TIMEOUT_MS),
+  });
+  return { status: response.status, payload: await response.json().catch(() => null) };
 }
 
 /** Mints (or reuses) the app's ntfy publisher identity via provisioning-api, returning the
@@ -356,7 +390,13 @@ describe(
       // Start from a clean slate: a leftover operator-owned onboard_it_push from an earlier failed
       // or killed run would turn the app-owned create into a spurious 409.
       await pruneToEmpty(dir, ntfyToken);
-      writeFullManifest(appDir, APP_REPO_MANIFEST_FILE);
+      writeFullManifest(appDir, APP_REPO_MANIFEST_FILE, {
+        kind: 'business',
+        extraDestinations: [
+          runtimeEntry(RUNTIME_BUSINESS_NAME, 'webhook', 'business'),
+          runtimeEntry(RUNTIME_HEALTH_NAME, 'discord', 'health'),
+        ],
+      });
       const manifestPath = manifestPathFor(appDir, APP_REPO_MANIFEST_FILE);
       const appArgs = (command, ...extra) => [
         command,
@@ -395,6 +435,22 @@ describe(
       );
       assert.equal(createdCheck?.owner_kind, 'app');
       assert.equal(createdCheck?.owner_app_id, APP_ID);
+      assert.equal(created?.kind, 'business');
+      assert.equal(created?.manifest_declared, true);
+
+      // The runtime entries are pending rows the manifest declared, with no URL secret sent.
+      for (const [name, kind] of [
+        [RUNTIME_BUSINESS_NAME, 'business'],
+        [RUNTIME_HEALTH_NAME, 'health'],
+      ]) {
+        const runtimeRow = destinations.find((entry) => entry.name === name);
+        assert.equal(runtimeRow?.pending, true, name);
+        assert.equal(runtimeRow?.state, 'pending', name);
+        assert.equal(runtimeRow?.kind, kind, name);
+        assert.equal(runtimeRow?.manifest_declared, true, name);
+        assert.equal(runtimeRow?.owner_kind, 'app', name);
+        assert.deepEqual(Object.keys(runtimeRow?.secrets ?? {}), [], name);
+      }
 
       process.exitCode = undefined;
       const reapplyResult = await captureOutput(() => main(appArgs('apply'), deps));
@@ -407,17 +463,6 @@ describe(
       assert.match(verifyResult.stdout, new RegExp(`^${CHANNEL}: pass$`, 'm'));
       assert.match(verifyResult.stdout, new RegExp(`^${HEARTBEAT_NAME}: pass$`, 'm'));
 
-      // A manifest cannot declare a kind yet (master Step 4), so the app-created row is health and an
-      // app key may not delete a filled health row (403 health_delete_operator_only). The operator
-      // reclassifies it as business so the app-key prune below still exercises the prune path.
-      const reclassified = await deliveryRequest({
-        deliveryUrl: INTEGRATION_URL,
-        method: 'PATCH',
-        pathname: `/v1/admin/destinations/${DESTINATION_NAME}`,
-        body: { kind: 'business' },
-      });
-      assert.equal(reclassified.status, 200, JSON.stringify(reclassified.payload));
-
       process.exitCode = undefined;
       writeEmptyManifest(appDir, APP_REPO_MANIFEST_FILE);
       const pruneResult = await captureOutput(() => main(appArgs('apply', '--prune'), deps));
@@ -428,10 +473,152 @@ describe(
       assert.equal(process.exitCode, undefined, confirmResult.stderr);
       assert.match(confirmResult.stdout, /No changes\./);
       const remaining = await adminList('destinations');
-      assert.equal(
-        remaining.some((entry) => entry.name === DESTINATION_NAME),
-        false,
-      );
+      for (const name of [DESTINATION_NAME, RUNTIME_BUSINESS_NAME, RUNTIME_HEALTH_NAME]) {
+        assert.equal(
+          remaining.some((entry) => entry.name === name),
+          false,
+          name,
+        );
+      }
+    });
+
+    it('prunes only the rows the manifest declared, never one the app created directly', async () => {
+      await pruneToEmpty(dir, ntfyToken);
+      const manifestPath = manifestPathFor(appDir, APP_REPO_MANIFEST_FILE);
+      const appArgs = (command, ...extra) => [
+        command,
+        '--manifest',
+        manifestPath,
+        '--target',
+        'app',
+        ...extra,
+      ];
+      const deps = { env: { ...envFor(ntfyToken), ONBOARD_APP_KEY: appKey } };
+      const rowNamed = async (name) =>
+        (await adminList('destinations')).find((e) => e.name === name);
+      const deleteDirectRow = () =>
+        appRequest({
+          key: appKey,
+          method: 'DELETE',
+          pathname: `/v1/apps/${APP_ID}/destinations/${DIRECT_NAME}`,
+        });
+      try {
+        writeDestinationsManifest(
+          appDir,
+          [runtimeEntry(RUNTIME_BUSINESS_NAME, 'webhook', 'business')],
+          APP_REPO_MANIFEST_FILE,
+        );
+        const applyResult = await captureOutput(() => main(appArgs('apply'), deps));
+        assert.equal(process.exitCode, undefined, applyResult.stderr);
+
+        // The app registers a row itself with its own key, with no manifest marker. A row leaked by
+        // an earlier killed run is removed first (a 404 is fine).
+        await deleteDirectRow();
+        const direct = await appRequest({
+          key: appKey,
+          method: 'POST',
+          pathname: `/v1/apps/${APP_ID}/destinations`,
+          body: { name: DIRECT_NAME, type: 'webhook', kind: 'business' },
+        });
+        assert.equal(direct.status, 201, JSON.stringify(direct.payload));
+        assert.equal((await rowNamed(DIRECT_NAME))?.manifest_declared, false);
+        assert.equal((await rowNamed(RUNTIME_BUSINESS_NAME))?.manifest_declared, true);
+
+        // Dropping the declared row from the manifest prunes it; the direct row is left alone.
+        process.exitCode = undefined;
+        writeEmptyManifest(appDir, APP_REPO_MANIFEST_FILE);
+        const pruneResult = await captureOutput(() => main(appArgs('apply', '--prune'), deps));
+        assert.equal(process.exitCode, undefined, pruneResult.stderr);
+        assert.equal(await rowNamed(RUNTIME_BUSINESS_NAME), undefined);
+        assert.equal((await rowNamed(DIRECT_NAME))?.manifest_declared, false);
+
+        process.exitCode = undefined;
+        const planResult = await captureOutput(() => main(appArgs('plan', '--prune'), deps));
+        assert.match(planResult.stdout, new RegExp(`unmanaged.*${DIRECT_NAME}`));
+        assert.doesNotMatch(planResult.stdout, new RegExp(`delete destination.*${DIRECT_NAME}`));
+      } finally {
+        process.exitCode = undefined;
+        try {
+          await deleteDirectRow();
+          writeEmptyManifest(appDir, APP_REPO_MANIFEST_FILE);
+          await captureOutput(() => main(appArgs('apply', '--prune'), deps));
+        } catch (error) {
+          console.log(`cleanup failed: ${error.message}`);
+        }
+        process.exitCode = undefined;
+      }
+    });
+
+    it('applies a runtime entry as the operator, keeps a switched row, and blocks a kind mismatch', async () => {
+      await pruneToEmpty(dir, ntfyToken);
+      const manifestPath = manifestPathFor(dir);
+      const deps = { env: { ...envFor(ntfyToken), [HOOK_URL_ENV_VAR]: HOOK_URL } };
+      const hookRow = async () =>
+        (await adminList('destinations')).find((entry) => entry.name === HOOK_NAME);
+      try {
+        // An {env:} row created without a kind gets the hub default (health) and holds its URL.
+        writeDestinationsManifest(dir, [
+          {
+            name: HOOK_NAME,
+            type: 'discord',
+            secrets: { webhook_url: { env: HOOK_URL_ENV_VAR } },
+          },
+        ]);
+        const createResult = await captureOutput(() => main(['apply', manifestPath], deps));
+        assert.equal(process.exitCode, undefined, `${createResult.stdout}\n${createResult.stderr}`);
+        const before = await hookRow();
+        assert.equal(before?.kind, 'health');
+        assert.equal(before?.pending, false);
+        assert.equal(before?.manifest_declared, false);
+        assert.ok(Object.keys(before?.secrets ?? {}).includes('webhook_url'));
+
+        // Switch it to a runtime entry declaring health, plus a brand new runtime row. The operator
+        // target must not send manifest_declared (the hub's admin path would 400 it).
+        const newRuntimeName = `${APP_ID}_rt_operator`;
+        writeDestinationsManifest(dir, [
+          runtimeEntry(HOOK_NAME, 'discord', 'health'),
+          runtimeEntry(newRuntimeName, 'webhook', 'business'),
+        ]);
+        process.exitCode = undefined;
+        const switchResult = await captureOutput(() => main(['apply', manifestPath], deps));
+        assert.equal(process.exitCode, undefined, `${switchResult.stdout}\n${switchResult.stderr}`);
+        const switched = await hookRow();
+        assert.equal(switched?.id, before.id);
+        assert.equal(switched?.pending, false);
+        assert.equal(switched?.manifest_declared, false);
+        assert.deepEqual(switched?.secrets, before.secrets);
+        const created = (await adminList('destinations')).find(
+          (entry) => entry.name === newRuntimeName,
+        );
+        assert.equal(created?.pending, true);
+        assert.equal(created?.manifest_declared, false);
+
+        process.exitCode = undefined;
+        const reapply = await captureOutput(() => main(['apply', manifestPath], deps));
+        assert.equal(process.exitCode, undefined, `${reapply.stdout}\n${reapply.stderr}`);
+        assert.match(reapply.stdout, /No changes\./);
+
+        // Declaring business over the stored health row is a blocking kind-mismatch.
+        writeDestinationsManifest(dir, [
+          runtimeEntry(HOOK_NAME, 'discord', 'business'),
+          runtimeEntry(newRuntimeName, 'webhook', 'business'),
+        ]);
+        process.exitCode = undefined;
+        const mismatch = await captureOutput(() => main(['apply', manifestPath], deps));
+        assert.equal(process.exitCode, 1, `${mismatch.stdout}\n${mismatch.stderr}`);
+        assert.match(`${mismatch.stdout}\n${mismatch.stderr}`, /! blocking/);
+        const after = await hookRow();
+        assert.equal(after?.kind, 'health');
+        assert.equal(after?.id, before.id);
+        assert.deepEqual(after?.secrets, before.secrets);
+      } finally {
+        process.exitCode = undefined;
+        try {
+          await pruneToEmpty(dir, ntfyToken);
+        } catch (error) {
+          console.log(`cleanup failed: ${error.message}`);
+        }
+      }
     });
 
     // Needs a holding stack, which is the default (a stack with DELIVERY_HOLD_UNROUTED=0 answers 422 and

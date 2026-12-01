@@ -644,6 +644,7 @@ interface DestinationWire extends OwnerWire {
   state: string;
   pending: boolean;
   kind: string;
+  manifest_declared: boolean;
   filled_by: string | null;
   disabled_by: string | null;
   last_changed_by: string;

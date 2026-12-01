@@ -5,9 +5,16 @@ import { computePlan, formatPlan, ownedServerState } from './onboard-plan.mjs';
 
 function destinationView(overrides = {}) {
   return {
+    id: 1,
     name: 'myapp_ops',
     type: 'discord',
+    kind: 'business',
     enabled: true,
+    pending: false,
+    state: 'ok',
+    manifest_declared: true,
+    owner_kind: 'app',
+    owner_app_id: 'myapp',
     disabled_reason: null,
     config: {},
     secrets: { webhook_url: 'https://discord.com/****' },
@@ -586,6 +593,259 @@ describe('computePlan — unmanaged and prune ordering', () => {
       'delete-route',
       'delete-destination',
     ]);
+  });
+});
+
+function runtimeWant(overrides = {}) {
+  return {
+    name: 'myapp_contact',
+    type: 'discord',
+    kind: 'business',
+    runtime: true,
+    enabled: null,
+    config: {},
+    secrets: {},
+    ...overrides,
+  };
+}
+
+function destinationsOnly(wants) {
+  return desired({ destinations: wants, routes: [], checks: [] });
+}
+
+function serverWith(...views) {
+  return { destinations: views, routes: [], checks: [] };
+}
+
+describe('computePlan — runtime destinations, marker, kind, gated prune', () => {
+  const empty = serverWith();
+  const contactRow = (overrides = {}) =>
+    destinationView({ name: 'myapp_contact', secrets: {}, ...overrides });
+
+  it('creates a missing runtime destination with only name/type/kind (+ marker under app)', () => {
+    const d = destinationsOnly([runtimeWant()]);
+    const app = computePlan(d, empty, appScope, { target: 'app' });
+    assert.equal(app.length, 1);
+    assert.equal(app[0].type, 'create-destination');
+    assert.deepEqual(app[0].body, {
+      name: 'myapp_contact',
+      type: 'discord',
+      kind: 'business',
+      manifest_declared: true,
+    });
+    const operator = computePlan(d, empty, appScope, { target: 'operator' });
+    assert.deepEqual(operator[0].body, {
+      name: 'myapp_contact',
+      type: 'discord',
+      kind: 'business',
+    });
+  });
+
+  it('defaults target to operator: no action body carries manifest_declared', () => {
+    const d = destinationsOnly([runtimeWant(), desiredDestination({ kind: 'health' })]);
+    const server = serverWith(
+      destinationView({ manifest_declared: false, kind: 'health' }),
+      contactRow({ manifest_declared: false, secrets: { webhook_url: '****' } }),
+    );
+    const actions = computePlan(d, server, appScope);
+    const operatorActions = computePlan(d, server, appScope, { target: 'operator' });
+    assert.deepEqual(actions, operatorActions);
+    assert.equal(actions.length, 0);
+    const app = computePlan(d, server, appScope, { target: 'app' });
+    assert.equal(app.length, 2);
+    for (const action of app) {
+      assert.equal(action.type, 'update-destination');
+      assert.equal(action.body.manifest_declared, true);
+    }
+  });
+
+  it('runtime want over a filled row: no replace-required, marker update only when missing', () => {
+    const d = destinationsOnly([runtimeWant()]);
+    const unmarked = computePlan(
+      d,
+      serverWith(contactRow({ manifest_declared: false, secrets: { webhook_url: '****' } })),
+      appScope,
+      {
+        target: 'app',
+      },
+    );
+    assert.equal(unmarked.length, 1);
+    assert.equal(unmarked[0].type, 'update-destination');
+    assert.deepEqual(unmarked[0].body, { manifest_declared: true });
+    assert.ok(!JSON.stringify(unmarked).includes('secrets'));
+    assert.match(formatPlan(unmarked), /manifest_declared: set/);
+    const marked = computePlan(
+      d,
+      serverWith(contactRow({ secrets: { webhook_url: '****' } })),
+      appScope,
+      {
+        target: 'app',
+      },
+    );
+    assert.deepEqual(marked, []);
+  });
+
+  it('blocks a declared kind that differs from the stored kind, with target-specific reasons', () => {
+    const d = destinationsOnly([runtimeWant({ kind: 'health' })]);
+    const server = serverWith(contactRow({ manifest_declared: false }));
+    const app = computePlan(d, server, appScope, { target: 'app' });
+    assert.deepEqual(
+      app.map((a) => a.type),
+      ['kind-mismatch'],
+    );
+    assert.match(app[0].reason, /the app key cannot change kind, ask the operator/);
+    const operator = computePlan(d, server, appScope, { target: 'operator' });
+    assert.deepEqual(
+      operator.map((a) => a.type),
+      ['kind-mismatch'],
+    );
+    assert.match(operator[0].reason, /apply does not reclassify/);
+    assert.match(formatPlan(app), /^! blocking myapp_contact: declared kind health/);
+  });
+
+  it('blocks a declared kind on an {env:} want, and a matching kind yields nothing for kind', () => {
+    const mismatch = computePlan(
+      desired({ destinations: [desiredDestination({ kind: 'health' })], routes: [], checks: [] }),
+      serverWith(destinationView({ kind: 'business' })),
+      appScope,
+      { target: 'app' },
+    );
+    assert.deepEqual(
+      mismatch.map((a) => a.type),
+      ['kind-mismatch'],
+    );
+    const match = computePlan(
+      desired({ destinations: [desiredDestination({ kind: 'business' })], routes: [], checks: [] }),
+      serverWith(destinationView({ kind: 'business' })),
+      appScope,
+      { target: 'app' },
+    );
+    assert.deepEqual(match, []);
+  });
+
+  it('emits only kind-mismatch when both type and kind differ', () => {
+    const actions = computePlan(
+      destinationsOnly([runtimeWant({ type: 'webhook', kind: 'health' })]),
+      serverWith(contactRow({ kind: 'business' })),
+      appScope,
+      { target: 'app' },
+    );
+    assert.deepEqual(
+      actions.map((a) => a.type),
+      ['kind-mismatch'],
+    );
+  });
+
+  it('fails closed when the server view has no kind field', () => {
+    const view = destinationView();
+    delete view.kind;
+    const actions = computePlan(
+      destinationsOnly([runtimeWant()]),
+      serverWith({ ...view, name: 'myapp_contact' }),
+      appScope,
+      {
+        target: 'app',
+      },
+    );
+    assert.deepEqual(
+      actions.map((a) => a.type),
+      ['kind-mismatch'],
+    );
+  });
+
+  it('omitted kind never produces kind-mismatch', () => {
+    const actions = computePlan(
+      desired({ destinations: [desiredDestination({ kind: null })], routes: [], checks: [] }),
+      serverWith(destinationView({ kind: 'health' })),
+      appScope,
+      { target: 'app' },
+    );
+    assert.ok(!actions.some((a) => a.type === 'kind-mismatch'));
+  });
+
+  it('{env:} create sends kind only when declared', () => {
+    const withKind = computePlan(
+      desired({ destinations: [desiredDestination({ kind: 'health' })], routes: [], checks: [] }),
+      empty,
+      appScope,
+      { target: 'app' },
+    );
+    assert.equal(withKind[0].body.kind, 'health');
+    assert.equal(withKind[0].body.manifest_declared, true);
+    const without = computePlan(
+      desired({ destinations: [desiredDestination()], routes: [], checks: [] }),
+      empty,
+      appScope,
+      { target: 'app' },
+    );
+    assert.ok(!('kind' in without[0].body));
+  });
+
+  it('runtime want with a differing stored type is a blocking replace-required', () => {
+    const actions = computePlan(
+      destinationsOnly([runtimeWant({ type: 'webhook' })]),
+      serverWith(contactRow()),
+      appScope,
+      { target: 'app' },
+    );
+    assert.deepEqual(
+      actions.map((a) => a.type),
+      ['replace-required'],
+    );
+    assert.ok(!JSON.stringify(actions).includes('secrets'));
+  });
+
+  it('{env:} want on an unmarked row merges the marker into its update under app', () => {
+    const actions = computePlan(
+      desired({ destinations: [desiredDestination({ enabled: false })], routes: [], checks: [] }),
+      serverWith(destinationView({ manifest_declared: false })),
+      appScope,
+      { target: 'app' },
+    );
+    assert.equal(actions.length, 1);
+    assert.deepEqual(actions[0].body, { enabled: false, manifest_declared: true });
+  });
+
+  it('prune gates app-owned rows on manifest_declared and leaves operator-owned rows alone', () => {
+    const d = desired({ destinations: [], routes: [], checks: [] });
+    const platformScope = { kind: 'platform', knownAppIds: ['myapp'] };
+    const server = serverWith(
+      destinationView({ name: 'myapp_a', manifest_declared: true }),
+      destinationView({ name: 'myapp_b', manifest_declared: false }),
+      destinationView({ name: 'myapp_c', manifest_declared: undefined }),
+    );
+    const actions = computePlan(d, server, appScope, { prune: true, target: 'app' });
+    assert.deepEqual(
+      actions.map((a) => `${a.type}:${a.target}`),
+      [
+        'delete-destination:myapp_a',
+        'unmanaged-destination:myapp_b',
+        'unmanaged-destination:myapp_c',
+      ],
+    );
+    const platform = computePlan(
+      d,
+      serverWith(
+        destinationView({ name: 'platform_x', owner_kind: 'operator', manifest_declared: false }),
+      ),
+      platformScope,
+      { prune: true },
+    );
+    assert.deepEqual(
+      platform.map((a) => a.type),
+      ['delete-destination'],
+    );
+  });
+
+  it('prune treats a row with no owner_kind as unmanaged (app and platform scope)', () => {
+    const d = desired({ destinations: [], routes: [], checks: [] });
+    const platformScope = { kind: 'platform', knownAppIds: ['myapp'] };
+    const ownerless = destinationView({ name: 'platform_y', manifest_declared: true });
+    delete ownerless.owner_kind;
+    const app = computePlan(d, serverWith(ownerless), appScope, { prune: true, target: 'app' });
+    assert.ok(!app.some((a) => a.type === 'delete-destination'));
+    const platform = computePlan(d, serverWith(ownerless), platformScope, { prune: true });
+    assert.ok(!platform.some((a) => a.type === 'delete-destination'));
   });
 });
 

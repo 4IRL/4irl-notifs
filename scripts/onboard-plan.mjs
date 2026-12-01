@@ -13,6 +13,9 @@
 // with `my_`, whenever `my_app` is itself a known app id. This is what makes `apply --prune` safe
 // even when the authoring-time lint (which also catches this collision) hasn't run.
 
+/** Action types that stop `apply` before any write; `onboard.mjs` filters on this list. */
+export const BLOCKING_ACTION_TYPES = ['replace-required', 'missing-shared', 'kind-mismatch'];
+
 const WEBHOOK_ROTATION_CONFIG_KEY = 'previous_secret_expires_at';
 const WEBHOOK_ROTATION_SECRET_KEY = 'signing_secret_previous';
 
@@ -84,17 +87,47 @@ export function ownedServerState(server, scope) {
   };
 }
 
-function createDestinationAction(want) {
+/**
+ * A runtime want is created waiting for a URL: only `{ name, type, kind }`, never a secret, config
+ * or enabled flag. `declare` (app target only) marks the row as declared by this manifest.
+ */
+function createDestinationAction(want, { declare }) {
+  const body = want.runtime
+    ? { name: want.name, type: want.type, kind: want.kind }
+    : {
+        name: want.name,
+        type: want.type,
+        enabled: want.enabled,
+        config: { ...want.config },
+        secrets: { ...want.secrets },
+      };
+  if (!want.runtime && want.kind != null) body.kind = want.kind;
+  if (declare) body.manifest_declared = true;
+  return { type: 'create-destination', target: want.name, body };
+}
+
+function kindMismatchReason(want, existing, target) {
+  const stored = existing.kind ?? 'unknown';
+  if (target === 'app') {
+    return `declared kind ${want.kind} but the hub row is ${stored}; the app key cannot change kind, ask the operator to change it in the hub admin UI`;
+  }
+  return `declared kind ${want.kind} but the hub row is ${stored}; apply does not reclassify, change the kind in the hub admin UI (admin PATCH of kind) before applying`;
+}
+
+/** Adds the `manifest_declared` marker to (or creates) the update action for an existing row. */
+function withDeclaredMarker(update, existing, declare) {
+  if (!declare || existing.manifest_declared === true) return update;
+  const marker = { field: 'manifest_declared', before: undefined, after: 'set' };
+  if (update) {
+    update.body.manifest_declared = true;
+    update.changes.push(marker);
+    return update;
+  }
   return {
-    type: 'create-destination',
-    target: want.name,
-    body: {
-      name: want.name,
-      type: want.type,
-      enabled: want.enabled,
-      config: { ...want.config },
-      secrets: { ...want.secrets },
-    },
+    type: 'update-destination',
+    target: existing.name,
+    body: { manifest_declared: true },
+    changes: [marker],
   };
 }
 
@@ -286,8 +319,14 @@ function deleteAction(kind, target) {
  * route creates/updates, then check creates/updates, then — only for owned objects absent from the
  * manifest — unmanaged/delete in `checks → routes → destinations` order.
  */
-export function computePlan(desired, server, scope, { prune = false, resendSecrets = false } = {}) {
+export function computePlan(
+  desired,
+  server,
+  scope,
+  { prune = false, resendSecrets = false, target = 'operator' } = {},
+) {
   const actions = [];
+  const declare = target === 'app';
 
   const serverDestinationsByName = new Map(server.destinations.map((d) => [d.name, d]));
   const serverRoutesByKey = new Map(
@@ -303,15 +342,31 @@ export function computePlan(desired, server, scope, { prune = false, resendSecre
     matchedDestinationNames.add(want.name);
     const existing = serverDestinationsByName.get(want.name);
     if (!existing) {
-      actions.push(createDestinationAction(want));
+      actions.push(createDestinationAction(want, { declare }));
       continue;
     }
-    const reason = replaceRequiredReason(want, existing);
+    if (want.kind != null && want.kind !== existing.kind) {
+      actions.push({
+        type: 'kind-mismatch',
+        target: want.name,
+        reason: kindMismatchReason(want, existing, target),
+      });
+      continue;
+    }
+    const reason = want.runtime
+      ? want.type !== existing.type
+        ? `type: ${existing.type} → ${want.type}`
+        : null
+      : replaceRequiredReason(want, existing);
     if (reason) {
       actions.push({ type: 'replace-required', target: want.name, reason });
       continue;
     }
-    const update = updateDestinationAction(want, existing, { resendSecrets });
+    const update = withDeclaredMarker(
+      want.runtime ? null : updateDestinationAction(want, existing, { resendSecrets }),
+      existing,
+      declare,
+    );
     if (update) actions.push(update);
   }
 
@@ -365,8 +420,14 @@ export function computePlan(desired, server, scope, { prune = false, resendSecre
     actions.push(prune ? deleteAction('route', target) : unmanagedAction('route', target));
   }
   for (const d of unmanagedDestinations) {
+    // Fail closed: an app-owned row is deleted only when the manifest itself declared it, an
+    // operator row is deleted, and a row with any other (or missing) owner_kind is left alone.
+    const prunable =
+      d.owner_kind === 'app' ? d.manifest_declared === true : d.owner_kind === 'operator';
     actions.push(
-      prune ? deleteAction('destination', d.name) : unmanagedAction('destination', d.name),
+      prune && prunable
+        ? deleteAction('destination', d.name)
+        : unmanagedAction('destination', d.name),
     );
   }
 
@@ -383,7 +444,7 @@ function formatValue(value) {
 function formatChanges(changes) {
   return changes
     .map(({ field, before, after }) =>
-      field === 'secrets' || field.startsWith('secrets.')
+      field === 'secrets' || field.startsWith('secrets.') || field === 'manifest_declared'
         ? `${field}: ${after}`
         : `${field}: ${formatValue(before)} → ${formatValue(after)}`,
     )
@@ -395,7 +456,7 @@ function kindOf(actionType) {
 }
 
 function formatAction(action) {
-  if (action.type === 'replace-required' || action.type === 'missing-shared') {
+  if (BLOCKING_ACTION_TYPES.includes(action.type)) {
     return `! blocking ${action.target}: ${action.reason}`;
   }
   if (action.type.startsWith('create-')) {

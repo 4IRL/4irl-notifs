@@ -197,7 +197,7 @@ const sampleDestinationJSON = `{"id":7,"name":"ops_ntfy","type":"ntfy","state":"
 	`"kind":"health","enabled":true,"disabled_reason":null,"filled_by":null,"disabled_by":null,` +
 	`"last_changed_by":"operator","last_changed_at":"` + adminTimestampJSON + `",` +
 	`"config":{"topic":"ops"},"secrets":{"token":"****abcd"},"owner_kind":"operator","owner_app_id":null,` +
-	`"created_at":"` + adminTimestampJSON + `","updated_at":"` + adminTimestampJSON + `"}`
+	`"manifest_declared":false,"created_at":"` + adminTimestampJSON + `","updated_at":"` + adminTimestampJSON + `"}`
 
 func sampleRouteView() registry.RouteView {
 	return registry.RouteView{
