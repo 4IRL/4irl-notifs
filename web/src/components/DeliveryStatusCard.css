@@ -58,6 +58,12 @@
   border: 1px solid var(--accent-border);
 }
 
+.status-card__muted {
+  margin: var(--space-3) 0 0;
+  color: var(--text);
+  font-size: 0.875rem;
+}
+
 .status-card__pill--neutral {
   color: var(--text);
   background: var(--surface-hover);
