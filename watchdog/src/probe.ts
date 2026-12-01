@@ -12,6 +12,14 @@ function timeoutVerdict(): ProbeVerdict {
   return { ok: false, detail: `timeout after ${PROBE_TIMEOUT_SECONDS} s` };
 }
 
+/** Sets the Cloudflare Access service-token headers on `headers` when both credentials are configured. */
+export function setAccessHeaders({ headers, env }: { headers: Headers; env: Env }): void {
+  if (env.CF_ACCESS_CLIENT_ID && env.CF_ACCESS_CLIENT_SECRET) {
+    headers.set('CF-Access-Client-Id', env.CF_ACCESS_CLIENT_ID);
+    headers.set('CF-Access-Client-Secret', env.CF_ACCESS_CLIENT_SECRET);
+  }
+}
+
 /**
  * Cloudflare Access service-token headers (only for targets with `access: true`) and the
  * `X-Health-Token` from the target's own `tokenSecret` (only for targets that name one). Neither is
@@ -19,9 +27,8 @@ function timeoutVerdict(): ProbeVerdict {
  */
 function buildHeaders({ target, env }: { target: Target; env: Env }): Headers {
   const headers = new Headers();
-  if (target.access && env.CF_ACCESS_CLIENT_ID && env.CF_ACCESS_CLIENT_SECRET) {
-    headers.set('CF-Access-Client-Id', env.CF_ACCESS_CLIENT_ID);
-    headers.set('CF-Access-Client-Secret', env.CF_ACCESS_CLIENT_SECRET);
+  if (target.access) {
+    setAccessHeaders({ headers, env });
   }
   const healthToken = target.tokenSecret === undefined ? undefined : env[target.tokenSecret];
   if (healthToken) {
