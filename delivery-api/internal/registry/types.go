@@ -205,8 +205,10 @@ type DestinationView struct {
 	Secrets        map[string]string `json:"secrets"`
 	OwnerKind      string            `json:"owner_kind"`
 	OwnerAppID     *string           `json:"owner_app_id"`
-	CreatedAt      time.Time         `json:"created_at"`
-	UpdatedAt      time.Time         `json:"updated_at"`
+	// ManifestDeclared is true for a row an app manifest declared.
+	ManifestDeclared bool      `json:"manifest_declared"`
+	CreatedAt        time.Time `json:"created_at"`
+	UpdatedAt        time.Time `json:"updated_at"`
 }
 
 // RouteView is the public representation of a route.

@@ -805,7 +805,8 @@ admin ones; the owner is the calling app and is never sent in the body (an `owne
   deliveries to it are deferred (no attempt is spent) and a named send is `409 destination has no URL yet`
   (`"code":"destination_pending"`).
 - A destination view carries `kind` (`business` | `health`), `filled_by`, `disabled_by`, `last_changed_by`
-  and `last_changed_at` besides the admin fields. Error bodies can carry a `code` beside `error`. An app key
+  and `last_changed_at` besides the admin fields, plus `manifest_declared` (true for a row an app manifest
+  declared). Error bodies can carry a `code` beside `error`. An app key
   gets `403` with `code` `kind_immutable` (it cannot change `kind`), `operator_disabled` (the operator
   disabled the row; only the operator re-enables or edits it), `health_secret_operator_only` (a health
   destination's URL is set by the operator) or `health_delete_operator_only` (a filled health destination is

@@ -92,6 +92,25 @@ func TestAppRoutesDecodeKindAndManifestDeclared(testInstance *testing.T) {
 	}
 }
 
+func TestAppPatchDecodesMarkerOnlyBodyToAPatchWithNoOtherField(testInstance *testing.T) {
+	apps := &fakeAppRegistry{updateResult: sampleAppDestinationView()}
+	rig := newAppRig(apps)
+
+	rig.serve(http.MethodPatch, appDestinationPath, `{"manifest_declared":true}`, bearerKey)
+
+	if len(apps.updateCalls) != 1 {
+		testInstance.Fatalf("update calls = %d, want 1", len(apps.updateCalls))
+	}
+	patch := apps.updateCalls[0].patch
+	declared := true
+	if !reflect.DeepEqual(patch, registry.DestinationPatch{ManifestDeclared: &declared}) {
+		testInstance.Fatalf("patch = %+v, want only ManifestDeclared set", patch)
+	}
+	if patch.Kind != nil || patch.Enabled != nil || patch.Config != nil || patch.Secrets != nil {
+		testInstance.Fatalf("marker-only patch carried another field: %+v", patch)
+	}
+}
+
 func TestAppPatchRefusesManifestDeclaredFalseBeforeTheService(testInstance *testing.T) {
 	apps := &fakeAppRegistry{updateResult: sampleAppDestinationView()}
 	rig := newAppRig(apps)

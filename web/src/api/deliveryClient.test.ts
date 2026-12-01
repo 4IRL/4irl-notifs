@@ -34,6 +34,7 @@ describe('delivery api client', () => {
     state: 'active',
     pending: false,
     kind: 'business',
+    manifest_declared: false,
     filled_by: 'operator',
     disabled_by: null,
     last_changed_by: 'operator',

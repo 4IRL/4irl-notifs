@@ -191,7 +191,7 @@ const sampleAppDestinationJSON = `{"id":9,"name":"urls4irl_hook","type":"webhook
 	`"kind":"business","enabled":true,"disabled_reason":null,"filled_by":"app","disabled_by":null,` +
 	`"last_changed_by":"app","last_changed_at":"` + adminTimestampJSON + `",` +
 	`"config":{},"secrets":{"signing_secret":"****abcd","url":"https://hooks.example.com/****"},` +
-	`"owner_kind":"app","owner_app_id":"urls4irl",` +
+	`"owner_kind":"app","owner_app_id":"urls4irl","manifest_declared":false,` +
 	`"created_at":"` + adminTimestampJSON + `","updated_at":"` + adminTimestampJSON + `"}`
 
 const (

@@ -257,7 +257,8 @@ the VPS; person-service + admin UI are Cloudflare-native.
 
   **App-registered destination wire contract (0017).** A `DestinationView` (admin and app routes) carries
   `state` (`pending` | `active` | `disabled`), `pending`, `kind` (`business` | `health`), `filled_by`,
-  `disabled_by` (`app` | `operator` | `system`, null while enabled), `last_changed_by` and `last_changed_at`.
+  `disabled_by` (`app` | `operator` | `system`, null while enabled), `last_changed_by`, `last_changed_at` and
+  `manifest_declared` (true for a row an app manifest declared; always false for an operator-created row).
   Error bodies may carry a machine-readable `code` beside `error`. `kind` rules: existing app-owned rows are
   backfilled to `business` and every other existing row to `health`; an app key cannot change `kind`
   (403 `kind_immutable`), cannot set a health row's URL (403 `health_secret_operator_only`) or delete a

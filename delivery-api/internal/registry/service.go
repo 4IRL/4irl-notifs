@@ -633,6 +633,12 @@ func (service *Service) applyDestinationPatch(
 			return StoredDestination{}, err
 		}
 	}
+	markerOnly := patch.ManifestDeclared != nil && patch.Kind == nil && patch.Enabled == nil &&
+		patch.Config == nil && patch.Secrets == nil
+	if markerOnly {
+		// A marker-only patch is bookkeeping, not a change to the row's content.
+		return current, nil
+	}
 	current.LastChangedBy = actor
 	current.LastChangedAt = service.now()
 	return current, nil
@@ -766,8 +772,10 @@ func (service *Service) destinationView(ctx context.Context, stored StoredDestin
 		Secrets:        maskedSecrets,
 		OwnerKind:      stored.OwnerKind,
 		OwnerAppID:     stored.OwnerAppID,
-		CreatedAt:      stored.CreatedAt,
-		UpdatedAt:      stored.UpdatedAt,
+
+		ManifestDeclared: stored.ManifestDeclared,
+		CreatedAt:        stored.CreatedAt,
+		UpdatedAt:        stored.UpdatedAt,
 	}
 }
 
