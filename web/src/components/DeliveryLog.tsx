@@ -15,13 +15,17 @@ import { useLatestRequest } from '../hooks/useLatestRequest';
 import { strings } from '../strings';
 import { ChoiceMenu } from './ChoiceMenu';
 import { ConfirmButton } from './ConfirmButton';
+import { revealFocusedControl } from './adminTableFocus';
 import { deadReasonCopy } from './deadReasonCopy';
 import { formatDateTimeZone, formatTimeOfDay } from './formatLocalTime';
 import { LocalTime } from './LocalTime';
 import { RefreshButton } from './RefreshButton';
 import { ReleaseFailures } from './ReleaseFailures';
+import { RowActionsMenu } from './RowActionsMenu';
+import type { RowMenuItem } from './RowActionsMenu';
 import { messageOf, withoutKey } from './rowState';
 import { shortMessageId } from './shortMessageId';
+import './adminTable.css';
 import './DeliveryLog.css';
 
 interface DeliveryLogProps {
@@ -36,7 +40,9 @@ type AttemptsState =
   | { status: 'ready'; attempts: AttemptSummary[] };
 
 const HEADING_KEY = 'heading';
-const COLUMN_COUNT = 7;
+// The narrow layout folds Attempts and Last status into one column.
+const COLUMN_COUNT_ROOMY = 7;
+const COLUMN_COUNT_COMPACT = 6;
 const DESTINATION_DELETED = 'destination_deleted';
 const DESTINATION_PENDING_CODE = 'destination_pending';
 const OPTED_OUT = 'opted_out';
@@ -110,6 +116,80 @@ function personalEndpointLabel(name: string): string {
 
 function formatClock(timestamp: string): string {
   return formatTimeOfDay({ timestamp, withSeconds: true });
+}
+
+interface DeliveryRowMenuProps {
+  delivery: DeliverySummary;
+  expanded: boolean;
+  replayable: boolean;
+  replayBlocked: boolean;
+  replayBusy: boolean;
+  /** Why Replay is unavailable, shown as the menu's first line. */
+  note: string | null;
+  error: string | undefined;
+  registerControl: (params: { key: string; element: HTMLElement | null }) => void;
+  onToggleAttempts: () => void;
+  onReplay: () => void;
+}
+
+/**
+ * The narrow layout's per-row menu: Show/Hide attempts and (for a replayable dead delivery)
+ * Replay behind its confirm dialog. A blocked Replay stays in the menu, disabled, with the
+ * reason as the menu's note. Kept apart from the table so the item list is built from props.
+ */
+function DeliveryRowMenu({
+  delivery,
+  expanded,
+  replayable,
+  replayBlocked,
+  replayBusy,
+  note,
+  error,
+  registerControl,
+  onToggleAttempts,
+  onReplay,
+}: DeliveryRowMenuProps): JSX.Element {
+  const { id } = delivery;
+  const items: RowMenuItem[] = [
+    {
+      id: 'attempts',
+      label: expanded ? strings.hideAttempts({ id }) : strings.showAttempts({ id }),
+      onSelect: onToggleAttempts,
+    },
+  ];
+  if (replayable) {
+    items.push({
+      id: 'replay',
+      label: replayBusy ? strings.replayingDelivery : strings.replayDelivery({ id }),
+      ariaLabel: replayBusy ? undefined : strings.replayDelivery({ id }),
+      tone: 'primary',
+      disabled: replayBusy || replayBlocked,
+      confirm: {
+        confirmLabel: strings.confirmReplayDelivery({ id }),
+        cancelLabel: strings.cancelAction,
+        cancelAriaLabel: strings.cancelActionNamed({ subject: strings.replayDelivery({ id }) }),
+        notice:
+          delivery.targetKind === 'broadcast'
+            ? strings.replayBroadcastNotice
+            : strings.replayDeliveryNotice,
+        dialogTitle: strings.replayDeliveryDialogTitle,
+        dialogItem: { label: strings.dialogItemDelivery, value: `${id}` },
+        tone: 'primary',
+        onConfirm: onReplay,
+      },
+    });
+  }
+  return (
+    <RowActionsMenu
+      rowLabel={strings.deliveryRowLabel({ id })}
+      items={items}
+      note={note}
+      errors={error === undefined ? undefined : [error]}
+      focusKeys={[`attempts:${id}`, `replay:${id}`]}
+      registerControl={registerControl}
+      busy={replayBusy}
+    />
+  );
 }
 
 /**
@@ -480,17 +560,35 @@ export function DeliveryLog({ client, deadFilterRequest }: DeliveryLogProps): JS
         <p className="delivery-log__status">{strings.deliveryLogEmpty({ state: filter })}</p>
       )}
       {showTable && (
-        <div className="delivery-log__scroll">
-          <table className="delivery-log__table">
+        <div
+          className="admin-table__scroll delivery-log__scroll"
+          onFocus={revealFocusedControl}
+          role="group"
+          aria-labelledby="delivery-log-heading"
+          tabIndex={0}
+        >
+          <table className="admin-table delivery-log__table">
             <thead>
               <tr>
                 <th scope="col">{strings.columnLogState}</th>
                 <th scope="col">{strings.columnLogAppChannel}</th>
-                <th scope="col">{strings.columnLogDestination}</th>
-                <th scope="col">{strings.columnLogAttempts}</th>
-                <th scope="col">{strings.columnLogLastStatus}</th>
+                <th scope="col" className="admin-table__fill">
+                  {strings.columnLogDestination}
+                </th>
+                {compact ? (
+                  <th scope="col">{strings.columnLogAttemptsStatus}</th>
+                ) : (
+                  <>
+                    <th scope="col">{strings.columnLogAttempts}</th>
+                    <th scope="col">{strings.columnLogLastStatus}</th>
+                  </>
+                )}
                 <th scope="col">{strings.columnLogUpdated}</th>
-                <th scope="col" aria-label={strings.columnLogActions} />
+                <th
+                  scope="col"
+                  className={`admin-table__actions${compact ? ' admin-table__kebab' : ''}`}
+                  aria-label={strings.columnLogActions}
+                />
               </tr>
             </thead>
             <tbody>
@@ -505,6 +603,15 @@ export function DeliveryLog({ client, deadFilterRequest }: DeliveryLogProps): JS
                 const replayBlocked =
                   replayable && (delivery.destinationPending || blockedIds[id] === true);
                 const blockedId = `${blockedIdPrefix}-${id}`;
+                const optedOut = delivery.state === 'dead' && delivery.deadReason === OPTED_OUT;
+                const replayBusy = busyIds[id] === true;
+                // Why Replay is unavailable: under the buttons on a roomy screen, the menu's
+                // first line on a narrow one.
+                const unavailableNote = replayBlocked
+                  ? strings.replayNeedsDestinationUrl
+                  : optedOut
+                    ? strings.personOptedOut
+                    : null;
                 return (
                   <Fragment key={id}>
                     <tr>
@@ -522,7 +629,7 @@ export function DeliveryLog({ client, deadFilterRequest }: DeliveryLogProps): JS
                           </span>
                         )}
                         {delivery.deadReason !== null && (
-                          <span className="delivery-log__sub delivery-log__wrap">
+                          <span className="delivery-log__sub delivery-log__reason">
                             {deadReasonCopy({ reason: delivery.deadReason })}
                           </span>
                         )}
@@ -535,7 +642,7 @@ export function DeliveryLog({ client, deadFilterRequest }: DeliveryLogProps): JS
                           {strings.deliveryMessageId({ id: shortMessageId(delivery.messageId) })}
                         </span>
                       </td>
-                      <td>
+                      <td className="admin-table__fill">
                         {delivery.targetKind === 'personal' ? (
                           <>
                             <span className="delivery-log__pill delivery-log__pill--neutral">
@@ -568,70 +675,104 @@ export function DeliveryLog({ client, deadFilterRequest }: DeliveryLogProps): JS
                           </>
                         )}
                       </td>
-                      <td>{delivery.attemptCount}</td>
-                      <td className="delivery-log__mono">
-                        {delivery.lastStatusCode ?? strings.noValue}
-                      </td>
+                      {compact ? (
+                        <td className="delivery-log__mono">
+                          {delivery.attemptCount}
+                          {strings.separator}
+                          {delivery.lastStatusCode ?? strings.noValue}
+                        </td>
+                      ) : (
+                        <>
+                          <td>{delivery.attemptCount}</td>
+                          <td className="delivery-log__mono">
+                            {delivery.lastStatusCode ?? strings.noValue}
+                          </td>
+                        </>
+                      )}
                       <td className="delivery-log__mono">
                         <LocalTime timestamp={delivery.updatedAt} />
                       </td>
-                      <td>
-                        <div className="delivery-log__actions">
-                          <button
-                            ref={(element) => registerControl({ key: `attempts:${id}`, element })}
-                            type="button"
-                            className="delivery-log__button"
-                            aria-expanded={expanded}
-                            onClick={() => toggleAttempts(id)}
-                          >
-                            {expanded ? strings.hideAttempts({ id }) : strings.showAttempts({ id })}
-                          </button>
-                          {replayable && (
-                            <ConfirmButton
-                              triggerLabel={strings.replayDelivery({ id })}
-                              confirmLabel={strings.confirmReplayDelivery({ id })}
-                              dismissAriaLabel={strings.cancelActionNamed({
-                                subject: strings.replayDelivery({ id }),
-                              })}
-                              dialogTitle={strings.replayDeliveryDialogTitle}
-                              dialogItem={{ label: strings.dialogItemDelivery, value: `${id}` }}
-                              tone="primary"
-                              confirmNotice={
-                                delivery.targetKind === 'broadcast'
-                                  ? strings.replayBroadcastNotice
-                                  : strings.replayDeliveryNotice
-                              }
+                      {compact ? (
+                        <td className="admin-table__actions admin-table__kebab">
+                          <DeliveryRowMenu
+                            delivery={delivery}
+                            expanded={expanded}
+                            replayable={replayable}
+                            replayBlocked={replayBlocked}
+                            replayBusy={replayBusy}
+                            note={unavailableNote}
+                            error={rowError}
+                            registerControl={registerControl}
+                            onToggleAttempts={() => toggleAttempts(id)}
+                            onReplay={() => handleReplay(id)}
+                          />
+                        </td>
+                      ) : (
+                        <td className="admin-table__actions">
+                          <div className="delivery-log__actions">
+                            <button
+                              ref={(element) => registerControl({ key: `attempts:${id}`, element })}
+                              type="button"
                               className="delivery-log__button"
-                              busy={busyIds[id] === true}
-                              busyLabel={strings.replayingDelivery}
-                              blocked={replayBlocked}
-                              blockedDescribedBy={blockedId}
-                              registerTrigger={(element) =>
-                                registerControl({ key: `replay:${id}`, element })
-                              }
-                              onConfirm={() => handleReplay(id)}
-                            />
+                              aria-expanded={expanded}
+                              onClick={() => toggleAttempts(id)}
+                            >
+                              {expanded
+                                ? strings.hideAttempts({ id })
+                                : strings.showAttempts({ id })}
+                            </button>
+                            {replayable && (
+                              <ConfirmButton
+                                triggerLabel={strings.replayDelivery({ id })}
+                                confirmLabel={strings.confirmReplayDelivery({ id })}
+                                dismissAriaLabel={strings.cancelActionNamed({
+                                  subject: strings.replayDelivery({ id }),
+                                })}
+                                dialogTitle={strings.replayDeliveryDialogTitle}
+                                dialogItem={{ label: strings.dialogItemDelivery, value: `${id}` }}
+                                tone="primary"
+                                confirmNotice={
+                                  delivery.targetKind === 'broadcast'
+                                    ? strings.replayBroadcastNotice
+                                    : strings.replayDeliveryNotice
+                                }
+                                className="delivery-log__button"
+                                busy={busyIds[id] === true}
+                                busyLabel={strings.replayingDelivery}
+                                blocked={replayBlocked}
+                                blockedDescribedBy={blockedId}
+                                registerTrigger={(element) =>
+                                  registerControl({ key: `replay:${id}`, element })
+                                }
+                                onConfirm={() => handleReplay(id)}
+                              />
+                            )}
+                            {replayBlocked && (
+                              <span id={blockedId} className="delivery-log__sub">
+                                {strings.replayNeedsDestinationUrl}
+                              </span>
+                            )}
+                            {optedOut && (
+                              <span className="delivery-log__sub">{strings.personOptedOut}</span>
+                            )}
+                          </div>
+                          {rowError !== undefined && (
+                            <p role="alert" className="delivery-log__row-error">
+                              {rowError}
+                            </p>
                           )}
-                          {replayBlocked && (
-                            <span id={blockedId} className="delivery-log__sub">
-                              {strings.replayNeedsDestinationUrl}
-                            </span>
-                          )}
-                          {delivery.state === 'dead' && delivery.deadReason === OPTED_OUT && (
-                            <span className="delivery-log__sub">{strings.personOptedOut}</span>
-                          )}
-                        </div>
-                        {rowError !== undefined && (
-                          <p role="alert" className="delivery-log__row-error">
-                            {rowError}
-                          </p>
-                        )}
-                      </td>
+                        </td>
+                      )}
                     </tr>
                     {expanded && (
                       <tr>
-                        <td colSpan={COLUMN_COUNT}>
-                          <div className="delivery-log__inset">{renderAttempts(delivery)}</div>
+                        <td
+                          colSpan={compact ? COLUMN_COUNT_COMPACT : COLUMN_COUNT_ROOMY}
+                          className="destinations__reveal-cell"
+                        >
+                          <div className="destinations__reveal-row">
+                            <div className="delivery-log__inset">{renderAttempts(delivery)}</div>
+                          </div>
                         </td>
                       </tr>
                     )}

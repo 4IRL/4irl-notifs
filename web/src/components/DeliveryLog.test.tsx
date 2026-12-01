@@ -1636,3 +1636,120 @@ describe('DeliveryLog blocked Replay', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 });
+
+describe('DeliveryLog compact row menu', () => {
+  const REPLAYABLE = buildDelivery({ id: 71, attemptCount: 3, lastStatusCode: 503 });
+
+  function kebabName(id: number) {
+    return { name: strings.rowActionsFor({ row: strings.deliveryRowLabel({ id }) }) };
+  }
+
+  it('folds Attempts and Last status into one column and swaps the buttons for one kebab per row', async () => {
+    setCompactViewport(true);
+    const client = buildClient({ listDeliveries: vi.fn().mockResolvedValue([REPLAYABLE]) });
+    render(<DeliveryLog client={client} />);
+
+    await screen.findByRole('button', kebabName(71));
+    expect(
+      screen.getByRole('columnheader', { name: strings.columnLogAttemptsStatus }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('columnheader', { name: strings.columnLogAttempts })).toBeNull();
+    expect(screen.queryByRole('columnheader', { name: strings.columnLogLastStatus })).toBeNull();
+    expect(screen.getByText(`3${strings.separator}503`)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: strings.showAttempts({ id: 71 }) })).toBeNull();
+    expect(screen.queryByRole('button', { name: strings.replayDelivery({ id: 71 }) })).toBeNull();
+  });
+
+  it('offers Show attempts and Replay in the menu; Replay confirms through the dialog', async () => {
+    const user = userEvent.setup();
+    const replayDelivery = vi
+      .fn()
+      .mockResolvedValue(buildDelivery({ id: 71, state: 'pending', deadReason: null }));
+    setCompactViewport(true);
+    const client = buildClient({
+      listDeliveries: vi.fn().mockResolvedValueOnce([REPLAYABLE]).mockResolvedValue([]),
+      replayDelivery,
+    });
+    render(<DeliveryLog client={client} />);
+
+    await user.click(await screen.findByRole('button', kebabName(71)));
+    const menu = screen.getByRole('menu');
+    expect(
+      within(menu).getByRole('menuitem', { name: strings.showAttempts({ id: 71 }) }),
+    ).toBeInTheDocument();
+    await user.click(
+      within(menu).getByRole('menuitem', { name: strings.replayDelivery({ id: 71 }) }),
+    );
+
+    const dialog = screen.getByRole('dialog', { name: strings.replayDeliveryDialogTitle });
+    expect(replayDelivery).not.toHaveBeenCalled();
+    await user.click(
+      within(dialog).getByRole('button', { name: strings.confirmReplayDelivery({ id: 71 }) }),
+    );
+    await waitFor(() => expect(replayDelivery).toHaveBeenCalledWith({ deliveryId: 71 }));
+  });
+
+  it('toggles the attempts row from the menu', async () => {
+    const user = userEvent.setup();
+    const listAttempts = vi.fn().mockResolvedValue([buildAttempt({ attemptNumber: 1 })]);
+    setCompactViewport(true);
+    const client = buildClient({
+      listDeliveries: vi.fn().mockResolvedValue([REPLAYABLE]),
+      listAttempts,
+    });
+    render(<DeliveryLog client={client} />);
+
+    await user.click(await screen.findByRole('button', kebabName(71)));
+    await user.click(screen.getByRole('menuitem', { name: strings.showAttempts({ id: 71 }) }));
+    await waitFor(() => expect(listAttempts).toHaveBeenCalledWith({ deliveryId: 71 }));
+
+    await user.click(screen.getByRole('button', kebabName(71)));
+    expect(
+      screen.getByRole('menuitem', { name: strings.hideAttempts({ id: 71 }) }),
+    ).toBeInTheDocument();
+  });
+
+  it('keeps a blocked Replay in the menu, disabled, with the reason as the menu note', async () => {
+    const user = userEvent.setup();
+    const replayDelivery = vi.fn();
+    setCompactViewport(true);
+    const client = buildClient({
+      listDeliveries: vi.fn().mockResolvedValue([PENDING_DEAD]),
+      replayDelivery,
+    });
+    render(<DeliveryLog client={client} />);
+
+    await user.click(await screen.findByRole('button', kebabName(60)));
+    const replay = screen.getByRole('menuitem', { name: strings.replayDelivery({ id: 60 }) });
+    expect(replay).toHaveAttribute('aria-disabled', 'true');
+    expect(
+      within(screen.getByRole('menu')).getByText(strings.replayNeedsDestinationUrl),
+    ).toBeInTheDocument();
+
+    await user.click(replay);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(replayDelivery).not.toHaveBeenCalled();
+  });
+
+  it('offers no Replay for a deleted destination or an opted-out person, and says why for the latter', async () => {
+    const user = userEvent.setup();
+    setCompactViewport(true);
+    const client = buildClient({
+      listDeliveries: vi
+        .fn()
+        .mockResolvedValue([
+          buildDelivery({ id: 81, deadReason: 'destination_deleted' }),
+          buildDelivery({ id: 82, deadReason: 'opted_out' }),
+        ]),
+    });
+    render(<DeliveryLog client={client} />);
+
+    await user.click(await screen.findByRole('button', kebabName(81)));
+    expect(screen.queryByRole('menuitem', { name: strings.replayDelivery({ id: 81 }) })).toBeNull();
+    await user.keyboard('{Escape}');
+
+    await user.click(screen.getByRole('button', kebabName(82)));
+    expect(screen.queryByRole('menuitem', { name: strings.replayDelivery({ id: 82 }) })).toBeNull();
+    expect(within(screen.getByRole('menu')).getByText(strings.personOptedOut)).toBeInTheDocument();
+  });
+});

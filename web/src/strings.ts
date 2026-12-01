@@ -646,6 +646,9 @@ export const strings = {
   columnLogLastStatus: 'Last status',
   columnLogUpdated: 'Updated',
   columnLogActions: 'Actions',
+  /** The narrow layout's single column for the attempt count and the last status code. */
+  columnLogAttemptsStatus: 'Attempts · status',
+  deliveryRowLabel: ({ id }: { id: number }): string => `delivery ${id}`,
   deliveryStateDead: 'Dead',
   deliveryStatePending: 'Pending',
   deliveryStateParked: 'Parked',

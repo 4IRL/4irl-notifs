@@ -1846,19 +1846,25 @@ test.describe('admin UI task tabs', () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto('/#activity');
     const log = page.getByRole('region', { name: 'Delivery log' });
-    const blocked = log.getByRole('button', { name: 'Replay delivery 31', exact: true });
-    await expect(blocked).toHaveAttribute('aria-disabled', 'true');
-    const box = await blocked.boundingBox();
-    expect(box?.height ?? 0).toBeGreaterThanOrEqual(44);
-    const description = log.getByText('Set a URL for this destination first');
-    const descriptionBox = await description.boundingBox();
-    // The table scrolls inside its wrapper, so assert the text wraps in a narrow box (width) over
-    // several lines (height), not that its x offset sits inside the viewport.
-    expect(descriptionBox?.width ?? Number.POSITIVE_INFINITY).toBeLessThanOrEqual(390);
-    const lineHeight = await description.evaluate((element) =>
-      Number.parseFloat(getComputedStyle(element).lineHeight),
+    // No inline buttons at 390px: one kebab per row, pinned at the wrapper's end edge.
+    await expect(log.getByRole('button', { name: 'Replay delivery 31', exact: true })).toHaveCount(
+      0,
     );
-    expect(descriptionBox?.height ?? 0).toBeGreaterThan(lineHeight * 1.5);
+    const kebab = log.getByRole('button', { name: 'Actions for delivery 31', exact: true });
+    await expect(kebab).toBeVisible();
+    const kebabBox = await kebab.boundingBox();
+    expect(kebabBox?.height ?? 0).toBeGreaterThanOrEqual(44);
+    expect((kebabBox?.x ?? 0) + (kebabBox?.width ?? 0)).toBeLessThanOrEqual(390);
+
+    // A blocked Replay stays in the menu, disabled, with the reason as the menu's note.
+    await kebab.click();
+    const menu = page.getByRole('menu', { name: 'Actions for delivery 31' });
+    await expect(menu.getByRole('menuitem', { name: 'Replay delivery 31' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
+    await expect(menu.getByText('Set a URL for this destination first')).toBeVisible();
+    await page.keyboard.press('Escape');
 
     await log.getByRole('button', { name: 'Filter deliveries' }).click();
     await page.getByRole('menuitemradio', { name: 'Parked' }).click();
@@ -4672,7 +4678,8 @@ test.describe('admin UI task tabs', () => {
     await page.goto('/#activity');
     const log = page.getByRole('region', { name: 'Delivery log' });
     await expect(log.getByText('Broadcast', { exact: true })).toBeVisible();
-    await log.getByRole('button', { name: 'Show attempts for delivery 7', exact: true }).click();
+    await log.getByRole('button', { name: 'Actions for delivery 7', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Show attempts for delivery 7' }).click();
     await expect(log.getByText(longSnippet.trim())).toBeVisible();
 
     const overflow = await page.evaluate(() => ({
