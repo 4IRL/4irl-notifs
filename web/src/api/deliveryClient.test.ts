@@ -30,6 +30,14 @@ describe('delivery api client', () => {
   }
 
   const destinationWire = {
+    id: 3,
+    state: 'active',
+    pending: false,
+    kind: 'business',
+    filled_by: 'operator',
+    disabled_by: null,
+    last_changed_by: 'operator',
+    last_changed_at: '2026-10-17T11:00:00Z',
     name: 'ops_webhook',
     type: 'webhook',
     enabled: true,
@@ -95,8 +103,101 @@ describe('delivery api client', () => {
         ownerAppId: null,
         createdAt: '2026-10-17T10:00:00Z',
         updatedAt: '2026-10-17T11:00:00Z',
+        id: 3,
+        state: 'active',
+        pending: false,
+        kind: 'business',
+        filledBy: 'operator',
+        disabledBy: null,
+        lastChangedBy: 'operator',
+        lastChangedAt: '2026-10-17T11:00:00Z',
       },
     ]);
+  });
+
+  describe('destination state mapping', () => {
+    async function mapped(overrides: Record<string, unknown>) {
+      fetchMock.mockResolvedValueOnce(
+        jsonResponse({ body: { destinations: [{ ...destinationWire, ...overrides }] } }),
+      );
+      return (await makeClient().listDestinations())[0];
+    }
+
+    it('maps known kinds, states, actors and disablers', async () => {
+      const row = await mapped({
+        kind: 'health',
+        state: 'disabled',
+        enabled: false,
+        filled_by: 'app',
+        disabled_by: 'system',
+        last_changed_by: 'app',
+      });
+      expect(row.kind).toBe('health');
+      expect(row.state).toBe('disabled');
+      expect(row.enabled).toBe(false);
+      expect(row.filledBy).toBe('app');
+      expect(row.disabledBy).toBe('system');
+      expect(row.lastChangedBy).toBe('app');
+    });
+
+    it('maps a pending row and a null filled_by', async () => {
+      const row = await mapped({ state: 'pending', pending: true, filled_by: null });
+      expect(row.state).toBe('pending');
+      expect(row.pending).toBe(true);
+      expect(row.filledBy).toBeNull();
+    });
+
+    it('maps an unknown kind to health', async () => {
+      expect((await mapped({ kind: 'weird' })).kind).toBe('health');
+    });
+
+    it('derives an unknown state: disabled when not enabled', async () => {
+      expect((await mapped({ state: 'weird', enabled: false })).state).toBe('disabled');
+    });
+
+    it('derives an unknown state: pending when enabled and pending', async () => {
+      expect((await mapped({ state: 'weird', pending: true })).state).toBe('pending');
+    });
+
+    it('never derives active from an unknown state', async () => {
+      expect((await mapped({ state: 'weird', pending: false })).state).toBe('disabled');
+    });
+
+    it('maps unknown actors and disablers to null', async () => {
+      const row = await mapped({
+        filled_by: 'system',
+        last_changed_by: 'robot',
+        disabled_by: 'robot',
+      });
+      expect(row.filledBy).toBeNull();
+      expect(row.lastChangedBy).toBeNull();
+      expect(row.disabledBy).toBeNull();
+    });
+
+    it('sets ApiError.code from the error body only when it is a string', async () => {
+      fetchMock.mockResolvedValueOnce(
+        jsonResponse({
+          status: 409,
+          body: { error: 'destination has no URL yet', code: 'destination_pending' },
+        }),
+      );
+      const withCode = (await makeClient()
+        .listDestinations()
+        .then(
+          () => null,
+          (error: unknown) => error,
+        )) as ApiError;
+      expect(withCode.code).toBe('destination_pending');
+
+      fetchMock.mockResolvedValueOnce(jsonResponse({ status: 409, body: { error: 'x', code: 5 } }));
+      const withoutCode = (await makeClient()
+        .listDestinations()
+        .then(
+          () => null,
+          (error: unknown) => error,
+        )) as ApiError;
+      expect(withoutCode.code).toBeUndefined();
+    });
   });
 
   describe('owner mapping', () => {

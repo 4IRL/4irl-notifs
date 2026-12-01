@@ -97,12 +97,15 @@ export function ownerWire({ ownerKind = 'operator', ownerAppId = null }: OwnerWi
   return { owner_kind: ownerKind, owner_app_id: ownerAppId };
 }
 
+let nextDestinationId = 0;
+
 export function destinationWire({
   name,
   type,
   enabled = true,
   config = {},
   secrets = {},
+  kind = 'business',
   ...owner
 }: {
   name: string;
@@ -110,8 +113,18 @@ export function destinationWire({
   enabled?: boolean;
   config?: Json;
   secrets?: Json;
+  kind?: string;
 } & OwnerWireSeed): Json {
+  nextDestinationId += 1;
   return {
+    id: nextDestinationId,
+    state: enabled ? 'active' : 'disabled',
+    pending: false,
+    kind,
+    filled_by: 'operator',
+    disabled_by: enabled ? null : 'operator',
+    last_changed_by: 'operator',
+    last_changed_at: TIMESTAMP,
     name,
     type,
     enabled,
@@ -980,6 +993,7 @@ export async function mockDelivery(page: Page, seed: DeliveryMockSeed = {}): Pro
         const created = destinationWire({
           name: body.name as string,
           type: body.type as string,
+          kind: typeof body.kind === 'string' ? body.kind : undefined,
           config: body.config as Json,
           secrets: Object.fromEntries(
             Object.keys(body.secrets as Json).map((key) => [
