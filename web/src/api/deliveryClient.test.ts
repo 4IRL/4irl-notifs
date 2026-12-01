@@ -753,6 +753,138 @@ describe('delivery api client', () => {
       await expect(makeClient().getHeldMessages()).rejects.toThrow();
     });
 
+    const watchdogTargetWire = {
+      id: 'delivery-api',
+      ok: true,
+      detail: null,
+      http_status: 200,
+      duration_ms: 142,
+    };
+    const watchdogFreshWire = {
+      reported_at: '2026-11-29T18:35:03Z',
+      run_at: '2026-11-29T18:35:00Z',
+      stale: false,
+      stale_after_seconds: 900,
+      targets: [watchdogTargetWire],
+    };
+
+    it('getWatchdogStatus GETs the endpoint and maps a fresh report', async () => {
+      fetchMock.mockResolvedValue(jsonResponse({ body: watchdogFreshWire }));
+
+      const status = await makeClient().getWatchdogStatus();
+
+      const { url, init } = lastCall();
+      expect(url).toBe('https://admin.test/delivery/v1/admin/watchdog');
+      expect(init.method).toBe('GET');
+      expect(status).toEqual({
+        reportedAt: '2026-11-29T18:35:03Z',
+        runAt: '2026-11-29T18:35:00Z',
+        stale: false,
+        staleAfterSeconds: 900,
+        targets: [{ id: 'delivery-api', ok: true, detail: null, httpStatus: 200, durationMs: 142 }],
+      });
+    });
+
+    it('getWatchdogStatus maps the never-reported body to stale with no targets', async () => {
+      fetchMock.mockResolvedValue(
+        jsonResponse({
+          body: {
+            reported_at: null,
+            run_at: null,
+            stale: true,
+            stale_after_seconds: 900,
+            targets: [],
+          },
+        }),
+      );
+
+      expect(await makeClient().getWatchdogStatus()).toEqual({
+        reportedAt: null,
+        runAt: null,
+        stale: true,
+        staleAfterSeconds: 900,
+        targets: [],
+      });
+    });
+
+    it('getWatchdogStatus treats a non-false stale flag as stale', async () => {
+      fetchMock.mockResolvedValue(jsonResponse({ body: { ...watchdogFreshWire, stale: 'no' } }));
+
+      expect((await makeClient().getWatchdogStatus()).stale).toBe(true);
+    });
+
+    it('getWatchdogStatus maps an unparseable reported_at to never reported and stale', async () => {
+      fetchMock.mockResolvedValue(
+        jsonResponse({ body: { ...watchdogFreshWire, reported_at: 'not a date' } }),
+      );
+
+      const status = await makeClient().getWatchdogStatus();
+
+      expect(status.reportedAt).toBeNull();
+      expect(status.stale).toBe(true);
+    });
+
+    it('getWatchdogStatus maps an unparseable run_at to null', async () => {
+      fetchMock.mockResolvedValue(
+        jsonResponse({ body: { ...watchdogFreshWire, run_at: 'not a date' } }),
+      );
+
+      expect((await makeClient().getWatchdogStatus()).runAt).toBeNull();
+    });
+
+    it.each([['missing'], ['bad']])(
+      'getWatchdogStatus maps a %s stale_after_seconds to 0',
+      async (kind) => {
+        const body = {
+          ...watchdogFreshWire,
+          stale_after_seconds: kind === 'bad' ? 'x' : undefined,
+        };
+        fetchMock.mockResolvedValue(jsonResponse({ body }));
+
+        expect((await makeClient().getWatchdogStatus()).staleAfterSeconds).toBe(0);
+      },
+    );
+
+    it('getWatchdogStatus maps a non-boolean ok to false', async () => {
+      fetchMock.mockResolvedValue(
+        jsonResponse({
+          body: { ...watchdogFreshWire, targets: [{ ...watchdogTargetWire, ok: 'true' }] },
+        }),
+      );
+
+      expect((await makeClient().getWatchdogStatus()).targets[0]?.ok).toBe(false);
+    });
+
+    it('getWatchdogStatus maps null or non-array targets to []', async () => {
+      fetchMock.mockResolvedValue(jsonResponse({ body: { ...watchdogFreshWire, targets: null } }));
+      expect((await makeClient().getWatchdogStatus()).targets).toEqual([]);
+
+      fetchMock.mockResolvedValue(jsonResponse({ body: { ...watchdogFreshWire, targets: 'x' } }));
+      expect((await makeClient().getWatchdogStatus()).targets).toEqual([]);
+    });
+
+    it.each([
+      ['an HTML 200', () => new Response('<html>', { status: 200 })],
+      ['a null body', () => jsonResponse({ body: null })],
+      [
+        'a target without a string id',
+        () => jsonResponse({ body: { ...watchdogFreshWire, targets: [{ ok: true }] } }),
+      ],
+    ])('getWatchdogStatus rejects a malformed payload (%s)', async (_label, buildResponse) => {
+      fetchMock.mockResolvedValue(buildResponse());
+
+      await expect(makeClient().getWatchdogStatus()).rejects.toThrow('malformed response');
+    });
+
+    it('getWatchdogStatus rejects with ApiError on 503', async () => {
+      fetchMock.mockResolvedValue(jsonResponse({ status: 503, body: { error: 'nope' } }));
+
+      await expect(makeClient().getWatchdogStatus()).rejects.toMatchObject({
+        constructor: ApiError,
+        status: 503,
+      });
+    });
+
     it('listHeldFailures GETs the endpoint without a limit and maps the wire shape', async () => {
       fetchMock.mockResolvedValue(jsonResponse({ body: failuresWire }));
 

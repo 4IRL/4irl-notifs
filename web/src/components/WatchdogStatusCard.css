@@ -1,0 +1,53 @@
+.watchdog-card__targets {
+  margin: var(--space-3) 0 0;
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border);
+  display: grid;
+  gap: var(--space-2);
+}
+
+.watchdog-card__target {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
+}
+
+.watchdog-card__target dt {
+  font-family: var(--mono);
+  font-size: 0.875rem;
+  color: var(--text-h);
+  min-width: 10rem;
+  text-transform: none;
+  letter-spacing: 0;
+  overflow-wrap: anywhere;
+}
+
+.watchdog-card__target dd {
+  margin: 0;
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: baseline;
+}
+
+.watchdog-card__detail {
+  font-family: var(--mono);
+  font-size: 0.8125rem;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+/* Dated (stale) results stay readable: opacity 0.8 or higher keeps text contrast. */
+.watchdog-card__targets--dated .status-card__pill {
+  opacity: 0.8;
+}
+
+.watchdog-card__absolute {
+  margin-left: var(--space-2);
+  overflow-wrap: anywhere;
+  color: var(--text);
+}

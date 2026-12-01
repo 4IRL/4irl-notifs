@@ -93,6 +93,13 @@ function buildClient(overrides: Partial<DeliveryApiClient> = {}): DeliveryApiCli
     getHeldMessages: vi
       .fn()
       .mockResolvedValue({ apps: [], unassignedChecks: [], unassignedTotal: 0 }),
+    getWatchdogStatus: vi.fn().mockResolvedValue({
+      reportedAt: null,
+      runAt: null,
+      stale: true,
+      staleAfterSeconds: 900,
+      targets: [],
+    }),
     listHeldFailures: vi.fn().mockResolvedValue({ items: [], total: 0 }),
     ...overrides,
   };

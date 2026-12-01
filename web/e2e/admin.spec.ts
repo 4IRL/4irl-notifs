@@ -1633,7 +1633,8 @@ test.describe('admin UI task tabs', () => {
 
     // Send a test delivery.
     await page.getByRole('button', { name: 'Send test to hook1', exact: true }).click();
-    await expect(page.getByText('HTTP 200')).toBeVisible();
+    // Scoped to the destinations table: the watchdog card also shows "HTTP 200" target facts.
+    await expect(page.locator('.destinations__table').getByText('HTTP 200')).toBeVisible();
     const sendTest = mock.mutations.find(
       (request) => request.pathname === '/delivery/v1/admin/messages',
     );

@@ -455,6 +455,48 @@ export const strings = {
   deliveryStatusUnreachableDetail: ({ message }: { message: string }): string =>
     `Could not reach delivery-api: ${message}`,
 
+  // Overview tab: external watchdog card.
+  watchdogHeading: 'External watchdog',
+  watchdogRefresh: 'Refresh watchdog status',
+  watchdogLastReportLabel: 'Last report',
+  watchdogNever: 'never',
+  watchdogPillReporting: 'Reporting',
+  watchdogPillDown: ({ count }: { count: number }): string =>
+    count === 1 ? '1 target down' : `${count} targets down`,
+  watchdogPillStale: 'Stale',
+  watchdogPillNoReport: 'No report',
+  watchdogPillChecking: 'Checking…',
+  watchdogPillUnavailable: 'Unavailable',
+  watchdogPillError: 'Error',
+  watchdogTargetUp: 'Up',
+  watchdogTargetDown: 'Down',
+  watchdogTargetFacts: ({
+    httpStatus,
+    durationMs,
+  }: {
+    httpStatus: number | null;
+    durationMs: number | null;
+  }): string => {
+    const parts: string[] = [];
+    if (httpStatus !== null) {
+      parts.push(`HTTP ${httpStatus}`);
+    }
+    if (durationMs !== null) {
+      parts.push(`${durationMs} ms`);
+    }
+    return parts.join(' · ');
+  },
+  watchdogStaleWarning: ({ minutes }: { minutes: number }): string =>
+    `No watchdog report for over ${minutes} min, so the results below are out of date. The Worker may have stopped or cannot reach delivery-api. Check the Worker logs (make watchdog-tail).`,
+  // Used when the server sent no usable stale window (staleAfterSeconds of 0).
+  watchdogStaleWarningNoAge:
+    'No recent watchdog report, so the results below are out of date. The Worker may have stopped or cannot reach delivery-api. Check the Worker logs (make watchdog-tail).',
+  watchdogNeverWarning:
+    'delivery-api has never received a watchdog report. Check that the Worker is deployed and has its report token.',
+  watchdogUnavailable: 'Watchdog status unavailable: delivery-api is not serving watchdog reports.',
+  watchdogError: ({ message }: { message: string }): string =>
+    `Could not load watchdog status: ${message}`,
+
   // Narrow-layout row menu (the three-dot button that holds a row's actions).
   rowActionsFor: ({ row }: { row: string }): string => `Actions for ${row}`,
 
