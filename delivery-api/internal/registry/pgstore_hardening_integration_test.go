@@ -100,7 +100,7 @@ func TestDestinationNotNullViolationDoesNotExposeTheRow(testInstance *testing.T)
 	rowCarrying.SealedSecrets = nil
 	_, err := store.InsertDestination(ctx, rowCarrying)
 	if err == nil {
-		testInstance.Fatal("a destination with no sealed secrets must be rejected")
+		testInstance.Fatal("a pending destination of a type that cannot be pending must be rejected")
 	}
 
 	var pgErr *pgconn.PgError
@@ -108,8 +108,10 @@ func TestDestinationNotNullViolationDoesNotExposeTheRow(testInstance *testing.T)
 		testInstance.Fatalf("the *pgconn.PgError (its Detail holds the failing row) must not be reachable: %+v", pgErr)
 	}
 	rendered := fmt.Sprintf("%v %+v", err, err)
-	if !strings.Contains(rendered, "SQLSTATE 23502") {
-		testInstance.Fatalf("error %q did not come from the NOT NULL constraint", rendered)
+	// sealed_secrets is nullable since 0017 (a pending row), so an ntfy row without secrets now trips the
+	// pending-type CHECK instead of NOT NULL; the row must stay just as unreachable.
+	if !strings.Contains(rendered, "destinations_pending_type_check") {
+		testInstance.Fatalf("error %q did not come from the pending-type CHECK constraint", rendered)
 	}
 	for _, leaked := range []string{"Failing row", "rowleakcheck", "alerts_rowleakcheck"} {
 		if strings.Contains(strings.ToLower(rendered), strings.ToLower(leaked)) {

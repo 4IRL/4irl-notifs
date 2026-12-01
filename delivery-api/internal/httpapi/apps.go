@@ -52,11 +52,13 @@ func (server *Server) handleAppCreateDestination(responseWriter http.ResponseWri
 	}
 
 	view, err := server.appRegistry.CreateAppDestination(request.Context(), appID, registry.DestinationInput{
-		Name:    body.Name,
-		Type:    body.Type,
-		Enabled: body.Enabled,
-		Config:  body.Config,
-		Secrets: body.Secrets,
+		Name:             body.Name,
+		Type:             body.Type,
+		Enabled:          body.Enabled,
+		Config:           body.Config,
+		Secrets:          body.Secrets,
+		Kind:             kindOrEmpty(body.Kind),
+		ManifestDeclared: body.ManifestDeclared != nil && *body.ManifestDeclared,
 	})
 	if err != nil {
 		server.writeServiceError(responseWriter, request, err)
@@ -109,11 +111,17 @@ func (server *Server) handleAppUpdateDestination(responseWriter http.ResponseWri
 	if !decodeJSON(responseWriter, request, &body, maxAdminBodyBytes) {
 		return
 	}
+	if body.ManifestDeclared != nil && !*body.ManifestDeclared {
+		writeError(responseWriter, http.StatusBadRequest, errMsgManifestDeclaredOnlyOn)
+		return
+	}
 
 	view, err := server.appRegistry.UpdateAppDestination(request.Context(), appID, name, registry.DestinationPatch{
-		Enabled: body.Enabled,
-		Config:  body.Config,
-		Secrets: body.Secrets,
+		Enabled:          body.Enabled,
+		Config:           body.Config,
+		Secrets:          body.Secrets,
+		Kind:             body.Kind,
+		ManifestDeclared: body.ManifestDeclared,
 	})
 	if err != nil {
 		server.writeServiceError(responseWriter, request, err)

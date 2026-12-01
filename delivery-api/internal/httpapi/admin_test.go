@@ -177,18 +177,25 @@ func failingRegistry(err error) *fakeRegistry {
 
 func sampleDestinationView() registry.DestinationView {
 	return registry.DestinationView{
-		Name:      "ops_ntfy",
-		Type:      "ntfy",
-		Enabled:   true,
-		Config:    map[string]string{"topic": "ops"},
-		Secrets:   map[string]string{"token": "****abcd"},
-		OwnerKind: registry.OwnerOperator,
-		CreatedAt: adminTimestamp,
-		UpdatedAt: adminTimestamp,
+		ID:            7,
+		Name:          "ops_ntfy",
+		Type:          "ntfy",
+		State:         registry.StateActive,
+		Kind:          registry.KindHealth,
+		Enabled:       true,
+		LastChangedBy: registry.ActorOperator,
+		LastChangedAt: adminTimestamp,
+		Config:        map[string]string{"topic": "ops"},
+		Secrets:       map[string]string{"token": "****abcd"},
+		OwnerKind:     registry.OwnerOperator,
+		CreatedAt:     adminTimestamp,
+		UpdatedAt:     adminTimestamp,
 	}
 }
 
-const sampleDestinationJSON = `{"name":"ops_ntfy","type":"ntfy","enabled":true,"disabled_reason":null,` +
+const sampleDestinationJSON = `{"id":7,"name":"ops_ntfy","type":"ntfy","state":"active","pending":false,` +
+	`"kind":"health","enabled":true,"disabled_reason":null,"filled_by":null,"disabled_by":null,` +
+	`"last_changed_by":"operator","last_changed_at":"` + adminTimestampJSON + `",` +
 	`"config":{"topic":"ops"},"secrets":{"token":"****abcd"},"owner_kind":"operator","owner_app_id":null,` +
 	`"created_at":"` + adminTimestampJSON + `","updated_at":"` + adminTimestampJSON + `"}`
 
@@ -687,6 +694,26 @@ func TestAdminMapsServiceErrors(testInstance *testing.T) {
 		{
 			name: "url check unavailable", err: registry.ErrURLCheckUnavailable,
 			wantStatus: http.StatusServiceUnavailable, wantBody: `{"error":"destination url check unavailable"}` + "\n",
+		},
+		{
+			name: "kind immutable", err: registry.ErrKindImmutable, wantStatus: http.StatusForbidden,
+			wantBody: `{"error":"destination kind cannot be changed by an app key; ask the operator to change it",` +
+				`"code":"kind_immutable"}` + "\n",
+		},
+		{
+			name: "operator disabled", err: registry.ErrOperatorDisabled, wantStatus: http.StatusForbidden,
+			wantBody: `{"error":"destination was disabled by the operator; ask the operator to re-enable it",` +
+				`"code":"operator_disabled"}` + "\n",
+		},
+		{
+			name: "health secret operator only", err: registry.ErrHealthSecretOperatorOnly, wantStatus: http.StatusForbidden,
+			wantBody: `{"error":"health destination URL can only be set by the operator; ask the operator to set it in the admin UI",` +
+				`"code":"health_secret_operator_only"}` + "\n",
+		},
+		{
+			name: "health delete operator only", err: registry.ErrHealthDeleteOperatorOnly, wantStatus: http.StatusForbidden,
+			wantBody: `{"error":"filled health destination can only be deleted by the operator; ask the operator to delete it",` +
+				`"code":"health_delete_operator_only"}` + "\n",
 		},
 		{
 			name: "wrapped sentinel", err: fmt.Errorf("wrap: %w", registry.ErrRouteNotFound),

@@ -30,6 +30,35 @@ const (
 	OwnerApp = "app"
 )
 
+// Destination kinds: business destinations carry app traffic; health destinations
+// carry operational alerts and have stricter app-key rules.
+const (
+	// KindBusiness is a destination for app business traffic.
+	KindBusiness = "business"
+	// KindHealth is a destination for health and heartbeat alerts.
+	KindHealth = "health"
+)
+
+// Actors recorded in disabled_by, filled_by and last_changed_by.
+const (
+	// ActorApp is a change made with an app key.
+	ActorApp = "app"
+	// ActorOperator is a change made through the admin API.
+	ActorOperator = "operator"
+	// ActorSystem is a change made by the service itself (a 410 disable).
+	ActorSystem = "system"
+)
+
+// Destination states in DestinationView.State.
+const (
+	// StatePending is an enabled destination that has no URL yet.
+	StatePending = "pending"
+	// StateActive is an enabled destination with a URL.
+	StateActive = "active"
+	// StateDisabled is a disabled destination, whether or not it has a URL.
+	StateDisabled = "disabled"
+)
+
 // RecipientDestinationName is the synthetic destination_name of a to.recipient
 // delivery; '@' is outside destinationNamePattern, so no operator destination
 // can collide with it.
@@ -84,6 +113,18 @@ var (
 	// checked at registration time but no checker is configured. It fails closed:
 	// nothing is written.
 	ErrURLCheckUnavailable = errors.New("destination url check unavailable")
+	// ErrDestinationPending means the destination has no URL yet, so a send to it or a
+	// secret rotation cannot proceed.
+	ErrDestinationPending = errors.New("destination has no URL yet")
+	// ErrKindImmutable means an app key tried to change a destination's kind.
+	ErrKindImmutable = errors.New("destination kind cannot be changed by an app key")
+	// ErrOperatorDisabled means an app key tried to patch or rotate a destination the operator disabled.
+	ErrOperatorDisabled = errors.New("destination was disabled by the operator")
+	// ErrHealthSecretOperatorOnly means an app key tried to write the URL of a health destination it did
+	// not fill itself.
+	ErrHealthSecretOperatorOnly = errors.New("health destination URL can only be set by the operator")
+	// ErrHealthDeleteOperatorOnly means an app key tried to delete a filled health destination.
+	ErrHealthDeleteOperatorOnly = errors.New("filled health destination can only be deleted by the operator")
 )
 
 // ValidationError reports a request field that failed validation. Message is
@@ -112,7 +153,21 @@ type StoredDestination struct {
 	OwnerAppID *string
 	CreatedAt  time.Time
 	UpdatedAt  time.Time
+	// Kind is KindBusiness or KindHealth; an empty value is stored as KindHealth.
+	Kind string
+	// DisabledBy is the actor that disabled the row; nil exactly when enabled.
+	DisabledBy *string
+	// FilledBy is the actor that last wrote the secrets; nil exactly when pending.
+	FilledBy *string
+	// ManifestDeclared is true for rows an app manifest declared.
+	ManifestDeclared bool
+	// LastChangedBy is ActorApp or ActorOperator; an empty value is stored as ActorOperator.
+	LastChangedBy string
+	LastChangedAt time.Time
 }
+
+// Pending reports whether the destination has no URL yet (no stored secrets).
+func (destination StoredDestination) Pending() bool { return destination.SealedSecrets == nil }
 
 // StoredRoute is a route as persisted, with its destination ids and names
 // resolved by the store.
@@ -134,10 +189,18 @@ type StoredRoute struct {
 // DestinationView is the public representation of a destination. Secrets are
 // always masked: the plaintext never leaves the service.
 type DestinationView struct {
+	ID             int64             `json:"id"`
 	Name           string            `json:"name"`
 	Type           string            `json:"type"`
+	State          string            `json:"state"`
+	Pending        bool              `json:"pending"`
+	Kind           string            `json:"kind"`
 	Enabled        bool              `json:"enabled"`
 	DisabledReason *string           `json:"disabled_reason"`
+	FilledBy       *string           `json:"filled_by"`
+	DisabledBy     *string           `json:"disabled_by"`
+	LastChangedBy  string            `json:"last_changed_by"`
+	LastChangedAt  time.Time         `json:"last_changed_at"`
 	Config         map[string]string `json:"config"`
 	Secrets        map[string]string `json:"secrets"`
 	OwnerKind      string            `json:"owner_kind"`
@@ -168,4 +231,6 @@ type ResolvedDestination struct {
 	Type    string
 	Config  map[string]string
 	Secrets map[string]string
+	// Pending is true when the destination has no URL yet; Secrets is then empty.
+	Pending bool
 }

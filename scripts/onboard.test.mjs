@@ -1707,6 +1707,32 @@ describe('onboard.mjs --target app', () => {
     }
   });
 
+  it('prints a coded 403 as "403 <message>" with no credentials hint and no repeated message', async () => {
+    const { manifestPath } = appRepoManifest();
+    const message = 'destination was disabled by the operator; ask the operator to re-enable it';
+    const deps = buildDeps(createFakeApi(), { env: APP_ENV });
+    deps.createAppScopedApi = () => ({
+      listDestinations: async () => {
+        throw new ApiError({
+          status: 403,
+          method: 'GET',
+          path: '/x',
+          message,
+          code: 'operator_disabled',
+        });
+      },
+      listRoutes: async () => [],
+      listChecks: async () => [],
+    });
+    await assert.rejects(
+      main(['plan', '--manifest', manifestPath, '--target', 'app'], deps),
+      (err) => {
+        assert.equal(err.message, `403 ${message}`);
+        return true;
+      },
+    );
+  });
+
   it('gives a 409 on a DELETE its own hint: still referenced, not a name clash', async () => {
     const { manifestPath } = appRepoManifest();
     const fake = createFakeApi();

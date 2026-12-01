@@ -296,6 +296,30 @@ func TestRotateHappyPath(testInstance *testing.T) {
 	}
 }
 
+func TestRotateSkipsPendingDestination(testInstance *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), rotationTestBudget)
+	defer cancel()
+	fixture := newFixture(ctx, testInstance)
+	fixture.exec(ctx, testInstance,
+		`INSERT INTO destinations (name, type, sealed_secrets, filled_by) VALUES ('dest_pending', 'webhook', NULL, NULL)`)
+
+	report, rotateErr := Rotate(ctx, fixture.pool, Options{Sealer: fixture.dualSeal})
+	if rotateErr != nil {
+		testInstance.Fatalf("Rotate: %v", rotateErr)
+	}
+	counts := report.Tables["destinations"]
+	if counts.SkippedNull != 1 || counts.Rotated != 3 || counts.Scanned != 4 {
+		testInstance.Fatalf("destination counts = %+v, want scanned 4 rotated 3 skipped_null 1", counts)
+	}
+	if blob := fixture.sealedValue(ctx, testInstance, tableByName(testInstance, "destinations"), "dest_pending"); blob != nil {
+		testInstance.Fatal("pending destination now holds a sealed value")
+	}
+	fixture.assertAllUnder(ctx, testInstance, fixture.newSeal, seal.KeyPrimary)
+	if _, verifyErr := Verify(ctx, fixture.pool, fixture.dualSeal, nil); verifyErr != nil {
+		testInstance.Fatalf("Verify: %v", verifyErr)
+	}
+}
+
 func failOnNth(failingCall int) func(context.Context, SealedTable, string) error {
 	calls := 0
 	hook := func(_ context.Context, _ SealedTable, _ string) error {

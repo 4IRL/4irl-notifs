@@ -276,7 +276,8 @@ func TestAnotherOwnersDestinationIsNotFoundAndNeverChanged(testInstance *testing
 func TestAppDestinationLifecycle(testInstance *testing.T) {
 	rig := newAppDestinationsRig(testInstance)
 	name := rig.appA + "_hook"
-	rig.create(rig.appA, name, publicWebhookURL)
+	// A business row: an app may not delete a filled health row (health_delete_operator_only).
+	rig.createKind(rig.appA, name, registry.KindBusiness, webhookBody(name, publicWebhookURL)["secrets"])
 
 	status, body := rig.as(rig.appA, http.MethodGet, "/"+name, nil)
 	requireStatus(testInstance, "GET", status, http.StatusOK, body)
@@ -405,7 +406,8 @@ func TestAppDestinationURLsAreCheckedOnCreatePatchAndRotate(testInstance *testin
 	})
 	rig.requireRefused("create discord with a private host", status, body, http.StatusBadRequest, "invalid secrets.webhook_url")
 
-	rig.create(rig.appA, name, publicWebhookURL)
+	// A business row: the app's rotate of an operator-replaced health row would be health_secret_operator_only.
+	rig.createKind(rig.appA, name, registry.KindBusiness, webhookBody(name, publicWebhookURL)["secrets"])
 	sealedBefore := psql(testInstance, fmt.Sprintf("select md5(sealed_secrets) from destinations where name = '%s'", name))
 
 	// PATCH: a private URL is refused and the stored secrets do not change.

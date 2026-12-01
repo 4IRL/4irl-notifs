@@ -125,14 +125,24 @@ func (store *fakeStore) UpdateDestination(
 	return mutated, nil
 }
 
-func (store *fakeStore) DeleteDestination(_ context.Context, name string) (bool, error) {
-	store.record("DeleteDestination")
+func (store *fakeStore) DeleteDestinationLocked(
+	_ context.Context, name string, guard func(StoredDestination) error,
+) (bool, error) {
+	store.record("DeleteDestinationLocked")
 	if store.deleteErr != nil {
 		return false, store.deleteErr
 	}
-	_, existed := store.destinations[name]
+	destination, existed := store.destinations[name]
+	if !existed {
+		return false, nil
+	}
+	if guard != nil {
+		if guardErr := guard(destination); guardErr != nil {
+			return false, guardErr
+		}
+	}
 	delete(store.destinations, name)
-	return existed, nil
+	return true, nil
 }
 
 func (store *fakeStore) ListDestinationsByOwner(_ context.Context, appID string) ([]StoredDestination, error) {
@@ -147,19 +157,6 @@ func (store *fakeStore) ListDestinationsByOwner(_ context.Context, appID string)
 		}
 	}
 	return owned, nil
-}
-
-func (store *fakeStore) DeleteDestinationOwnedBy(_ context.Context, name, appID string) (bool, error) {
-	store.record("DeleteDestinationOwnedBy")
-	if store.deleteErr != nil {
-		return false, store.deleteErr
-	}
-	destination, found := store.destinations[name]
-	if !found || !ownedByApp(destination, appID) {
-		return false, nil
-	}
-	delete(store.destinations, name)
-	return true, nil
 }
 
 // resolveNames mirrors PGStore's resolveDestinationIDs: a name that does not

@@ -20,10 +20,11 @@ const DEFAULT_TIMEOUT_MS = 15000;
 
 /** Thrown for any non-2xx HTTP response. Never carries a credential value. */
 export class ApiError extends Error {
-  constructor({ status, method, path, message }) {
+  constructor({ status, method, path, message, code }) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
+    this.code = code;
     this.method = method;
     this.path = path;
   }
@@ -134,7 +135,8 @@ export function createHttp({
     if (!response.ok) {
       const message =
         payload && typeof payload.error === 'string' ? payload.error : `HTTP ${response.status}`;
-      throw new ApiError({ status: response.status, method, path, message });
+      const code = payload && typeof payload.code === 'string' ? payload.code : undefined;
+      throw new ApiError({ status: response.status, method, path, message, code });
     }
     return payload;
   }

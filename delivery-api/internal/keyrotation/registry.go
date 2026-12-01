@@ -36,7 +36,7 @@ func Registry() []SealedTable {
 			Table:        "destinations",
 			KeyColumn:    "name",
 			SealedColumn: "sealed_secrets",
-			Nullable:     false,
+			Nullable:     true,
 			AAD: func(rowKey string) ([]byte, error) {
 				return registry.DestinationSecretsAAD(rowKey), nil
 			},

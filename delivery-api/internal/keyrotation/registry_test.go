@@ -60,7 +60,7 @@ func TestRegistryShape(testInstance *testing.T) {
 		testInstance.Fatalf("registry has %d entries, want 4", len(tables))
 	}
 	wantNullable := map[string]bool{
-		"destinations": false, "app_publishers": false, "heartbeat_check_probes": true, "personal_destinations": false,
+		"destinations": true, "app_publishers": false, "heartbeat_check_probes": true, "personal_destinations": false,
 	}
 	for _, table := range tables {
 		if table.Nullable != wantNullable[table.Table] {

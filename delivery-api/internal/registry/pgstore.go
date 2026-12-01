@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -33,7 +34,7 @@ func CheckViolationError(operation string, err error) error {
 // underscores when comparing.
 const (
 	destinationColumns = `id, name, type, config, sealed_secrets, enabled, disabled_reason, created_at, updated_at,
-	owner_kind, owner_app_id`
+	owner_kind, owner_app_id, kind, disabled_by, filled_by, manifest_declared, last_changed_by, last_changed_at`
 
 	// routeSelect and routeGroup bracket a WHERE clause: one row per route with its
 	// destination ids and names aggregated in name order, so the two slices line up.
@@ -67,11 +68,15 @@ func (store *PGStore) InsertDestination(
 	ctx context.Context, destination StoredDestination,
 ) (StoredDestination, error) {
 	row := store.pool.QueryRow(ctx,
-		`INSERT INTO destinations (name, type, config, sealed_secrets, enabled, disabled_reason, owner_kind, owner_app_id)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING `+destinationColumns,
+		`INSERT INTO destinations (name, type, config, sealed_secrets, enabled, disabled_reason, owner_kind, owner_app_id,
+	kind, disabled_by, filled_by, manifest_declared, last_changed_by, last_changed_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, COALESCE($14, now())) RETURNING `+destinationColumns,
 		destination.Name, destination.Type, configOrEmpty(destination.Config),
 		destination.SealedSecrets, destination.Enabled, destination.DisabledReason,
-		ownerKindOrOperator(destination.OwnerKind), destination.OwnerAppID)
+		ownerKindOrOperator(destination.OwnerKind), destination.OwnerAppID,
+		kindOrHealth(destination.Kind), destination.DisabledBy, filledByOrOwner(destination),
+		destination.ManifestDeclared, lastChangedByOrOperator(destination.LastChangedBy),
+		timeOrNil(destination.LastChangedAt))
 	inserted, scanErr := scanDestination(row)
 	if scanErr != nil {
 		switch pgutil.ErrorCode(scanErr) {
@@ -155,10 +160,13 @@ func (store *PGStore) UpdateDestination(
 
 		saved, saveErr := scanDestination(tx.QueryRow(ctx,
 			`UPDATE destinations
-SET config = $2, sealed_secrets = $3, enabled = $4, disabled_reason = $5, updated_at = now()
+SET config = $2, sealed_secrets = $3, enabled = $4, disabled_reason = $5, kind = $6, disabled_by = $7,
+	filled_by = $8, manifest_declared = $9, last_changed_by = $10, last_changed_at = COALESCE($11, now()), updated_at = now()
 WHERE id = $1 RETURNING `+destinationColumns,
 			current.ID, configOrEmpty(mutated.Config), mutated.SealedSecrets,
-			mutated.Enabled, mutated.DisabledReason))
+			mutated.Enabled, mutated.DisabledReason, kindOrHealth(mutated.Kind), mutated.DisabledBy,
+			mutated.FilledBy, mutated.ManifestDeclared, lastChangedByOrOperator(mutated.LastChangedBy),
+			timeOrNil(mutated.LastChangedAt)))
 		if saveErr != nil {
 			if pgutil.ErrorCode(saveErr) == pgutil.SQLStateCheckViolation {
 				return CheckViolationError("update destination", saveErr)
@@ -174,15 +182,39 @@ WHERE id = $1 RETURNING `+destinationColumns,
 	return updated, nil
 }
 
-// DeleteDestination removes the named destination and reports whether a row
-// existed. SQLSTATE 23503 (a route or heartbeat check still references it) maps to
-// ErrDestinationInUse.
-func (store *PGStore) DeleteDestination(ctx context.Context, name string) (bool, error) {
-	tag, execErr := store.pool.Exec(ctx, `DELETE FROM destinations WHERE name = $1`, name)
-	if execErr != nil {
-		return false, deleteDestinationError(execErr)
+// DeleteDestinationLocked is the one destination delete seam (master Step 3 extends it with the
+// parked-delivery rules). In one transaction it locks the named row with SELECT ... FOR UPDATE (absent
+// returns false, nil), runs guard on it (a non-nil guard error aborts with the row unchanged, and a nil
+// guard allows the delete), then deletes it. SQLSTATE 23503 (a route or heartbeat check still references
+// it) maps to ErrDestinationInUse.
+func (store *PGStore) DeleteDestinationLocked(
+	ctx context.Context, name string, guard func(StoredDestination) error,
+) (bool, error) {
+	deleted := false
+	txErr := pgutil.WithTx(ctx, store.pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		current, scanErr := scanDestination(tx.QueryRow(ctx,
+			`SELECT `+destinationColumns+` FROM destinations WHERE name = $1 FOR UPDATE`, name))
+		if scanErr != nil {
+			if errors.Is(scanErr, pgx.ErrNoRows) {
+				return nil
+			}
+			return pgutil.WrapDBError("lock destination", scanErr)
+		}
+		if guard != nil {
+			if guardErr := guard(current); guardErr != nil {
+				return guardErr
+			}
+		}
+		if _, execErr := tx.Exec(ctx, `DELETE FROM destinations WHERE id = $1`, current.ID); execErr != nil {
+			return deleteDestinationError(execErr)
+		}
+		deleted = true
+		return nil
+	})
+	if txErr != nil {
+		return false, txErr
 	}
-	return tag.RowsAffected() > 0, nil
+	return deleted, nil
 }
 
 // ListDestinationsByOwner returns the destinations owned by app appID, ordered by name.
@@ -198,18 +230,6 @@ WHERE owner_kind = 'app' AND owner_app_id = $1 ORDER BY name COLLATE "C"`, appID
 		return nil, pgutil.WrapDBError("list app destinations", collectErr)
 	}
 	return destinations, nil
-}
-
-// DeleteDestinationOwnedBy removes the named destination only when app appID owns it, in one
-// statement, so a destination re-created under that name with another owner is never touched.
-// SQLSTATE 23503 maps to ErrDestinationInUse.
-func (store *PGStore) DeleteDestinationOwnedBy(ctx context.Context, name, appID string) (bool, error) {
-	tag, execErr := store.pool.Exec(ctx,
-		`DELETE FROM destinations WHERE name = $1 AND owner_kind = 'app' AND owner_app_id = $2`, name, appID)
-	if execErr != nil {
-		return false, deleteDestinationError(execErr)
-	}
-	return tag.RowsAffected() > 0, nil
 }
 
 // deleteDestinationError maps a failed destination DELETE: a foreign-key violation (a route or
@@ -482,6 +502,8 @@ func scanDestination(row pgutil.RowScanner) (StoredDestination, error) {
 		&destination.SealedSecrets, &destination.Enabled, &destination.DisabledReason,
 		&destination.CreatedAt, &destination.UpdatedAt,
 		&destination.OwnerKind, &destination.OwnerAppID,
+		&destination.Kind, &destination.DisabledBy, &destination.FilledBy, &destination.ManifestDeclared,
+		&destination.LastChangedBy, &destination.LastChangedAt,
 	); scanErr != nil {
 		return StoredDestination{}, scanErr
 	}
@@ -526,4 +548,41 @@ func configOrEmpty(config map[string]string) map[string]string {
 		return map[string]string{}
 	}
 	return config
+}
+
+// kindOrHealth maps an unset kind to health, the column default.
+func kindOrHealth(kind string) string {
+	if kind == "" {
+		return KindHealth
+	}
+	return kind
+}
+
+// lastChangedByOrOperator maps an unset last_changed_by to the operator, the column default.
+func lastChangedByOrOperator(actor string) string {
+	if actor == "" {
+		return ActorOperator
+	}
+	return actor
+}
+
+// filledByOrOwner returns the destination's filled_by, or, for a row that has secrets but no recorded
+// filler (a caller that predates the column), the actor implied by its owner. A pending row stays NULL.
+func filledByOrOwner(destination StoredDestination) *string {
+	if destination.FilledBy != nil || destination.Pending() {
+		return destination.FilledBy
+	}
+	actor := ActorOperator
+	if destination.OwnerKind == OwnerApp {
+		actor = ActorApp
+	}
+	return &actor
+}
+
+// timeOrNil maps a zero time to NULL so the insert falls back to now().
+func timeOrNil(moment time.Time) *time.Time {
+	if moment.IsZero() {
+		return nil
+	}
+	return &moment
 }
