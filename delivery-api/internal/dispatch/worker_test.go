@@ -73,6 +73,29 @@ type fakeQueue struct {
 	deferred            []deferCall
 	// deferError, when set, is returned by every DeferDelivery call (the call is still recorded).
 	deferError error
+	parked     []parkCall
+	// parkOutcome and parkError are returned by every ParkDelivery call (the call is still recorded).
+	parkOutcome message.ParkOutcome
+	parkError   error
+}
+
+// parkCall is one ParkDelivery call the fake queue saw.
+type parkCall struct {
+	deliveryID int64
+	request    message.ParkRequest
+}
+
+func (queue *fakeQueue) ParkDelivery(_ context.Context, deliveryID int64, request message.ParkRequest) (message.ParkOutcome, error) {
+	queue.mutex.Lock()
+	defer queue.mutex.Unlock()
+	queue.parked = append(queue.parked, parkCall{deliveryID: deliveryID, request: request})
+	return queue.parkOutcome, queue.parkError
+}
+
+func (queue *fakeQueue) parkCalls() []parkCall {
+	queue.mutex.Lock()
+	defer queue.mutex.Unlock()
+	return append([]parkCall(nil), queue.parked...)
 }
 
 func (queue *fakeQueue) ClaimDue(ctx context.Context, now time.Time, lease time.Duration) (message.Claim, bool, error) {

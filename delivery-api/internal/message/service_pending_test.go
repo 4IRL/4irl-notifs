@@ -51,8 +51,9 @@ func TestSubmitFanOutKeepsAPendingDestinationAsATarget(testInstance *testing.T) 
 	}
 }
 
-// TestAwaitFanOutWithAPendingDestinationBlocksToTheCap pins the interim latency: a deferred delivery never
-// gets an attempt row, so Await cannot return early and waits out its timeout with the delivery still pending.
+// TestAwaitFanOutWithAPendingDestinationBlocksToTheCap pins Await on a still-pending delivery with no attempt
+// row (a deferred empty-secret delivery): it cannot return early and waits out its timeout. A parked delivery is
+// not pending, so Await returns at once for it (see the dispatch pipeline test).
 func TestAwaitFanOutWithAPendingDestinationBlocksToTheCap(testInstance *testing.T) {
 	fixture := newServiceFixture()
 	settled := messageFor(
