@@ -6,9 +6,28 @@ export interface Env {
   CF_ACCESS_CLIENT_SECRET?: string;
   /** Deep-health token for urls4irl `/health/deep`; equal to urls4irl's prod `HEALTH_CHECK_TOKEN`. */
   HEALTH_TOKEN_URLS4IRL?: string;
+  /** Bearer token for delivery-api `POST /v1/watchdog/report`; equal to its `DELIVERY_WATCHDOG_REPORT_TOKEN`. */
+  WATCHDOG_REPORT_TOKEN?: string;
   /** Pause before the single retry of a failed probe, in ms. Unset, empty, invalid or above 60000 means 30000; tests set 0. */
   PROBE_RETRY_DELAY_MS?: string;
 }
+
+/** One target of the run summary pushed to delivery-api (wire format, snake_case). */
+export interface ReportTarget {
+  id: string;
+  ok: boolean;
+  detail: string | null;
+  http_status: number | null;
+  duration_ms: number;
+}
+
+/** The body of `POST /v1/watchdog/report`. */
+export interface WatchdogReport {
+  run_at: string;
+  targets: ReportTarget[];
+}
+
+export type ReportOutcome = 'pushed' | 'failed' | 'skipped';
 
 export type TargetStatus = 'up' | 'down';
 

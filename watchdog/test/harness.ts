@@ -1,7 +1,11 @@
 import { createScheduledController, env } from 'cloudflare:test';
 import { vi } from 'vitest';
 import worker from '../src/index';
+import { REPORT_URL } from '../src/targets';
 import type { Env } from '../src/types';
+
+export { REPORT_URL };
+export const REPORT_TOKEN = 'fake-report-token-0123456789abcdef0123456789abcdef';
 
 export const WEBHOOK_URL = 'https://discord.test/api/webhooks/123456/webhook-token-abc';
 export const ACCESS_ID = 'access-id-123';
@@ -30,6 +34,7 @@ export interface Routes {
   ntfy: Route;
   urls4irl: Route;
   discord: Route;
+  report: Route;
 }
 
 export function healthyDelivery(now: number): Route {
@@ -86,6 +91,7 @@ export function healthyRoutes(now: number): Routes {
         components: { postgres: 'up', session_redis: 'up', metrics_redis: 'up' },
       }),
     discord: () => new Response(null, { status: 204 }),
+    report: () => Response.json({ stored: true }),
   };
 }
 
@@ -94,6 +100,8 @@ export interface FetchStub {
   /** Parsed JSON bodies of every request that went to the Discord webhook. */
   discordPosts: () => Array<{ content: string; allowed_mentions: { parse: string[] } }>;
   callsTo: (url: string) => FetchCall[];
+  /** Parsed JSON bodies of every request that went to the report URL. */
+  reportPosts: () => Array<{ run_at: string; targets: Array<Record<string, unknown>> }>;
 }
 
 /** Replaces the global fetch with a router over the four outbound hosts the Worker may call. */
@@ -105,6 +113,7 @@ export function stubFetch(routes: Routes): FetchStub {
     if (url === NTFY_URL) return routes.ntfy;
     if (url === URLS4IRL_URL) return routes.urls4irl;
     if (url === WEBHOOK_URL) return routes.discord;
+    if (url === REPORT_URL) return routes.report;
     throw new Error(`unexpected outbound fetch to ${url}`);
   };
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init: RequestInit = {}) => {
@@ -115,6 +124,8 @@ export function stubFetch(routes: Routes): FetchStub {
   return {
     calls,
     callsTo: (url) => calls.filter((call) => call.url === url),
+    reportPosts: () =>
+      calls.filter((call) => call.url === REPORT_URL).map((call) => JSON.parse(String(call.init.body))),
     discordPosts: () =>
       calls
         .filter((call) => call.url === WEBHOOK_URL)
@@ -149,6 +160,7 @@ export function buildEnv({ kv, ...overrides }: { kv: KVNamespace } & Partial<Env
     CF_ACCESS_CLIENT_ID: ACCESS_ID,
     CF_ACCESS_CLIENT_SECRET: ACCESS_SECRET,
     HEALTH_TOKEN_URLS4IRL: HEALTH_TOKEN,
+    WATCHDOG_REPORT_TOKEN: REPORT_TOKEN,
     // Real timers would make every failing probe wait the production retry delay.
     PROBE_RETRY_DELAY_MS: '0',
     ...overrides,

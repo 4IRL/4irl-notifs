@@ -950,6 +950,11 @@ var internalCredentialPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 // Pinning the exact value means a real credential pasted there fails the test.
 const devInternalCredential = "fedcba98765432100123456789abcdeffedcba98765432100123456789abcdef"
 
+// devWatchdogReportToken is the public, dev-only watchdog report token the local compose file
+// carries; the prod deploy validation rejects it. Pinning the exact value means a real token
+// pasted into a workflow still fails the literal check.
+const devWatchdogReportToken = "0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9"
+
 // composeServiceLines returns the non-comment lines of one service block in a compose file, each
 // trimmed with any trailing " #" comment removed, so a commented-out line never satisfies a check.
 func composeServiceLines(testInstance *testing.T, composeFile string, service string) []string {
@@ -1361,8 +1366,8 @@ func TestProdDeployWorkflowValidatesTheInternalCredentialFirst(testInstance *tes
 	hexLiteral := regexp.MustCompile(`[0-9a-f]{64}`)
 	for name, contents := range map[string]string{"prod-deploy.yml": deploy, "prod-build-and-deploy.yml": string(buildContents)} {
 		for _, literal := range hexLiteral.FindAllString(contents, -1) {
-			if literal != devInternalCredential {
-				testInstance.Errorf("%s contains a 64-hex literal that is not the public dev value", name)
+			if literal != devInternalCredential && literal != devWatchdogReportToken {
+				testInstance.Errorf("%s contains a 64-hex literal that is not a public dev value", name)
 			}
 		}
 	}
