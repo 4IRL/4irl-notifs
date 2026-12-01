@@ -62,7 +62,7 @@ type Store interface {
 	// the delivery is dead.
 	Replay(ctx context.Context, deliveryID int64, now time.Time) (AdminDelivery, error)
 	// DeleteExpired deletes messages past the retention cutoff that have no
-	// pending or scheduled delivery (their deliveries and attempts cascade) and
+	// pending, scheduled or parked delivery (their deliveries and attempts cascade) and
 	// returns how many. A message's age counts from the latest of created_at,
 	// deliver_at, released_at and release_failed_at, so a long-scheduled or
 	// long-held message keeps its full retention after it is released; a

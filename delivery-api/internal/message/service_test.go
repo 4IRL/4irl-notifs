@@ -1140,6 +1140,7 @@ func TestListDeliveriesValidatesStateAndLimit(testInstance *testing.T) {
 		{name: "negative limit", state: StateDead, limit: -1, wantMessage: "invalid limit"},
 		{name: "limit one over", state: StateDead, limit: MaxListLimit + 1, wantMessage: "invalid limit"},
 		{name: "state checked before limit", state: "bogus", limit: 0, wantMessage: "invalid state"},
+		{name: "parked is a log state", state: StateParked, limit: 10},
 		{name: "minimum limit", state: StatePending, limit: 1},
 		{name: "maximum limit", state: StateDelivered, limit: MaxListLimit},
 		{name: "default limit", state: StateDead, limit: DefaultListLimit},

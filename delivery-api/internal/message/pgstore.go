@@ -39,7 +39,7 @@ const deleteExpiredSQL = `DELETE FROM messages WHERE id IN (
          COALESCE(m.released_at, m.created_at), COALESCE(m.release_failed_at, m.created_at)) < $1)
     OR m.cancelled_at < $1)
   AND m.held_at IS NULL
-  AND NOT EXISTS (SELECT 1 FROM message_deliveries d WHERE d.message_id = m.id AND d.state IN ('pending', 'scheduled'))
+  AND NOT EXISTS (SELECT 1 FROM message_deliveries d WHERE d.message_id = m.id AND d.state IN ('pending', 'scheduled', 'parked'))
   ORDER BY m.created_at, m.id LIMIT $2)`
 
 // deleteExpiredHeldSQL deletes one batch of held messages whose held_at is
@@ -73,13 +73,13 @@ const (
 
 	deliveryColumns = `id, message_id::text, destination_id, destination_name, destination_type, state, dead_reason,
 	attempt_count, budget_attempts, budget_started_at, next_attempt_at, last_status_code, delivered_at,
-	created_at, updated_at`
+	created_at, updated_at, parked_until`
 
 	// adminDeliveryColumns is deliveryColumns qualified with the d alias of
 	// adminDeliveryFrom, followed by the parent message's app_id and channel.
 	adminDeliveryColumns = `d.id, d.message_id::text, d.destination_id, d.destination_name, d.destination_type,
 	d.state, d.dead_reason, d.attempt_count, d.budget_attempts, d.budget_started_at, d.next_attempt_at,
-	d.last_status_code, d.delivered_at, d.created_at, d.updated_at, m.app_id, m.channel,
+	d.last_status_code, d.delivered_at, d.created_at, d.updated_at, d.parked_until, m.app_id, m.channel,
 	COALESCE(m.to_recipient, '')`
 
 	// adminDeliveryFrom joins a delivery to its message only; destinations are
@@ -514,8 +514,8 @@ WHERE id = $1`, current.ID, now); updateErr != nil {
 	return replayed, nil
 }
 
-// DeleteExpired deletes messages older than cutoff that have no pending or
-// scheduled delivery. Deliveries and attempts cascade.
+// DeleteExpired deletes messages older than cutoff that have no pending,
+// scheduled or parked delivery. Deliveries and attempts cascade.
 //
 // A message's age counts from the latest of created_at, deliver_at, released_at
 // and release_failed_at, so a long-scheduled or long-held message keeps its full
@@ -643,9 +643,10 @@ func validateAttemptResult(result AttemptResult) error {
 }
 
 // isDeliveryState reports whether state is a Delivery Log state. The scheduled
-// and cancelled states are deliberately not in the Log, so they are rejected.
+// and cancelled states are deliberately not in the Log, so they are rejected;
+// parked is in the Log (operators watch it).
 func isDeliveryState(state string) bool {
-	return state == StatePending || state == StateDelivered || state == StateDead
+	return state == StatePending || state == StateDelivered || state == StateDead || state == StateParked
 }
 
 // cleanOptionalText makes untrusted remote text storable and bounded: invalid
@@ -815,6 +816,7 @@ func scanDelivery(row pgutil.RowScanner) (Delivery, error) {
 		&delivery.DestinationType, &delivery.State, &delivery.DeadReason, &delivery.AttemptCount,
 		&delivery.BudgetAttempts, &delivery.BudgetStartedAt, &delivery.NextAttemptAt,
 		&delivery.LastStatusCode, &delivery.DeliveredAt, &delivery.CreatedAt, &delivery.UpdatedAt,
+		&delivery.ParkedUntil,
 	); scanErr != nil {
 		return Delivery{}, scanErr
 	}
@@ -846,7 +848,7 @@ func scanAdminDelivery(row pgutil.RowScanner) (AdminDelivery, error) {
 		&delivery.DestinationType, &delivery.State, &delivery.DeadReason, &delivery.AttemptCount,
 		&delivery.BudgetAttempts, &delivery.BudgetStartedAt, &delivery.NextAttemptAt,
 		&delivery.LastStatusCode, &delivery.DeliveredAt, &delivery.CreatedAt, &delivery.UpdatedAt,
-		&delivery.AppID, &delivery.Channel, &delivery.ToRecipient,
+		&delivery.ParkedUntil, &delivery.AppID, &delivery.Channel, &delivery.ToRecipient,
 	); scanErr != nil {
 		return AdminDelivery{}, scanErr
 	}

@@ -151,6 +151,17 @@ type messageView struct {
 	Deliveries     []deliveryView `json:"deliveries"`
 }
 
+// deliveryAudience says who a delivery view is rendered for. The zero value is
+// the app form, so an omitted argument hides the parked state.
+type deliveryAudience int
+
+const (
+	// deliveryAudienceApp renders a parked delivery as pending (the zero value).
+	deliveryAudienceApp deliveryAudience = iota
+	// deliveryAudienceAdmin keeps the raw parked state for operators.
+	deliveryAudienceAdmin
+)
+
 // deliveryView is the JSON form of one delivery. NextAttemptAt is set only
 // while the delivery is pending: for any other state (including scheduled and
 // cancelled) it is meaningless.
@@ -181,6 +192,8 @@ type adminDeliveryView struct {
 	PersonHash *string   `json:"person_hash"`
 	CreatedAt  time.Time `json:"created_at"`
 	UpdatedAt  time.Time `json:"updated_at"`
+	// ParkedUntil is the first-park expiry (RFC 3339); null until parked.
+	ParkedUntil *time.Time `json:"parked_until"`
 }
 
 // Delivery target kinds reported in adminDeliveryView.TargetKind.
@@ -643,7 +656,7 @@ func parseDeliveryID(responseWriter http.ResponseWriter, request *http.Request) 
 func newMessageView(stored message.StoredMessage) messageView {
 	deliveries := make([]deliveryView, 0, len(stored.Deliveries))
 	for _, delivery := range stored.Deliveries {
-		deliveries = append(deliveries, newDeliveryView(delivery))
+		deliveries = append(deliveries, newDeliveryView(delivery, deliveryAudienceApp))
 	}
 	return messageView{
 		MessageID:      stored.ID,
@@ -681,11 +694,19 @@ func newScheduledMessageView(scheduled message.ScheduledMessage) scheduledMessag
 
 // newDeliveryView converts a delivery into its JSON view; next_attempt_at is set
 // only for a pending delivery.
-func newDeliveryView(delivery message.Delivery) deliveryView {
+//
+// The app form (the zero audience, so a caller that forgets the argument fails
+// closed) renders a parked delivery as pending with no next_attempt_at; only the
+// admin form shows the raw parked state.
+func newDeliveryView(delivery message.Delivery, audience deliveryAudience) deliveryView {
+	state := delivery.State
+	if state == message.StateParked && audience != deliveryAudienceAdmin {
+		state = message.StatePending
+	}
 	view := deliveryView{
 		ID:             delivery.ID,
 		Destination:    delivery.DestinationName,
-		State:          delivery.State,
+		State:          state,
 		DeadReason:     delivery.DeadReason,
 		AttemptCount:   delivery.AttemptCount,
 		LastStatusCode: delivery.LastStatusCode,
@@ -708,7 +729,8 @@ func newAdminDeliveryView(delivery message.AdminDelivery) adminDeliveryView {
 	return adminDeliveryView{
 		TargetKind:      targetKind,
 		PersonHash:      personHash,
-		deliveryView:    newDeliveryView(delivery.Delivery),
+		deliveryView:    newDeliveryView(delivery.Delivery, deliveryAudienceAdmin),
+		ParkedUntil:     utcOrNil(delivery.ParkedUntil),
 		MessageID:       delivery.MessageID,
 		AppID:           delivery.AppID,
 		Channel:         delivery.Channel,

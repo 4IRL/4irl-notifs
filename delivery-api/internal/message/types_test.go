@@ -67,6 +67,10 @@ func TestDeriveStatus(testInstance *testing.T) {
 		{"scheduled mixed with pending is pending", deliveriesIn(message.StateScheduled, message.StatePending), message.StatusPending},
 		{"scheduled mixed with delivered is not terminal", deliveriesIn(message.StateScheduled, message.StateDelivered), message.StatusPending},
 		{"cancelled mixed with dead is not terminal", deliveriesIn(message.StateCancelled, message.StateDead), message.StatusPending},
+		{"parked only is pending", deliveriesIn(message.StateParked), message.StatusPending},
+		{"parked and delivered is pending", deliveriesIn(message.StateParked, message.StateDelivered), message.StatusPending},
+		{"delivered and parked is pending", deliveriesIn(message.StateDelivered, message.StateParked), message.StatusPending},
+		{"parked and dead is pending", deliveriesIn(message.StateParked, message.StateDead), message.StatusPending},
 		{"scheduled mixed with cancelled is not terminal", deliveriesIn(message.StateScheduled, message.StateCancelled), message.StatusPending},
 	}
 	for _, testCase := range cases {
