@@ -54,6 +54,8 @@ func TestRoutesRejectUnsupportedRequests(testInstance *testing.T) {
 		{name: "PUT heartbeat ping", method: http.MethodPut, path: "/v1/heartbeats/urls4irl/nightly_backup", wantStatus: http.StatusMethodNotAllowed},
 		{name: "GET heartbeat fail ping", method: http.MethodGet, path: "/v1/heartbeats/urls4irl/nightly_backup/fail", wantStatus: http.StatusMethodNotAllowed},
 		{name: "DELETE heartbeat fail ping", method: http.MethodDelete, path: "/v1/heartbeats/urls4irl/nightly_backup/fail", wantStatus: http.StatusMethodNotAllowed},
+		{name: "GET watchdog report", method: http.MethodGet, path: "/v1/watchdog/report", wantStatus: http.StatusMethodNotAllowed},
+		{name: "POST admin watchdog", method: http.MethodPost, path: "/v1/admin/watchdog", wantStatus: http.StatusMethodNotAllowed},
 	}
 
 	for _, testCase := range testCases {

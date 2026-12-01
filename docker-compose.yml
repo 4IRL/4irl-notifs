@@ -199,6 +199,9 @@ services:
       # provisioning-api's PROVISIONING_INTERNAL_CREDENTIAL above; prod uses the same persistent file
       # secret for both (docker-compose.prod.yml).
       - DELIVERY_PROVISIONING_CREDENTIAL=fedcba98765432100123456789abcdeffedcba98765432100123456789abcdef # dev-only credential; prod uses a persistent file secret
+      # Shared secret the external watchdog Worker sends as a Bearer token on POST
+      # /v1/watchdog/report. Must be at least 32 bytes or the route stays closed (503).
+      - DELIVERY_WATCHDOG_REPORT_TOKEN=0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9 # dev-only token; prod uses a persistent file secret
       # Per-app cap on scheduled (deliver_at) messages; a new scheduled submit over it is a 429. The
       # default must equal the code default (message.DefaultMaxScheduledPerApp). LOCKSTEP: keep in
       # sync with docker-compose.prod.yml.
