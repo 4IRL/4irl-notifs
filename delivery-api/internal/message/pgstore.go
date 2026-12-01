@@ -343,6 +343,19 @@ WHERE id = $1 RETURNING `+deliveryColumns, due.ID, now.Add(lease)))
 	return claim, found, nil
 }
 
+// DeferDelivery pushes a pending delivery's next_attempt_at out to nextAttemptAt
+// and restarts its retry-budget clock, without recording an attempt or touching
+// any counter. It only affects a delivery still in state 'pending'; any other
+// state (or a missing id) is a no-op, never an error.
+func (store *PGStore) DeferDelivery(ctx context.Context, deliveryID int64, nextAttemptAt time.Time) error {
+	if _, execErr := store.pool.Exec(ctx,
+		`UPDATE message_deliveries SET next_attempt_at = $2, budget_started_at = now(), updated_at = now()
+WHERE id = $1 AND state = 'pending'`, deliveryID, nextAttemptAt); execErr != nil {
+		return pgutil.WrapDBError("defer delivery", execErr)
+	}
+	return nil
+}
+
 // RecordAttempt logs the attempt and applies its transition under a row lock on
 // the delivery, so concurrent recorders serialize and attempt numbers stay
 // gap-free and monotonic.

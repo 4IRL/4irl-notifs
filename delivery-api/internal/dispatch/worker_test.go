@@ -70,6 +70,9 @@ type fakeQueue struct {
 	recorded     []message.AttemptResult
 	// recordContextErrors holds ctx.Err() as seen by every RecordAttempt call.
 	recordContextErrors []error
+	deferred            []deferCall
+	// deferError, when set, is returned by every DeferDelivery call (the call is still recorded).
+	deferError error
 }
 
 func (queue *fakeQueue) ClaimDue(ctx context.Context, now time.Time, lease time.Duration) (message.Claim, bool, error) {
@@ -106,6 +109,25 @@ func (queue *fakeQueue) RecordAttempt(ctx context.Context, result message.Attemp
 	}
 	queue.recorded = append(queue.recorded, result)
 	return message.Delivery{ID: result.Record.DeliveryID}, nil
+}
+
+// deferCall is one DeferDelivery call the fake queue saw.
+type deferCall struct {
+	deliveryID    int64
+	nextAttemptAt time.Time
+}
+
+func (queue *fakeQueue) DeferDelivery(_ context.Context, deliveryID int64, nextAttemptAt time.Time) error {
+	queue.mutex.Lock()
+	defer queue.mutex.Unlock()
+	queue.deferred = append(queue.deferred, deferCall{deliveryID: deliveryID, nextAttemptAt: nextAttemptAt})
+	return queue.deferError
+}
+
+func (queue *fakeQueue) deferCalls() []deferCall {
+	queue.mutex.Lock()
+	defer queue.mutex.Unlock()
+	return append([]deferCall(nil), queue.deferred...)
 }
 
 func (queue *fakeQueue) add(claims ...message.Claim) {

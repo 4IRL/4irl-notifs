@@ -755,6 +755,8 @@ func (server *Server) writeMessageError(responseWriter http.ResponseWriter, requ
 		writeError(responseWriter, http.StatusBadRequest, errMsgUnknownDestination)
 	case errors.Is(err, registry.ErrDestinationDisabled):
 		writeError(responseWriter, http.StatusConflict, errMsgDestinationDisabled)
+	case errors.Is(err, registry.ErrDestinationPending):
+		writeErrorCode(responseWriter, http.StatusConflict, errCodeDestinationPending, errMsgDestinationPending)
 	case errors.Is(err, message.ErrNoDestinationMatched):
 		writeError(responseWriter, http.StatusUnprocessableEntity, errMsgNoDestinationMatched)
 	case errors.Is(err, message.ErrUnsupportedDestinationType):

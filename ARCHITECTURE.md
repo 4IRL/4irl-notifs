@@ -249,9 +249,23 @@ the VPS; person-service + admin UI are Cloudflare-native.
   `failed` split (logged only when at least one message was released; a batch that only terminal-fails
   logs just `held message release failed`). "No route yet" pairs log at Debug only, so a quiet log with
   held messages means no route, not a stuck releaser.
-  Rollback note: rolling the delivery-api image back past any migration (0015 is the current highest,
+  Rollback note: rolling the delivery-api image back past any migration (0017 is the current highest,
   0012 is the held-message one) needs a paired schema rollback, or acceptance of `/readyz` `503 schema_mismatch` until rolled forward, because the version check fails
-  in both directions.
+  in both directions. Migration 0017 makes an image-only rollback unsafe: pending destination rows
+  (`sealed_secrets IS NULL`) and the `disabled_by` pair CHECK (`enabled = (disabled_by IS NULL)`) are not
+  understood by older code, so migrate and the new binary deploy together.
+
+  **App-registered destination wire contract (0017).** A `DestinationView` (admin and app routes) carries
+  `state` (`pending` | `active` | `disabled`), `pending`, `kind` (`business` | `health`), `filled_by`,
+  `disabled_by` (`app` | `operator` | `system`, null while enabled), `last_changed_by` and `last_changed_at`.
+  Error bodies may carry a machine-readable `code` beside `error`. `kind` rules: existing app-owned rows are
+  backfilled to `business` and every other existing row to `health`; an app key cannot change `kind`
+  (403 `kind_immutable`), cannot set a health row's URL (403 `health_secret_operator_only`) or delete a
+  filled health row (403 `health_delete_operator_only`), and cannot re-enable or edit a row the operator
+  disabled (403 `operator_disabled`); a send to a destination with no URL yet is 409 `destination_pending`.
+  A webhook or discord create with no URL secret now returns 201 as a pending row (the URL is filled
+  later); the worker defers deliveries to a pending destination by a fixed backoff without spending an
+  attempt, and heartbeat alerts to it are skipped with a warning (interim until master Step 3).
 
 **Exposure and authentication.** delivery-api stays bound to `127.0.0.1:8300` and has two layers.
 Cloudflare Access is the network gate: it only says "some allowed service token", never which app. It is

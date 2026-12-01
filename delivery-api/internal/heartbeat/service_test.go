@@ -485,6 +485,8 @@ func TestTickSkipsPermanentSubmitRejectionsAndStillClears(t *testing.T) {
 	rejections := map[string]error{
 		"disabled at submit":       registry.ErrDestinationDisabled,
 		"gone at submit":           registry.ErrUnknownDestination,
+		"pending at submit":        registry.ErrDestinationPending,
+		"wrapped pending":          fmt.Errorf("submit: %w", registry.ErrDestinationPending),
 		"no sink for the type":     message.ErrUnsupportedDestinationType,
 		"wrapped no sink for type": fmt.Errorf("resolve: %w", message.ErrUnsupportedDestinationType),
 	}

@@ -30,6 +30,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/appidentity"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/dispatch"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/httpapi"
@@ -138,6 +140,7 @@ type pipeline struct {
 	worker          *dispatch.Worker
 	clock           *shiftedClock
 	appID           string // the app waitForDelivery reads messages under
+	pool            *pgxpool.Pool
 }
 
 // startPipeline wires the real stack and starts the worker. guarded true uses the
@@ -225,7 +228,7 @@ func startPipelineHolding(
 
 	return &pipeline{
 		ctx: ctx, registryService: registryService, messages: messageService, store: store,
-		receiver: webhook, worker: worker, clock: clock, appID: pipelineAppID,
+		receiver: webhook, worker: worker, clock: clock, appID: pipelineAppID, pool: pool,
 	}
 }
 

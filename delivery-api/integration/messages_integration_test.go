@@ -207,12 +207,12 @@ func createRoute(testInstance *testing.T, channel, destinationName string) {
 	cleanupRoute(testInstance, decoded.Route.ID)
 }
 
-// registerMessageCleanup deletes the message the test submits under
+// registerMessageCleanup deletes the message the test submits as appID under
 // idempotencyKey (its deliveries and attempts cascade). Keyed by the
 // test-generated key rather than the response's id, so it still cleans up when
 // the submit response is lost after the server committed. It is registered
 // before the destination and route cleanups, so (LIFO) it runs after them.
-func registerMessageCleanup(testInstance *testing.T, idempotencyKey string) {
+func registerMessageCleanup(testInstance *testing.T, appID, idempotencyKey string) {
 	testInstance.Helper()
 	testInstance.Cleanup(func() {
 		if !cleanupKeyPattern.MatchString(idempotencyKey) {
@@ -220,7 +220,7 @@ func registerMessageCleanup(testInstance *testing.T, idempotencyKey string) {
 			return
 		}
 		psql(testInstance, fmt.Sprintf(
-			"delete from messages where app_id = '%s' and idempotency_key = '%s'", messageAppID, idempotencyKey))
+			"delete from messages where app_id = '%s' and idempotency_key = '%s'", appID, idempotencyKey))
 	})
 }
 
@@ -250,7 +250,7 @@ func TestMessagesBlockedAddressReplayAndRejections(testInstance *testing.T) {
 	channel := "it_" + suffix
 	idempotencyKey := "it-" + suffix
 	destinationName := "itest_" + suffix
-	registerMessageCleanup(testInstance, idempotencyKey)
+	registerMessageCleanup(testInstance, messageAppID, idempotencyKey)
 	createDestination(testInstance, destinationName, map[string]any{
 		"type": registry.TypeWebhook,
 		"secrets": map[string]string{
