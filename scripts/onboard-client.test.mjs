@@ -233,6 +233,17 @@ describe('createHttp error handling', () => {
     );
   });
 
+  it('captures the additive code of an error body on the ApiError', async () => {
+    const fetchImpl = createRecordingFetch([
+      jsonResponse({ status: 403, body: { error: 'nope', code: 'kind_immutable' } }),
+    ]);
+    const http = createHttp({ baseUrl: 'http://127.0.0.1:8091', credentials: null, fetchImpl });
+    await assert.rejects(http.request({ method: 'PATCH', path: '/x', body: {} }), (err) => {
+      assert.equal(err.code, 'kind_immutable');
+      return true;
+    });
+  });
+
   it('falls back to "HTTP <status>" for a non-JSON error body', async () => {
     const fetchImpl = createRecordingFetch([new Response('not json', { status: 502 })]);
     const http = createHttp({ baseUrl: 'http://127.0.0.1:8091', credentials: null, fetchImpl });

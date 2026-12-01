@@ -40,6 +40,10 @@ type DestinationInput struct {
 	Enabled *bool
 	Config  map[string]string
 	Secrets map[string]string
+	// Kind is KindBusiness or KindHealth; empty means KindHealth.
+	Kind string
+	// ManifestDeclared marks a row an app manifest declared (app creates only; the operator path ignores it).
+	ManifestDeclared bool
 }
 
 // DestinationPatch is a partial update of a destination. A nil field is kept:
@@ -51,6 +55,10 @@ type DestinationPatch struct {
 	Enabled *bool
 	Config  map[string]string
 	Secrets map[string]string
+	// Kind changes the destination kind when non-nil.
+	Kind *string
+	// ManifestDeclared only ever turns the flag on (app patches only; the operator path ignores it).
+	ManifestDeclared *bool
 }
 
 // RouteInput is the request to create a route. Enabled nil means enabled.
@@ -108,27 +116,85 @@ func (service *Service) CreateDestination(ctx context.Context, input Destination
 	if err := ValidateDestinationType(input.Type); err != nil {
 		return DestinationView{}, err
 	}
-	config := cloneMap(input.Config)
-	secrets := cloneMap(input.Secrets)
-	if err := ValidateDestinationFields(input.Type, config, secrets); err != nil {
-		return DestinationView{}, err
+	prepared, prepareErr := prepareCreate(input)
+	if prepareErr != nil {
+		return DestinationView{}, prepareErr
 	}
-	sealed, sealErr := service.sealSecrets(input.Name, secrets)
+	sealed, sealErr := service.sealForCreate(input.Name, prepared)
 	if sealErr != nil {
 		return DestinationView{}, sealErr
 	}
-	stored, storeErr := service.store.InsertDestination(ctx, StoredDestination{
-		Name:          input.Name,
-		Type:          input.Type,
-		Config:        config,
-		SealedSecrets: sealed,
-		Enabled:       input.Enabled == nil || *input.Enabled,
-		OwnerKind:     OwnerOperator,
-	})
+	input.ManifestDeclared = false
+	destination := service.newStoredDestination(input, prepared, sealed, ActorOperator)
+	destination.OwnerKind = OwnerOperator
+	stored, storeErr := service.store.InsertDestination(ctx, destination)
 	if storeErr != nil {
 		return DestinationView{}, storeErr
 	}
 	return service.destinationView(ctx, stored), nil
+}
+
+// preparedCreate is the validated, defaulted form of a create request.
+type preparedCreate struct {
+	config  map[string]string
+	secrets map[string]string
+	kind    string
+	pending bool
+}
+
+// prepareCreate validates kind, config and secrets of a create request. A URL-bearing type with no secrets
+// is a pending create: only its config is validated.
+func prepareCreate(input DestinationInput) (preparedCreate, error) {
+	kind := input.Kind
+	if kind == "" {
+		kind = KindHealth
+	}
+	if err := ValidateDestinationKind(kind); err != nil {
+		return preparedCreate{}, err
+	}
+	config := cloneMap(input.Config)
+	secrets := cloneMap(input.Secrets)
+	if err := validateDestinationFieldsOrPending(input.Type, config, secrets); err != nil {
+		return preparedCreate{}, err
+	}
+	pending := canBePending(input.Type) && len(secrets) == 0
+	return preparedCreate{config: config, secrets: secrets, kind: kind, pending: pending}, nil
+}
+
+// sealForCreate seals the secrets of a create, or returns nil for a pending create (no secrets to seal).
+func (service *Service) sealForCreate(name string, prepared preparedCreate) ([]byte, error) {
+	if prepared.pending {
+		return nil, nil
+	}
+	return service.sealSecrets(name, prepared.secrets)
+}
+
+// newStoredDestination builds the row to insert for a prepared create written by actor. The caller sets
+// the owner. A row with secrets is filled by actor; a pending row has no filler.
+func (service *Service) newStoredDestination(
+	input DestinationInput, prepared preparedCreate, sealed []byte, actor string,
+) StoredDestination {
+	enabled := input.Enabled == nil || *input.Enabled
+	destination := StoredDestination{
+		Name:             input.Name,
+		Type:             input.Type,
+		Config:           prepared.config,
+		SealedSecrets:    sealed,
+		Enabled:          enabled,
+		Kind:             prepared.kind,
+		ManifestDeclared: input.ManifestDeclared,
+		LastChangedBy:    actor,
+		LastChangedAt:    service.now(),
+	}
+	if !prepared.pending {
+		filler := actor
+		destination.FilledBy = &filler
+	}
+	if !enabled {
+		disabler := actor
+		destination.DisabledBy = &disabler
+	}
+	return destination
 }
 
 // ListDestinations returns every destination with masked secrets. A row whose
@@ -166,7 +232,7 @@ func (service *Service) UpdateDestination(
 ) (DestinationView, error) {
 	stored, storeErr := service.store.UpdateDestination(ctx, name,
 		func(current StoredDestination) (StoredDestination, error) {
-			return service.applyDestinationPatch(current, patch)
+			return service.applyDestinationPatch(current, patch, ActorOperator)
 		})
 	if storeErr != nil {
 		return DestinationView{}, storeErr
@@ -188,7 +254,7 @@ func (service *Service) RotateWebhookSecret(
 	var newSecret string
 	stored, storeErr := service.store.UpdateDestination(ctx, name,
 		func(current StoredDestination) (StoredDestination, error) {
-			rotated, secret, rotateErr := service.rotateSecret(current, overlapHours)
+			rotated, secret, rotateErr := service.rotateSecret(current, overlapHours, ActorOperator)
 			if rotateErr != nil {
 				return StoredDestination{}, rotateErr
 			}
@@ -204,10 +270,10 @@ func (service *Service) RotateWebhookSecret(
 // rotateSecret is the RotateWebhookSecret mutate step: it runs inside the
 // store's row lock.
 func (service *Service) rotateSecret(
-	current StoredDestination, overlapHours int,
+	current StoredDestination, overlapHours int, actor string,
 ) (StoredDestination, string, error) {
-	if current.Type != TypeWebhook {
-		return StoredDestination{}, "", ErrRotationUnsupported
+	if err := checkRotatable(current, actor); err != nil {
+		return StoredDestination{}, "", err
 	}
 	secrets, openErr := service.openSecrets(current.Name, current.SealedSecrets)
 	if openErr != nil {
@@ -231,7 +297,46 @@ func (service *Service) rotateSecret(
 	}
 	current.Config = config
 	current.SealedSecrets = sealed
+	current.LastChangedBy = actor
+	current.LastChangedAt = service.now()
 	return current, newSecret, nil
+}
+
+// checkRotatable is the rotate refusal order after ownership: a non-webhook row is unsupported (422); for an
+// app key an operator-disabled row is refused (403); a pending webhook row has no secret to rotate (409); for
+// an app key a non-pending health row it did not fill is refused (403). Both rotate paths run it inside the
+// row lock; the app path also runs it before the lock. The operator has no operator-disabled or health refusal.
+func checkRotatable(current StoredDestination, actor string) error {
+	if current.Type != TypeWebhook {
+		return ErrRotationUnsupported
+	}
+	if actor == ActorApp && disabledByOperator(current) {
+		return ErrOperatorDisabled
+	}
+	if current.Pending() {
+		return ErrDestinationPending
+	}
+	if actor == ActorApp && current.Kind == KindHealth && !filledByApp(current) {
+		return ErrHealthSecretOperatorOnly
+	}
+	return nil
+}
+
+// disabledByOperator reports whether the row is disabled by anyone other than the app or the system; a NULL
+// or unknown disabler counts as the operator (fail closed).
+func disabledByOperator(current StoredDestination) bool {
+	if current.Enabled {
+		return false
+	}
+	if current.DisabledBy == nil {
+		return true
+	}
+	return *current.DisabledBy != ActorApp && *current.DisabledBy != ActorSystem
+}
+
+// filledByApp reports whether the row's secrets were last written by an app key.
+func filledByApp(current StoredDestination) bool {
+	return current.FilledBy != nil && *current.FilledBy == ActorApp
 }
 
 // generateSigningSecret returns 32 random bytes as unpadded base64url (43
@@ -260,8 +365,14 @@ func (service *Service) DisableDestination(
 			if current.ID != destinationID {
 				return StoredDestination{}, ErrDestinationNotFound
 			}
+			if !current.Enabled {
+				// A late 410 never overwrites an operator or app disable.
+				return current, nil
+			}
+			system := ActorSystem
 			current.Enabled = false
 			current.DisabledReason = &reason
+			current.DisabledBy = &system
 			return current, nil
 		})
 	return storeErr
@@ -270,7 +381,7 @@ func (service *Service) DisableDestination(
 // DeleteDestination removes the named destination and reports whether it
 // existed. A destination a route or heartbeat check still references returns ErrDestinationInUse.
 func (service *Service) DeleteDestination(ctx context.Context, name string) (bool, error) {
-	return service.store.DeleteDestination(ctx, name)
+	return service.store.DeleteDestinationLocked(ctx, name, nil)
 }
 
 // CreateRoute validates the patterns and destination names, then stores the
@@ -478,6 +589,16 @@ func (service *Service) resolveNamed(ctx context.Context, appID, name string) ([
 
 // unseal opens a stored destination's secrets into a ResolvedDestination.
 func (service *Service) unseal(stored StoredDestination) (ResolvedDestination, error) {
+	if stored.Pending() {
+		return ResolvedDestination{
+			ID:      stored.ID,
+			Name:    stored.Name,
+			Type:    stored.Type,
+			Config:  cloneMap(stored.Config),
+			Secrets: map[string]string{},
+			Pending: true,
+		}, nil
+	}
 	secrets, openErr := service.openSecrets(stored.Name, stored.SealedSecrets)
 	if openErr != nil {
 		return ResolvedDestination{}, openErr
@@ -492,39 +613,83 @@ func (service *Service) unseal(stored StoredDestination) (ResolvedDestination, e
 }
 
 // applyDestinationPatch is the UpdateDestination mutate step: it runs inside
-// the store's row lock.
+// the store's row lock. actor is the caller family (ActorApp or ActorOperator);
+// every successful patch records it as the last change.
 func (service *Service) applyDestinationPatch(
-	current StoredDestination, patch DestinationPatch,
+	current StoredDestination, patch DestinationPatch, actor string,
 ) (StoredDestination, error) {
-	if patch.Enabled != nil {
-		current.Enabled = *patch.Enabled
-		if *patch.Enabled {
-			current.DisabledReason = nil
+	if patch.Kind != nil {
+		if err := ValidateDestinationKind(*patch.Kind); err != nil {
+			return StoredDestination{}, err
+		}
+		current.Kind = *patch.Kind
+	}
+	if actor == ActorApp && patch.ManifestDeclared != nil && *patch.ManifestDeclared {
+		current.ManifestDeclared = true
+	}
+	applyEnabledPatch(&current, patch.Enabled, actor)
+	if patch.Config != nil || patch.Secrets != nil {
+		if err := service.applyFieldsPatch(&current, patch, actor); err != nil {
+			return StoredDestination{}, err
 		}
 	}
-	if patch.Config == nil && patch.Secrets == nil {
-		return current, nil
-	}
+	current.LastChangedBy = actor
+	current.LastChangedAt = service.now()
+	return current, nil
+}
 
-	secrets, openErr := service.openSecrets(current.Name, current.SealedSecrets)
-	if openErr != nil {
-		return StoredDestination{}, openErr
+// applyEnabledPatch applies a patch's enabled flag and the disabled_by bookkeeping. Enabling clears the
+// disabler and reason. Disabling an enabled row records actor. Disabling an already-disabled row keeps its
+// disabler and reason, except that the operator takes ownership of it.
+func applyEnabledPatch(current *StoredDestination, enabled *bool, actor string) {
+	if enabled == nil {
+		return
+	}
+	switch {
+	case *enabled:
+		current.Enabled = true
+		current.DisabledReason = nil
+		current.DisabledBy = nil
+	case current.Enabled:
+		current.Enabled = false
+		disabler := actor
+		current.DisabledBy = &disabler
+	case actor == ActorOperator:
+		disabler := actor
+		current.DisabledBy = &disabler
+		current.DisabledReason = nil
+	}
+}
+
+// applyFieldsPatch merges a patch's config and secrets into current. A pending row has no secrets to open:
+// the patch secrets alone must pass full validation (the first-URL fill), and a patch with no secrets
+// validates config only and leaves the row pending.
+func (service *Service) applyFieldsPatch(current *StoredDestination, patch DestinationPatch, actor string) error {
+	secrets := map[string]string{}
+	if !current.Pending() {
+		opened, openErr := service.openSecrets(current.Name, current.SealedSecrets)
+		if openErr != nil {
+			return openErr
+		}
+		secrets = opened
 	}
 	config := cloneMap(current.Config)
 	maps.Copy(config, patch.Config)
 	maps.Copy(secrets, patch.Secrets)
-	if err := ValidateDestinationFields(current.Type, config, secrets); err != nil {
-		return StoredDestination{}, err
+	if err := validateDestinationFieldsOrPending(current.Type, config, secrets); err != nil {
+		return err
 	}
 	current.Config = config
 	if len(patch.Secrets) > 0 {
 		sealed, sealErr := service.sealSecrets(current.Name, secrets)
 		if sealErr != nil {
-			return StoredDestination{}, sealErr
+			return sealErr
 		}
 		current.SealedSecrets = sealed
+		filler := actor
+		current.FilledBy = &filler
 	}
-	return current, nil
+	return nil
 }
 
 // DestinationSecretsAAD returns the additional authenticated data that binds a sealed
@@ -566,19 +731,37 @@ func (service *Service) openSecrets(name string, sealed []byte) (map[string]stri
 // destinationView builds the public view of stored: masked secrets, and an
 // error-masked map (plus a logged error) when the blob cannot be opened.
 func (service *Service) destinationView(ctx context.Context, stored StoredDestination) DestinationView {
-	maskedSecrets := map[string]string{secretsErrorKey: maskedValue}
-	secrets, openErr := service.openSecrets(stored.Name, stored.SealedSecrets)
-	if openErr != nil {
-		service.logger.ErrorContext(ctx, "destination secrets could not be opened",
-			"destination", stored.Name, "error", openErr)
-	} else {
-		maskedSecrets = MaskSecrets(secrets)
+	maskedSecrets := map[string]string{}
+	if !stored.Pending() {
+		secrets, openErr := service.openSecrets(stored.Name, stored.SealedSecrets)
+		if openErr != nil {
+			maskedSecrets = map[string]string{secretsErrorKey: maskedValue}
+			service.logger.ErrorContext(ctx, "destination secrets could not be opened",
+				"destination", stored.Name, "error", openErr)
+		} else {
+			maskedSecrets = MaskSecrets(secrets)
+		}
+	}
+	state := StateActive
+	switch {
+	case !stored.Enabled:
+		state = StateDisabled
+	case stored.Pending():
+		state = StatePending
 	}
 	return DestinationView{
+		ID:             stored.ID,
 		Name:           stored.Name,
 		Type:           stored.Type,
+		State:          state,
+		Pending:        stored.Pending(),
+		Kind:           stored.Kind,
 		Enabled:        stored.Enabled,
 		DisabledReason: stored.DisabledReason,
+		FilledBy:       stored.FilledBy,
+		DisabledBy:     stored.DisabledBy,
+		LastChangedBy:  stored.LastChangedBy,
+		LastChangedAt:  stored.LastChangedAt,
 		Config:         cloneMap(stored.Config),
 		Secrets:        maskedSecrets,
 		OwnerKind:      stored.OwnerKind,

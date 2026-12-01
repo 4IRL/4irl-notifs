@@ -23,18 +23,14 @@ type Store interface {
 	UpdateDestination(
 		ctx context.Context, name string, mutate func(StoredDestination) (StoredDestination, error),
 	) (StoredDestination, error)
-	// DeleteDestination removes the named destination and reports whether a row
-	// existed. A destination a route or heartbeat check still references returns ErrDestinationInUse.
-	DeleteDestination(ctx context.Context, name string) (bool, error)
+	// DeleteDestinationLocked is the one destination delete seam. In one transaction it locks the
+	// named row (absent returns false, nil), runs guard on it (a guard error aborts with the row
+	// unchanged; nil guard allows it), then deletes it and reports true. A destination a route or
+	// heartbeat check still references returns ErrDestinationInUse.
+	DeleteDestinationLocked(ctx context.Context, name string, guard func(StoredDestination) error) (bool, error)
 	// ListDestinationsByOwner returns the destinations owned by the app appID
 	// (owner_kind 'app', owner_app_id appID), ordered by name, never nil.
 	ListDestinationsByOwner(ctx context.Context, appID string) ([]StoredDestination, error)
-	// DeleteDestinationOwnedBy removes the named destination only when it is owned
-	// by the app appID, in the one statement, and reports whether a row was
-	// removed: another owner's destination and an absent one both report false and
-	// are never touched. A destination a route or heartbeat check still references
-	// returns ErrDestinationInUse.
-	DeleteDestinationOwnedBy(ctx context.Context, name, appID string) (bool, error)
 	// InsertRoute persists a route, resolving route.DestinationNames to ids. An
 	// unknown name, or a destination route.AppPattern may not use (see
 	// DestinationUsableBy), returns ErrUnknownDestination and inserts nothing. A

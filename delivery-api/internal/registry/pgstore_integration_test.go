@@ -240,6 +240,9 @@ func TestUpdateDestinationPersistsMutationAndBumpsUpdatedAt(testInstance *testin
 
 	inserted := mustInsertDestination(ctx, testInstance, store, "mutable")
 	reason := "gone"
+	disabledBy := registry.ActorSystem
+	filledBy := registry.ActorApp
+	changedAt := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
 	updated, err := store.UpdateDestination(ctx, "mutable",
 		func(current registry.StoredDestination) (registry.StoredDestination, error) {
 			if current.Name != "mutable" {
@@ -249,6 +252,12 @@ func TestUpdateDestinationPersistsMutationAndBumpsUpdatedAt(testInstance *testin
 			current.SealedSecrets = []byte{0x01, 0xCC}
 			current.Enabled = false
 			current.DisabledReason = &reason
+			current.DisabledBy = &disabledBy
+			current.Kind = registry.KindBusiness
+			current.FilledBy = &filledBy
+			current.ManifestDeclared = true
+			current.LastChangedBy = registry.ActorApp
+			current.LastChangedAt = changedAt
 			return current, nil
 		})
 	if err != nil {
@@ -269,11 +278,147 @@ func TestUpdateDestinationPersistsMutationAndBumpsUpdatedAt(testInstance *testin
 		!bytes.Equal(got.SealedSecrets, []byte{0x01, 0xCC}) {
 		testInstance.Fatalf("config/secrets not persisted: %+v", got)
 	}
+	if got.Kind != registry.KindBusiness || got.DisabledBy == nil || *got.DisabledBy != registry.ActorSystem ||
+		got.FilledBy == nil || *got.FilledBy != registry.ActorApp || !got.ManifestDeclared ||
+		got.LastChangedBy != registry.ActorApp || !got.LastChangedAt.Equal(changedAt) {
+		testInstance.Fatalf("new columns not persisted by update: %+v", got)
+	}
 	if got.ID != inserted.ID || got.Name != "mutable" || got.Type != registry.TypeNtfy {
 		testInstance.Fatalf("immutable fields changed: %+v", got)
 	}
 	if !got.UpdatedAt.Equal(updated.UpdatedAt) {
 		testInstance.Fatalf("returned updated_at %v != stored %v", updated.UpdatedAt, got.UpdatedAt)
+	}
+}
+
+func TestInsertDestinationDefaultsAndRoundTripsNewColumns(testInstance *testing.T) {
+	ctx, store, _ := newTestStore(testInstance)
+
+	defaulted := mustInsertDestination(ctx, testInstance, store, "defaulted")
+	if defaulted.Kind != registry.KindHealth || defaulted.DisabledBy != nil || defaulted.ManifestDeclared ||
+		defaulted.FilledBy == nil || *defaulted.FilledBy != registry.ActorOperator ||
+		defaulted.LastChangedBy != registry.ActorOperator || defaulted.LastChangedAt.IsZero() {
+		testInstance.Fatalf("defaults = %+v, want health/operator-filled/operator-changed", defaulted)
+	}
+
+	disabledBy := registry.ActorApp
+	filledBy := registry.ActorApp
+	changedAt := time.Date(2026, 11, 2, 8, 30, 0, 0, time.UTC)
+	ownerApp := "urls4irl"
+	full := sampleDestination("urls4irl_full")
+	full.Kind = registry.KindBusiness
+	full.Enabled = false
+	full.DisabledBy = &disabledBy
+	full.FilledBy = &filledBy
+	full.ManifestDeclared = true
+	full.LastChangedBy = registry.ActorApp
+	full.LastChangedAt = changedAt
+	full.OwnerKind = registry.OwnerApp
+	full.OwnerAppID = &ownerApp
+	if _, err := store.InsertDestination(ctx, full); err != nil {
+		testInstance.Fatalf("insert full: %v", err)
+	}
+	got, err := store.GetDestination(ctx, "urls4irl_full")
+	if err != nil {
+		testInstance.Fatalf("get: %v", err)
+	}
+	if got.Kind != registry.KindBusiness || got.DisabledBy == nil || *got.DisabledBy != registry.ActorApp ||
+		got.FilledBy == nil || *got.FilledBy != registry.ActorApp || !got.ManifestDeclared ||
+		got.LastChangedBy != registry.ActorApp || !got.LastChangedAt.Equal(changedAt) {
+		testInstance.Fatalf("round trip = %+v", got)
+	}
+}
+
+func TestPendingDestinationRoundTripsAndFillsOnUpdate(testInstance *testing.T) {
+	ctx, store, _ := newTestStore(testInstance)
+
+	pending := sampleDestination("pending")
+	pending.Type = registry.TypeWebhook
+	pending.SealedSecrets = nil
+	pending.Kind = registry.KindBusiness
+	if _, err := store.InsertDestination(ctx, pending); err != nil {
+		testInstance.Fatalf("insert pending: %v", err)
+	}
+	got, err := store.GetDestination(ctx, "pending")
+	if err != nil {
+		testInstance.Fatalf("get: %v", err)
+	}
+	if !got.Pending() || got.SealedSecrets != nil || got.FilledBy != nil {
+		testInstance.Fatalf("pending row = %+v, want nil secrets and nil filled_by", got)
+	}
+
+	filled, err := store.UpdateDestination(ctx, "pending",
+		func(current registry.StoredDestination) (registry.StoredDestination, error) {
+			operator := registry.ActorOperator
+			current.SealedSecrets = []byte{0x01, 0xDD}
+			current.FilledBy = &operator
+			return current, nil
+		})
+	if err != nil || filled.Pending() || filled.FilledBy == nil || *filled.FilledBy != registry.ActorOperator {
+		testInstance.Fatalf("fill = %+v, %v", filled, err)
+	}
+
+	// And back to pending: the NULL secrets write must persist too.
+	cleared, err := store.UpdateDestination(ctx, "pending",
+		func(current registry.StoredDestination) (registry.StoredDestination, error) {
+			current.SealedSecrets = nil
+			current.FilledBy = nil
+			return current, nil
+		})
+	if err != nil || !cleared.Pending() || cleared.FilledBy != nil {
+		testInstance.Fatalf("clear = %+v, %v", cleared, err)
+	}
+}
+
+func TestDeleteDestinationLockedGuard(testInstance *testing.T) {
+	ctx, store, _ := newTestStore(testInstance)
+
+	mustInsertDestination(ctx, testInstance, store, "guarded")
+	errRefused := errors.New("refused")
+	deleted, err := store.DeleteDestinationLocked(ctx, "guarded",
+		func(locked registry.StoredDestination) error {
+			if locked.Name != "guarded" {
+				testInstance.Errorf("guard saw %q, want the locked row", locked.Name)
+			}
+			return errRefused
+		})
+	if err != errRefused || deleted {
+		testInstance.Fatalf("guarded delete = (%v, %v), want (false, the guard error)", deleted, err)
+	}
+	if _, getErr := store.GetDestination(ctx, "guarded"); getErr != nil {
+		testInstance.Fatalf("a refused delete must leave the row: %v", getErr)
+	}
+
+	guardRan := false
+	deleted, err = store.DeleteDestinationLocked(ctx, "absent",
+		func(registry.StoredDestination) error { guardRan = true; return nil })
+	if err != nil || deleted || guardRan {
+		testInstance.Fatalf("absent delete = (%v, %v, guard %v), want (false, nil, not run)", deleted, err, guardRan)
+	}
+}
+
+func TestDeleteDestinationLockedForeignOwnerGuardLeavesRow(testInstance *testing.T) {
+	ctx, store, _ := newTestStore(testInstance)
+
+	ownerApp := "other_app"
+	foreign := sampleDestination("other_app_foreign")
+	foreign.OwnerKind = registry.OwnerApp
+	foreign.OwnerAppID = &ownerApp
+	if _, err := store.InsertDestination(ctx, foreign); err != nil {
+		testInstance.Fatalf("insert: %v", err)
+	}
+	ownedByCaller := func(locked registry.StoredDestination) error {
+		if locked.OwnerAppID == nil || *locked.OwnerAppID != "caller_app" {
+			return registry.ErrDestinationNotFound
+		}
+		return nil
+	}
+	deleted, err := store.DeleteDestinationLocked(ctx, "other_app_foreign", ownedByCaller)
+	if !errors.Is(err, registry.ErrDestinationNotFound) || deleted {
+		testInstance.Fatalf("foreign delete = (%v, %v), want (false, ErrDestinationNotFound)", deleted, err)
+	}
+	if _, getErr := store.GetDestination(ctx, "other_app_foreign"); getErr != nil {
+		testInstance.Fatalf("a foreign delete must leave the row: %v", getErr)
 	}
 }
 
@@ -320,11 +465,11 @@ func TestDeleteDestinationIsIdempotent(testInstance *testing.T) {
 	ctx, store, _ := newTestStore(testInstance)
 
 	mustInsertDestination(ctx, testInstance, store, "doomed")
-	deleted, err := store.DeleteDestination(ctx, "doomed")
+	deleted, err := store.DeleteDestinationLocked(ctx, "doomed", nil)
 	if err != nil || !deleted {
 		testInstance.Fatalf("first delete = (%v, %v), want (true, nil)", deleted, err)
 	}
-	deleted, err = store.DeleteDestination(ctx, "doomed")
+	deleted, err = store.DeleteDestinationLocked(ctx, "doomed", nil)
 	if err != nil || deleted {
 		testInstance.Fatalf("second delete = (%v, %v), want (false, nil)", deleted, err)
 	}
@@ -336,7 +481,7 @@ func TestDeleteReferencedDestinationIsInUse(testInstance *testing.T) {
 	mustInsertDestination(ctx, testInstance, store, "pinned")
 	route := mustInsertRoute(ctx, testInstance, store, "*", "*", []string{"pinned"})
 
-	deleted, err := store.DeleteDestination(ctx, "pinned")
+	deleted, err := store.DeleteDestinationLocked(ctx, "pinned", nil)
 	if !errors.Is(err, registry.ErrDestinationInUse) || deleted {
 		testInstance.Fatalf("delete = (%v, %v), want (false, ErrDestinationInUse)", deleted, err)
 	}
@@ -344,7 +489,7 @@ func TestDeleteReferencedDestinationIsInUse(testInstance *testing.T) {
 	if _, routeErr := store.DeleteRoute(ctx, route.ID); routeErr != nil {
 		testInstance.Fatalf("delete route: %v", routeErr)
 	}
-	deleted, err = store.DeleteDestination(ctx, "pinned")
+	deleted, err = store.DeleteDestinationLocked(ctx, "pinned", nil)
 	if err != nil || !deleted {
 		testInstance.Fatalf("delete after route removal = (%v, %v), want (true, nil)", deleted, err)
 	}

@@ -19,12 +19,19 @@ func (stack fixture) typedDestination(
 	if destinationType == registry.TypeNtfy {
 		config = map[string]string{"topic": "alerts_" + name}
 	}
+	// A disabled row must say who disabled it (the destinations_disabled_pair_check CHECK).
+	var disabledBy *string
+	if !enabled {
+		operator := registry.ActorOperator
+		disabledBy = &operator
+	}
 	inserted, err := stack.registry.InsertDestination(stack.ctx, registry.StoredDestination{
 		Name:          name,
 		Type:          destinationType,
 		Config:        config,
 		SealedSecrets: []byte{0x01},
 		Enabled:       enabled,
+		DisabledBy:    disabledBy,
 	})
 	if err != nil {
 		testInstance.Fatalf("insert destination %s: %v", name, err)

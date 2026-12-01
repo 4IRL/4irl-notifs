@@ -407,6 +407,17 @@ describe(
       assert.match(verifyResult.stdout, new RegExp(`^${CHANNEL}: pass$`, 'm'));
       assert.match(verifyResult.stdout, new RegExp(`^${HEARTBEAT_NAME}: pass$`, 'm'));
 
+      // A manifest cannot declare a kind yet (master Step 4), so the app-created row is health and an
+      // app key may not delete a filled health row (403 health_delete_operator_only). The operator
+      // reclassifies it as business so the app-key prune below still exercises the prune path.
+      const reclassified = await deliveryRequest({
+        deliveryUrl: INTEGRATION_URL,
+        method: 'PATCH',
+        pathname: `/v1/admin/destinations/${DESTINATION_NAME}`,
+        body: { kind: 'business' },
+      });
+      assert.equal(reclassified.status, 200, JSON.stringify(reclassified.payload));
+
       process.exitCode = undefined;
       writeEmptyManifest(appDir, APP_REPO_MANIFEST_FILE);
       const pruneResult = await captureOutput(() => main(appArgs('apply', '--prune'), deps));

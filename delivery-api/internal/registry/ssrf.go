@@ -76,9 +76,9 @@ func (checker *URLChecker) CheckDestinationSecrets(
 	}
 }
 
-// destinationURLSecretKey names the secrets key that holds the app-supplied URL of a destination type
+// URLSecretKey names the secrets key that holds the app-supplied URL of a destination type
 // (url for webhook, webhook_url for discord), or "" for a type with no URL (ntfy) or an unknown type.
-func destinationURLSecretKey(destinationType string) string {
+func URLSecretKey(destinationType string) string {
 	switch destinationType {
 	case TypeWebhook:
 		return "url"

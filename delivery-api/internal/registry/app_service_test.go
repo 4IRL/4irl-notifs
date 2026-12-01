@@ -785,7 +785,7 @@ func TestRotateAppWebhookSecretOfANonWebhookIsUnsupportedWithoutAURLCheck(testIn
 func TestDeleteAppDestination(testInstance *testing.T) {
 	fixture, _ := newAppFixture(testInstance)
 	ctx := context.Background()
-	fixture.createAppWebhook(testInstance, appA, "app_a_hook")
+	fixture.createAppBusinessWebhook(testInstance, appA, "app_a_hook")
 
 	if err := fixture.service.DeleteAppDestination(ctx, appA, "app_a_hook"); err != nil {
 		testInstance.Fatalf("delete own: %v", err)
@@ -797,7 +797,7 @@ func TestDeleteAppDestination(testInstance *testing.T) {
 		testInstance.Fatalf("delete of an absent destination err = %v, want not found", err)
 	}
 
-	fixture.createAppWebhook(testInstance, appA, "app_a_other")
+	fixture.createAppBusinessWebhook(testInstance, appA, "app_a_other")
 	fixture.store.deleteErr = ErrDestinationInUse
 	if err := fixture.service.DeleteAppDestination(ctx, appA, "app_a_other"); !errors.Is(err, ErrDestinationInUse) {
 		testInstance.Fatalf("delete of a linked destination err = %v, want in use", err)

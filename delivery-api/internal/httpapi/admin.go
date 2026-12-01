@@ -36,6 +36,21 @@ const (
 	errMsgRotationUnsupported = "destination type does not support rotation"
 	errMsgConstraintViolation = "request violates a data constraint"
 	errMsgURLCheckUnavailable = "destination url check unavailable"
+
+	errMsgManifestDeclaredAppOnly = "manifest_declared is set by app keys only"
+	errMsgManifestDeclaredOnlyOn  = "manifest_declared can only be set to true"
+	errMsgDestinationPending      = "destination has no URL yet"
+
+	errMsgKindImmutable            = "destination kind cannot be changed by an app key; ask the operator to change it"
+	errMsgOperatorDisabled         = "destination was disabled by the operator; ask the operator to re-enable it"
+	errMsgHealthSecretOperatorOnly = "health destination URL can only be set by the operator; ask the operator to set it in the admin UI"
+	errMsgHealthDeleteOperatorOnly = "filled health destination can only be deleted by the operator; ask the operator to delete it"
+
+	errCodeDestinationPending       = "destination_pending"
+	errCodeKindImmutable            = "kind_immutable"
+	errCodeOperatorDisabled         = "operator_disabled"
+	errCodeHealthSecretOperatorOnly = "health_secret_operator_only"
+	errCodeHealthDeleteOperatorOnly = "health_delete_operator_only"
 )
 
 // Bounds of the rotate-secret overlap window, in hours.
@@ -47,6 +62,8 @@ const (
 // errorResponseBody is the JSON body of every admin error response.
 type errorResponseBody struct {
 	Error string `json:"error"`
+	// Code is an additive machine-readable refusal code; absent on every error that has none.
+	Code string `json:"code,omitempty"`
 }
 
 // destinationResponseBody wraps one destination view.
@@ -88,6 +105,10 @@ type createDestinationRequestBody struct {
 	Enabled *bool             `json:"enabled"`
 	Config  map[string]string `json:"config"`
 	Secrets map[string]string `json:"secrets"`
+	// Kind is business or health; absent means health.
+	Kind *string `json:"kind"`
+	// ManifestDeclared is accepted from app keys only.
+	ManifestDeclared *bool `json:"manifest_declared"`
 }
 
 // patchDestinationRequestBody is the PATCH /v1/admin/destinations/{name} body.
@@ -97,6 +118,17 @@ type patchDestinationRequestBody struct {
 	Enabled *bool             `json:"enabled"`
 	Config  map[string]string `json:"config"`
 	Secrets map[string]string `json:"secrets"`
+	Kind    *string           `json:"kind"`
+	// ManifestDeclared is accepted from app keys only, and only as true.
+	ManifestDeclared *bool `json:"manifest_declared"`
+}
+
+// kindOrEmpty returns the kind a create body names, or "" (the service defaults it to health).
+func kindOrEmpty(kind *string) string {
+	if kind == nil {
+		return ""
+	}
+	return *kind
 }
 
 // rotateSecretRequestBody is the POST /v1/admin/destinations/{name}/rotate-secret
@@ -150,6 +182,10 @@ func (server *Server) handleCreateDestination(responseWriter http.ResponseWriter
 	if !decodeJSON(responseWriter, request, &body, maxAdminBodyBytes) {
 		return
 	}
+	if body.ManifestDeclared != nil {
+		writeError(responseWriter, http.StatusBadRequest, errMsgManifestDeclaredAppOnly)
+		return
+	}
 
 	view, err := server.registry.CreateDestination(request.Context(), registry.DestinationInput{
 		Name:    body.Name,
@@ -157,6 +193,7 @@ func (server *Server) handleCreateDestination(responseWriter http.ResponseWriter
 		Enabled: body.Enabled,
 		Config:  body.Config,
 		Secrets: body.Secrets,
+		Kind:    kindOrEmpty(body.Kind),
 	})
 	if err != nil {
 		server.writeServiceError(responseWriter, request, err)
@@ -204,11 +241,16 @@ func (server *Server) handleUpdateDestination(responseWriter http.ResponseWriter
 	if !decodeJSON(responseWriter, request, &body, maxAdminBodyBytes) {
 		return
 	}
+	if body.ManifestDeclared != nil {
+		writeError(responseWriter, http.StatusBadRequest, errMsgManifestDeclaredAppOnly)
+		return
+	}
 
 	view, err := server.registry.UpdateDestination(request.Context(), name, registry.DestinationPatch{
 		Enabled: body.Enabled,
 		Config:  body.Config,
 		Secrets: body.Secrets,
+		Kind:    body.Kind,
 	})
 	if err != nil {
 		server.writeServiceError(responseWriter, request, err)
@@ -425,6 +467,11 @@ func writeError(responseWriter http.ResponseWriter, statusCode int, message stri
 	writeJSON(responseWriter, statusCode, errorResponseBody{Error: message})
 }
 
+// writeErrorCode writes {"error": message, "code": code} with statusCode.
+func writeErrorCode(responseWriter http.ResponseWriter, statusCode int, code, message string) {
+	writeJSON(responseWriter, statusCode, errorResponseBody{Error: message, Code: code})
+}
+
 // writeServiceError is the single chokepoint mapping a registry error to an
 // HTTP response. Validation errors carry a client-safe message; known sentinels
 // map to fixed messages; anything else is logged (path only, never the request
@@ -438,6 +485,16 @@ func (server *Server) writeServiceError(responseWriter http.ResponseWriter, requ
 		writeError(responseWriter, http.StatusNotFound, errMsgDestinationNotFound)
 	case errors.Is(err, registry.ErrRotationUnsupported):
 		writeError(responseWriter, http.StatusUnprocessableEntity, errMsgRotationUnsupported)
+	case errors.Is(err, registry.ErrDestinationPending):
+		writeErrorCode(responseWriter, http.StatusConflict, errCodeDestinationPending, errMsgDestinationPending)
+	case errors.Is(err, registry.ErrKindImmutable):
+		writeErrorCode(responseWriter, http.StatusForbidden, errCodeKindImmutable, errMsgKindImmutable)
+	case errors.Is(err, registry.ErrOperatorDisabled):
+		writeErrorCode(responseWriter, http.StatusForbidden, errCodeOperatorDisabled, errMsgOperatorDisabled)
+	case errors.Is(err, registry.ErrHealthSecretOperatorOnly):
+		writeErrorCode(responseWriter, http.StatusForbidden, errCodeHealthSecretOperatorOnly, errMsgHealthSecretOperatorOnly)
+	case errors.Is(err, registry.ErrHealthDeleteOperatorOnly):
+		writeErrorCode(responseWriter, http.StatusForbidden, errCodeHealthDeleteOperatorOnly, errMsgHealthDeleteOperatorOnly)
 	case errors.Is(err, registry.ErrRouteNotFound):
 		writeError(responseWriter, http.StatusNotFound, errMsgRouteNotFound)
 	case errors.Is(err, registry.ErrDestinationExists):

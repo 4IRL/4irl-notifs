@@ -92,6 +92,32 @@ func ValidateDestinationType(destinationType string) error {
 	}
 }
 
+// ValidateDestinationKind accepts only business and health.
+func ValidateDestinationKind(kind string) error {
+	switch kind {
+	case KindBusiness, KindHealth:
+		return nil
+	default:
+		return &ValidationError{Message: "invalid kind"}
+	}
+}
+
+// canBePending reports whether a destination of destinationType may exist without a URL: exactly the
+// URL-bearing types.
+func canBePending(destinationType string) bool {
+	return URLSecretKey(destinationType) != ""
+}
+
+// validateDestinationFieldsOrPending validates a create or a patch result. A URL-bearing type with no
+// secrets at all is a pending row: only its config is validated (and no config key is allowed, since every
+// webhook config key belongs to a secret that does not exist yet). Anything else gets the full validation.
+func validateDestinationFieldsOrPending(destinationType string, config, secrets map[string]string) error {
+	if canBePending(destinationType) && len(secrets) == 0 {
+		return rejectUnknownKeys("config", config)
+	}
+	return ValidateDestinationFields(destinationType, config, secrets)
+}
+
 // ValidateAppPattern accepts "*" or an exact app_id. The reserved app id
 // "everyone" is rejected here as a business rule; the SQL CHECK does not
 // enforce it.

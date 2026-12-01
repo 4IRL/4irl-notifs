@@ -53,32 +53,29 @@ func (service *Service) CreateAppDestination(
 	if err := validateAppDestinationName(appID, input.Name); err != nil {
 		return DestinationView{}, err
 	}
-	config := cloneMap(input.Config)
-	secrets := cloneMap(input.Secrets)
-	if err := ValidateDestinationFields(input.Type, config, secrets); err != nil {
+	prepared, prepareErr := prepareCreate(input)
+	if prepareErr != nil {
+		return DestinationView{}, prepareErr
+	}
+	if err := validateAppTopic(appID, input.Type, prepared.config); err != nil {
 		return DestinationView{}, err
 	}
-	if err := validateAppTopic(appID, input.Type, config); err != nil {
-		return DestinationView{}, err
+	// The DNS lookup can take seconds, so it runs before the insert, never inside a transaction. A pending
+	// create has no URL to check.
+	if !prepared.pending {
+		if err := service.checkAppDestinationURL(ctx, appID, input.Name, input.Type, prepared.secrets); err != nil {
+			return DestinationView{}, err
+		}
 	}
-	// The DNS lookup can take seconds, so it runs before the insert, never inside a transaction.
-	if err := service.checkAppDestinationURL(ctx, appID, input.Name, input.Type, secrets); err != nil {
-		return DestinationView{}, err
-	}
-	sealed, sealErr := service.sealSecrets(input.Name, secrets)
+	sealed, sealErr := service.sealForCreate(input.Name, prepared)
 	if sealErr != nil {
 		return DestinationView{}, sealErr
 	}
 	ownerAppID := appID
-	stored, storeErr := service.store.InsertDestination(ctx, StoredDestination{
-		Name:          input.Name,
-		Type:          input.Type,
-		Config:        config,
-		SealedSecrets: sealed,
-		Enabled:       input.Enabled == nil || *input.Enabled,
-		OwnerKind:     OwnerApp,
-		OwnerAppID:    &ownerAppID,
-	})
+	destination := service.newStoredDestination(input, prepared, sealed, ActorApp)
+	destination.OwnerKind = OwnerApp
+	destination.OwnerAppID = &ownerAppID
+	stored, storeErr := service.store.InsertDestination(ctx, destination)
 	if storeErr != nil {
 		return DestinationView{}, storeErr
 	}
@@ -130,6 +127,16 @@ func (service *Service) UpdateAppDestination(
 	if getErr != nil {
 		return DestinationView{}, getErr
 	}
+	if patch.Kind != nil {
+		// An unknown kind is the usual 400, before any 403.
+		if err := ValidateDestinationKind(*patch.Kind); err != nil {
+			return DestinationView{}, err
+		}
+	}
+	// Refused patches are decided before the DNS URL check; the same checks run again on the locked row.
+	if err := checkAppPatchAllowed(current, patch); err != nil {
+		return DestinationView{}, err
+	}
 	if err := service.checkPatchedURL(ctx, appID, current, patch); err != nil {
 		return DestinationView{}, err
 	}
@@ -138,12 +145,15 @@ func (service *Service) UpdateAppDestination(
 			if !sameOwnedRow(locked, current, appID) {
 				return StoredDestination{}, ErrDestinationNotFound
 			}
+			if err := checkAppPatchAllowed(locked, patch); err != nil {
+				return StoredDestination{}, err
+			}
 			if _, touchesTopic := patch.Config["topic"]; touchesTopic {
 				if err := validateAppTopic(appID, locked.Type, patch.Config); err != nil {
 					return StoredDestination{}, err
 				}
 			}
-			return service.applyDestinationPatch(locked, patch)
+			return service.applyDestinationPatch(locked, patch, ActorApp)
 		})
 	if storeErr != nil {
 		return DestinationView{}, storeErr
@@ -159,7 +169,15 @@ func (service *Service) DeleteAppDestination(ctx context.Context, appID, name st
 	if err := validateOwnerAppID(appID); err != nil {
 		return err
 	}
-	deleted, storeErr := service.store.DeleteDestinationOwnedBy(ctx, name, appID)
+	deleted, storeErr := service.store.DeleteDestinationLocked(ctx, name, func(locked StoredDestination) error {
+		if !ownedByApp(locked, appID) {
+			return ErrDestinationNotFound
+		}
+		if locked.Kind == KindHealth && !locked.Pending() {
+			return ErrHealthDeleteOperatorOnly
+		}
+		return nil
+	})
 	if storeErr != nil {
 		return storeErr
 	}
@@ -181,6 +199,9 @@ func (service *Service) RotateAppWebhookSecret(
 	if getErr != nil {
 		return DestinationView{}, "", getErr
 	}
+	if err := checkRotatable(current, ActorApp); err != nil {
+		return DestinationView{}, "", err
+	}
 	if current.Type == TypeWebhook {
 		secrets, openErr := service.openSecrets(current.Name, current.SealedSecrets)
 		if openErr != nil {
@@ -196,7 +217,7 @@ func (service *Service) RotateAppWebhookSecret(
 			if !sameOwnedRow(locked, current, appID) {
 				return StoredDestination{}, ErrDestinationNotFound
 			}
-			rotated, secret, rotateErr := service.rotateSecret(locked, overlapHours)
+			rotated, secret, rotateErr := service.rotateSecret(locked, overlapHours, ActorApp)
 			if rotateErr != nil {
 				return StoredDestination{}, rotateErr
 			}
@@ -208,6 +229,24 @@ func (service *Service) RotateAppWebhookSecret(
 	}
 	service.logger.InfoContext(ctx, "app destination secret rotated", "app_id", appID, "destination", stored.Name)
 	return service.destinationView(ctx, stored), newSecret, nil
+}
+
+// checkAppPatchAllowed is the app-key refusal matrix for a patch, in order (first match wins): a kind that
+// differs from the stored one, a row the operator disabled (blocks every patch, including re-enable), and a
+// secrets write to a health row that is pending or not filled by the app. The patch kind must already be a
+// known kind. It runs on the pre-lock read and again on the locked row.
+func checkAppPatchAllowed(current StoredDestination, patch DestinationPatch) error {
+	if patch.Kind != nil && *patch.Kind != current.Kind {
+		return ErrKindImmutable
+	}
+	if disabledByOperator(current) {
+		return ErrOperatorDisabled
+	}
+	// transitional: removed by master Step 12 (an app-filled health row keeps accepting app secrets)
+	if len(patch.Secrets) > 0 && current.Kind == KindHealth && (current.Pending() || !filledByApp(current)) {
+		return ErrHealthSecretOperatorOnly
+	}
+	return nil
 }
 
 // getOwnedDestination loads the named destination and returns ErrDestinationNotFound unless app appID
@@ -232,7 +271,7 @@ func (service *Service) getOwnedDestination(ctx context.Context, appID, name str
 func (service *Service) checkPatchedURL(
 	ctx context.Context, appID string, current StoredDestination, patch DestinationPatch,
 ) error {
-	urlKey := destinationURLSecretKey(current.Type)
+	urlKey := URLSecretKey(current.Type)
 	if urlKey == "" {
 		return nil
 	}
@@ -240,9 +279,13 @@ func (service *Service) checkPatchedURL(
 	if !patchesURL {
 		return nil
 	}
-	secrets, openErr := service.openSecrets(current.Name, current.SealedSecrets)
-	if openErr != nil {
-		return openErr
+	secrets := map[string]string{}
+	if !current.Pending() {
+		opened, openErr := service.openSecrets(current.Name, current.SealedSecrets)
+		if openErr != nil {
+			return openErr
+		}
+		secrets = opened
 	}
 	if secrets[urlKey] == newURL {
 		return nil
@@ -262,7 +305,7 @@ func (service *Service) checkPatchedURL(
 func (service *Service) checkAppDestinationURL(
 	ctx context.Context, appID, name, destinationType string, secrets map[string]string,
 ) error {
-	if destinationURLSecretKey(destinationType) == "" {
+	if URLSecretKey(destinationType) == "" {
 		return nil
 	}
 	if service.urlChecker == nil {

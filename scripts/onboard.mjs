@@ -447,6 +447,8 @@ const APP_TARGET_NEUTRAL_AUTH_HINT =
   'the app key or the Cloudflare Access token (ONBOARD_APP_ACCESS_ID/SECRET) was refused';
 
 function appTargetHint(err) {
+  // A coded refusal (for example 403 operator_disabled) carries its own remedy in the server message.
+  if (err.code) return undefined;
   if (err.status === 409 && err.method === 'DELETE') return APP_TARGET_DELETE_CONFLICT_HINT;
   if ((err.status === 401 || err.status === 403) && !SERVER_AUTH_MESSAGES.has(err.message)) {
     return APP_TARGET_NEUTRAL_AUTH_HINT;

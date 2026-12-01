@@ -168,19 +168,28 @@ func (fake *fakeAppRegistry) DeleteAppRoute(_ context.Context, appID string, id 
 
 func sampleAppDestinationView() registry.DestinationView {
 	owner := keyApp
+	filledBy := registry.ActorApp
 	return registry.DestinationView{
-		Name:      keyApp + "_hook",
-		Type:      "webhook",
-		Enabled:   true,
-		Config:    map[string]string{},
-		Secrets:   map[string]string{"url": "https://hooks.example.com/****", "signing_secret": "****abcd"},
-		OwnerKind: registry.OwnerApp, OwnerAppID: &owner,
+		ID:            9,
+		Name:          keyApp + "_hook",
+		Type:          "webhook",
+		State:         registry.StateActive,
+		Kind:          registry.KindBusiness,
+		Enabled:       true,
+		FilledBy:      &filledBy,
+		LastChangedBy: registry.ActorApp,
+		LastChangedAt: adminTimestamp,
+		Config:        map[string]string{},
+		Secrets:       map[string]string{"url": "https://hooks.example.com/****", "signing_secret": "****abcd"},
+		OwnerKind:     registry.OwnerApp, OwnerAppID: &owner,
 		CreatedAt: adminTimestamp,
 		UpdatedAt: adminTimestamp,
 	}
 }
 
-const sampleAppDestinationJSON = `{"name":"urls4irl_hook","type":"webhook","enabled":true,"disabled_reason":null,` +
+const sampleAppDestinationJSON = `{"id":9,"name":"urls4irl_hook","type":"webhook","state":"active","pending":false,` +
+	`"kind":"business","enabled":true,"disabled_reason":null,"filled_by":"app","disabled_by":null,` +
+	`"last_changed_by":"app","last_changed_at":"` + adminTimestampJSON + `",` +
 	`"config":{},"secrets":{"signing_secret":"****abcd","url":"https://hooks.example.com/****"},` +
 	`"owner_kind":"app","owner_app_id":"urls4irl",` +
 	`"created_at":"` + adminTimestampJSON + `","updated_at":"` + adminTimestampJSON + `"}`
@@ -469,6 +478,26 @@ func TestAppRoutesMapServiceErrors(testInstance *testing.T) {
 		{
 			name: "url check unavailable", err: registry.ErrURLCheckUnavailable,
 			wantStatus: http.StatusServiceUnavailable, wantBody: errBodyURLCheckNotUp,
+		},
+		{
+			name: "kind immutable", err: registry.ErrKindImmutable, wantStatus: http.StatusForbidden,
+			wantBody: `{"error":"destination kind cannot be changed by an app key; ask the operator to change it",` +
+				`"code":"kind_immutable"}` + "\n",
+		},
+		{
+			name: "operator disabled", err: registry.ErrOperatorDisabled, wantStatus: http.StatusForbidden,
+			wantBody: `{"error":"destination was disabled by the operator; ask the operator to re-enable it",` +
+				`"code":"operator_disabled"}` + "\n",
+		},
+		{
+			name: "health secret operator only", err: registry.ErrHealthSecretOperatorOnly, wantStatus: http.StatusForbidden,
+			wantBody: `{"error":"health destination URL can only be set by the operator; ask the operator to set it in the admin UI",` +
+				`"code":"health_secret_operator_only"}` + "\n",
+		},
+		{
+			name: "health delete operator only", err: registry.ErrHealthDeleteOperatorOnly, wantStatus: http.StatusForbidden,
+			wantBody: `{"error":"filled health destination can only be deleted by the operator; ask the operator to delete it",` +
+				`"code":"health_delete_operator_only"}` + "\n",
 		},
 		{
 			name: "wrapped not found", err: fmt.Errorf("wrap: %w", registry.ErrDestinationNotFound),
