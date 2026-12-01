@@ -116,6 +116,15 @@ jobs:
           access_client_id: ${{ secrets.NOTIFS_OPS_ACCESS_CLIENT_ID }}
           access_client_secret: ${{ secrets.NOTIFS_OPS_ACCESS_CLIENT_SECRET }}
 
+      # The apply below marks rows with manifest_declared; an older hub would drop that field and never
+      # converge, so wait until the destination list shows the field (bounded, names this step on failure).
+      - name: Wait for the hub that returns manifest_declared
+        env:
+          NOTIFS_OPS_ACCESS_CLIENT_ID: ${{ secrets.NOTIFS_OPS_ACCESS_CLIENT_ID }}
+          NOTIFS_OPS_ACCESS_CLIENT_SECRET: ${{ secrets.NOTIFS_OPS_ACCESS_CLIENT_SECRET }}
+          NOTIFS_OPS_KEY: ${{ steps.notifs-ops-exchange.outputs.key }}
+        run: bash ops/notifs-ops/wait-hub-current.sh https://notifs-delivery.4irl.app/v1/apps/notifs_ops/destinations 600
+
       - name: Set up Node
         uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
         with:
