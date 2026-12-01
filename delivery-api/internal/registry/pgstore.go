@@ -141,8 +141,9 @@ func (store *PGStore) GetDestinationsByID(ctx context.Context, ids []int64) ([]S
 // mutate error rolls back and is returned unchanged.
 func (store *PGStore) UpdateDestination(
 	ctx context.Context, name string, mutate func(StoredDestination) (StoredDestination, error),
-) (StoredDestination, error) {
+) (StoredDestination, int64, error) {
 	var updated StoredDestination
+	var released int64
 	txErr := pgutil.WithTx(ctx, store.pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 		current, scanErr := scanDestination(tx.QueryRow(ctx,
 			`SELECT `+destinationColumns+` FROM destinations WHERE name = $1 FOR UPDATE`, name))
@@ -173,13 +174,38 @@ WHERE id = $1 RETURNING `+destinationColumns,
 			}
 			return pgutil.WrapDBError("update destination", saveErr)
 		}
+		releasedCount, releaseErr := releaseParkedForDestination(ctx, tx, saved)
+		if releaseErr != nil {
+			return releaseErr
+		}
 		updated = saved
+		released = releasedCount
 		return nil
 	})
 	if txErr != nil {
-		return StoredDestination{}, txErr
+		return StoredDestination{}, 0, txErr
 	}
-	return updated, nil
+	return updated, released, nil
+}
+
+// releaseParkedForDestination moves the destination's parked deliveries to pending in the caller's
+// transaction when the saved row is enabled and has a URL (sealed secrets). It runs for every
+// UpdateDestination caller; a disable, or a rotate that leaves the row disabled or URL-less, fails the guard
+// and releases nothing. Every released row gets the same next_attempt_at, and ClaimDue orders by
+// (next_attempt_at, id), so release is oldest first. parked_until and parked_at are kept. It returns the
+// released count.
+func releaseParkedForDestination(ctx context.Context, tx pgx.Tx, saved StoredDestination) (int64, error) {
+	if !saved.Enabled || saved.SealedSecrets == nil {
+		return 0, nil
+	}
+	tag, execErr := tx.Exec(ctx,
+		`UPDATE message_deliveries
+SET state = 'pending', next_attempt_at = now(), budget_started_at = now(), budget_attempts = 0, updated_at = now()
+WHERE destination_id = $1 AND state = 'parked'`, saved.ID)
+	if execErr != nil {
+		return 0, pgutil.WrapDBError("release parked deliveries", execErr)
+	}
+	return tag.RowsAffected(), nil
 }
 
 // DeleteDestinationLocked is the one destination delete seam (master Step 3 extends it with the

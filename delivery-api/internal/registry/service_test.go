@@ -37,6 +37,8 @@ type fakeStore struct {
 	returnUnordered bool
 	// failures maps a recorded call name to the error that call returns.
 	failures map[string]error
+	// releasedOnUpdate is the released-parked count every UpdateDestination reports.
+	releasedOnUpdate int64
 }
 
 func newFakeStore() *fakeStore {
@@ -110,19 +112,23 @@ func (store *fakeStore) GetDestinationsByID(_ context.Context, ids []int64) ([]S
 
 func (store *fakeStore) UpdateDestination(
 	_ context.Context, name string, mutate func(StoredDestination) (StoredDestination, error),
-) (StoredDestination, error) {
+) (StoredDestination, int64, error) {
 	store.record("UpdateDestination")
 	current, found := store.destinations[name]
 	if !found {
-		return StoredDestination{}, ErrDestinationNotFound
+		return StoredDestination{}, 0, ErrDestinationNotFound
 	}
 	mutated, mutateErr := mutate(current)
 	if mutateErr != nil {
-		return StoredDestination{}, mutateErr
+		return StoredDestination{}, 0, mutateErr
+	}
+	if failure := store.failures["UpdateDestination"]; failure != nil {
+		// A commit failure: the store reports the error and rolls back, whatever it counted.
+		return StoredDestination{}, 0, failure
 	}
 	mutated.ID, mutated.Name, mutated.Type = current.ID, current.Name, current.Type
 	store.destinations[name] = mutated
-	return mutated, nil
+	return mutated, store.releasedOnUpdate, nil
 }
 
 func (store *fakeStore) DeleteDestinationLocked(

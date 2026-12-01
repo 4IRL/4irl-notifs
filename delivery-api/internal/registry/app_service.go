@@ -140,7 +140,7 @@ func (service *Service) UpdateAppDestination(
 	if err := service.checkPatchedURL(ctx, appID, current, patch); err != nil {
 		return DestinationView{}, err
 	}
-	stored, storeErr := service.store.UpdateDestination(ctx, name,
+	stored, released, storeErr := service.store.UpdateDestination(ctx, name,
 		func(locked StoredDestination) (StoredDestination, error) {
 			if !sameOwnedRow(locked, current, appID) {
 				return StoredDestination{}, ErrDestinationNotFound
@@ -158,6 +158,7 @@ func (service *Service) UpdateAppDestination(
 	if storeErr != nil {
 		return DestinationView{}, storeErr
 	}
+	service.notifyParkedReleased(released)
 	service.logger.InfoContext(ctx, "app destination updated", "app_id", appID, "destination", stored.Name)
 	return service.destinationView(ctx, stored), nil
 }
@@ -212,7 +213,7 @@ func (service *Service) RotateAppWebhookSecret(
 		}
 	}
 	var newSecret string
-	stored, storeErr := service.store.UpdateDestination(ctx, name,
+	stored, released, storeErr := service.store.UpdateDestination(ctx, name,
 		func(locked StoredDestination) (StoredDestination, error) {
 			if !sameOwnedRow(locked, current, appID) {
 				return StoredDestination{}, ErrDestinationNotFound
@@ -227,6 +228,7 @@ func (service *Service) RotateAppWebhookSecret(
 	if storeErr != nil {
 		return DestinationView{}, "", storeErr
 	}
+	service.notifyParkedReleased(released)
 	service.logger.InfoContext(ctx, "app destination secret rotated", "app_id", appID, "destination", stored.Name)
 	return service.destinationView(ctx, stored), newSecret, nil
 }

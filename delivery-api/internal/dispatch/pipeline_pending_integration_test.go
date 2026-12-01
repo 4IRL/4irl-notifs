@@ -12,6 +12,56 @@ import (
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/registry"
 )
 
+// TestPipelineReleasesAParkedDeliveryOnFillAndDeliversItWithoutSpentAttempts parks a delivery to a pending
+// destination, fills the URL through the registry service (the release runs in the fill's transaction) and
+// lets the worker deliver it: no attempt was spent while parked and the budget clock restarts at the release.
+func TestPipelineReleasesAParkedDeliveryOnFillAndDeliversItWithoutSpentAttempts(testInstance *testing.T) {
+	live := startPipeline(testInstance, func(int) int { return http.StatusOK }, false)
+	const releaseChannel = "release_chan"
+	if _, createErr := live.registryService.CreateDestination(live.ctx, registry.DestinationInput{
+		Name: "release_hook", Type: registry.TypeWebhook,
+	}); createErr != nil {
+		testInstance.Fatalf("create pending destination: %v", createErr)
+	}
+	if _, routeErr := live.registryService.CreateRoute(live.ctx, registry.RouteInput{
+		AppPattern: "*", ChannelPattern: releaseChannel, Destinations: []string{"release_hook"},
+	}); routeErr != nil {
+		testInstance.Fatalf("create route: %v", routeErr)
+	}
+	stored, _, submitErr := live.messages.Submit(live.ctx, message.Envelope{
+		AppID: pipelineAppID, Channel: releaseChannel, IdempotencyKey: "release-1",
+		Payload: json.RawMessage(`{"order":7}`), Display: &message.Display{Title: "Hello"},
+	})
+	if submitErr != nil || len(stored.Deliveries) != 1 {
+		testInstance.Fatalf("Submit = (%+v, %v), want one delivery", stored.Deliveries, submitErr)
+	}
+	parked := live.waitForDelivery(testInstance, stored.ID, "the delivery to park", stateIs(message.StateParked))
+	if parked.BudgetAttempts != 0 || parked.AttemptCount != 0 {
+		testInstance.Fatalf("parked delivery = %+v, want no attempt spent while parked", parked)
+	}
+
+	fillStarted := time.Now().Add(-2 * time.Second)
+	if _, fillErr := live.registryService.UpdateDestination(live.ctx, "release_hook", registry.DestinationPatch{
+		Secrets: map[string]string{"url": live.receiver.server.URL + "/hook", "signing_secret": pipelineSigningSecret},
+	}); fillErr != nil {
+		testInstance.Fatalf("fill: %v", fillErr)
+	}
+	fillFinished := time.Now().Add(2 * time.Second)
+
+	delivered := live.waitForDelivery(testInstance, stored.ID, "the released delivery to be delivered",
+		deliveredAfterAttempts(1))
+	if delivered.BudgetStartedAt.Before(fillStarted) || delivered.BudgetStartedAt.After(fillFinished) {
+		testInstance.Errorf("budget_started_at = %v, want the release time within [%v, %v]",
+			delivered.BudgetStartedAt, fillStarted, fillFinished)
+	}
+	if delivered.ParkedUntil == nil || !delivered.ParkedUntil.Equal(*parked.ParkedUntil) {
+		testInstance.Errorf("parked_until = %v, want %v kept through the release", delivered.ParkedUntil, parked.ParkedUntil)
+	}
+	if got := len(live.receiver.received()); got != 1 {
+		testInstance.Errorf("receiver saw %d requests, want 1", got)
+	}
+}
+
 // TestPipelineParksADeliveryToAPendingDestinationWithoutSpendingAttempts runs the real worker against a
 // destination that has no URL yet: the delivery is created, parked with a 7-day expiry, spends no attempt
 // and sends nothing, and ?wait= returns before its cap.

@@ -19,10 +19,12 @@ type Store interface {
 	GetDestinationsByID(ctx context.Context, ids []int64) ([]StoredDestination, error)
 	// UpdateDestination runs mutate on the locked row and persists the row it
 	// returns. A mutate error rolls back and is returned unchanged. A
-	// CHECK-constraint violation (SQLSTATE 23514) returns ErrCheckViolation.
+	// CHECK-constraint violation (SQLSTATE 23514) returns ErrCheckViolation. The
+	// int64 is the number of parked deliveries the write released in the same
+	// transaction (non-zero only when the saved row is enabled and has a URL).
 	UpdateDestination(
 		ctx context.Context, name string, mutate func(StoredDestination) (StoredDestination, error),
-	) (StoredDestination, error)
+	) (StoredDestination, int64, error)
 	// DeleteDestinationLocked is the one destination delete seam. In one transaction it locks the
 	// named row (absent returns false, nil), runs guard on it (a guard error aborts with the row
 	// unchanged; nil guard allows it), then deletes it and reports true. A destination a route or

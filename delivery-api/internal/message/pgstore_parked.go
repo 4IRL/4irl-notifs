@@ -184,7 +184,9 @@ VALUES ($1, $2, 'terminal', NULL, 0, $3, NULL, $4)`,
 // ignores parked_until (release wins over expiry), resets next_attempt_at and
 // budget_started_at like a fill's release, and keeps parked_until and
 // parked_at. It locks only delivery rows (SKIP LOCKED); the destination join is
-// a plain read, so no destination lock is taken after a delivery lock.
+// a plain read, so no destination lock is taken after a delivery lock. A disable
+// that commits between the read and the UPDATE can release a row onto a
+// now-disabled destination; the worker handles that at claim (accepted).
 func (store *PGStore) ReleaseParked(ctx context.Context, now time.Time, limit int) (int64, error) {
 	if limit < 1 {
 		return 0, errors.New("release parked: limit must be positive")
@@ -202,4 +204,122 @@ WHERE id IN (
 		return 0, pgutil.WrapDBError("release parked deliveries", execErr)
 	}
 	return tag.RowsAffected(), nil
+}
+
+// Fixed, secret-free attempt texts of the parked-expiry dead-letters.
+const (
+	// AttemptTextDestinationNeverRegistered is the attempt text of a parked delivery that expired with no URL.
+	AttemptTextDestinationNeverRegistered = "destination never registered within 7 days"
+	// AttemptTextDestinationDisabled is the attempt text of a parked delivery that expired on a disabled destination.
+	AttemptTextDestinationDisabled = "destination is disabled"
+)
+
+// ExpireParked dead-letters up to limit parked deliveries whose parked_until is
+// at or before now, one short transaction per row so a concurrent fill always
+// wins. Candidates are read without locks. Per row the lock order is the Step 2
+// order, destination (FOR SHARE) then delivery (FOR UPDATE SKIP LOCKED), never
+// the reverse. A row whose destination is releasable (enabled with a URL) is
+// skipped and left for ReleaseParked. Otherwise the row dies as
+// destination_disabled when the destination has a URL but is disabled, and as
+// destination_never_registered in every other case (URL-less, gone, or a null
+// destination_id), each with one terminal attempt row. It returns the number
+// expired.
+func (store *PGStore) ExpireParked(ctx context.Context, now time.Time, limit int) (int64, error) {
+	if limit < 1 {
+		return 0, errors.New("expire parked: limit must be positive")
+	}
+	rows, queryErr := store.pool.Query(ctx,
+		`SELECT id, destination_id FROM message_deliveries
+WHERE state = 'parked' AND parked_until <= $1 ORDER BY id LIMIT $2`, now, limit)
+	if queryErr != nil {
+		return 0, pgutil.WrapDBError("list due parked deliveries", queryErr)
+	}
+	type candidate struct {
+		id            int64
+		destinationID *int64
+	}
+	var candidates []candidate
+	for rows.Next() {
+		var found candidate
+		if scanErr := rows.Scan(&found.id, &found.destinationID); scanErr != nil {
+			rows.Close()
+			return 0, pgutil.WrapDBError("scan due parked delivery", scanErr)
+		}
+		candidates = append(candidates, found)
+	}
+	rows.Close()
+	if rowsErr := rows.Err(); rowsErr != nil {
+		return 0, pgutil.WrapDBError("list due parked deliveries", rowsErr)
+	}
+
+	// A failing row must not starve the later candidates on every pass (same id order, same batch), so
+	// keep going and return the first error at the end.
+	var expired int64
+	var firstErr error
+	for _, found := range candidates {
+		didExpire, expireErr := store.expireParkedRow(ctx, found.id, found.destinationID, now)
+		if expireErr != nil {
+			if firstErr == nil {
+				firstErr = expireErr
+			}
+			if ctx.Err() != nil {
+				break
+			}
+			continue
+		}
+		if didExpire {
+			expired++
+		}
+	}
+	return expired, firstErr
+}
+
+// expireParkedRow expires one parked delivery in its own transaction; see ExpireParked.
+func (store *PGStore) expireParkedRow(
+	ctx context.Context, deliveryID int64, destinationID *int64, now time.Time,
+) (bool, error) {
+	expired := false
+	txErr := pgutil.WithTx(ctx, store.pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		destinationEnabled, destinationPending := false, true
+		if destinationID != nil {
+			scanErr := tx.QueryRow(ctx,
+				`SELECT enabled, sealed_secrets IS NULL FROM destinations WHERE id = $1 FOR SHARE`,
+				*destinationID).Scan(&destinationEnabled, &destinationPending)
+			if errors.Is(scanErr, pgx.ErrNoRows) {
+				destinationEnabled, destinationPending = false, true
+			} else if scanErr != nil {
+				return pgutil.WrapDBError("lock destination for expiry", scanErr)
+			}
+		}
+
+		var attemptCount int
+		scanErr := tx.QueryRow(ctx,
+			`SELECT attempt_count FROM message_deliveries
+WHERE id = $1 AND state = 'parked' AND parked_until <= $2 FOR UPDATE SKIP LOCKED`,
+			deliveryID, now).Scan(&attemptCount)
+		if errors.Is(scanErr, pgx.ErrNoRows) {
+			return nil
+		}
+		if scanErr != nil {
+			return pgutil.WrapDBError("lock parked delivery for expiry", scanErr)
+		}
+
+		if destinationEnabled && !destinationPending {
+			return nil
+		}
+		deadReason, errorText := DeadReasonDestinationNeverRegistered, AttemptTextDestinationNeverRegistered
+		if !destinationPending && !destinationEnabled {
+			deadReason, errorText = DeadReasonDestinationDisabled, AttemptTextDestinationDisabled
+		}
+		if deadErr := deadLetterParked(ctx, tx, Delivery{ID: deliveryID, AttemptCount: attemptCount},
+			deadReason, errorText, now); deadErr != nil {
+			return deadErr
+		}
+		expired = true
+		return nil
+	})
+	if txErr != nil {
+		return false, txErr
+	}
+	return expired, nil
 }

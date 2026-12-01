@@ -92,6 +92,22 @@ type Service struct {
 	// URLs (app-scoped writes only). Nil means no checker is configured, and an
 	// app-scoped write that carries a URL then fails closed.
 	urlChecker DestinationURLChecker
+	// onParkedReleased wakes the delivery worker after a destination write released parked deliveries. Nil
+	// is a no-op.
+	onParkedReleased func()
+}
+
+// WithParkedReleased sets the callback run after a destination write commits and released at least one
+// parked delivery (main.go wires it to the worker's Wake). The callback may be nil.
+func WithParkedReleased(callback func()) Option {
+	return func(service *Service) { service.onParkedReleased = callback }
+}
+
+// notifyParkedReleased calls the wake callback only when the committed write released parked deliveries.
+func (service *Service) notifyParkedReleased(released int64) {
+	if released > 0 && service.onParkedReleased != nil {
+		service.onParkedReleased()
+	}
 }
 
 // NewService builds a Service over store and sealer. A nil logger defaults to
@@ -230,13 +246,14 @@ func (service *Service) GetDestination(ctx context.Context, name string) (Destin
 func (service *Service) UpdateDestination(
 	ctx context.Context, name string, patch DestinationPatch,
 ) (DestinationView, error) {
-	stored, storeErr := service.store.UpdateDestination(ctx, name,
+	stored, released, storeErr := service.store.UpdateDestination(ctx, name,
 		func(current StoredDestination) (StoredDestination, error) {
 			return service.applyDestinationPatch(current, patch, ActorOperator)
 		})
 	if storeErr != nil {
 		return DestinationView{}, storeErr
 	}
+	service.notifyParkedReleased(released)
 	return service.destinationView(ctx, stored), nil
 }
 
@@ -252,7 +269,7 @@ func (service *Service) RotateWebhookSecret(
 	ctx context.Context, name string, overlapHours int,
 ) (DestinationView, string, error) {
 	var newSecret string
-	stored, storeErr := service.store.UpdateDestination(ctx, name,
+	stored, released, storeErr := service.store.UpdateDestination(ctx, name,
 		func(current StoredDestination) (StoredDestination, error) {
 			rotated, secret, rotateErr := service.rotateSecret(current, overlapHours, ActorOperator)
 			if rotateErr != nil {
@@ -264,6 +281,7 @@ func (service *Service) RotateWebhookSecret(
 	if storeErr != nil {
 		return DestinationView{}, "", storeErr
 	}
+	service.notifyParkedReleased(released)
 	return service.destinationView(ctx, stored), newSecret, nil
 }
 
@@ -360,7 +378,7 @@ func generateSigningSecret() (string, error) {
 func (service *Service) DisableDestination(
 	ctx context.Context, name string, destinationID int64, reason string,
 ) error {
-	_, storeErr := service.store.UpdateDestination(ctx, name,
+	_, released, storeErr := service.store.UpdateDestination(ctx, name,
 		func(current StoredDestination) (StoredDestination, error) {
 			if current.ID != destinationID {
 				return StoredDestination{}, ErrDestinationNotFound
@@ -375,6 +393,9 @@ func (service *Service) DisableDestination(
 			current.DisabledBy = &system
 			return current, nil
 		})
+	if storeErr == nil {
+		service.notifyParkedReleased(released)
+	}
 	return storeErr
 }
 

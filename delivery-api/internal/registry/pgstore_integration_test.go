@@ -243,7 +243,7 @@ func TestUpdateDestinationPersistsMutationAndBumpsUpdatedAt(testInstance *testin
 	disabledBy := registry.ActorSystem
 	filledBy := registry.ActorApp
 	changedAt := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
-	updated, err := store.UpdateDestination(ctx, "mutable",
+	updated, _, err := store.UpdateDestination(ctx, "mutable",
 		func(current registry.StoredDestination) (registry.StoredDestination, error) {
 			if current.Name != "mutable" {
 				testInstance.Errorf("mutate saw %q, want the locked row", current.Name)
@@ -347,7 +347,7 @@ func TestPendingDestinationRoundTripsAndFillsOnUpdate(testInstance *testing.T) {
 		testInstance.Fatalf("pending row = %+v, want nil secrets and nil filled_by", got)
 	}
 
-	filled, err := store.UpdateDestination(ctx, "pending",
+	filled, _, err := store.UpdateDestination(ctx, "pending",
 		func(current registry.StoredDestination) (registry.StoredDestination, error) {
 			operator := registry.ActorOperator
 			current.SealedSecrets = []byte{0x01, 0xDD}
@@ -359,7 +359,7 @@ func TestPendingDestinationRoundTripsAndFillsOnUpdate(testInstance *testing.T) {
 	}
 
 	// And back to pending: the NULL secrets write must persist too.
-	cleared, err := store.UpdateDestination(ctx, "pending",
+	cleared, _, err := store.UpdateDestination(ctx, "pending",
 		func(current registry.StoredDestination) (registry.StoredDestination, error) {
 			current.SealedSecrets = nil
 			current.FilledBy = nil
@@ -426,7 +426,7 @@ func TestUpdateDestinationMutateErrorRollsBack(testInstance *testing.T) {
 	ctx, store, _ := newTestStore(testInstance)
 
 	mustInsertDestination(ctx, testInstance, store, "rollback")
-	_, err := store.UpdateDestination(ctx, "rollback",
+	_, _, err := store.UpdateDestination(ctx, "rollback",
 		func(current registry.StoredDestination) (registry.StoredDestination, error) {
 			current.Enabled = false
 			return current, errMutateFailed
@@ -448,7 +448,7 @@ func TestUpdateMissingDestination(testInstance *testing.T) {
 	ctx, store, _ := newTestStore(testInstance)
 
 	called := false
-	_, err := store.UpdateDestination(ctx, "missing",
+	_, _, err := store.UpdateDestination(ctx, "missing",
 		func(current registry.StoredDestination) (registry.StoredDestination, error) {
 			called = true
 			return current, nil
