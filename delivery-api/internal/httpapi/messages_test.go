@@ -522,6 +522,31 @@ func TestSubmitWaitReturnsTheAwaitedView(testInstance *testing.T) {
 	}
 }
 
+func TestSubmitWaitNamedSendToAPendingOrDisabledDestination(testInstance *testing.T) {
+	testCases := []struct {
+		name     string
+		err      error
+		wantBody string
+	}{
+		{name: "pending", err: registry.ErrDestinationPending, wantBody: `{"error":"destination has no URL yet","code":"destination_pending"}` + "\n"},
+		// A disabled-and-pending row resolves as disabled first: the existing 409 without a code.
+		{name: "disabled and pending", err: registry.ErrDestinationDisabled, wantBody: `{"error":"destination disabled"}` + "\n"},
+	}
+	for _, testCase := range testCases {
+		testInstance.Run(testCase.name, func(subTest *testing.T) {
+			fake := &fakeMessages{submitErr: testCase.err}
+			body := `{"app_id":"urls4irl","channel":"alerts","idempotency_key":"key-1","payload":{"a":1},"to":{"destination":"waiting"}}`
+
+			recorder := serveMessages(fake, nil, http.MethodPost, "/v1/messages?wait=2", body)
+
+			assertResponse(subTest, recorder, http.StatusConflict, testCase.wantBody)
+			if len(fake.awaitCalls) != 0 {
+				subTest.Errorf("Await calls = %d, want 0 (nothing was stored)", len(fake.awaitCalls))
+			}
+		})
+	}
+}
+
 func TestSubmitWaitFailureStillAnswersWithTheCommittedMessage(testInstance *testing.T) {
 	var logBuffer bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&logBuffer, nil))
@@ -888,6 +913,8 @@ func TestWriteMessageErrorBranches(testInstance *testing.T) {
 		{name: "wrapped validation", err: fmt.Errorf("ctx: %w", &message.ValidationError{Message: "invalid app_id"}), wantStatus: 400, wantBody: `{"error":"invalid app_id"}`},
 		{name: "unknown destination", err: registry.ErrUnknownDestination, wantStatus: 400, wantBody: `{"error":"unknown destination"}`},
 		{name: "destination disabled", err: registry.ErrDestinationDisabled, wantStatus: 409, wantBody: `{"error":"destination disabled"}`},
+		{name: "destination pending", err: registry.ErrDestinationPending, wantStatus: 409, wantBody: `{"error":"destination has no URL yet","code":"destination_pending"}`},
+		{name: "wrapped destination pending", err: fmt.Errorf("submit: %w", registry.ErrDestinationPending), wantStatus: 409, wantBody: `{"error":"destination has no URL yet","code":"destination_pending"}`},
 		{name: "no destination matched", err: message.ErrNoDestinationMatched, wantStatus: 422, wantBody: `{"error":"no destination matched"}`},
 		{name: "unsupported type", err: message.ErrUnsupportedDestinationType, wantStatus: 422, wantBody: `{"error":"destination type not yet supported"}`},
 		{name: "no publisher", err: registry.ErrNoPublisher, wantStatus: 422, wantBody: `{"error":"app has no ntfy publisher"}`},

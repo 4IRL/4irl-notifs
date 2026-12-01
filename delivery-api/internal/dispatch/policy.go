@@ -26,6 +26,9 @@ const (
 	BaseBackoff = 30 * time.Second
 	// MaxBackoff is the largest backoff ceiling between two attempts.
 	MaxBackoff = time.Hour
+	// PendingDestinationBackoff is the fixed pause before a delivery to a destination with no URL yet is
+	// looked at again. Master Step 3 replaces this deferral with parking, so deploy it promptly.
+	PendingDestinationBackoff = 5 * time.Minute
 	// MaxRetryAfter is the largest Retry-After the dispatcher honors, whatever the sink reports.
 	MaxRetryAfter = time.Hour
 )

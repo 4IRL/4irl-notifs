@@ -590,6 +590,17 @@ func (service *Service) resolveRouteDestinations(
 	if len(resolved) == 0 {
 		return nil, ErrNoDestinationMatched
 	}
+	// A named send to a destination with no URL yet is refused before any target or
+	// delivery row is built. Fan-out keeps pending destinations: they get a delivery
+	// that the worker defers until the URL is filled. Held-message release may now
+	// create deliveries to pending rows too (deferred by the worker the same way).
+	if envelope.ToDestination != "" {
+		for _, destination := range resolved {
+			if destination.Pending {
+				return nil, registry.ErrDestinationPending
+			}
+		}
+	}
 	return resolved, nil
 }
 

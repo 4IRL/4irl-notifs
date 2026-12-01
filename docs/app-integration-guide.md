@@ -800,6 +800,16 @@ admin ones; the owner is the calling app and is never sent in the body (an `owne
 | `GET`, `PATCH`, `DELETE /v1/apps/{app_id}/destinations/{name}`          | `PATCH`: `{"enabled"?,"config"?,"secrets"?}` per key    | `200` (`DELETE`: `{"name","deleted"}`)          | `PATCH` 400 validation; 404 `destination does not exist`; `DELETE` also 409 `destination is in use`; 401 `app key required`/`invalid app key`, 403 `app_id does not match app key`, 503 `registry unavailable`/`identity unavailable` (`PATCH` also `destination url check unavailable`) |
 | `POST /v1/apps/{app_id}/destinations/{name}/rotate-secret`              | `{"overlap_hours":1..168}` (webhook only)               | `200` destination plus the new `signing_secret` | 400, 404, 422, 401 `app key required`/`invalid app key`, 403 `app_id does not match app key`, 503 `registry unavailable`/`identity unavailable`/`destination url check unavailable` |
 
+- A webhook or discord create with no URL secret is `201` and returns a **pending** destination
+  (`"state":"pending","pending":true`); fill the URL later with a `PATCH` of `secrets`. Until then
+  deliveries to it are deferred (no attempt is spent) and a named send is `409 destination has no URL yet`
+  (`"code":"destination_pending"`).
+- A destination view carries `kind` (`business` | `health`), `filled_by`, `disabled_by`, `last_changed_by`
+  and `last_changed_at` besides the admin fields. Error bodies can carry a `code` beside `error`. An app key
+  gets `403` with `code` `kind_immutable` (it cannot change `kind`), `operator_disabled` (the operator
+  disabled the row; only the operator re-enables or edits it), `health_secret_operator_only` (a health
+  destination's URL is set by the operator) or `health_delete_operator_only` (a filled health destination is
+  deleted by the operator). Existing app-owned destinations are `business`.
 - A destination the app does not own (the operator's or another app's) is `404`, the same bytes as a name
   that does not exist, on every method. `DELETE` of an absent or foreign name is therefore `404`, not the
   idempotent `200` of the admin API.

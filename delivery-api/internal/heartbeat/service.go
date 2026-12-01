@@ -257,6 +257,10 @@ func (service *Service) flush(ctx context.Context, check StoredCheck) error {
 			accepted++
 		case errors.Is(submitErr, registry.ErrUnknownDestination),
 			errors.Is(submitErr, registry.ErrDestinationDisabled),
+			// Interim: a pending destination holds the alert back at alert level (not
+			// parked as a delivery). Master Step 3 owns any change here and in
+			// undeliverableCheckPredicate (heartbeat/unassigned.go).
+			errors.Is(submitErr, registry.ErrDestinationPending),
 			errors.Is(submitErr, message.ErrUnsupportedDestinationType):
 			service.logSkipped(check, destination.Name, submitErr.Error())
 		default:

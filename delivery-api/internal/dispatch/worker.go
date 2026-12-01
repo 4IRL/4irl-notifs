@@ -61,6 +61,9 @@ const (
 	// context so a slow disable can never starve the record, which is written
 	// first.
 	disableTimeout = 2 * time.Second
+	// deferTimeout bounds DeferDelivery for a destination without a URL. It has
+	// its own context, like disableTimeout.
+	deferTimeout = 2 * time.Second
 	// leaseMargin is the slack the lease must keep over a worst-case attempt
 	// (see DefaultLease).
 	leaseMargin = 30 * time.Second
@@ -107,6 +110,9 @@ var (
 type Queue interface {
 	ClaimDue(ctx context.Context, now time.Time, lease time.Duration) (message.Claim, bool, error)
 	RecordAttempt(ctx context.Context, result message.AttemptResult) (message.Delivery, error)
+	// DeferDelivery pushes a pending delivery's next_attempt_at out and resets its
+	// budget clock, recording no attempt.
+	DeferDelivery(ctx context.Context, deliveryID int64, nextAttemptAt time.Time) error
 }
 
 // Resolver is the slice of the registry the worker needs. It is satisfied by
@@ -353,6 +359,10 @@ func (worker *Worker) process(ctx context.Context, claim message.Claim) {
 		return
 	}
 
+	if worker.deferIfNoURL(ctx, claim, destination) {
+		return
+	}
+
 	destinationSink, ok := worker.config.Sinks[destination.Type]
 	if !ok || destinationSink == nil {
 		worker.recordNeverSent(ctx, claim, message.DeadReasonUnsupportedType)
@@ -399,6 +409,38 @@ func (worker *Worker) process(ctx context.Context, claim message.Claim) {
 	if !isSyntheticDelivery(claim.Delivery.DestinationName) {
 		worker.disableDestination(ctx, claim, destination.ID)
 	}
+}
+
+// deferIfNoURL reschedules the claim without an attempt when the destination has
+// no URL yet: either it is pending, or it is a URL-bearing type whose URL secret
+// is empty (fail closed: the worker never sends with an empty secret). It
+// reports whether the delivery was handled (deferred, or left to its lease when
+// the defer itself failed). No attempt row, counter change or budget check.
+//
+// Interim: message.Await returns early only when every pending delivery has
+// AttemptCount >= 1, and a deferred delivery never gets an attempt row, so a
+// ?wait= fan-out that includes a pending destination blocks to its cap (10 s)
+// and holds an await slot. Master Step 3 (parking) owns any change.
+func (worker *Worker) deferIfNoURL(ctx context.Context, claim message.Claim, destination registry.ResolvedDestination) bool {
+	if !destination.Pending {
+		urlKey := registry.URLSecretKey(destination.Type)
+		if urlKey == "" || destination.Secrets[urlKey] != "" {
+			return false
+		}
+	}
+	deferCtx, cancelDefer := context.WithTimeout(context.WithoutCancel(ctx), deferTimeout)
+	defer cancelDefer()
+	nextAttemptAt := worker.config.Now().Add(PendingDestinationBackoff)
+	if deferErr := worker.config.Queue.DeferDelivery(deferCtx, claim.Delivery.ID, nextAttemptAt); deferErr != nil {
+		worker.config.Logger.Error("defer delivery to a destination without a URL failed; the lease will expire",
+			"message_id", claim.Delivery.MessageID, "delivery_id", claim.Delivery.ID,
+			"destination", claim.Delivery.DestinationName, "error", deferErr)
+		return true
+	}
+	worker.config.Logger.Info("destination has no URL yet; delivery deferred",
+		"message_id", claim.Delivery.MessageID, "delivery_id", claim.Delivery.ID,
+		"destination", claim.Delivery.DestinationName, "next_attempt_at", nextAttemptAt)
+	return true
 }
 
 // disablePersonal disables a personal destination after it reported gone, on its
