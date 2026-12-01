@@ -44,7 +44,7 @@ async function captureOutput(fn) {
  * (never a wholesale replace), auto-incrementing ids for routes/checks on create, and masked
  * secret values on list.
  */
-function createFakeApi() {
+function createFakeApi({ createOwnerKind = 'operator' } = {}) {
   const destinations = new Map();
   const routes = new Map();
   const checks = new Map();
@@ -76,6 +76,9 @@ function createFakeApi() {
       enabled: d.enabled,
       config: { ...d.config },
       secrets: maskSecrets(d.secrets),
+      kind: d.kind,
+      owner_kind: d.owner_kind,
+      manifest_declared: d.manifest_declared === true,
     };
   }
 
@@ -149,6 +152,9 @@ function createFakeApi() {
         enabled: body.enabled,
         config: { ...body.config },
         secrets: { ...body.secrets },
+        kind: body.kind,
+        owner_kind: createOwnerKind,
+        manifest_declared: body.manifest_declared === true,
       });
       return destinationView(destinations.get(body.name));
     },
@@ -161,6 +167,7 @@ function createFakeApi() {
         return destinationView(existing);
       }
       if (body.enabled !== undefined) existing.enabled = body.enabled;
+      if (body.manifest_declared === true) existing.manifest_declared = true;
       if (body.config !== undefined) existing.config = { ...existing.config, ...body.config };
       if (body.secrets !== undefined) existing.secrets = { ...existing.secrets, ...body.secrets };
       return destinationView(existing);
@@ -311,7 +318,13 @@ function createFakeApi() {
     calls,
     apiError,
     seedDestination(d) {
-      destinations.set(d.name, { config: {}, secrets: {}, enabled: true, ...d });
+      destinations.set(d.name, {
+        config: {},
+        secrets: {},
+        enabled: true,
+        owner_kind: 'operator',
+        ...d,
+      });
     },
     seedRoute(r) {
       const id = r.id ?? nextRouteId;
@@ -562,6 +575,67 @@ describe('onboard.mjs blocking actions', () => {
         c.method.startsWith('delete'),
     );
     assert.equal(writeCalls.length, 0);
+  });
+
+  it('a kind-mismatch blocks apply with exit 1 and zero write calls', async () => {
+    const dir = tmpDir();
+    writeManifest(
+      dir,
+      'myapp.json',
+      appManifest({
+        destinations: [
+          { name: 'myapp_contact', type: 'discord', kind: 'health', registered: 'runtime' },
+        ],
+        routes: [],
+        heartbeats: [],
+      }),
+    );
+    const fake = createFakeApi();
+    fake.seedDestination({
+      name: 'myapp_contact',
+      type: 'discord',
+      kind: 'business',
+      owner_kind: 'app',
+      manifest_declared: true,
+    });
+    const deps = buildDeps(fake, { env: {} });
+    const out = await captureOutput(() => main(['apply', path.join(dir, 'myapp.json')], deps));
+    assert.equal(process.exitCode, 1, out.stderr.join('\n'));
+    assert.ok(out.stdout.join('\n').includes('! blocking myapp_contact: declared kind health'));
+    const writeCalls = fake.calls.filter(
+      (c) =>
+        c.method.startsWith('create') ||
+        c.method.startsWith('patch') ||
+        c.method.startsWith('delete'),
+    );
+    assert.equal(writeCalls.length, 0);
+  });
+
+  it('a runtime-form create under --target app --prune sends only the marker and converges', async () => {
+    const { manifestPath } = appRepoManifest(
+      appManifest({
+        destinations: [
+          { name: 'myapp_contact', type: 'discord', kind: 'health', registered: 'runtime' },
+        ],
+        routes: [],
+        heartbeats: [],
+      }),
+    );
+    const fake = createFakeApi({ createOwnerKind: 'app' });
+    const deps = buildDeps(fake, { env: APP_ENV });
+    const out = await captureOutput(() =>
+      main(['apply', '--manifest', manifestPath, '--target', 'app', '--prune'], deps),
+    );
+    assert.equal(process.exitCode, undefined, out.stderr.join('\n'));
+    const creates = fake.calls.filter((c) => c.method === 'createDestination');
+    assert.equal(creates.length, 1);
+    assert.deepEqual(creates[0].body, {
+      name: 'myapp_contact',
+      type: 'discord',
+      kind: 'health',
+      manifest_declared: true,
+    });
+    assert.equal(fake.calls.filter((c) => c.method === 'deleteDestination').length, 0);
   });
 
   it('exits 1 for a missing secret env var, before any request', async () => {
@@ -1555,7 +1629,13 @@ describe('onboard.mjs --target app', () => {
     // run over it; --target app must not look at siblings at all.
     fs.writeFileSync(path.join(dir, 'notes.txt'), 'not a manifest');
     const fake = createFakeApi();
-    fake.seedDestination({ name: 'myapp_old', type: 'discord', secrets: { webhook_url: 'x' } });
+    fake.seedDestination({
+      name: 'myapp_old',
+      type: 'discord',
+      secrets: { webhook_url: 'x' },
+      owner_kind: 'app',
+      manifest_declared: true,
+    });
     const deps = buildDeps(fake, { env: APP_ENV });
 
     const out = await captureOutput(() =>
@@ -1736,7 +1816,13 @@ describe('onboard.mjs --target app', () => {
   it('gives a 409 on a DELETE its own hint: still referenced, not a name clash', async () => {
     const { manifestPath } = appRepoManifest();
     const fake = createFakeApi();
-    fake.seedDestination({ name: 'myapp_old', type: 'discord', secrets: { webhook_url: 'x' } });
+    fake.seedDestination({
+      name: 'myapp_old',
+      type: 'discord',
+      secrets: { webhook_url: 'x' },
+      owner_kind: 'app',
+      manifest_declared: true,
+    });
     const deps = buildDeps(fake, { env: APP_ENV });
     deps.createAppScopedApi = () => ({
       ...fake.adminApi,
@@ -1779,7 +1865,13 @@ describe('onboard.mjs --target app', () => {
 
     const { manifestPath } = appRepoManifest();
     const fake = createFakeApi();
-    fake.seedDestination({ name: 'myapp_old', type: 'discord', secrets: { webhook_url: 'x' } });
+    fake.seedDestination({
+      name: 'myapp_old',
+      type: 'discord',
+      secrets: { webhook_url: 'x' },
+      owner_kind: 'app',
+      manifest_declared: true,
+    });
     const deps = buildDeps(fake, { env: APP_ENV });
     deps.createAppScopedApi = () => vanishingApi(fake);
     const out = await captureOutput(() =>

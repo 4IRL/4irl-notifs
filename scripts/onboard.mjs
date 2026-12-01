@@ -39,7 +39,7 @@ import {
   createHttp,
   resolveTarget,
 } from './onboard-client.mjs';
-import { computePlan, formatPlan } from './onboard-plan.mjs';
+import { BLOCKING_ACTION_TYPES, computePlan, formatPlan } from './onboard-plan.mjs';
 
 const PLAN_APPLY_TIMEOUT_MS = 15000;
 const VERIFY_TIMEOUT_MS = 25000;
@@ -739,6 +739,7 @@ export async function runPlan({ manifest, manifestPath, options, deps }) {
   const actions = computePlan(desired, server, scope, {
     prune: options.prune,
     resendSecrets: options.resendSecrets,
+    target: options.target,
   });
   console.log(formatPlan(actions));
   console.log(formatManualSteps(manifest, { target: options.target }));
@@ -782,12 +783,11 @@ export async function runApply({ manifest, manifestPath, options, deps }) {
   const actions = computePlan(desired, server, scope, {
     prune: options.prune,
     resendSecrets: options.resendSecrets,
+    target: options.target,
   });
   console.log(formatPlan(actions));
 
-  const blocking = actions.filter(
-    (a) => a.type === 'replace-required' || a.type === 'missing-shared',
-  );
+  const blocking = actions.filter((a) => BLOCKING_ACTION_TYPES.includes(a.type));
   if (blocking.length > 0) {
     console.error(`apply: refusing — ${blocking.length} blocking action(s)`);
     process.exitCode = 1;
@@ -820,6 +820,7 @@ export async function runApply({ manifest, manifestPath, options, deps }) {
   const residual = computePlan(desired, server2, scope, {
     prune: options.prune,
     resendSecrets: false,
+    target: options.target,
   }).filter((a) => !a.type.startsWith('unmanaged-'));
   if (residual.length > 0) {
     console.error('apply did not converge');
