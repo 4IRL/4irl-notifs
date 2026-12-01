@@ -539,8 +539,7 @@ describe(
       } finally {
         process.exitCode = undefined;
         try {
-          const cleanup = await deleteDirectRow();
-          console.log(`cleanup: direct row delete answered ${cleanup.status}`);
+          await deleteDirectRow();
           writeEmptyManifest(appDir, APP_REPO_MANIFEST_FILE);
           await captureOutput(() => main(appArgs('apply', '--prune'), deps));
         } catch (error) {
