@@ -36,6 +36,10 @@ type Store interface {
 	UpdateDestination(
 		ctx context.Context, name string, mutate func(StoredDestination) (StoredDestination, error),
 	) (StoredDestination, int64, error)
+	// ParkedSummaries returns the parked-delivery summary of each destination id in one query. A
+	// destination with no parked delivery is absent from the map (callers read the zero value). Reused
+	// by master Steps 5 and 6.
+	ParkedSummaries(ctx context.Context, destinationIDs []int64) (map[int64]ParkedSummary, error)
 	// DeleteDestinationLocked is the one destination delete seam. In one transaction it locks the
 	// named row (absent returns false, nil), runs guard on it (a guard error aborts with the row
 	// unchanged; nil guard allows it), then deletes it and reports true. A destination a route or

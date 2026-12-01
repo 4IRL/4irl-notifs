@@ -58,7 +58,7 @@ func TestPendingCreateForWebhookAndDiscordHasNoSecretsAndNoURLCheck(testInstance
 		if operatorErr != nil || appErr != nil {
 			testInstance.Fatalf("%s: operator err %v, app err %v", destinationType, operatorErr, appErr)
 		}
-		for _, view := range []DestinationView{operatorView, appView} {
+		for _, view := range []DestinationView{operatorView.DestinationView, appView} {
 			if !view.Pending || view.State != StatePending || len(view.Secrets) != 0 || view.FilledBy != nil {
 				testInstance.Fatalf("%s: view = %+v, want a pending row with no secrets and no filler", destinationType, view)
 			}
@@ -143,7 +143,7 @@ func TestCreateWithEnabledFalseRecordsTheCreatingActorAsDisabler(testInstance *t
 	}
 	requireActor(testInstance, "operator disabled_by", operatorView.DisabledBy, ActorOperator)
 	requireActor(testInstance, "app disabled_by", appView.DisabledBy, ActorApp)
-	for _, view := range []DestinationView{operatorView, appView} {
+	for _, view := range []DestinationView{operatorView.DestinationView, appView} {
 		if view.State != StateDisabled || view.DisabledReason != nil {
 			testInstance.Fatalf("view state %q reason %v, want disabled with no reason", view.State, view.DisabledReason)
 		}
@@ -247,7 +247,7 @@ func TestFirstURLPatchOfADisabledPendingRowFillsItAndKeepsItDisabled(testInstanc
 	if operatorErr != nil || appErr != nil {
 		testInstance.Fatalf("operator err %v, app err %v", operatorErr, appErr)
 	}
-	for _, view := range []DestinationView{operatorView, appView} {
+	for _, view := range []DestinationView{operatorView.DestinationView, appView} {
 		if view.State != StateDisabled || view.Pending || view.FilledBy == nil {
 			testInstance.Fatalf("view = %+v, want filled and still disabled", view)
 		}

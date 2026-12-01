@@ -117,6 +117,41 @@ func (store *PGStore) GetDestination(ctx context.Context, name string) (StoredDe
 	return destination, nil
 }
 
+// ParkedSummaries returns, per destination id, how many deliveries are parked and the oldest parked_at
+// (when the oldest began waiting, not its created_at). A destination with no parked delivery is absent
+// from the map; callers read the zero ParkedSummary. One query per call. Reused by master Steps 5 and 6.
+func (store *PGStore) ParkedSummaries(
+	ctx context.Context, destinationIDs []int64,
+) (map[int64]ParkedSummary, error) {
+	summaries := map[int64]ParkedSummary{}
+	if len(destinationIDs) == 0 {
+		return summaries, nil
+	}
+	rows, queryErr := store.pool.Query(ctx,
+		`SELECT destination_id, count(*), min(parked_at) FROM message_deliveries
+WHERE state = 'parked' AND destination_id = ANY($1) GROUP BY destination_id`, destinationIDs)
+	if queryErr != nil {
+		return nil, pgutil.WrapDBError("parked summaries", queryErr)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var (
+			destinationID int64
+			summary       ParkedSummary
+			oldest        time.Time
+		)
+		if scanErr := rows.Scan(&destinationID, &summary.WaitingCount, &oldest); scanErr != nil {
+			return nil, pgutil.WrapDBError("parked summaries", scanErr)
+		}
+		summary.OldestWaitingAt = &oldest
+		summaries[destinationID] = summary
+	}
+	if rowsErr := rows.Err(); rowsErr != nil {
+		return nil, pgutil.WrapDBError("parked summaries", rowsErr)
+	}
+	return summaries, nil
+}
+
 // GetDestinationsByID returns the destinations whose ids are in ids, ordered by
 // name. Unmatched ids are omitted.
 func (store *PGStore) GetDestinationsByID(ctx context.Context, ids []int64) ([]StoredDestination, error) {

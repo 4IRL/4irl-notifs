@@ -134,6 +134,8 @@ export function destinationWire({
     ...ownerWire(owner),
     created_at: TIMESTAMP,
     updated_at: TIMESTAMP,
+    waiting_count: 0,
+    oldest_waiting_at: null,
   };
 }
 

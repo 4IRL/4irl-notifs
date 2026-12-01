@@ -41,6 +41,9 @@ type fakeStore struct {
 	failures map[string]error
 	// releasedOnUpdate is the released-parked count every UpdateDestination reports.
 	releasedOnUpdate int64
+	// parked is the summary ParkedSummaries reports per destination id; summaryIDs records each call's ids.
+	parked     map[int64]ParkedSummary
+	summaryIDs [][]int64
 }
 
 func newFakeStore() *fakeStore {
@@ -80,6 +83,21 @@ func (store *fakeStore) ListDestinations(context.Context) ([]StoredDestination, 
 		return nil, failure
 	}
 	return store.sortedDestinations(), nil
+}
+
+func (store *fakeStore) ParkedSummaries(_ context.Context, ids []int64) (map[int64]ParkedSummary, error) {
+	store.record("ParkedSummaries")
+	store.summaryIDs = append(store.summaryIDs, append([]int64{}, ids...))
+	if failure := store.failures["ParkedSummaries"]; failure != nil {
+		return nil, failure
+	}
+	summaries := map[int64]ParkedSummary{}
+	for _, id := range ids {
+		if summary, ok := store.parked[id]; ok {
+			summaries[id] = summary
+		}
+	}
+	return summaries, nil
 }
 
 func (store *fakeStore) GetDestination(_ context.Context, name string) (StoredDestination, error) {
@@ -347,19 +365,18 @@ func (fixture serviceFixture) createDiscord(t *testing.T, name string) Destinati
 	if err != nil {
 		t.Fatalf("create %q: %v", name, err)
 	}
-	return view
+	return view.DestinationView
 }
 
-func (fixture serviceFixture) createWebhook(t *testing.T, name string) DestinationView {
+func (fixture serviceFixture) createWebhook(t *testing.T, name string) {
 	t.Helper()
-	view, err := fixture.service.CreateDestination(context.Background(), DestinationInput{
+	_, err := fixture.service.CreateDestination(context.Background(), DestinationInput{
 		Name: name, Type: TypeWebhook,
 		Secrets: map[string]string{"url": testWebhookURL, "signing_secret": testSigningSecret},
 	})
 	if err != nil {
 		t.Fatalf("create %q: %v", name, err)
 	}
-	return view
 }
 
 func (fixture serviceFixture) createRoute(t *testing.T, appPattern, channelPattern string, destinations ...string) RouteView {

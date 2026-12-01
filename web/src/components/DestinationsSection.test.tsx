@@ -43,6 +43,8 @@ function buildDestination(
     filledBy: 'operator',
     disabledBy: null,
     lastChangedBy: 'operator',
+    waitingCount: 0,
+    oldestWaitingAt: null,
     lastChangedAt: '2026-10-01T00:00:00Z',
     ...overrides,
   };

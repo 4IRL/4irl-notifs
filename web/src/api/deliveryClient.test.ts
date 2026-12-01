@@ -48,6 +48,8 @@ describe('delivery api client', () => {
     owner_app_id: null,
     created_at: '2026-10-17T10:00:00Z',
     updated_at: '2026-10-17T11:00:00Z',
+    waiting_count: 0,
+    oldest_waiting_at: null,
   };
 
   const routeWire = {
@@ -111,8 +113,33 @@ describe('delivery api client', () => {
         disabledBy: null,
         lastChangedBy: 'operator',
         lastChangedAt: '2026-10-17T11:00:00Z',
+        waitingCount: 0,
+        oldestWaitingAt: null,
       },
     ]);
+  });
+
+  it('maps waiting_count and oldest_waiting_at, defaulting an absent pair to 0 and null', async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({
+        body: {
+          destinations: [
+            { ...destinationWire, waiting_count: 2, oldest_waiting_at: '2026-11-20T01:02:03Z' },
+          ],
+        },
+      }),
+    );
+    const [waiting] = await makeClient().listDestinations();
+    expect(waiting.waitingCount).toBe(2);
+    expect(waiting.oldestWaitingAt).toBe('2026-11-20T01:02:03Z');
+
+    const legacyWire: Record<string, unknown> = { ...destinationWire };
+    delete legacyWire.waiting_count;
+    delete legacyWire.oldest_waiting_at;
+    fetchMock.mockResolvedValueOnce(jsonResponse({ body: { destinations: [legacyWire] } }));
+    const [legacy] = await makeClient().listDestinations();
+    expect(legacy.waitingCount).toBe(0);
+    expect(legacy.oldestWaitingAt).toBeNull();
   });
 
   describe('destination state mapping', () => {

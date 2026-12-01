@@ -825,7 +825,7 @@ func TestAppDestinationViewsMaskSecretsAsAdminOnesDo(testInstance *testing.T) {
 	if err != nil {
 		testInstance.Fatalf("GetDestination: %v", err)
 	}
-	if !reflect.DeepEqual(got, admin) || !reflect.DeepEqual(created.Secrets, admin.Secrets) {
+	if !reflect.DeepEqual(got, admin.DestinationView) || !reflect.DeepEqual(created.Secrets, admin.Secrets) {
 		testInstance.Fatalf("app view %+v differs from the admin view %+v", got, admin)
 	}
 	for key, value := range got.Secrets {

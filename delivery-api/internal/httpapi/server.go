@@ -59,12 +59,12 @@ type CheckerFreshness interface {
 // endpoints call. *registry.Service satisfies it. Resolve is deliberately not
 // part of it: resolution is for the delivery path, not the admin API.
 type Registry interface {
-	CreateDestination(ctx context.Context, input registry.DestinationInput) (registry.DestinationView, error)
-	ListDestinations(ctx context.Context) ([]registry.DestinationView, error)
-	GetDestination(ctx context.Context, name string) (registry.DestinationView, error)
-	UpdateDestination(ctx context.Context, name string, patch registry.DestinationPatch) (registry.DestinationView, error)
+	CreateDestination(ctx context.Context, input registry.DestinationInput) (registry.AdminDestinationView, error)
+	ListDestinations(ctx context.Context) ([]registry.AdminDestinationView, error)
+	GetDestination(ctx context.Context, name string) (registry.AdminDestinationView, error)
+	UpdateDestination(ctx context.Context, name string, patch registry.DestinationPatch) (registry.AdminDestinationView, error)
 	DeleteDestination(ctx context.Context, name string) (bool, error)
-	RotateWebhookSecret(ctx context.Context, name string, overlapHours int) (registry.DestinationView, string, error)
+	RotateWebhookSecret(ctx context.Context, name string, overlapHours int) (registry.AdminDestinationView, string, error)
 	CreateRoute(ctx context.Context, input registry.RouteInput) (registry.RouteView, error)
 	ListRoutes(ctx context.Context) ([]registry.RouteView, error)
 	GetRoute(ctx context.Context, id int64) (registry.RouteView, error)

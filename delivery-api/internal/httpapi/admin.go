@@ -68,12 +68,29 @@ type errorResponseBody struct {
 
 // destinationResponseBody wraps one destination view.
 type destinationResponseBody struct {
-	Destination registry.DestinationView `json:"destination"`
+	Destination registry.AdminDestinationView `json:"destination"`
 }
 
 // destinationsResponseBody wraps the destination list; the slice is never nil.
 type destinationsResponseBody struct {
+	Destinations []registry.AdminDestinationView `json:"destinations"`
+}
+
+// appDestinationResponseBody wraps one destination view for the app-facing endpoints. It deliberately
+// carries the plain DestinationView: waiting_count and oldest_waiting_at are operator-only.
+type appDestinationResponseBody struct {
+	Destination registry.DestinationView `json:"destination"`
+}
+
+// appDestinationsResponseBody wraps the app-facing destination list; the slice is never nil.
+type appDestinationsResponseBody struct {
 	Destinations []registry.DestinationView `json:"destinations"`
+}
+
+// appRotateSecretResponseBody carries an app-rotated destination and the one-time plaintext secret.
+type appRotateSecretResponseBody struct {
+	Destination   registry.DestinationView `json:"destination"`
+	SigningSecret string                   `json:"signing_secret"`
 }
 
 // routeResponseBody wraps one route view.
@@ -141,8 +158,8 @@ type rotateSecretRequestBody struct {
 // rotateSecretResponseBody carries the rotated destination and the one-time
 // plaintext of its new signing secret.
 type rotateSecretResponseBody struct {
-	Destination   registry.DestinationView `json:"destination"`
-	SigningSecret string                   `json:"signing_secret"`
+	Destination   registry.AdminDestinationView `json:"destination"`
+	SigningSecret string                        `json:"signing_secret"`
 }
 
 // createRouteRequestBody is the POST /v1/admin/routes body.
@@ -210,7 +227,7 @@ func (server *Server) handleListDestinations(responseWriter http.ResponseWriter,
 		return
 	}
 	if views == nil {
-		views = []registry.DestinationView{}
+		views = []registry.AdminDestinationView{}
 	}
 	writeJSON(responseWriter, http.StatusOK, destinationsResponseBody{Destinations: views})
 }

@@ -37,6 +37,10 @@ export interface DestinationSummary extends OwnerFields {
   disabledBy: DestinationDisabledBy | null;
   lastChangedBy: DestinationActor | null;
   lastChangedAt: string;
+  /** Deliveries parked on this destination (operator-only; not rendered yet). */
+  waitingCount: number;
+  /** When the oldest parked delivery began waiting; null when none. */
+  oldestWaitingAt: string | null;
   name: string;
   type: DestinationType;
   enabled: boolean;
@@ -656,6 +660,8 @@ interface DestinationWire extends OwnerWire {
   secrets: Record<string, string> | null;
   created_at: string;
   updated_at: string;
+  waiting_count: number;
+  oldest_waiting_at: string | null;
 }
 
 interface RouteWire extends OwnerWire {
@@ -1031,6 +1037,8 @@ function mapDestination(wire: DestinationWire): DestinationSummary {
     disabledBy: mapDestinationDisabledBy(wire.disabled_by),
     lastChangedBy: mapDestinationActor(wire.last_changed_by),
     lastChangedAt: wire.last_changed_at,
+    waitingCount: wire.waiting_count ?? 0,
+    oldestWaitingAt: wire.oldest_waiting_at ?? null,
   };
 }
 
