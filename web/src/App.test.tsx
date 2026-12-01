@@ -2065,6 +2065,14 @@ describe('App tabs', () => {
         ownerAppId: null,
         createdAt: '2026-10-01T00:00:00Z',
         updatedAt: '2026-10-01T00:00:00Z',
+        id: 1,
+        state: enabled ? 'active' : 'disabled',
+        pending: false,
+        kind: 'business',
+        filledBy: 'operator',
+        disabledBy: null,
+        lastChangedBy: 'operator',
+        lastChangedAt: '2026-10-01T00:00:00Z',
       };
     }
 

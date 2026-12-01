@@ -100,11 +100,16 @@ export class ApiError extends Error {
   /** Seconds from a valid `Retry-After` response header; absent when missing or invalid. */
   readonly retryAfterSeconds?: number;
 
+  /** Machine-readable error code from the response body; absent when none was sent. */
+  readonly code?: string;
+
   constructor({
     status,
     message,
     retryAfterSeconds,
+    code,
   }: {
+    code?: string;
     status: number;
     message: string;
     retryAfterSeconds?: number;
@@ -114,6 +119,9 @@ export class ApiError extends Error {
     this.status = status;
     if (retryAfterSeconds !== undefined) {
       this.retryAfterSeconds = retryAfterSeconds;
+    }
+    if (code !== undefined) {
+      this.code = code;
     }
   }
 }

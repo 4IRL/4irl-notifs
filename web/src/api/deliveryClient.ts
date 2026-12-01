@@ -21,9 +21,22 @@ export interface OwnerFields {
   ownerAppId: string | null;
 }
 
+export type DestinationState = 'pending' | 'active' | 'disabled';
+export type DestinationKind = 'business' | 'health';
+export type DestinationActor = 'app' | 'operator';
+export type DestinationDisabledBy = 'app' | 'operator' | 'system';
+
 /** A delivery destination as listed by the registry. Secret values are masked
  *  by the server and are display-only. */
 export interface DestinationSummary extends OwnerFields {
+  id: number;
+  state: DestinationState;
+  pending: boolean;
+  kind: DestinationKind;
+  filledBy: DestinationActor | null;
+  disabledBy: DestinationDisabledBy | null;
+  lastChangedBy: DestinationActor | null;
+  lastChangedAt: string;
   name: string;
   type: DestinationType;
   enabled: boolean;
@@ -627,6 +640,14 @@ interface OwnerWire {
 }
 
 interface DestinationWire extends OwnerWire {
+  id: number;
+  state: string;
+  pending: boolean;
+  kind: string;
+  filled_by: string | null;
+  disabled_by: string | null;
+  last_changed_by: string;
+  last_changed_at: string;
   name: string;
   type: DestinationType;
   enabled: boolean;
@@ -1002,7 +1023,40 @@ function mapDestination(wire: DestinationWire): DestinationSummary {
     secrets: wire.secrets ?? {},
     createdAt: wire.created_at,
     updatedAt: wire.updated_at,
+    id: wire.id,
+    state: mapDestinationState(wire),
+    pending: wire.pending,
+    kind: wire.kind === 'business' ? 'business' : 'health',
+    filledBy: mapDestinationActor(wire.filled_by),
+    disabledBy: mapDestinationDisabledBy(wire.disabled_by),
+    lastChangedBy: mapDestinationActor(wire.last_changed_by),
+    lastChangedAt: wire.last_changed_at,
   };
+}
+
+/** Fail closed: a state this build does not know is derived, never read as `active`. */
+function mapDestinationState(wire: DestinationWire): DestinationState {
+  if (wire.state === 'pending' || wire.state === 'active' || wire.state === 'disabled') {
+    return wire.state;
+  }
+  if (!wire.enabled) {
+    return 'disabled';
+  }
+  return wire.pending ? 'pending' : 'disabled';
+}
+
+/** Fail closed: an actor this build does not know reads as no actor. */
+function mapDestinationActor(actor: string | null | undefined): DestinationActor | null {
+  return actor === 'app' || actor === 'operator' ? actor : null;
+}
+
+/** Fail closed: a disabler this build does not know reads as no disabler, never as an app's. */
+function mapDestinationDisabledBy(
+  disabledBy: string | null | undefined,
+): DestinationDisabledBy | null {
+  return disabledBy === 'app' || disabledBy === 'operator' || disabledBy === 'system'
+    ? disabledBy
+    : null;
 }
 
 /** Fail closed: a disabler this build does not know reads as no disabler, never as an app's. */
@@ -1271,13 +1325,17 @@ export function createDeliveryApiClient({
       `${trimmedBaseUrl}${DELIVERY_PREFIX}${path}`,
       buildInit({ method, body }),
     );
-    const payload = (await response.json().catch(() => null)) as { error?: string } | null;
+    const payload = (await response.json().catch(() => null)) as {
+      error?: string;
+      code?: string;
+    } | null;
     if (!response.ok) {
       const message =
         payload && typeof payload.error === 'string'
           ? payload.error
           : `request failed (${response.status})`;
-      throw new ApiError({ status: response.status, message });
+      const code = payload && typeof payload.code === 'string' ? payload.code : undefined;
+      throw new ApiError({ status: response.status, message, code });
     }
     return payload;
   }
