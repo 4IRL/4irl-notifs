@@ -559,6 +559,33 @@ describe('onboard.mjs apply: 409 recovery', () => {
     assert.ok(patchCall, 'expected a recovery PATCH after the 409');
     assert.deepEqual(patchCall.body.secrets, { webhook_url: 'wh-secret-value' });
   });
+
+  it('recovers a 409 create on the app target with a PATCH carrying manifest_declared plus enabled, config and secrets', async () => {
+    const { manifestPath } = appRepoManifest(appManifest());
+    const fake = createFakeApi({ createOwnerKind: 'app' });
+    fake.seedAfterNextList({
+      name: 'myapp_ops',
+      type: 'discord',
+      enabled: true,
+      config: {},
+      secrets: { webhook_url: 'stale-concurrent-value' },
+      owner_kind: 'app',
+    });
+    const deps = buildDeps(fake, { env: { ...APP_ENV, MYAPP_OPS_WEBHOOK: 'wh-secret-value' } });
+
+    const out = await captureOutput(() =>
+      main(['apply', '--manifest', manifestPath, '--target', 'app'], deps),
+    );
+    assert.equal(process.exitCode, undefined, out.stderr.join('\n'));
+    const patchCall = fake.calls.find(
+      (c) => c.method === 'patchDestination' && c.name === 'myapp_ops',
+    );
+    assert.ok(patchCall, 'expected a recovery PATCH after the 409');
+    assert.equal(patchCall.body.manifest_declared, true);
+    assert.equal(patchCall.body.enabled, true);
+    assert.deepEqual(patchCall.body.config, {});
+    assert.deepEqual(patchCall.body.secrets, { webhook_url: 'wh-secret-value' });
+  });
 });
 
 describe('onboard.mjs blocking actions', () => {
@@ -2371,6 +2398,35 @@ describe('onboard.mjs runtime destinations: apply', () => {
     );
     const stdout = out.stdout.join('\n');
     assert.ok(stdout.includes('"myapp_contact" -> fill the URL in the hub'), stdout);
+    assert.ok(!stdout.includes('undefined'), stdout);
+  });
+
+  it('names the signing secret env var for a webhook entry and the hub for a webhook runtime entry, on the operator target', async () => {
+    const dir = tmpDir();
+    writeManifest(dir, 'myapp.json', {
+      app_id: 'myapp',
+      destinations: [
+        {
+          name: 'myapp_hook',
+          type: 'webhook',
+          secrets: {
+            url: { env: 'MYAPP_HOOK_URL' },
+            signing_secret: { env: 'MYAPP_HOOK_SIGNING' },
+          },
+        },
+        { name: 'myapp_runtime_hook', type: 'webhook', kind: 'business', registered: 'runtime' },
+      ],
+      routes: [{ channel: 'hooks', destinations: ['myapp_hook', 'myapp_runtime_hook'] }],
+      heartbeats: [],
+    });
+    const deps = buildDeps(createFakeApi(), {
+      env: { MYAPP_HOOK_URL: 'https://example.com/hook', MYAPP_HOOK_SIGNING: 'sign-value' },
+    });
+
+    const out = await captureOutput(() => main(['plan', path.join(dir, 'myapp.json')], deps));
+    const stdout = out.stdout.join('\n');
+    assert.ok(stdout.includes('"myapp_hook" -> MYAPP_HOOK_SIGNING'), stdout);
+    assert.ok(stdout.includes('"myapp_runtime_hook" -> fill the URL in the hub'), stdout);
     assert.ok(!stdout.includes('undefined'), stdout);
   });
 });
