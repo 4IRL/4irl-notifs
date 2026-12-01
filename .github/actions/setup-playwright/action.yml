@@ -67,6 +67,8 @@ runs:
           ${{ runner.os }}-${{ runner.arch }}-playwright-v1-
 
     # --with-deps runs apt-get, which then reuses the cached debs and only downloads changed ones.
+    # DPkg::Lock::Timeout makes apt wait up to 180s for a held dpkg lock instead of failing at
+    # once: an apt-get orphaned by a timed-out try (see the install step) can still hold it.
     - name: Point apt at the cached archive dir
       shell: bash
       run: |
@@ -76,6 +78,7 @@ runs:
           'APT::Keep-Downloaded-Packages "true";' \
           'Binary::apt::APT::Keep-Downloaded-Packages "true";' \
           'APT::Sandbox::User "root";' \
+          'DPkg::Lock::Timeout "180";' \
           | sudo tee /etc/apt/apt.conf.d/99-notifs-archive-cache > /dev/null
 
     - name: Install Playwright browsers
@@ -143,6 +146,69 @@ runs:
           fi
         }
 
+        # `timeout` signals only its direct child (npx/node). The root apt-get that Playwright starts
+        # through sudo is a grandchild, so it outlives a timed-out try and keeps holding the dpkg
+        # lock; every later try then failed in seconds with "Could not get lock".
+        APT_PROCESS_PATTERN='apt-get|apt|dpkg'
+        DPKG_LOCKS="/var/lib/dpkg/lock-frontend /var/lib/dpkg/lock"
+        LOCK_WAIT_SECONDS=60
+        LOCK_POLL_SECONDS=2
+
+        log_step() {
+          echo "[$(date -u +%H:%M:%SZ)] $*"
+        }
+
+        # Returns 0 while a dpkg lock is held. A quiet probe polled every few seconds; the holders
+        # are printed by show_lock_holders. fuser (psmisc) ships on GitHub's Ubuntu images; without
+        # it a running apt/dpkg process stands in for the lock holder.
+        dpkg_lock_held() {
+          if command -v fuser > /dev/null; then
+            # DPKG_LOCKS is intentionally unquoted so each lock file becomes its own argument.
+            # shellcheck disable=SC2086
+            sudo fuser $DPKG_LOCKS > /dev/null 2>&1
+            return
+          fi
+          pgrep -x "$APT_PROCESS_PATTERN" > /dev/null
+        }
+
+        show_lock_holders() {
+          if command -v fuser > /dev/null; then
+            # shellcheck disable=SC2086
+            sudo fuser -v $DPKG_LOCKS
+          fi
+          pgrep -a -x "$APT_PROCESS_PATTERN" || echo "no apt/dpkg process running"
+        }
+
+        # Stops the apt/dpkg processes a failed try left behind and waits for the dpkg locks, so
+        # `dpkg --configure -a` and the next try do not fail on a lock nothing will release.
+        release_stale_apt() {
+          local signal_rc waited=0
+          log_step "release apt: leftover apt/dpkg processes and lock holders:"
+          show_lock_holders
+          sudo pkill -TERM -x "$APT_PROCESS_PATTERN"
+          signal_rc=$?
+          log_step "release apt: pkill -TERM rc=$signal_rc (1 = no process matched)"
+          while dpkg_lock_held; do
+            if (( waited >= LOCK_WAIT_SECONDS )); then
+              log_step "release apt: dpkg lock still held after ${waited}s; holders:"
+              show_lock_holders
+              sudo pkill -KILL -x "$APT_PROCESS_PATTERN"
+              signal_rc=$?
+              log_step "release apt: pkill -KILL rc=$signal_rc (1 = no process matched)"
+              sleep "$LOCK_POLL_SECONDS"
+              break
+            fi
+            sleep "$LOCK_POLL_SECONDS"
+            waited=$((waited + LOCK_POLL_SECONDS))
+          done
+          if dpkg_lock_held; then
+            echo "::warning::dpkg lock still held after SIGKILL; the next try relies on apt's DPkg::Lock::Timeout"
+            show_lock_holders
+            return 1
+          fi
+          log_step "release apt: dpkg locks free (waited ${waited}s)"
+        }
+
         for attempt in $(seq 1 "$ATTEMPTS"); do
           use_fallback_dns_if_mirror_unresolvable
           echo "playwright install: attempt $attempt of $ATTEMPTS (limit ${ATTEMPT_TIMEOUT_MINUTES}m)"
@@ -156,8 +222,14 @@ runs:
             exit 0
           fi
           print_diagnostics
-          # A timed-out apt can leave dpkg half-configured, which would fail the next try.
-          sudo dpkg --configure -a || true
+          release_stale_apt
+          log_step "release apt: rc=$?"
+          # A timed-out apt can leave dpkg half-configured, which would fail the next try. A failure
+          # here is logged, not fatal: the next try (and its rc) decides the job.
+          log_step "dpkg --configure -a: start"
+          sudo dpkg --configure -a
+          configure_rc=$?
+          log_step "dpkg --configure -a: rc=$configure_rc"
           if [[ "$attempt" -lt "$ATTEMPTS" ]]; then
             sleep $((attempt * 20))
           fi
