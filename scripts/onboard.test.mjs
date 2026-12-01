@@ -59,8 +59,16 @@ function createFakeApi({ createOwnerKind = 'operator' } = {}) {
   let pendingCheckSeed = null;
   let failCreateDestination = null;
 
-  function apiError(status, message) {
-    return new ApiError({ status, method: 'FAKE', path: '(fake)', message });
+  let nextDestinationId = 1;
+
+  function apiError(status, message, code) {
+    return new ApiError({ status, method: 'FAKE', path: '(fake)', message, code });
+  }
+
+  // A webhook/discord row created without its URL secret is waiting for a URL.
+  function isPending(d) {
+    const urlKey = d.type === 'webhook' ? 'signing_secret' : 'webhook_url';
+    return (d.type === 'discord' || d.type === 'webhook') && d.secrets?.[urlKey] === undefined;
   }
 
   function maskSecrets(secrets) {
@@ -71,13 +79,17 @@ function createFakeApi({ createOwnerKind = 'operator' } = {}) {
 
   function destinationView(d) {
     return {
+      id: d.id,
       name: d.name,
       type: d.type,
       enabled: d.enabled,
       config: { ...d.config },
       secrets: maskSecrets(d.secrets),
       kind: d.kind,
+      pending: isPending(d),
+      state: isPending(d) ? 'pending' : 'active',
       owner_kind: d.owner_kind,
+      owner_app_id: d.owner_app_id,
       manifest_declared: d.manifest_declared === true,
     };
   }
@@ -147,13 +159,15 @@ function createFakeApi({ createOwnerKind = 'operator' } = {}) {
         throw apiError(409, `destination already exists: ${body.name}`);
       }
       destinations.set(body.name, {
+        id: nextDestinationId++,
         name: body.name,
         type: body.type,
-        enabled: body.enabled,
+        enabled: body.enabled ?? true,
         config: { ...body.config },
         secrets: { ...body.secrets },
-        kind: body.kind,
+        kind: body.kind ?? 'health',
         owner_kind: createOwnerKind,
+        owner_app_id: createOwnerKind === 'app' ? 'myapp' : undefined,
         manifest_declared: body.manifest_declared === true,
       });
       return destinationView(destinations.get(body.name));
@@ -319,6 +333,7 @@ function createFakeApi({ createOwnerKind = 'operator' } = {}) {
     apiError,
     seedDestination(d) {
       destinations.set(d.name, {
+        id: nextDestinationId++,
         config: {},
         secrets: {},
         enabled: true,
@@ -1839,10 +1854,17 @@ describe('onboard.mjs --target app', () => {
     const out = await captureOutput(() =>
       main(['apply', '--manifest', manifestPath, '--target', 'app', '--prune'], deps),
     );
-    assert.equal(process.exitCode, 1);
+    // A 409 on a prune DELETE is a warning now: the row stays, the deploy does not fail.
+    assert.equal(process.exitCode, undefined, out.stderr.join('\n'));
     const stderr = out.stderr.join('\n');
-    assert.ok(stderr.includes('failed: delete-destination myapp_old: 409 destination is in use'));
-    assert.ok(stderr.includes('still referenced by a route or check this app cannot see'), stderr);
+    assert.ok(
+      stderr.includes('warning: delete-destination myapp_old: 409 destination is in use'),
+      stderr,
+    );
+    assert.ok(stderr.includes('still referenced by a route, a check or a heartbeat'), stderr);
+    assert.ok(stderr.includes('waiting deliveries'), stderr);
+    assert.ok(!stderr.includes('failed:'), stderr);
+    assert.ok(!stderr.includes('apply did not converge'), stderr);
     assert.ok(!stderr.includes('rename it in the manifest'), stderr);
   });
 
@@ -1995,6 +2017,480 @@ describe('onboard.mjs --target app', () => {
         .includes('failed: create-destination myapp_ops: 409 destination already exists\n'),
     );
     assert.equal(deps.createAppScopedApiCalls.length, 0);
+  });
+});
+
+function runtimeManifest() {
+  return {
+    app_id: 'myapp',
+    destinations: [
+      { name: 'myapp_contact', type: 'discord', kind: 'business', registered: 'runtime' },
+    ],
+    routes: [{ channel: 'contact', destinations: ['myapp_contact'] }],
+    heartbeats: [],
+  };
+}
+
+function seedRuntimeRow(fake, overrides = {}) {
+  fake.seedDestination({
+    name: 'myapp_contact',
+    type: 'discord',
+    kind: 'business',
+    secrets: { webhook_url: 'filled-in-the-hub' },
+    owner_kind: 'app',
+    ...overrides,
+  });
+}
+
+/** An app-scoped API whose named methods are replaced, keeping the rest of the fake. */
+function withOverrides(fake, overrides) {
+  return () => ({ ...fake.adminApi, ...overrides });
+}
+
+function refusal({ status, method, code, message = 'refused' }) {
+  return new ApiError({ status, method, path: '(fake)', message, code });
+}
+
+function appApplyArgs(manifestPath, ...extra) {
+  return ['apply', '--manifest', manifestPath, '--target', 'app', ...extra];
+}
+
+describe('onboard.mjs runtime destinations: apply', () => {
+  it('creates a runtime entry with no secrets, and a second apply prints No changes.', async () => {
+    const { manifestPath } = appRepoManifest(runtimeManifest());
+    const fake = createFakeApi({ createOwnerKind: 'app' });
+    const deps = buildDeps(fake);
+
+    await captureOutput(() => main(appApplyArgs(manifestPath), deps));
+    assert.equal(process.exitCode, undefined);
+    const creates = fake.calls.filter((c) => c.method === 'createDestination');
+    assert.deepEqual(
+      creates.map((c) => c.body),
+      [{ name: 'myapp_contact', type: 'discord', kind: 'business', manifest_declared: true }],
+    );
+
+    fake.calls.length = 0;
+    const second = await captureOutput(() => main(appApplyArgs(manifestPath), deps));
+    assert.equal(process.exitCode, undefined);
+    assert.ok(second.stdout.includes('No changes.'));
+    assert.equal(fake.calls.filter((c) => /^(create|patch|delete)/.test(c.method)).length, 0);
+  });
+
+  it('switches an existing filled row by PATCHing only manifest_declared and keeps the row', async () => {
+    const { manifestPath } = appRepoManifest(runtimeManifest());
+    const fake = createFakeApi({ createOwnerKind: 'app' });
+    seedRuntimeRow(fake);
+    const idBefore = (await fake.adminApi.listDestinations())[0].id;
+    fake.calls.length = 0;
+    const deps = buildDeps(fake);
+
+    await captureOutput(() => main(appApplyArgs(manifestPath), deps));
+    assert.equal(process.exitCode, undefined);
+    assert.deepEqual(
+      fake.calls.filter((c) => c.method === 'patchDestination').map((c) => c.body),
+      [{ manifest_declared: true }],
+    );
+    assert.equal(fake.calls.filter((c) => c.method === 'createDestination').length, 0);
+    const rows = await fake.adminApi.listDestinations();
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].id, idBefore);
+    assert.equal(rows[0].manifest_declared, true);
+    assert.equal(rows[0].pending, false);
+  });
+
+  it('warns on a 403 operator_disabled update, keeps applying, exits 0 and still converges', async () => {
+    const { manifestPath } = appRepoManifest(runtimeManifest());
+    const fake = createFakeApi({ createOwnerKind: 'app' });
+    seedRuntimeRow(fake);
+    const deps = buildDeps(fake);
+    deps.createAppScopedApi = withOverrides(fake, {
+      patchDestination: async () => {
+        throw refusal({ status: 403, method: 'PATCH', code: 'operator_disabled' });
+      },
+    });
+
+    const out = await captureOutput(() => main(appApplyArgs(manifestPath), deps));
+    const stderr = out.stderr.join('\n');
+    assert.equal(process.exitCode, undefined, stderr);
+    assert.ok(stderr.includes('warning: update-destination myapp_contact: 403 refused'), stderr);
+    assert.ok(stderr.includes('completed: 1, warned: 1'), stderr);
+    assert.ok(!stderr.includes('apply did not converge'), stderr);
+    assert.ok(!stderr.includes('failed:'), stderr);
+    // The later create-route still ran.
+    assert.equal(fake.calls.filter((c) => c.method === 'createRoute').length, 1);
+    const rows = await fake.adminApi.listDestinations();
+    assert.equal(rows[0].manifest_declared, false);
+  });
+
+  for (const { label, error } of [
+    {
+      label: '403 health_delete_operator_only',
+      error: refusal({ status: 403, method: 'DELETE', code: 'health_delete_operator_only' }),
+    },
+    { label: '409 in use', error: refusal({ status: 409, method: 'DELETE' }) },
+  ]) {
+    it(`warns on a prune DELETE refused with ${label}, leaves the row and exits 0`, async () => {
+      const { manifestPath } = appRepoManifest(runtimeManifest());
+      const fake = createFakeApi({ createOwnerKind: 'app' });
+      seedRuntimeRow(fake, { manifest_declared: true });
+      fake.seedDestination({
+        name: 'myapp_old',
+        type: 'discord',
+        secrets: { webhook_url: 'x' },
+        owner_kind: 'app',
+        manifest_declared: true,
+      });
+      const deps = buildDeps(fake);
+      deps.createAppScopedApi = withOverrides(fake, {
+        deleteDestination: async () => {
+          throw error;
+        },
+      });
+
+      const out = await captureOutput(() => main(appApplyArgs(manifestPath, '--prune'), deps));
+      const stderr = out.stderr.join('\n');
+      assert.equal(process.exitCode, undefined, stderr);
+      assert.ok(stderr.includes('warning: delete-destination myapp_old:'), stderr);
+      assert.ok(!stderr.includes('apply did not converge'), stderr);
+      const names = (await fake.adminApi.listDestinations()).map((d) => d.name).sort();
+      assert.deepEqual(names, ['myapp_contact', 'myapp_old']);
+    });
+  }
+
+  it('recovers a runtime create 409 with a PATCH of only manifest_declared on the app target', async () => {
+    const { manifestPath } = appRepoManifest(runtimeManifest());
+    const fake = createFakeApi({ createOwnerKind: 'app' });
+    // The row appears after the first listing, so the plan sees it missing and the create hits 409.
+    fake.seedAfterNextList({
+      name: 'myapp_contact',
+      type: 'discord',
+      kind: 'business',
+      secrets: { webhook_url: 'filled-in-the-hub' },
+      owner_kind: 'app',
+    });
+    const deps = buildDeps(fake);
+
+    await captureOutput(() => main(appApplyArgs(manifestPath), deps));
+    assert.equal(process.exitCode, undefined);
+    assert.deepEqual(
+      fake.calls.filter((c) => c.method === 'patchDestination').map((c) => c.body),
+      [{ manifest_declared: true }],
+    );
+  });
+
+  it('recovers a runtime create 409 with no PATCH at all on the operator target', async () => {
+    const dir = tmpDir();
+    writeManifest(dir, 'myapp.json', runtimeManifest());
+    const fake = createFakeApi();
+    fake.seedAfterNextList({
+      name: 'myapp_contact',
+      type: 'discord',
+      kind: 'business',
+      secrets: { webhook_url: 'filled-in-the-hub' },
+    });
+    const deps = buildDeps(fake);
+
+    const out = await captureOutput(() => main(['apply', path.join(dir, 'myapp.json')], deps));
+    assert.equal(process.exitCode, undefined, out.stderr.join('\n'));
+    assert.equal(fake.calls.filter((c) => c.method === 'patchDestination').length, 0);
+  });
+
+  it('warns, not fails, when the 409 recovery PATCH is refused 403 operator_disabled', async () => {
+    const { manifestPath } = appRepoManifest(runtimeManifest());
+    const fake = createFakeApi({ createOwnerKind: 'app' });
+    fake.seedAfterNextList({
+      name: 'myapp_contact',
+      type: 'discord',
+      kind: 'business',
+      secrets: { webhook_url: 'filled-in-the-hub' },
+      owner_kind: 'app',
+    });
+    const deps = buildDeps(fake);
+    deps.createAppScopedApi = withOverrides(fake, {
+      patchDestination: async () => {
+        throw refusal({ status: 403, method: 'PATCH', code: 'operator_disabled' });
+      },
+    });
+
+    const out = await captureOutput(() => main(appApplyArgs(manifestPath), deps));
+    const stderr = out.stderr.join('\n');
+    assert.equal(process.exitCode, undefined, stderr);
+    assert.ok(stderr.includes('warning: create-destination myapp_contact: 403'), stderr);
+    assert.ok(!stderr.includes('apply did not converge'), stderr);
+  });
+
+  for (const { label, error } of [
+    {
+      label: '403 kind_immutable',
+      error: refusal({ status: 403, method: 'PATCH', code: 'kind_immutable' }),
+    },
+    {
+      label: '403 health_secret_operator_only',
+      error: refusal({ status: 403, method: 'PATCH', code: 'health_secret_operator_only' }),
+    },
+    { label: '503', error: refusal({ status: 503, method: 'PATCH' }) },
+  ]) {
+    it(`still fails the apply on ${label}`, async () => {
+      const { manifestPath } = appRepoManifest(runtimeManifest());
+      const fake = createFakeApi({ createOwnerKind: 'app' });
+      seedRuntimeRow(fake);
+      const deps = buildDeps(fake);
+      deps.createAppScopedApi = withOverrides(fake, {
+        patchDestination: async () => {
+          throw error;
+        },
+      });
+
+      const out = await captureOutput(() => main(appApplyArgs(manifestPath), deps));
+      const stderr = out.stderr.join('\n');
+      assert.equal(process.exitCode, 1);
+      assert.ok(stderr.includes('failed: update-destination myapp_contact:'), stderr);
+      assert.ok(!stderr.includes('warning:'), stderr);
+    });
+  }
+
+  it('also prints each warning as a GitHub annotation only when GITHUB_ACTIONS is true', async () => {
+    for (const githubActions of ['true', undefined]) {
+      const { manifestPath } = appRepoManifest(runtimeManifest());
+      const fake = createFakeApi({ createOwnerKind: 'app' });
+      seedRuntimeRow(fake);
+      const deps = buildDeps(fake, { env: { GITHUB_ACTIONS: githubActions } });
+      deps.createAppScopedApi = withOverrides(fake, {
+        patchDestination: async () => {
+          throw refusal({ status: 403, method: 'PATCH', code: 'operator_disabled' });
+        },
+      });
+
+      const out = await captureOutput(() => main(appApplyArgs(manifestPath), deps));
+      const annotated = out.stderr.some((line) =>
+        line.startsWith('::warning::warning: update-destination myapp_contact: 403'),
+      );
+      assert.equal(annotated, githubActions === 'true', out.stderr.join('\n'));
+    }
+  });
+
+  it('cannot be made to inject a workflow command through a server-supplied message', async () => {
+    for (const refused of [true, false]) {
+      const { manifestPath } = appRepoManifest(runtimeManifest());
+      const fake = createFakeApi({ createOwnerKind: 'app' });
+      seedRuntimeRow(fake);
+      const deps = buildDeps(fake, { env: { GITHUB_ACTIONS: 'true' } });
+      deps.createAppScopedApi = withOverrides(fake, {
+        patchDestination: async () => {
+          throw refusal({
+            status: refused ? 403 : 503,
+            method: 'PATCH',
+            code: refused ? 'operator_disabled' : undefined,
+            message: 'bad\n::error::x\r::error::y 100%',
+          });
+        },
+      });
+
+      const out = await captureOutput(() => main(appApplyArgs(manifestPath), deps));
+      const lines = out.stderr.flatMap((chunk) => String(chunk).split(/\r?\n|\r/));
+      assert.ok(!lines.some((line) => line.startsWith('::error::')), lines.join('\n'));
+      assert.ok(
+        lines.some((line) => line.includes('bad ::error::x')),
+        lines.join('\n'),
+      );
+      if (refused) {
+        assert.ok(
+          lines.some((line) => line.startsWith('::warning::') && line.includes('100%25')),
+          lines.join('\n'),
+        );
+      }
+    }
+  });
+
+  it('warns, not fails, on a non-409 create refused 403 operator_disabled', async () => {
+    const { manifestPath } = appRepoManifest({ ...runtimeManifest(), routes: [] });
+    const fake = createFakeApi({ createOwnerKind: 'app' });
+    const deps = buildDeps(fake);
+    deps.createAppScopedApi = withOverrides(fake, {
+      createDestination: async () => {
+        throw refusal({ status: 403, method: 'POST', code: 'operator_disabled' });
+      },
+    });
+
+    const out = await captureOutput(() => main(appApplyArgs(manifestPath), deps));
+    const stderr = out.stderr.join('\n');
+    assert.equal(process.exitCode, undefined, stderr);
+    assert.ok(stderr.includes('warning: create-destination myapp_contact: 403'), stderr);
+    assert.ok(!stderr.includes('failed:'), stderr);
+  });
+
+  it('still fails a prune DELETE refused with an unlisted 403 code', async () => {
+    const { manifestPath } = appRepoManifest(runtimeManifest());
+    const fake = createFakeApi({ createOwnerKind: 'app' });
+    seedRuntimeRow(fake, { manifest_declared: true });
+    fake.seedDestination({
+      name: 'myapp_old',
+      type: 'discord',
+      secrets: { webhook_url: 'x' },
+      owner_kind: 'app',
+      manifest_declared: true,
+    });
+    const deps = buildDeps(fake);
+    deps.createAppScopedApi = withOverrides(fake, {
+      deleteDestination: async () => {
+        throw refusal({ status: 403, method: 'DELETE', code: 'kind_immutable' });
+      },
+    });
+
+    const out = await captureOutput(() => main(appApplyArgs(manifestPath, '--prune'), deps));
+    const stderr = out.stderr.join('\n');
+    assert.equal(process.exitCode, 1);
+    assert.ok(stderr.includes('failed: delete-destination myapp_old:'), stderr);
+    assert.ok(!stderr.includes('warning:'), stderr);
+  });
+
+  it('prints the hub-fill line, not "undefined", in the manual steps for a runtime entry', async () => {
+    const { manifestPath } = appRepoManifest(runtimeManifest());
+    const deps = buildDeps(createFakeApi({ createOwnerKind: 'app' }));
+
+    const out = await captureOutput(() =>
+      main(['plan', '--manifest', manifestPath, '--target', 'app'], deps),
+    );
+    const stdout = out.stdout.join('\n');
+    assert.ok(stdout.includes('"myapp_contact" -> fill the URL in the hub'), stdout);
+    assert.ok(!stdout.includes('undefined'), stdout);
+  });
+});
+
+describe('onboard.mjs runtime destinations: verify', () => {
+  function mixedManifest() {
+    return {
+      app_id: 'myapp',
+      destinations: [
+        { name: 'myapp_contact', type: 'discord', kind: 'business', registered: 'runtime' },
+        {
+          name: 'myapp_ops',
+          type: 'discord',
+          secrets: { webhook_url: { env: 'MYAPP_OPS_WEBHOOK' } },
+        },
+      ],
+      routes: [
+        { channel: 'contact', destinations: ['myapp_contact'] },
+        { channel: 'ops', destinations: ['myapp_ops'] },
+      ],
+      heartbeats: [],
+    };
+  }
+
+  function sentChannels(fake) {
+    return fake.calls.filter((c) => c.method === 'sendMessage').map((c) => c.body.channel);
+  }
+
+  it('skips a route naming a pending runtime destination without sending, and still exits 0', async () => {
+    const { manifestPath } = appRepoManifest(mixedManifest());
+    const fake = createFakeApi();
+    seedRuntimeRow(fake, { secrets: {} });
+    fake.seedDestination({
+      name: 'myapp_ops',
+      type: 'discord',
+      secrets: { webhook_url: 'x' },
+      owner_kind: 'app',
+    });
+    const deps = buildDeps(fake, { env: APP_ENV });
+
+    const out = await captureOutput(() =>
+      main(['verify', '--manifest', manifestPath, '--target', 'app'], deps),
+    );
+    assert.equal(process.exitCode, undefined, out.stdout.join('\n'));
+    const stdout = out.stdout.join('\n');
+    assert.ok(stdout.includes('contact: skipped (waiting for a URL: myapp_contact)'), stdout);
+    assert.ok(stdout.includes('ops: pass'), stdout);
+    assert.deepEqual(sentChannels(fake), ['ops']);
+  });
+
+  it('sends and verifies the route once the runtime row is filled', async () => {
+    const { manifestPath } = appRepoManifest(mixedManifest());
+    const fake = createFakeApi();
+    seedRuntimeRow(fake);
+    const deps = buildDeps(fake, { env: APP_ENV });
+
+    const out = await captureOutput(() =>
+      main(['verify', '--manifest', manifestPath, '--target', 'app'], deps),
+    );
+    assert.equal(process.exitCode, undefined, out.stdout.join('\n'));
+    assert.ok(out.stdout.join('\n').includes('contact: pass'));
+    assert.deepEqual(sentChannels(fake), ['contact', 'ops']);
+  });
+
+  it('does not skip a pending row that is not a runtime-form entry', async () => {
+    const { manifestPath } = appRepoManifest(mixedManifest());
+    const fake = createFakeApi();
+    seedRuntimeRow(fake, { secrets: {} });
+    fake.seedDestination({
+      name: 'myapp_ops',
+      type: 'discord',
+      secrets: {},
+      owner_kind: 'app',
+    });
+    fake.queueSendMessage({
+      result: {
+        message: { deliveries: [{ destination: 'myapp_ops', state: 'dead', dead_reason: 'x' }] },
+      },
+    });
+    const deps = buildDeps(fake, { env: APP_ENV });
+
+    const out = await captureOutput(() =>
+      main(['verify', '--manifest', manifestPath, '--target', 'app'], deps),
+    );
+    assert.equal(process.exitCode, 1);
+    const stdout = out.stdout.join('\n');
+    assert.ok(stdout.includes('contact: skipped (waiting for a URL: myapp_contact)'), stdout);
+    assert.ok(stdout.includes('ops: fail: myapp_ops state=dead'), stdout);
+    assert.deepEqual(sentChannels(fake), ['ops']);
+  });
+
+  it('fails verify, sending nothing, when the destination listing is not an array', async () => {
+    const { manifestPath } = appRepoManifest(mixedManifest());
+    const fake = createFakeApi();
+    const deps = buildDeps(fake, { env: APP_ENV });
+    deps.createAppScopedApi = withOverrides(fake, { listDestinations: async () => ({}) });
+
+    const out = await captureOutput(() =>
+      main(['verify', '--manifest', manifestPath, '--target', 'app'], deps),
+    );
+    assert.equal(process.exitCode, 1);
+    assert.ok(
+      out.stderr.join('\n').includes('verify: could not list destinations: unexpected response'),
+      out.stderr.join('\n'),
+    );
+    assert.deepEqual(sentChannels(fake), []);
+  });
+
+  it('fails verify, sending nothing, when the destination listing is refused', async () => {
+    const { manifestPath } = appRepoManifest(mixedManifest());
+    const fake = createFakeApi();
+    const deps = buildDeps(fake, { env: APP_ENV });
+    deps.createAppScopedApi = withOverrides(fake, {
+      listDestinations: async () => {
+        throw refusal({ status: 503, method: 'GET' });
+      },
+    });
+
+    const out = await captureOutput(() =>
+      main(['verify', '--manifest', manifestPath, '--target', 'app'], deps),
+    );
+    assert.equal(process.exitCode, 1);
+    assert.ok(
+      out.stderr.join('\n').includes('verify: could not list destinations:'),
+      out.stderr.join('\n'),
+    );
+    assert.deepEqual(sentChannels(fake), []);
+  });
+
+  it('makes no destination listing when the manifest has no runtime entry', async () => {
+    const { manifestPath } = appRepoManifest();
+    const fake = createFakeApi();
+    const deps = buildDeps(fake, { env: APP_ENV });
+
+    await captureOutput(() =>
+      main(['verify', '--manifest', manifestPath, '--target', 'app'], deps),
+    );
+    assert.equal(fake.calls.filter((c) => c.method === 'listDestinations').length, 0);
   });
 });
 

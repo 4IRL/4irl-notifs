@@ -310,7 +310,7 @@ async function logPhase(label, fn) {
     console.error(`${label} ... done in ${Date.now() - start}ms`);
     return result;
   } catch (err) {
-    console.error(`${label} ... failed in ${Date.now() - start}ms: ${err.message}`);
+    console.error(singleLine(`${label} ... failed in ${Date.now() - start}ms: ${err.message}`));
     throw err;
   }
 }
@@ -347,6 +347,13 @@ function loadDesiredAndScope(manifest, manifestPath, options, env) {
   return { desired, scope, sharedNames: [] };
 }
 
+/** What a manual-step line points at: the env var for an `{env:}` entry, or, for a runtime entry
+ * (no secrets in the manifest), the hub where its URL is filled in. */
+function manualStepTarget(entry, secretKey) {
+  if (entry.registered === 'runtime') return 'fill the URL in the hub (no env var)';
+  return entry.secrets?.[secretKey]?.env;
+}
+
 /** Manual steps printed at the end of `plan` and `apply`. Never a resolved secret value. */
 function formatManualSteps(manifest, { target = TARGET_OPERATOR } = {}) {
   if (manifestKind(manifest) === 'platform') {
@@ -375,16 +382,14 @@ function formatManualSteps(manifest, { target = TARGET_OPERATOR } = {}) {
       `  ${step}. Create the Discord webhook for each of these destinations and set its env var:`,
     );
     for (const entry of discordDestinations) {
-      const envVar = entry.secrets?.webhook_url?.env;
-      lines.push(`       - "${entry.name}" -> ${envVar}`);
+      lines.push(`       - "${entry.name}" -> ${manualStepTarget(entry, 'webhook_url')}`);
     }
     step += 1;
   }
   if (webhookDestinations.length > 0) {
     lines.push(`  ${step}. Give each of these webhook destinations its signing secret:`);
     for (const entry of webhookDestinations) {
-      const envVar = entry.secrets?.signing_secret?.env;
-      lines.push(`       - "${entry.name}" -> ${envVar}`);
+      lines.push(`       - "${entry.name}" -> ${manualStepTarget(entry, 'signing_secret')}`);
     }
     step += 1;
   }
@@ -432,7 +437,8 @@ const APP_TARGET_HINTS = new Map([
 
 // A 409 on a DELETE is a different failure: the object is still referenced.
 const APP_TARGET_DELETE_CONFLICT_HINT =
-  'still referenced by a route or check this app cannot see; remove the reference first';
+  'still referenced by a route, a check or a heartbeat, or has waiting deliveries; the row is ' +
+  'left in place, remove the reference or let the deliveries drain, then redeploy';
 
 // The delivery-api's own auth failure texts. A 401/403 whose message is anything else (for
 // example `HTTP 403` from a non-JSON Cloudflare Access refusal) did not come from the API's key
@@ -538,6 +544,25 @@ async function executeAction(action, adminApi, server, target = TARGET_OPERATOR)
   }
 }
 
+/**
+ * The PATCH that recovers a 409 destination create, or `null` when nothing is to be sent. A runtime
+ * create body carries no `secrets` (the URL holder owns config, secrets and state), so its recovery
+ * sends only the `manifest_declared` marker, and nothing at all on the operator target (where the
+ * body has no marker). An `{env:}` body keeps the full manifest values, plus the marker when set.
+ */
+function recoveryDestinationPatch(body) {
+  // Invariant: a runtime create body never carries `secrets` (the URL holder owns them).
+  const isRuntime = body.secrets === undefined;
+  if (isRuntime) return body.manifest_declared === true ? { manifest_declared: true } : null;
+  const patch = {
+    enabled: body.enabled,
+    config: { ...body.config },
+    secrets: { ...body.secrets },
+  };
+  if (body.manifest_declared === true) patch.manifest_declared = true;
+  return patch;
+}
+
 async function runAction(action, adminApi, server) {
   switch (action.type) {
     case 'create-destination':
@@ -549,11 +574,8 @@ async function runAction(action, adminApi, server) {
             (d) => d.name === action.target,
           );
           if (!existing) throw err;
-          await adminApi.patchDestination(action.target, {
-            enabled: action.body.enabled,
-            config: { ...action.body.config },
-            secrets: { ...action.body.secrets },
-          });
+          const patch = recoveryDestinationPatch(action.body);
+          if (patch !== null) await adminApi.patchDestination(action.target, patch);
           return;
         }
         throw err;
@@ -757,6 +779,44 @@ function prepareAppTarget(manifest, options, deps) {
   return appKey;
 }
 
+/**
+ * The hub refusals an app key is expected to meet, which warn instead of failing the deploy: the
+ * operator disabled the row (a create/update of it), or a delete the app may not or cannot do (a
+ * filled health row, or a row still in use). Every other `ApiError` fails the run. Fail closed:
+ * anything not listed here is a failure.
+ */
+function isExpectedRefusal(action, err) {
+  if (action.type === 'create-destination' || action.type === 'update-destination') {
+    return err.status === 403 && err.code === 'operator_disabled';
+  }
+  if (action.type === 'delete-destination') {
+    return (err.status === 403 && err.code === 'health_delete_operator_only') || err.status === 409;
+  }
+  return false;
+}
+
+/** A destination create/update/delete whose destination `target` was warned about: its leftover
+ * state is the expected outcome of the refusal, so it must not count as non-convergence. */
+function isWarnedDestinationAction(action, warnedTargets) {
+  return action.type.endsWith('-destination') && warnedTargets.has(action.target);
+}
+
+/** Collapses CR/LF and other control characters (server-supplied text) to single spaces so a
+ * message can never start a new stderr line, e.g. a `::error::` workflow command. */
+function singleLine(text) {
+  // eslint-disable-next-line no-control-regex
+  return String(text).replace(/[\x00-\x1f\x7f-\x9f]+/g, ' ');
+}
+
+/** `warning: <type> <target>: <status> <message>` on stderr, plus a GitHub annotation in CI. */
+function printApplyWarning(action, err, target, env) {
+  const text = singleLine(
+    `warning: ${describeAction(action)}: ${formatApiErrorMessage(err, target)}`,
+  );
+  console.error(text);
+  if (env.GITHUB_ACTIONS === 'true') console.error(`::warning::${text.replaceAll('%', '%25')}`);
+}
+
 export async function runApply({ manifest, manifestPath, options, deps }) {
   assertTarget(options.target);
   const appKey = prepareAppTarget(manifest, options, deps);
@@ -796,6 +856,8 @@ export async function runApply({ manifest, manifestPath, options, deps }) {
 
   const executable = actions.filter((a) => !a.type.startsWith('unmanaged-'));
   const completed = [];
+  const warnedTargets = new Set();
+  let warnedCount = 0;
   for (const action of executable) {
     try {
       await logPhase(`apply: ${describeAction(action)}`, () =>
@@ -804,14 +866,28 @@ export async function runApply({ manifest, manifestPath, options, deps }) {
       completed.push(action);
     } catch (err) {
       if (!(err instanceof ApiError)) throw err;
-      const notAttempted = executable.length - completed.length - 1;
+      if (isExpectedRefusal(action, err)) {
+        printApplyWarning(action, err, options.target, deps.env);
+        warnedTargets.add(action.target);
+        warnedCount += 1;
+        continue;
+      }
+      const notAttempted = executable.length - completed.length - warnedCount - 1;
       console.error(
-        `failed: ${describeAction(action)}: ${formatApiErrorMessage(err, options.target)}`,
+        singleLine(
+          `failed: ${describeAction(action)}: ${formatApiErrorMessage(err, options.target)}`,
+        ),
       );
-      console.error(`completed: ${completed.length}, failed: 1, not attempted: ${notAttempted}`);
+      const warnedSuffix = warnedCount > 0 ? `, warned: ${warnedCount}` : '';
+      console.error(
+        `completed: ${completed.length}${warnedSuffix}, failed: 1, not attempted: ${notAttempted}`,
+      );
       process.exitCode = 1;
       return;
     }
+  }
+  if (warnedCount > 0) {
+    console.error(`completed: ${completed.length}, warned: ${warnedCount}`);
   }
 
   const server2 = await explainApiErrors(options.target, () =>
@@ -821,7 +897,9 @@ export async function runApply({ manifest, manifestPath, options, deps }) {
     prune: options.prune,
     resendSecrets: false,
     target: options.target,
-  }).filter((a) => !a.type.startsWith('unmanaged-'));
+  }).filter(
+    (a) => !a.type.startsWith('unmanaged-') && !isWarnedDestinationAction(a, warnedTargets),
+  );
   if (residual.length > 0) {
     console.error('apply did not converge');
     console.error(formatPlan(residual));
@@ -873,9 +951,44 @@ export async function runVerify({ manifest, manifestPath, options, deps }) {
   let overallPassed = true;
   const pinged = [];
 
+  // Only a declared runtime destination with no URL yet is an expected waiting state; a pending
+  // row that is not a runtime-form entry is not skipped (fail closed).
+  const runtimeNames = desired.destinations.filter((d) => d.runtime).map((d) => d.name);
+  let pendingRuntimeNames = new Set();
+  if (runtimeNames.length > 0) {
+    let appDestinations;
+    try {
+      appDestinations = await logPhase('verify: listing destinations', () =>
+        deps.createAppScopedApi(http, appId).listDestinations(),
+      );
+    } catch (err) {
+      if (!(err instanceof ApiError)) throw err;
+      console.error(
+        `verify: could not list destinations: ${formatApiErrorMessage(err, TARGET_APP)}`,
+      );
+      process.exitCode = 1;
+      return;
+    }
+    if (!Array.isArray(appDestinations)) {
+      console.error('verify: could not list destinations: unexpected response');
+      process.exitCode = 1;
+      return;
+    }
+    pendingRuntimeNames = new Set(
+      appDestinations
+        .filter((d) => d.pending === true && runtimeNames.includes(d.name))
+        .map((d) => d.name),
+    );
+  }
+
   for (const route of desired.routes) {
     if (route.channel_pattern.endsWith('*')) {
       console.log(`${route.channel_pattern}: skipped (pattern route)`);
+      continue;
+    }
+    const waitingOn = route.destinations.filter((name) => pendingRuntimeNames.has(name));
+    if (waitingOn.length > 0) {
+      console.log(`${route.channel_pattern}: skipped (waiting for a URL: ${waitingOn.join(', ')})`);
       continue;
     }
     const idempotencyKey = `onboard-verify-${route.channel_pattern}-${deps.now().toISOString()}`;
