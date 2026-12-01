@@ -267,6 +267,13 @@ the VPS; person-service + admin UI are Cloudflare-native.
   A webhook or discord create with no URL secret now returns 201 as a pending row (the URL is filled
   later); the worker defers deliveries to a pending destination by a fixed backoff without spending an
   attempt, and heartbeat alerts to it are skipped with a warning (interim until master Step 3).
+  The onboard client uses `manifest_declared` for the prune rule: on the app-scoped path it marks every row
+  its manifest declares (including the runtime form `"registered": "runtime"`, a pending row it never
+  fills), and apply with prune deletes an app-owned row only when `manifest_declared` is true (a missing
+  field reads as false, fail closed). A declared kind that differs from the stored kind blocks the plan
+  (`kind-mismatch`; a stored-business, declared-health row needs an operator reclassify first). Deploy the
+  hub that returns `manifest_declared` before bumping a consumer's `notifs-app` pin, or the marker never
+  converges and apply exits 1.
 
 **Exposure and authentication.** delivery-api stays bound to `127.0.0.1:8300` and has two layers.
 Cloudflare Access is the network gate: it only says "some allowed service token", never which app. It is

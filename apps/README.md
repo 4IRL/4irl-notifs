@@ -43,6 +43,19 @@ A manifest's `secrets` entries are always a reference to an environment variable
 `lint` rejects a literal string secret, and the actual secret values are only ever read from the
 operator's own shell/password-manager environment when running `plan`/`apply`/`verify`.
 
+## Runtime-registered destinations
+
+A destination whose webhook URL is registered later (by the app at runtime, or by the operator) is
+declared without any secret:
+
+```json
+{ "name": "myapp_contact", "type": "discord", "kind": "business", "registered": "runtime" }
+```
+
+`apply` creates it as a pending row and never sends or patches a URL. `kind` is required
+(`business` or `health`). With `--prune`, an app only deletes rows its manifest declared, never rows it
+created directly at runtime.
+
 See "Onboarding with a manifest (recommended)" in
 [`docs/app-integration-guide.md`](../docs/app-integration-guide.md) for the full schema, the
 `ONBOARD_*` environment variables, and the plan/apply/verify/prune workflow.
