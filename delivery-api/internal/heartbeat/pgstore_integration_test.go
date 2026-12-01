@@ -462,7 +462,7 @@ func TestDeletingDestinationInUseByACheckIsRefused(testInstance *testing.T) {
 	stack.destination(testInstance, "ops")
 	stored := stack.check(testInstance, "nightly", "ops")
 
-	deleted, err := stack.registry.DeleteDestinationLocked(stack.ctx, "ops", nil)
+	deleted, err := stack.registry.DeleteDestinationLocked(stack.ctx, "ops", nil, registry.ParkedRefuse)
 
 	if !errors.Is(err, registry.ErrDestinationInUse) || deleted {
 		testInstance.Fatalf("DeleteDestinationLocked = (%v, %v), want (false, ErrDestinationInUse)", deleted, err)

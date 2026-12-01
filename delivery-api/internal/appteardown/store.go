@@ -27,6 +27,41 @@ type Deleted struct {
 	// previously torn-down registrar that this teardown left with no opt-in.
 	PersonalOptIns       int64 `json:"personal_opt_ins"`
 	PersonalDestinations int64 `json:"personal_destinations"`
+	// DeadLetteredParked counts the app's parked deliveries failed as destination_deleted before their
+	// destinations were deleted.
+	DeadLetteredParked int64 `json:"dead_lettered_parked"`
+}
+
+// Literals mirrored from the message package (appteardown does not import it): the dead reason and the
+// terminal attempt text of a destination_deleted dead-letter.
+const (
+	deadReasonDestinationDeleted  = "destination_deleted"
+	attemptTextDestinationDeleted = "destination no longer exists"
+)
+
+// deadLetterParkedDeliveries dead-letters every parked delivery targeting one of the app's destinations as
+// destination_deleted, with one terminal attempt row each (attempt_number is the post-update attempt_count),
+// in the caller's transaction, and returns how many it failed. The destinations are already locked.
+func deadLetterParkedDeliveries(ctx context.Context, tx pgx.Tx, appID string) (int64, error) {
+	var count int64
+	scanErr := tx.QueryRow(ctx,
+		`WITH dead AS (
+  UPDATE message_deliveries
+  SET state = 'dead', dead_reason = $2, updated_at = now(), attempt_count = attempt_count + 1
+  WHERE state = 'parked' AND destination_id IN
+    (SELECT id FROM destinations WHERE owner_kind = 'app' AND owner_app_id = $1)
+  RETURNING id, attempt_count),
+attempts AS (
+  INSERT INTO delivery_attempts
+    (delivery_id, attempt_number, outcome, status_code, latency_ms, error, response_snippet, started_at)
+  SELECT id, attempt_count, 'terminal', NULL, 0, $3, NULL, now() FROM dead
+  RETURNING 1)
+SELECT count(*) FROM dead`,
+		appID, deadReasonDestinationDeleted, attemptTextDestinationDeleted).Scan(&count)
+	if scanErr != nil {
+		return 0, pgutil.WrapDBError("dead-letter app parked deliveries", scanErr)
+	}
+	return count, nil
 }
 
 // PGStore deletes the delivery objects an app owns.
@@ -67,6 +102,14 @@ func (store *PGStore) DeleteOwnedObjects(ctx context.Context, appID string) (Del
 	}
 	var deleted Deleted
 	txErr := pgutil.WithTx(ctx, store.pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		// Lock order: the app's destinations first, so a concurrent ParkDelivery (FOR SHARE on its
+		// destination) either commits its parked row before this lock is granted (the dead-letter below sees
+		// it) or finds the destination gone. No delivery lock is ever taken ahead of a destination lock.
+		if _, lockErr := tx.Exec(ctx,
+			`SELECT id FROM destinations WHERE owner_kind = 'app' AND owner_app_id = $1 ORDER BY id FOR UPDATE`,
+			appID); lockErr != nil {
+			return pgutil.WrapDBError("lock app destinations", lockErr)
+		}
 		heldTag, execErr := tx.Exec(ctx,
 			`DELETE FROM messages WHERE app_id = $1 AND held_at IS NOT NULL`, appID)
 		if execErr != nil {
@@ -94,6 +137,10 @@ func (store *PGStore) DeleteOwnedObjects(ctx context.Context, appID string) (Del
 		if orphanErr != nil {
 			return pgutil.WrapDBError("delete check links to app destinations", orphanErr)
 		}
+		deadLetteredParked, parkedErr := deadLetterParkedDeliveries(ctx, tx, appID)
+		if parkedErr != nil {
+			return parkedErr
+		}
 		destinationTag, execErr := tx.Exec(ctx,
 			`DELETE FROM destinations WHERE owner_kind = 'app' AND owner_app_id = $1`, appID)
 		if execErr != nil {
@@ -109,6 +156,7 @@ func (store *PGStore) DeleteOwnedObjects(ctx context.Context, appID string) (Del
 			HeldMessages:         heldTag.RowsAffected(),
 			PersonalOptIns:       personalOptIns,
 			PersonalDestinations: personalDestinations,
+			DeadLetteredParked:   deadLetteredParked,
 		}
 		return nil
 	})

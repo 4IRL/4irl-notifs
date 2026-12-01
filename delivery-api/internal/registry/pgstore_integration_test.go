@@ -381,7 +381,7 @@ func TestDeleteDestinationLockedGuard(testInstance *testing.T) {
 				testInstance.Errorf("guard saw %q, want the locked row", locked.Name)
 			}
 			return errRefused
-		})
+		}, registry.ParkedRefuse)
 	if err != errRefused || deleted {
 		testInstance.Fatalf("guarded delete = (%v, %v), want (false, the guard error)", deleted, err)
 	}
@@ -391,7 +391,7 @@ func TestDeleteDestinationLockedGuard(testInstance *testing.T) {
 
 	guardRan := false
 	deleted, err = store.DeleteDestinationLocked(ctx, "absent",
-		func(registry.StoredDestination) error { guardRan = true; return nil })
+		func(registry.StoredDestination) error { guardRan = true; return nil }, registry.ParkedRefuse)
 	if err != nil || deleted || guardRan {
 		testInstance.Fatalf("absent delete = (%v, %v, guard %v), want (false, nil, not run)", deleted, err, guardRan)
 	}
@@ -413,7 +413,7 @@ func TestDeleteDestinationLockedForeignOwnerGuardLeavesRow(testInstance *testing
 		}
 		return nil
 	}
-	deleted, err := store.DeleteDestinationLocked(ctx, "other_app_foreign", ownedByCaller)
+	deleted, err := store.DeleteDestinationLocked(ctx, "other_app_foreign", ownedByCaller, registry.ParkedRefuse)
 	if !errors.Is(err, registry.ErrDestinationNotFound) || deleted {
 		testInstance.Fatalf("foreign delete = (%v, %v), want (false, ErrDestinationNotFound)", deleted, err)
 	}
@@ -465,11 +465,11 @@ func TestDeleteDestinationIsIdempotent(testInstance *testing.T) {
 	ctx, store, _ := newTestStore(testInstance)
 
 	mustInsertDestination(ctx, testInstance, store, "doomed")
-	deleted, err := store.DeleteDestinationLocked(ctx, "doomed", nil)
+	deleted, err := store.DeleteDestinationLocked(ctx, "doomed", nil, registry.ParkedRefuse)
 	if err != nil || !deleted {
 		testInstance.Fatalf("first delete = (%v, %v), want (true, nil)", deleted, err)
 	}
-	deleted, err = store.DeleteDestinationLocked(ctx, "doomed", nil)
+	deleted, err = store.DeleteDestinationLocked(ctx, "doomed", nil, registry.ParkedRefuse)
 	if err != nil || deleted {
 		testInstance.Fatalf("second delete = (%v, %v), want (false, nil)", deleted, err)
 	}
@@ -481,7 +481,7 @@ func TestDeleteReferencedDestinationIsInUse(testInstance *testing.T) {
 	mustInsertDestination(ctx, testInstance, store, "pinned")
 	route := mustInsertRoute(ctx, testInstance, store, "*", "*", []string{"pinned"})
 
-	deleted, err := store.DeleteDestinationLocked(ctx, "pinned", nil)
+	deleted, err := store.DeleteDestinationLocked(ctx, "pinned", nil, registry.ParkedRefuse)
 	if !errors.Is(err, registry.ErrDestinationInUse) || deleted {
 		testInstance.Fatalf("delete = (%v, %v), want (false, ErrDestinationInUse)", deleted, err)
 	}
@@ -489,7 +489,7 @@ func TestDeleteReferencedDestinationIsInUse(testInstance *testing.T) {
 	if _, routeErr := store.DeleteRoute(ctx, route.ID); routeErr != nil {
 		testInstance.Fatalf("delete route: %v", routeErr)
 	}
-	deleted, err = store.DeleteDestinationLocked(ctx, "pinned", nil)
+	deleted, err = store.DeleteDestinationLocked(ctx, "pinned", nil, registry.ParkedRefuse)
 	if err != nil || !deleted {
 		testInstance.Fatalf("delete after route removal = (%v, %v), want (true, nil)", deleted, err)
 	}

@@ -2,6 +2,17 @@ package registry
 
 import "context"
 
+// ParkedDeleteMode is what a destination delete does with the destination's parked deliveries. The zero
+// value refuses (fail closed); only a caller that means to fail them passes ParkedDeadLetter.
+type ParkedDeleteMode int
+
+const (
+	// ParkedRefuse (zero value) refuses the delete with ErrDestinationInUse while a parked delivery exists.
+	ParkedRefuse ParkedDeleteMode = iota
+	// ParkedDeadLetter dead-letters the parked deliveries as destination_deleted, then deletes.
+	ParkedDeadLetter
+)
+
 // Store persists destinations and routes. Implementations return the sentinel
 // errors from types.go and never expose sealed secrets through an error.
 type Store interface {
@@ -28,8 +39,12 @@ type Store interface {
 	// DeleteDestinationLocked is the one destination delete seam. In one transaction it locks the
 	// named row (absent returns false, nil), runs guard on it (a guard error aborts with the row
 	// unchanged; nil guard allows it), then deletes it and reports true. A destination a route or
-	// heartbeat check still references returns ErrDestinationInUse.
-	DeleteDestinationLocked(ctx context.Context, name string, guard func(StoredDestination) error) (bool, error)
+	// heartbeat check still references returns ErrDestinationInUse. mode decides what happens to the
+	// destination's parked deliveries: ParkedRefuse (zero value) returns ErrDestinationInUse when any
+	// exist, ParkedDeadLetter dead-letters them as destination_deleted in the same transaction.
+	DeleteDestinationLocked(
+		ctx context.Context, name string, guard func(StoredDestination) error, mode ParkedDeleteMode,
+	) (bool, error)
 	// ListDestinationsByOwner returns the destinations owned by the app appID
 	// (owner_kind 'app', owner_app_id appID), ordered by name, never nil.
 	ListDestinationsByOwner(ctx context.Context, appID string) ([]StoredDestination, error)

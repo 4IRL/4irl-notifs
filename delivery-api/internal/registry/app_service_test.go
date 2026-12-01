@@ -802,6 +802,14 @@ func TestDeleteAppDestination(testInstance *testing.T) {
 	if err := fixture.service.DeleteAppDestination(ctx, appA, "app_a_other"); !errors.Is(err, ErrDestinationInUse) {
 		testInstance.Fatalf("delete of a linked destination err = %v, want in use", err)
 	}
+	if len(fixture.store.deleteModes) == 0 {
+		testInstance.Fatalf("no delete reached the store")
+	}
+	for index, mode := range fixture.store.deleteModes {
+		if mode != ParkedRefuse {
+			testInstance.Fatalf("app delete %d passed mode %v, want ParkedRefuse", index, mode)
+		}
+	}
 }
 
 func TestAppDestinationViewsMaskSecretsAsAdminOnesDo(testInstance *testing.T) {

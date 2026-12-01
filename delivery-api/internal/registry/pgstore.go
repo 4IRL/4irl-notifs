@@ -214,7 +214,7 @@ WHERE destination_id = $1 AND state = 'parked'`, saved.ID)
 // guard allows the delete), then deletes it. SQLSTATE 23503 (a route or heartbeat check still references
 // it) maps to ErrDestinationInUse.
 func (store *PGStore) DeleteDestinationLocked(
-	ctx context.Context, name string, guard func(StoredDestination) error,
+	ctx context.Context, name string, guard func(StoredDestination) error, mode ParkedDeleteMode,
 ) (bool, error) {
 	deleted := false
 	txErr := pgutil.WithTx(ctx, store.pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
@@ -231,6 +231,9 @@ func (store *PGStore) DeleteDestinationLocked(
 				return guardErr
 			}
 		}
+		if parkedErr := applyParkedDeleteMode(ctx, tx, current.ID, mode); parkedErr != nil {
+			return parkedErr
+		}
 		if _, execErr := tx.Exec(ctx, `DELETE FROM destinations WHERE id = $1`, current.ID); execErr != nil {
 			return deleteDestinationError(execErr)
 		}
@@ -241,6 +244,44 @@ func (store *PGStore) DeleteDestinationLocked(
 		return false, txErr
 	}
 	return deleted, nil
+}
+
+// Literals mirrored from the message package (registry cannot import it): the dead reason and terminal
+// attempt text of a destination_deleted dead-letter.
+const (
+	deadReasonDestinationDeleted    = "destination_deleted"
+	attemptTextDestinationDeleted   = "destination no longer exists"
+	parkedDeadLetterWithAttemptsSQL = `WITH dead AS (
+  UPDATE message_deliveries
+  SET state = 'dead', dead_reason = $2, updated_at = now(), attempt_count = attempt_count + 1
+  WHERE destination_id = $1 AND state = 'parked'
+  RETURNING id, attempt_count)
+INSERT INTO delivery_attempts
+  (delivery_id, attempt_number, outcome, status_code, latency_ms, error, response_snippet, started_at)
+SELECT id, attempt_count, 'terminal', NULL, 0, $3, NULL, now() FROM dead`
+)
+
+// applyParkedDeleteMode runs inside DeleteDestinationLocked's transaction, after the destination row is
+// locked. Any mode other than ParkedDeadLetter refuses while a parked delivery exists (fail closed);
+// ParkedDeadLetter dead-letters them with one terminal attempt row each.
+func applyParkedDeleteMode(ctx context.Context, tx pgx.Tx, destinationID int64, mode ParkedDeleteMode) error {
+	if mode == ParkedDeadLetter {
+		if _, execErr := tx.Exec(ctx, parkedDeadLetterWithAttemptsSQL,
+			destinationID, deadReasonDestinationDeleted, attemptTextDestinationDeleted); execErr != nil {
+			return pgutil.WrapDBError("dead-letter parked deliveries", execErr)
+		}
+		return nil
+	}
+	var hasParked bool
+	if scanErr := tx.QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM message_deliveries WHERE destination_id = $1 AND state = 'parked')`,
+		destinationID).Scan(&hasParked); scanErr != nil {
+		return pgutil.WrapDBError("check parked deliveries", scanErr)
+	}
+	if hasParked {
+		return ErrDestinationInUse
+	}
+	return nil
 }
 
 // ListDestinationsByOwner returns the destinations owned by app appID, ordered by name.

@@ -33,6 +33,8 @@ type fakeStore struct {
 	nextRouteID  int64
 	calls        []string
 	deleteErr    error
+	// deleteModes records the ParkedDeleteMode of every DeleteDestinationLocked call.
+	deleteModes []ParkedDeleteMode
 	// returnUnordered makes GetDestinationsByID ignore the name-order contract.
 	returnUnordered bool
 	// failures maps a recorded call name to the error that call returns.
@@ -132,9 +134,10 @@ func (store *fakeStore) UpdateDestination(
 }
 
 func (store *fakeStore) DeleteDestinationLocked(
-	_ context.Context, name string, guard func(StoredDestination) error,
+	_ context.Context, name string, guard func(StoredDestination) error, mode ParkedDeleteMode,
 ) (bool, error) {
 	store.record("DeleteDestinationLocked")
+	store.deleteModes = append(store.deleteModes, mode)
 	if store.deleteErr != nil {
 		return false, store.deleteErr
 	}
@@ -986,6 +989,14 @@ func TestDeleteDestination(t *testing.T) {
 	fixture.store.deleteErr = ErrDestinationInUse
 	if _, err = fixture.service.DeleteDestination(context.Background(), "ops"); !errors.Is(err, ErrDestinationInUse) {
 		t.Fatalf("want ErrDestinationInUse, got %v", err)
+	}
+	for index, mode := range fixture.store.deleteModes {
+		if mode != ParkedDeadLetter {
+			t.Fatalf("operator delete %d passed mode %v, want ParkedDeadLetter", index, mode)
+		}
+	}
+	if len(fixture.store.deleteModes) != 3 {
+		t.Fatalf("delete calls = %d, want 3", len(fixture.store.deleteModes))
 	}
 }
 
