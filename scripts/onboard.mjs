@@ -801,6 +801,24 @@ function isWarnedDestinationAction(action, warnedTargets) {
   return action.type.endsWith('-destination') && warnedTargets.has(action.target);
 }
 
+const HUB_PREDATES_MARKER_HINT =
+  'hint: the hub predates manifest_declared (it dropped the marker PATCH); deploy the hub that adds it first, then re-run apply';
+
+/** True when every residual action is an update whose only remaining change is the
+ * `manifest_declared` marker, i.e. the hub accepted the PATCH but never stored the marker. */
+function isOnlyMissingDeclaredMarker(residual) {
+  return (
+    residual.length > 0 &&
+    residual.every(
+      (a) =>
+        a.type === 'update-destination' &&
+        Array.isArray(a.changes) &&
+        a.changes.length > 0 &&
+        a.changes.every((c) => c.field === 'manifest_declared'),
+    )
+  );
+}
+
 /** Collapses CR/LF and other control characters (server-supplied text) to single spaces so a
  * message can never start a new stderr line, e.g. a `::error::` workflow command. */
 function singleLine(text) {
@@ -903,6 +921,9 @@ export async function runApply({ manifest, manifestPath, options, deps }) {
   if (residual.length > 0) {
     console.error('apply did not converge');
     console.error(formatPlan(residual));
+    if (isOnlyMissingDeclaredMarker(residual)) {
+      console.error(HUB_PREDATES_MARKER_HINT);
+    }
     process.exitCode = 1;
     return;
   }

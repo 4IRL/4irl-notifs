@@ -880,7 +880,25 @@ describe('onboard.mjs apply failure handling', () => {
 
     const out = await captureOutput(() => main(['apply', path.join(dir, 'myapp.json')], deps));
     assert.equal(process.exitCode, 1);
-    assert.ok(out.stderr.join('\n').includes('apply did not converge'));
+    const stderr = out.stderr.join('\n');
+    assert.ok(stderr.includes('apply did not converge'));
+    assert.ok(!stderr.includes('predates manifest_declared'), stderr);
+  });
+
+  it('prints the hub-predates-manifest_declared hint when only the marker never lands', async () => {
+    const { manifestPath } = appRepoManifest(runtimeManifest());
+    const fake = createFakeApi({ createOwnerKind: 'app' });
+    seedRuntimeRow(fake);
+    fake.dropNextDestinationPatch();
+    const deps = buildDeps(fake);
+
+    const out = await captureOutput(() =>
+      main(['apply', '--manifest', manifestPath, '--target', 'app'], deps),
+    );
+    assert.equal(process.exitCode, 1);
+    const stderr = out.stderr.join('\n');
+    assert.ok(stderr.includes('apply did not converge'), stderr);
+    assert.ok(stderr.includes('hint: the hub predates manifest_declared'), stderr);
   });
 });
 
