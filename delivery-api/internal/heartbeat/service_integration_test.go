@@ -122,6 +122,7 @@ type heartbeatStack struct {
 	clock    *shiftedClock
 	pool     *pgxpool.Pool
 	sealer   *seal.Sealer
+	registry *registry.Service
 }
 
 func startHeartbeatStack(testInstance *testing.T) *heartbeatStack {
@@ -205,6 +206,7 @@ func startHeartbeatStack(testInstance *testing.T) *heartbeatStack {
 		clock:    clock,
 		pool:     pool,
 		sealer:   sealer,
+		registry: registryService,
 	}
 }
 

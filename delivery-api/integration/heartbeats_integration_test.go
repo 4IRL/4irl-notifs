@@ -405,7 +405,10 @@ func TestHeartbeatCheckPingFailAndDownAlert(testInstance *testing.T) {
 
 	// The checker flushes the down alert: one message to the check's destination,
 	// attempted and (the destination being a refused loopback address) dead-lettered.
-	idempotencyKey := fmt.Sprintf("hb:%d:1:%s", check.ID, destinationName)
+	// The alert's idempotency key carries the destination id, not its name.
+	destinationStatus, destinationBody := adminRequest(testInstance, http.MethodGet, "/destinations/"+destinationName, nil)
+	requireStatus(testInstance, "GET destination "+destinationName, destinationStatus, http.StatusOK, destinationBody)
+	idempotencyKey := fmt.Sprintf("hb:%d:1:%d", check.ID, decodeDestination(testInstance, "destination", destinationBody).ID)
 	alert := waitForAlertMessage(testInstance, appID, idempotencyKey)
 	if alert.AppID != appID || alert.Deliveries[0].Destination != destinationName {
 		testInstance.Fatalf("alert message = %+v, want app %s delivered to %s", alert, appID, destinationName)

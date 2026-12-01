@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -254,8 +255,8 @@ func newTestService(t *testing.T, store *fakeStore, messages *fakeMessages) (*Se
 
 func destinations(names ...string) []DestinationRef {
 	refs := make([]DestinationRef, 0, len(names))
-	for _, name := range names {
-		refs = append(refs, DestinationRef{Name: name, Type: registry.TypeNtfy, Enabled: true})
+	for index, name := range names {
+		refs = append(refs, DestinationRef{ID: int64(index + 1), Name: name, Type: registry.TypeNtfy, Enabled: true})
 	}
 	return refs
 }
@@ -335,7 +336,7 @@ func TestTickSubmitsDownAlertToEveryDestinationThenClears(t *testing.T) {
 		if envelope.AppID != "billing" || envelope.Channel != "heartbeat" || envelope.ToDestination != destination {
 			t.Errorf("envelope %d routing = %q/%q/%q", index, envelope.AppID, envelope.Channel, envelope.ToDestination)
 		}
-		if want := "hb:7:3:" + destination; envelope.IdempotencyKey != want {
+		if want := "hb:7:3:" + strconv.Itoa(index+1); envelope.IdempotencyKey != want {
 			t.Errorf("envelope %d key = %q, want %q", index, envelope.IdempotencyKey, want)
 		}
 		if !envelope.Critical {
@@ -426,7 +427,7 @@ func TestTickSubmitsRecoveryAlertThenClears(t *testing.T) {
 	}
 	for index, destination := range []string{"ops_ntfy", "pager"} {
 		envelope := envelopes[index]
-		if want := "hb:7:3:" + destination; envelope.IdempotencyKey != want {
+		if want := "hb:7:3:" + strconv.Itoa(index+1); envelope.IdempotencyKey != want {
 			t.Errorf("envelope %d key = %q, want %q", index, envelope.IdempotencyKey, want)
 		}
 		if envelope.Critical {
@@ -485,8 +486,6 @@ func TestTickSkipsPermanentSubmitRejectionsAndStillClears(t *testing.T) {
 	rejections := map[string]error{
 		"disabled at submit":       registry.ErrDestinationDisabled,
 		"gone at submit":           registry.ErrUnknownDestination,
-		"pending at submit":        registry.ErrDestinationPending,
-		"wrapped pending":          fmt.Errorf("submit: %w", registry.ErrDestinationPending),
 		"no sink for the type":     message.ErrUnsupportedDestinationType,
 		"wrapped no sink for type": fmt.Errorf("resolve: %w", message.ErrUnsupportedDestinationType),
 	}
@@ -537,7 +536,7 @@ func TestTickTransientSubmitErrorKeepsTheAlertPendingAndRetriesWithTheSameKeys(t
 			t.Errorf("retry key %q was not used on the first attempt (%v): a new key would duplicate delivery", key, firstKeys)
 		}
 	}
-	if want := []string{"hb:7:3:ops_ntfy", "hb:7:3:pager"}; fmt.Sprint(secondKeys) != fmt.Sprint(want) {
+	if want := []string{"hb:7:3:1", "hb:7:3:2"}; fmt.Sprint(secondKeys) != fmt.Sprint(want) {
 		t.Errorf("retry keys = %v, want %v", secondKeys, want)
 	}
 	if len(store.clearedCalls()) != 1 {
@@ -559,10 +558,10 @@ func TestTickFailingFirstDestinationDoesNotStopTheSecondAndKeepsTheAlertPending(
 	if !strings.Contains(tickErr.Error(), `"ops_ntfy"`) {
 		t.Errorf("Tick error %q should name the failed destination", tickErr)
 	}
-	if got := keysOf(messages.submitted()); fmt.Sprint(got) != fmt.Sprint([]string{"hb:7:3:ops_ntfy", "hb:7:3:pager"}) {
+	if got := keysOf(messages.submitted()); fmt.Sprint(got) != fmt.Sprint([]string{"hb:7:3:1", "hb:7:3:2"}) {
 		t.Fatalf("submitted keys = %v, want both destinations tried in order", got)
 	}
-	if got := messages.deliveredKeys(); fmt.Sprint(got) != fmt.Sprint([]string{"hb:7:3:pager"}) {
+	if got := messages.deliveredKeys(); fmt.Sprint(got) != fmt.Sprint([]string{"hb:7:3:2"}) {
 		t.Errorf("delivered = %v, want only the second destination", got)
 	}
 	if cleared := store.clearedCalls(); len(cleared) != 0 {
@@ -575,7 +574,7 @@ func TestTickFailingFirstDestinationDoesNotStopTheSecondAndKeepsTheAlertPending(
 	if err := service.Tick(context.Background()); err != nil {
 		t.Fatalf("second Tick: %v", err)
 	}
-	if got := messages.deliveredKeys(); fmt.Sprint(got) != fmt.Sprint([]string{"hb:7:3:pager", "hb:7:3:ops_ntfy"}) {
+	if got := messages.deliveredKeys(); fmt.Sprint(got) != fmt.Sprint([]string{"hb:7:3:2", "hb:7:3:1"}) {
 		t.Errorf("delivered = %v, want each destination exactly once, the missing one added", got)
 	}
 	if cleared := store.clearedCalls(); len(cleared) != 1 || cleared[0] != (clearCall{id: 7, seq: 3}) {

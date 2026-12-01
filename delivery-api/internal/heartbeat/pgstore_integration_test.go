@@ -100,8 +100,8 @@ func afterDeadline() time.Time { return created.Add(15*time.Minute + time.Second
 
 func TestCreateAndRead(testInstance *testing.T) {
 	stack := newFixture(testInstance)
-	stack.destination(testInstance, "zeta")
-	stack.destination(testInstance, "alpha")
+	zetaDestination := stack.destination(testInstance, "zeta")
+	alphaDestination := stack.destination(testInstance, "alpha")
 
 	stored := stack.check(testInstance, "nightly", "zeta", "alpha")
 
@@ -116,8 +116,8 @@ func TestCreateAndRead(testInstance *testing.T) {
 		testInstance.Fatalf("fresh check has ping/down fields set: %+v", stored)
 	}
 	want := []heartbeat.DestinationRef{
-		{Name: "alpha", Type: registry.TypeNtfy, Enabled: true},
-		{Name: "zeta", Type: registry.TypeNtfy, Enabled: true},
+		{ID: alphaDestination.ID, Name: "alpha", Type: registry.TypeNtfy, Enabled: true},
+		{ID: zetaDestination.ID, Name: "zeta", Type: registry.TypeNtfy, Enabled: true},
 	}
 	if !slices.Equal(stored.Destinations, want) {
 		testInstance.Fatalf("destinations = %+v, want %+v (name order)", stored.Destinations, want)

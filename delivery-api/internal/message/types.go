@@ -223,6 +223,12 @@ type Envelope struct {
 	// by route registration only (the app-key route), never decoded from a
 	// request body. The zero value is false, the fail-closed value: no hold.
 	Hold bool
+	// AllowPendingDestination lets a named send (ToDestination) to a destination
+	// with no URL yet create a delivery, which the worker then parks until the URL
+	// is filled. It is set only by heartbeat flush, never decoded from a request
+	// body. The zero value is false, the fail-closed value: such a send is refused
+	// with registry.ErrDestinationPending.
+	AllowPendingDestination bool
 }
 
 // DeliveryTarget is one resolved destination a message fans out to. The name

@@ -52,7 +52,8 @@ the VPS; person-service + admin UI are Cloudflare-native.
   tab). A check holds 0-20 destinations (a destination a check uses cannot be
   deleted); a `down` or `recovered` alert is one message per destination through the normal pipeline. With no
   destination, or none deliverable, the alert stays pending (flush clears it only after at least one deliverable
-  destination accepted it) and is counted in the readyz `unassigned_alerts` block. That count covers only checks
+  destination accepted it; an enabled pending destination with no URL yet counts as deliverable, so its alert
+  parks and clears, while a disabled one never counts; alerts are keyed per destination id) and is counted in the readyz `unassigned_alerts` block. That count covers only checks
   with no deliverable destination: an alert held solely because every deliverable destination permanently
   rejects the Submit (unknown, disabled at the registry, unsupported type at Submit) is not counted and shows up
   only in the throttled waiting log. `PATCH` with `"destinations":[]` clears them; omitted or `null` leaves them
@@ -267,7 +268,8 @@ the VPS; person-service + admin UI are Cloudflare-native.
   disabled (403 `operator_disabled`); a send to a destination with no URL yet is 409 `destination_pending`.
   A webhook or discord create with no URL secret now returns 201 as a pending row (the URL is filled
   later); the worker defers deliveries to a pending destination by a fixed backoff without spending an
-  attempt, and heartbeat alerts to it are skipped with a warning (interim until master Step 3).
+  attempt. Heartbeat alerts to an enabled pending destination are the one exception to the 409: they park as a
+  delivery and go out when the URL is filled.
 
 **Exposure and authentication.** delivery-api stays bound to `127.0.0.1:8300` and has two layers.
 Cloudflare Access is the network gate: it only says "some allowed service token", never which app. It is

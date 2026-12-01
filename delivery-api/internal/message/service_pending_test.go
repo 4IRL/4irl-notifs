@@ -32,6 +32,26 @@ func TestSubmitNamedSendToAPendingDestinationIsRefusedAndStoresNothing(testInsta
 	}
 }
 
+func TestResolveRouteDestinationsNamedSendToAPendingDestinationNeedsTheFlag(testInstance *testing.T) {
+	fixture := newServiceFixture()
+	fixture.resolver.result = []registry.ResolvedDestination{pendingWebhookDestination}
+	envelope := validEnvelope()
+	envelope.ToDestination = "waiting_webhook"
+
+	if _, err := fixture.service.resolveRouteDestinations(context.Background(), envelope); !errors.Is(err, registry.ErrDestinationPending) {
+		testInstance.Fatalf("flag false: err = %v, want ErrDestinationPending", err)
+	}
+	envelope.AllowPendingDestination = true
+	resolved, err := fixture.service.resolveRouteDestinations(context.Background(), envelope)
+	if err != nil {
+		testInstance.Fatalf("flag true: err = %v, want nil", err)
+	}
+	targets, targetsErr := fixture.service.routeTargets(envelope, resolved)
+	if targetsErr != nil || len(targets) != 1 || targets[0].DestinationName != "waiting_webhook" {
+		testInstance.Fatalf("flag true: targets = %+v, err = %v, want the pending destination as a target", targets, targetsErr)
+	}
+}
+
 func TestSubmitFanOutKeepsAPendingDestinationAsATarget(testInstance *testing.T) {
 	fixture := newServiceFixture()
 	fixture.resolver.result = []registry.ResolvedDestination{webhookDestination, pendingWebhookDestination}
