@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/pgutil"
+	"github.com/4IRL/4irl-notifs/delivery-api/internal/registry"
 )
 
 // maxInsertAttempts bounds the InsertMessage retry when the conflicting row is
@@ -492,6 +493,19 @@ func (store *PGStore) Replay(ctx context.Context, deliveryID int64, now time.Tim
 		}
 		if current.State != StateDead {
 			return ErrDeliveryNotDead
+		}
+		if current.DestinationID != nil {
+			// A destination with no URL yet (sealed_secrets IS NULL, including a
+			// disabled one) cannot take a replay: the delivery would only re-park.
+			var pending bool
+			if pendingErr := tx.QueryRow(ctx,
+				`SELECT sealed_secrets IS NULL FROM destinations WHERE id = $1`, *current.DestinationID,
+			).Scan(&pending); pendingErr != nil && !errors.Is(pendingErr, pgx.ErrNoRows) {
+				return pgutil.WrapDBError("replay delivery", pendingErr)
+			}
+			if pending {
+				return registry.ErrDestinationPending
+			}
 		}
 		if _, updateErr := tx.Exec(ctx,
 			`UPDATE message_deliveries SET
