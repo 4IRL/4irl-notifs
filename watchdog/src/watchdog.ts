@@ -1,10 +1,11 @@
 import { formatDuration, formatSince, truncateContent } from './format';
 import { decideHeld } from './held';
 import { PROBE_TIMEOUT_MS, discardBody, probeWithRetry } from './probe';
+import { buildReport, pushReport } from './report';
 import { readState, writeState } from './state';
 import type { StateRead } from './state';
 import { TARGETS } from './targets';
-import type { Env, ProbeResult, TargetState, WatchdogState } from './types';
+import type { Env, ProbeResult, ReportOutcome, TargetState, WatchdogState } from './types';
 
 /** The first run at or after this UTC hour on a new UTC date also posts the daily summary. */
 export const SUMMARY_HOUR_UTC = 16;
@@ -141,6 +142,9 @@ export async function runWatchdog({ env, now }: { env: Env; now: number }): Prom
   if (!env.CF_ACCESS_CLIENT_ID || !env.CF_ACCESS_CLIENT_SECRET) {
     console.warn('watchdog: Cloudflare Access credentials are not configured; Access-protected probes will fail');
   }
+  if (!env.WATCHDOG_REPORT_TOKEN) {
+    console.warn('watchdog: WATCHDOG_REPORT_TOKEN is not configured; run reports will not be pushed');
+  }
   for (const target of TARGETS) {
     if (target.tokenSecret !== undefined && !env[target.tokenSecret]) {
       console.warn(`watchdog: ${target.tokenSecret} is not configured; target ${target.id} will fail`);
@@ -224,13 +228,19 @@ export async function runWatchdog({ env, now }: { env: Env; now: number }): Prom
       kvWrite = (await writeState({ kv: env.WATCHDOG_STATE, serialized })) ? 'written' : 'failed';
     }
   } finally {
+    // Last outbound call of the run, and on every path (including both early returns), so a Discord
+    // or KV outage does not blank the admin card. pushReport never throws and is bounded by its timeout.
+    let report: ReportOutcome = 'skipped';
+    if (results.length > 0) {
+      report = await pushReport({ env, report: buildReport({ results, now }) });
+    }
     const states = Object.values(next.targets);
     const downCount = states.filter((state) => state.status === 'down').length;
     console.log(
       `watchdog: run state=${stateRead.kind === 'loaded' ? 'loaded' : stateRead.reason} ` +
         `up=${states.length - downCount} down=${downCount} transitions=${changeLines.length} ` +
         `discord=${discord} kv_write=${kvWrite} duration_ms=${Date.now() - startedAt} ` +
-        `held=${heldStatus} held_alert=${next.held === undefined ? 'closed' : 'open'}`,
+        `held=${heldStatus} held_alert=${next.held === undefined ? 'closed' : 'open'} report=${report}`,
     );
   }
 }

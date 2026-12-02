@@ -47,6 +47,9 @@ export const MIN_HEARTBEAT_DESTINATIONS = 0;
 export const MAX_ROUTE_DESTINATIONS = 20;
 
 const DESTINATION_TYPES = ['ntfy', 'discord', 'webhook'];
+// The hub never makes an ntfy row pending, so a runtime-registered entry cannot be ntfy.
+const RUNTIME_DESTINATION_TYPES = ['discord', 'webhook'];
+const DESTINATION_KINDS = ['business', 'health'];
 
 // Mirrors registry/validate.go's validateNtfyFields / validateDiscordFields /
 // validateWebhookFields allowed-key sets, minus the server-only rotation pair
@@ -141,8 +144,25 @@ function validateFieldMap(map, base, allowedKeys, requiredKeys, push, { allowSec
   }
 }
 
-function validateOwnedDestination(entry, base, { push, ownedNames, requirePrefix, prefixError }) {
-  const allowedKeys = ['name', 'type', 'config', 'secrets', 'enabled'];
+function validateKind(entry, base, push, { required }) {
+  if (!('kind' in entry)) {
+    if (required) push(pathKey(base, 'kind'), 'required');
+    return;
+  }
+  if (!DESTINATION_KINDS.includes(entry.kind)) {
+    push(pathKey(base, 'kind'), 'invalid kind (must be "business" or "health")');
+  }
+}
+
+function validateOwnedDestination(
+  entry,
+  base,
+  { push, ownedNames, runtimeNames, requirePrefix, prefixError },
+) {
+  const isRuntime = 'registered' in entry;
+  const allowedKeys = isRuntime
+    ? ['name', 'type', 'kind', 'registered', 'config', 'secrets', 'enabled']
+    : ['name', 'type', 'kind', 'config', 'secrets', 'enabled'];
   for (const key of Object.keys(entry)) {
     if (!allowedKeys.includes(key)) push(pathKey(base, key), 'unknown key');
   }
@@ -158,7 +178,28 @@ function validateOwnedDestination(entry, base, { push, ownedNames, requirePrefix
   if (nameOk) {
     if (ownedNames.has(name)) push(pathKey(base, 'name'), `duplicate destination name "${name}"`);
     ownedNames.add(name);
+    if (isRuntime) runtimeNames.add(name);
   }
+
+  if (isRuntime) {
+    if (entry.registered !== 'runtime') {
+      push(pathKey(base, 'registered'), 'must be "runtime"');
+    }
+    validateKind(entry, base, push, { required: true });
+    if (!RUNTIME_DESTINATION_TYPES.includes(entry.type)) {
+      push(pathKey(base, 'type'), 'invalid type (runtime destinations are discord or webhook)');
+    }
+    if ('secrets' in entry) {
+      push(
+        pathKey(base, 'secrets'),
+        'runtime destinations take no secrets; the URL is filled in the hub',
+      );
+    }
+    if ('config' in entry) push(pathKey(base, 'config'), 'runtime destinations take no config');
+    if ('enabled' in entry) push(pathKey(base, 'enabled'), 'runtime destinations take no enabled');
+    return;
+  }
+  validateKind(entry, base, push, { required: false });
 
   const type = entry.type;
   if (!DESTINATION_TYPES.includes(type)) {
@@ -222,11 +263,12 @@ function validateDestinationsArray(
   { push, requirePrefix, rejectPrefix, prefixErrorOwned, prefixErrorUse },
 ) {
   const ownedNames = new Set();
+  const runtimeNames = new Set();
   const useNames = new Set();
-  if (destinations === undefined) return { ownedNames, useNames };
+  if (destinations === undefined) return { ownedNames, runtimeNames, useNames };
   if (!Array.isArray(destinations)) {
     push('destinations', 'must be an array');
-    return { ownedNames, useNames };
+    return { ownedNames, runtimeNames, useNames };
   }
   destinations.forEach((entry, index) => {
     const base = pathIndex('destinations', index);
@@ -245,6 +287,7 @@ function validateDestinationsArray(
       validateOwnedDestination(entry, base, {
         push,
         ownedNames,
+        runtimeNames,
         requirePrefix,
         prefixError: prefixErrorOwned,
       });
@@ -252,7 +295,7 @@ function validateDestinationsArray(
       push(base, 'must have a "name" (owned destination) or "use" (shared reference)');
     }
   });
-  return { ownedNames, useNames };
+  return { ownedNames, runtimeNames, useNames };
 }
 
 function validateDestinationRefs(names, base, { push, knownNames, min, optional = false }) {
@@ -384,7 +427,10 @@ function validateHeartbeatsArray(heartbeats, { push, knownNames }) {
   return names;
 }
 
-function validateEnvironments(environments, { push, heartbeatNames, ownedDestinationNames }) {
+function validateEnvironments(
+  environments,
+  { push, heartbeatNames, ownedDestinationNames, runtimeDestinationNames },
+) {
   if (environments === undefined) return;
   if (!isPlainObject(environments)) {
     push('environments', 'must be an object');
@@ -456,6 +502,13 @@ function validateEnvironments(environments, { push, heartbeatNames, ownedDestina
           for (const key of Object.keys(override)) {
             if (key !== 'enabled') push(pathKey(destBase, key), 'unknown key');
           }
+          if (runtimeDestinationNames.has(name)) {
+            push(
+              destBase,
+              `runtime destination "${name}" cannot be overridden; the URL holder owns its state`,
+            );
+            continue;
+          }
           if ('enabled' in override && typeof override.enabled !== 'boolean') {
             push(pathKey(destBase, 'enabled'), 'must be a boolean');
           }
@@ -485,7 +538,7 @@ function validateAppManifest(json, { push, fileName }) {
   }
 
   const prefix = appIdValid ? `${appId}_` : null;
-  const { ownedNames, useNames } = validateDestinationsArray(json.destinations, {
+  const { ownedNames, runtimeNames, useNames } = validateDestinationsArray(json.destinations, {
     push,
     requirePrefix: (name) => (prefix ? name.startsWith(prefix) : true),
     rejectPrefix: (name) => (prefix ? name.startsWith(prefix) : false),
@@ -504,6 +557,7 @@ function validateAppManifest(json, { push, fileName }) {
     push,
     heartbeatNames,
     ownedDestinationNames: ownedNames,
+    runtimeDestinationNames: runtimeNames,
   });
 }
 
@@ -745,6 +799,18 @@ export function resolveManifest(manifest, { env = process.env, envName } = {}) {
       continue;
     }
     const name = entry.name;
+    if (entry.registered === 'runtime') {
+      resolvedDestinations.push({
+        name,
+        type: entry.type,
+        kind: entry.kind,
+        runtime: true,
+        enabled: null,
+        config: {},
+        secrets: {},
+      });
+      continue;
+    }
     const enabledOverride = envOverrides?.destinations?.[name]?.enabled;
     const enabled = enabledOverride !== undefined ? enabledOverride : (entry.enabled ?? true);
     const config = { ...(entry.config ?? {}) };
@@ -758,7 +824,15 @@ export function resolveManifest(manifest, { env = process.env, envName } = {}) {
       }
       secrets[key] = value;
     }
-    resolvedDestinations.push({ name, type: entry.type, config, secrets, enabled });
+    resolvedDestinations.push({
+      name,
+      type: entry.type,
+      kind: entry.kind ?? null,
+      runtime: false,
+      config,
+      secrets,
+      enabled,
+    });
   }
   if (missingVars.size > 0) {
     throw new Error(`missing secret env var(s): ${[...missingVars].sort().join(', ')}`);

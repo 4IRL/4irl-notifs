@@ -308,16 +308,42 @@ func TestUpdateRecordsLastChangeAndKind(testInstance *testing.T) {
 	requireValidationError(testInstance, "unknown kind on app patch", appKindErr, "invalid kind")
 }
 
-func TestAppPatchRecordsAppAsLastChangerAndTurnsManifestDeclaredOn(testInstance *testing.T) {
+func TestMarkerOnlyAppPatchTurnsManifestDeclaredOnAndKeepsLastChange(testInstance *testing.T) {
 	fixture, _ := newPendingFixture(testInstance)
 	fixture.createAppWebhook(testInstance, appA, "app_a_hook")
+	before := fixture.store.destinations["app_a_hook"]
+	fixture.service.now = func() time.Time { return pendingFixtureClock.Add(time.Hour) }
 	declared := true
 
 	view, err := fixture.service.UpdateAppDestination(context.Background(), appA, "app_a_hook",
 		DestinationPatch{ManifestDeclared: &declared})
 
-	if err != nil || view.LastChangedBy != ActorApp {
-		testInstance.Fatalf("last_changed_by = %q err %v, want app", view.LastChangedBy, err)
+	if err != nil || !view.ManifestDeclared {
+		testInstance.Fatalf("view manifest_declared = %v err %v, want true", view.ManifestDeclared, err)
+	}
+	stored := fixture.store.destinations["app_a_hook"]
+	if !stored.ManifestDeclared {
+		testInstance.Fatal("manifest_declared was not turned on")
+	}
+	if stored.LastChangedBy != before.LastChangedBy || !stored.LastChangedAt.Equal(before.LastChangedAt) {
+		testInstance.Fatalf("last change = %q at %v, want unchanged %q at %v",
+			stored.LastChangedBy, stored.LastChangedAt, before.LastChangedBy, before.LastChangedAt)
+	}
+}
+
+func TestAppPatchWithAnotherFieldRecordsAppAsLastChanger(testInstance *testing.T) {
+	fixture, _ := newPendingFixture(testInstance)
+	fixture.createAppWebhook(testInstance, appA, "app_a_hook")
+	changeTime := pendingFixtureClock.Add(time.Hour)
+	fixture.service.now = func() time.Time { return changeTime }
+	declared, enabled := true, false
+
+	view, err := fixture.service.UpdateAppDestination(context.Background(), appA, "app_a_hook",
+		DestinationPatch{ManifestDeclared: &declared, Enabled: &enabled})
+
+	if err != nil || view.LastChangedBy != ActorApp || !view.LastChangedAt.Equal(changeTime) {
+		testInstance.Fatalf("last change = %q at %v err %v, want app at %v",
+			view.LastChangedBy, view.LastChangedAt, err, changeTime)
 	}
 	if !fixture.store.destinations["app_a_hook"].ManifestDeclared {
 		testInstance.Fatal("manifest_declared was not turned on")

@@ -11,6 +11,7 @@ import {
   MORNING,
   NTFY_URL,
   PROVISIONING_URL,
+  REPORT_URL,
   URLS4IRL_URL,
   WEBHOOK_URL,
   buildEnv,
@@ -72,6 +73,7 @@ async function run({ at, routes, kvOptions }: { at: number; routes: Routes; kvOp
   const stub = stubFetch(routes);
   const kv = spyKv(kvOptions);
   await runScheduled({ at, workerEnv: buildEnv({ kv: kv.kv }) });
+  expect(stub.callsTo(REPORT_URL)).toHaveLength(1);
   return { stub, kv };
 }
 
@@ -83,6 +85,7 @@ describe('quiet runs', () => {
   it('records an up target silently on first run, then does nothing while nothing changes', async () => {
     const first = await run({ at: MORNING, routes: healthyRoutes(MORNING) });
     expect(first.stub.discordPosts()).toHaveLength(0);
+    expect(first.stub.callsTo(REPORT_URL)).toHaveLength(1);
     expect(first.kv.get).toHaveBeenCalledTimes(1);
     expect(first.kv.put).toHaveBeenCalledTimes(1);
     const stored = await readStoredState();
@@ -560,6 +563,7 @@ describe('Access headers and secrets', () => {
       },
       urls4irl: downDelivery(500),
       discord: () => new Response('denied', { status: 500 }),
+      report: () => new Response('denied', { status: 500 }),
     };
     const { stub } = await run({ at: MORNING, routes, kvOptions: { getThrows: true } });
     const everything = JSON.stringify(stub.discordPosts()) + consoleOutput();
@@ -858,7 +862,7 @@ describe('probe and run logging', () => {
     await run({ at: MORNING, routes: healthyRoutes(MORNING) });
     expect(logLines()).toContainEqual(
       expect.stringMatching(
-        /^watchdog: run state=loaded up=4 down=0 transitions=0 discord=none kv_write=written duration_ms=\d+ held=absent held_alert=closed$/,
+        /^watchdog: run state=loaded up=4 down=0 transitions=0 discord=none kv_write=written duration_ms=\d+ held=absent held_alert=closed report=pushed$/,
       ),
     );
     logSpy.mockClear();
@@ -878,7 +882,7 @@ describe('probe and run logging', () => {
     await run({ at: MORNING, routes });
     expect(logLines()).toContainEqual(
       expect.stringMatching(
-        /^watchdog: run state=loaded up=3 down=1 transitions=1 discord=failed kv_write=skipped duration_ms=\d+ held=absent held_alert=closed$/,
+        /^watchdog: run state=loaded up=3 down=1 transitions=1 discord=failed kv_write=skipped duration_ms=\d+ held=absent held_alert=closed report=pushed$/,
       ),
     );
   });
@@ -1259,13 +1263,13 @@ describe('held messages', () => {
     await run({ at: day(9), routes: healthyRoutes(day(9)) });
     logSpy.mockClear();
     await run({ at: day(10), routes: withHeld(day(10), heldBlock()) });
-    expect(logLines()).toContainEqual(expect.stringMatching(/^watchdog: run .* held=ok held_alert=open$/));
+    expect(logLines()).toContainEqual(expect.stringMatching(/^watchdog: run .* held=ok held_alert=open report=pushed$/));
     logSpy.mockClear();
     await run({ at: day(10, 5), routes: withHeld(day(10, 5), heldBlock({ stale: true })) });
-    expect(logLines()).toContainEqual(expect.stringMatching(/^watchdog: run .* held=stale held_alert=open$/));
+    expect(logLines()).toContainEqual(expect.stringMatching(/^watchdog: run .* held=stale held_alert=open report=pushed$/));
     logSpy.mockClear();
     await run({ at: day(10, 10), routes: withHeld(day(10, 10), heldBlock()), kvOptions: { getThrows: true } });
-    expect(logLines()).toContainEqual(expect.stringMatching(/^watchdog: run .* held=none held_alert=closed$/));
+    expect(logLines()).toContainEqual(expect.stringMatching(/^watchdog: run .* held=none held_alert=closed report=pushed$/));
   });
 
   it('never puts the webhook URL or Access secrets in held lines', async () => {

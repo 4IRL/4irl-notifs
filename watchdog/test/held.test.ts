@@ -7,6 +7,7 @@ import {
   DELIVERY_URL,
   MINUTE,
   MORNING,
+  REPORT_URL,
   buildEnv,
   healthyDelivery,
   healthyRoutes,
@@ -195,6 +196,7 @@ describe('held block probe', () => {
     expect(withHeld.discordPosts()[0]?.content).toContain('HELD');
     expect(withHeld.discordPosts()[0]?.content).not.toContain('DOWN');
     expect(withHeld.callsTo(DELIVERY_URL)).toHaveLength(1);
+    expect(withHeld.callsTo(REPORT_URL)).toHaveLength(1);
     expect(kv.put).toHaveBeenCalledTimes(1);
     const stored = await readStoredState();
     expect(Object.keys(stored ?? {})).toEqual(['version', 'targets', 'last_summary_date', 'held']);

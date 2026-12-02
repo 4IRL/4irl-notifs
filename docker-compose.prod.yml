@@ -203,6 +203,9 @@ services:
       # Internal credential delivery-api sends to provisioning-api, read from the same persistent file
       # secret provisioning-api uses. LOCKSTEP: keep in sync with docker-compose.yml.
       - DELIVERY_PROVISIONING_CREDENTIAL_FILE=/run/secrets/PROVISIONING_INTERNAL_CREDENTIAL
+      # Bearer token the external watchdog Worker sends on POST /v1/watchdog/report, read from the
+      # persistent file secret (written by the deploy pipeline). LOCKSTEP: docker-compose.yml.
+      - DELIVERY_WATCHDOG_REPORT_TOKEN_FILE=/run/secrets/WATCHDOG_REPORT_TOKEN
       # Per-app cap on scheduled (deliver_at) messages; a new scheduled submit over it is a 429. The
       # default must equal the code default (message.DefaultMaxScheduledPerApp). LOCKSTEP: keep in
       # sync with docker-compose.yml.
@@ -239,6 +242,7 @@ services:
       - DELIVERY_MASTER_KEY
       - DELIVERY_MASTER_KEY_PREVIOUS
       - PROVISIONING_INTERNAL_CREDENTIAL
+      - WATCHDOG_REPORT_TOKEN
       - PERSON_SERVICE_ACCESS_CLIENT_ID
       - PERSON_SERVICE_ACCESS_CLIENT_SECRET
     depends_on:
@@ -288,3 +292,7 @@ secrets:
   # sends it), so it cannot be a deleted-after-up ./secrets/ file.
   PROVISIONING_INTERNAL_CREDENTIAL:
     file: ./secrets-persistent/PROVISIONING_INTERNAL_CREDENTIAL
+  # Persistent: delivery-api reads it on every restart to authenticate the watchdog Worker's report
+  # push; the deploy pipeline writes it from the WATCHDOG_REPORT_TOKEN GitHub secret.
+  WATCHDOG_REPORT_TOKEN:
+    file: ./secrets-persistent/WATCHDOG_REPORT_TOKEN

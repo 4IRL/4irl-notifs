@@ -980,3 +980,153 @@ describe('backup.env is written by the stack deploy', () => {
     }
   });
 });
+
+const WATCHDOG_DEV_TOKEN = '0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9';
+
+function assertWatchdogTokenDeployRules(deployText, buildText, composeText, devComposeText) {
+  const deploy = stripComments(deployText);
+  assert.ok(
+    /^ {6}WATCHDOG_REPORT_TOKEN:\n {8}required: true/m.test(deployText),
+    'WATCHDOG_REPORT_TOKEN is a required workflow_call secret',
+  );
+  assert.ok(
+    buildText.includes('WATCHDOG_REPORT_TOKEN: ${{ secrets.WATCHDOG_REPORT_TOKEN }}'),
+    'WATCHDOG_REPORT_TOKEN is passed through by prod-build-and-deploy.yml',
+  );
+  const validate = deploy.indexOf('- name: Validate WATCHDOG_REPORT_TOKEN secret');
+  assert.ok(validate >= 0, 'a runner-side validate step exists');
+  const sshPositions = ['- name: Install SSH key', 'ssh -T', 'scp']
+    .map((marker) => deploy.indexOf(marker))
+    .filter((position) => position >= 0);
+  assert.ok(
+    validate < Math.min(...sshPositions),
+    'the token is validated before the first ssh step',
+  );
+  assert.ok(
+    deploy.includes('=~ ^[0-9a-f]{64}$ ]]') && deploy.includes('"${WATCHDOG_REPORT_TOKEN}" =~'),
+    'format is checked',
+  );
+  assert.ok(
+    deploy.includes(`"\${WATCHDOG_REPORT_TOKEN}" == "${WATCHDOG_DEV_TOKEN}"`),
+    'the public local-dev value is rejected',
+  );
+  assert.ok(
+    deploy.includes('WATCHDOG_REPORT_TOKEN_VALUE="${{ secrets.WATCHDOG_REPORT_TOKEN }}"'),
+    'the token is interpolated into the ssh script',
+  );
+  assert.ok(
+    deploy.includes(
+      'printf "%s" "${WATCHDOG_REPORT_TOKEN_VALUE}" > ./secrets-persistent/WATCHDOG_REPORT_TOKEN;',
+    ),
+    'the token file is written with printf',
+  );
+  assert.ok(
+    deploy.includes('[ -s ./secrets-persistent/WATCHDOG_REPORT_TOKEN ]'),
+    'an empty token file aborts the deploy',
+  );
+  assert.ok(
+    composeText.includes(
+      'DELIVERY_WATCHDOG_REPORT_TOKEN_FILE=/run/secrets/WATCHDOG_REPORT_TOKEN',
+    ) && !/DELIVERY_WATCHDOG_REPORT_TOKEN\s*[=:]/.test(composeText),
+    'prod compose reads the token only as a file secret',
+  );
+  assert.ok(
+    /^ {6}- WATCHDOG_REPORT_TOKEN$/m.test(composeText),
+    'delivery-api lists WATCHDOG_REPORT_TOKEN in its secrets',
+  );
+  assert.ok(
+    /^ {2}WATCHDOG_REPORT_TOKEN:\n {4}file: \.\/secrets-persistent\/WATCHDOG_REPORT_TOKEN$/m.test(
+      composeText,
+    ),
+    'the top-level secret reads ./secrets-persistent/WATCHDOG_REPORT_TOKEN',
+  );
+  assert.ok(
+    devComposeText.includes(WATCHDOG_DEV_TOKEN),
+    'the local compose uses the public dev token the deploy rejects',
+  );
+}
+
+describe('the watchdog report token is deployed from a GitHub secret', () => {
+  const COMPOSE_PROD = readRepo('docker-compose.prod.yml');
+  const COMPOSE_DEV = readRepo('docker-compose.yml');
+  const assertWatchdogTokenDeploy = (
+    deployText,
+    buildText,
+    composeText,
+    devComposeText = COMPOSE_DEV,
+  ) => assertWatchdogTokenDeployRules(deployText, buildText, composeText, devComposeText);
+
+  it('is passed through, validated before ssh, and written to a persistent file', () => {
+    assertWatchdogTokenDeploy(DEPLOY, BUILD_AND_DEPLOY, COMPOSE_PROD);
+  });
+
+  it('control: the rules fail on violating fixtures', () => {
+    assertFails(assertWatchdogTokenDeploy, DEPLOY, BUILD_AND_DEPLOY, COMPOSE_PROD, '');
+    assertFails(
+      assertWatchdogTokenDeploy,
+      DEPLOY,
+      BUILD_AND_DEPLOY,
+      mutate(COMPOSE_PROD, '      - WATCHDOG_REPORT_TOKEN\n', ''),
+    );
+    assertFails(
+      assertWatchdogTokenDeploy,
+      DEPLOY,
+      BUILD_AND_DEPLOY,
+      mutate(COMPOSE_PROD, 'file: ./secrets-persistent/WATCHDOG_REPORT_TOKEN', 'file: ./x'),
+    );
+    assertFails(
+      assertWatchdogTokenDeploy,
+      DEPLOY,
+      BUILD_AND_DEPLOY,
+      `${COMPOSE_PROD}\n      DELIVERY_WATCHDOG_REPORT_TOKEN: inline\n`,
+    );
+    assertFails(
+      assertWatchdogTokenDeploy,
+      DEPLOY,
+      mutate(BUILD_AND_DEPLOY, 'WATCHDOG_REPORT_TOKEN: ${{ secrets.WATCHDOG_REPORT_TOKEN }}', ''),
+      COMPOSE_PROD,
+    );
+    assertFails(
+      assertWatchdogTokenDeploy,
+      mutate(
+        DEPLOY,
+        '- name: Validate WATCHDOG_REPORT_TOKEN secret',
+        '- name: Check WATCHDOG token',
+      ),
+      BUILD_AND_DEPLOY,
+      COMPOSE_PROD,
+    );
+    const validateStart = DEPLOY.indexOf('      - name: Validate WATCHDOG_REPORT_TOKEN secret');
+    const sshStart = DEPLOY.indexOf('      - name: Install SSH key');
+    const validateBlock = DEPLOY.slice(validateStart, sshStart);
+    const reordered =
+      DEPLOY.slice(0, validateStart) +
+      DEPLOY.slice(sshStart).replace(
+        '      - name: Deploy Docker Compose Stack',
+        `${validateBlock}      - name: Deploy Docker Compose Stack`,
+      );
+    assertFails(assertWatchdogTokenDeploy, reordered, BUILD_AND_DEPLOY, COMPOSE_PROD);
+    assertFails(
+      assertWatchdogTokenDeploy,
+      mutate(DEPLOY, `== "${WATCHDOG_DEV_TOKEN}"`, '== "x"'),
+      BUILD_AND_DEPLOY,
+      COMPOSE_PROD,
+    );
+    assertFails(
+      assertWatchdogTokenDeploy,
+      mutate(
+        DEPLOY,
+        'printf "%s" "${WATCHDOG_REPORT_TOKEN_VALUE}" > ./secrets-persistent/WATCHDOG_REPORT_TOKEN;',
+        'true;',
+      ),
+      BUILD_AND_DEPLOY,
+      COMPOSE_PROD,
+    );
+    assertFails(
+      assertWatchdogTokenDeploy,
+      DEPLOY,
+      BUILD_AND_DEPLOY,
+      `${COMPOSE_PROD}\n      - DELIVERY_WATCHDOG_REPORT_TOKEN=inline\n`,
+    );
+  });
+});

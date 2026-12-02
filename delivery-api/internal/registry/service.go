@@ -665,6 +665,12 @@ func (service *Service) applyDestinationPatch(
 			return StoredDestination{}, err
 		}
 	}
+	markerOnly := patch.ManifestDeclared != nil && patch.Kind == nil && patch.Enabled == nil &&
+		patch.Config == nil && patch.Secrets == nil
+	if markerOnly {
+		// A marker-only patch is bookkeeping, not a change to the row's content.
+		return current, nil
+	}
 	current.LastChangedBy = actor
 	current.LastChangedAt = service.now()
 	return current, nil
@@ -782,24 +788,25 @@ func (service *Service) destinationView(ctx context.Context, stored StoredDestin
 		state = StatePending
 	}
 	return DestinationView{
-		ID:             stored.ID,
-		Name:           stored.Name,
-		Type:           stored.Type,
-		State:          state,
-		Pending:        stored.Pending(),
-		Kind:           stored.Kind,
-		Enabled:        stored.Enabled,
-		DisabledReason: stored.DisabledReason,
-		FilledBy:       stored.FilledBy,
-		DisabledBy:     stored.DisabledBy,
-		LastChangedBy:  stored.LastChangedBy,
-		LastChangedAt:  stored.LastChangedAt,
-		Config:         cloneMap(stored.Config),
-		Secrets:        maskedSecrets,
-		OwnerKind:      stored.OwnerKind,
-		OwnerAppID:     stored.OwnerAppID,
-		CreatedAt:      stored.CreatedAt,
-		UpdatedAt:      stored.UpdatedAt,
+		ID:               stored.ID,
+		Name:             stored.Name,
+		Type:             stored.Type,
+		State:            state,
+		Pending:          stored.Pending(),
+		Kind:             stored.Kind,
+		Enabled:          stored.Enabled,
+		DisabledReason:   stored.DisabledReason,
+		FilledBy:         stored.FilledBy,
+		DisabledBy:       stored.DisabledBy,
+		LastChangedBy:    stored.LastChangedBy,
+		LastChangedAt:    stored.LastChangedAt,
+		Config:           cloneMap(stored.Config),
+		Secrets:          maskedSecrets,
+		OwnerKind:        stored.OwnerKind,
+		OwnerAppID:       stored.OwnerAppID,
+		ManifestDeclared: stored.ManifestDeclared,
+		CreatedAt:        stored.CreatedAt,
+		UpdatedAt:        stored.UpdatedAt,
 	}
 }
 

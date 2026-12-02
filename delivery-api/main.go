@@ -42,6 +42,7 @@ import (
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/secretenv"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/sink"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/transport"
+	"github.com/4IRL/4irl-notifs/delivery-api/internal/watchdogreport"
 	"github.com/4IRL/4irl-notifs/delivery-api/migrations"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -56,6 +57,11 @@ const (
 	// provisioningCredentialEnv names the secret holding the internal credential provisioning-api requires
 	// (resolved through secretenv, so DELIVERY_PROVISIONING_CREDENTIAL_FILE works in production).
 	provisioningCredentialEnv = "DELIVERY_PROVISIONING_CREDENTIAL"
+	// watchdogReportTokenEnv names the secret holding the bearer token the watchdog Worker presents to
+	// POST /v1/watchdog/report (resolved through secretenv, so DELIVERY_WATCHDOG_REPORT_TOKEN_FILE works).
+	watchdogReportTokenEnv = "DELIVERY_WATCHDOG_REPORT_TOKEN"
+	// minWatchdogReportTokenBytes is the shortest token accepted; a shorter one is treated as unset.
+	minWatchdogReportTokenBytes = 32
 	// personServiceURLEnv names the env var holding the person-service origin used to register an approved app.
 	personServiceURLEnv = "PERSON_SERVICE_URL"
 	// personServiceAccessIDEnv and personServiceAccessSecretEnv name the Cloudflare Access service token secrets
@@ -154,6 +160,28 @@ func buildProvisionClient(provisioningURL string, resolveSecret func(string) (st
 		return nil, nil
 	}
 	return provisionclient.New(provisionclient.Config{BaseURL: provisioningURL, Credential: credential}), nil
+}
+
+// resolveWatchdogReportToken returns the watchdog report token, or "" (unset: the route answers 503, fail
+// closed) when it is unset, unreadable or shorter than minWatchdogReportTokenBytes. The value is never logged,
+// only its length.
+func resolveWatchdogReportToken(resolveSecret func(string) (string, error), logger *slog.Logger) string {
+	raw, resolveErr := resolveSecret(watchdogReportTokenEnv)
+	if resolveErr != nil {
+		// The resolver error names the variable and the file path, never the secret value.
+		logger.Error("watchdog report token unreadable; reports disabled", "error", resolveErr)
+		return ""
+	}
+	token := strings.TrimSpace(raw)
+	if token == "" {
+		return ""
+	}
+	if len(token) < minWatchdogReportTokenBytes {
+		logger.Error("watchdog report token too short; reports disabled",
+			"env", watchdogReportTokenEnv, "length", len(token), "min_length", minWatchdogReportTokenBytes)
+		return ""
+	}
+	return token
 }
 
 // buildRegistrar returns the people-directory registrar used when the operator approves an app, or a nil
@@ -509,6 +537,8 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 		HeldSummary:          messageStore,
 		UnassignedAlerts:     heartbeatStore,
 		ParkedTTLDays:        dispatch.DefaultHeldTTLDays,
+		WatchdogReports:      watchdogreport.NewPGStore(pool),
+		WatchdogReportToken:  resolveWatchdogReportToken(secretenv.Resolve, logger),
 	}).Handler()
 
 	listenAddress := envOrDefault("LISTEN_ADDRESS", defaultListenAddress)

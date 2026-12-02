@@ -55,6 +55,11 @@ on:
       # rotating it also needs a manual `up -d --force-recreate provisioning-api delivery-api`.
       PROVISIONING_INTERNAL_CREDENTIAL:
         required: true
+      # Required: exactly 64 lowercase hex (`openssl rand -hex 32`), validated on the runner first.
+      # Bearer token the external watchdog Worker sends to delivery-api's POST /v1/watchdog/report
+      # (set the same value on the Worker with `wrangler secret put WATCHDOG_REPORT_TOKEN`).
+      WATCHDOG_REPORT_TOKEN:
+        required: true
       # Nightly backup credentials, optional as a group. All five set: the deploy renders
       # ./secrets-persistent/backup.env (site-ops user, 0600) that the root backup job reads. None set: the file
       # is left as is. A partial set aborts the deploy on the runner first. Values must not contain quotes, `$`,
@@ -159,6 +164,20 @@ jobs:
             exit 1
           fi
 
+      - name: Validate WATCHDOG_REPORT_TOKEN secret
+        env:
+          WATCHDOG_REPORT_TOKEN: ${{ secrets.WATCHDOG_REPORT_TOKEN }}
+        run: |
+          if ! [[ "${WATCHDOG_REPORT_TOKEN}" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "WATCHDOG_REPORT_TOKEN secret must be exactly 64 lowercase hex characters (openssl rand -hex 32); nothing was copied or changed on the VPS"
+            exit 1
+          fi
+          # The public local-dev value (docker-compose.yml) must never become the production token.
+          if [[ "${WATCHDOG_REPORT_TOKEN}" == "0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9" ]]; then
+            echo "WATCHDOG_REPORT_TOKEN secret is the public local-dev value; generate a fresh one with openssl rand -hex 32; nothing was copied or changed on the VPS"
+            exit 1
+          fi
+
       - name: Install SSH key
         run: |
           mkdir -p ~/.ssh
@@ -239,6 +258,7 @@ jobs:
           DELIVERY_MASTER_KEY_VALUE="${{ secrets.DELIVERY_MASTER_KEY }}";
           DELIVERY_MASTER_KEY_PREVIOUS_VALUE="${{ secrets.DELIVERY_MASTER_KEY_PREVIOUS }}";
           PROVISIONING_INTERNAL_CREDENTIAL_VALUE="${{ secrets.PROVISIONING_INTERNAL_CREDENTIAL }}";
+          WATCHDOG_REPORT_TOKEN_VALUE="${{ secrets.WATCHDOG_REPORT_TOKEN }}";
           PERSON_SERVICE_ACCESS_CLIENT_ID_VALUE="${{ secrets.PERSON_SERVICE_ACCESS_CLIENT_ID }}";
           PERSON_SERVICE_ACCESS_CLIENT_SECRET_VALUE="${{ secrets.PERSON_SERVICE_ACCESS_CLIENT_SECRET }}";
           BACKUP_RESTIC_REPOSITORY_VALUE="${{ secrets.BACKUP_RESTIC_REPOSITORY }}";
@@ -269,6 +289,9 @@ jobs:
           printf "%s" "${PROVISIONING_INTERNAL_CREDENTIAL_VALUE}" > ./secrets-persistent/PROVISIONING_INTERNAL_CREDENTIAL;
           chmod 644 ./secrets-persistent/PROVISIONING_INTERNAL_CREDENTIAL;
           [ -s ./secrets-persistent/PROVISIONING_INTERNAL_CREDENTIAL ] || { echo "PROVISIONING_INTERNAL_CREDENTIAL file is empty after write; aborting"; exit 1; };
+          printf "%s" "${WATCHDOG_REPORT_TOKEN_VALUE}" > ./secrets-persistent/WATCHDOG_REPORT_TOKEN;
+          chmod 644 ./secrets-persistent/WATCHDOG_REPORT_TOKEN;
+          [ -s ./secrets-persistent/WATCHDOG_REPORT_TOKEN ] || { echo "WATCHDOG_REPORT_TOKEN file is empty after write; aborting"; exit 1; };
 
           if [ -n "${BACKUP_RESTIC_REPOSITORY_VALUE}" ]; then
             [ -n "${BACKUP_RESTIC_PASSWORD_VALUE}" ] && [ -n "${BACKUP_R2_ACCESS_KEY_ID_VALUE}" ] && [ -n "${BACKUP_R2_SECRET_ACCESS_KEY_VALUE}" ] && [ -n "${BACKUP_DISCORD_WEBHOOK_VALUE}" ] || { echo "BACKUP_* secrets are only partly set; aborting"; exit 1; };

@@ -284,6 +284,40 @@ export interface HeldFailuresList {
   total: number;
 }
 
+/** One probed target in the watchdog's latest report. */
+export interface WatchdogTarget {
+  id: string;
+  ok: boolean;
+  detail: string | null;
+  httpStatus: number | null;
+  durationMs: number | null;
+}
+
+/** The watchdog's latest report; `reportedAt`/`runAt` are null when never reported. */
+export interface WatchdogStatus {
+  reportedAt: string | null;
+  runAt: string | null;
+  stale: boolean;
+  staleAfterSeconds: number;
+  targets: WatchdogTarget[];
+}
+
+interface WatchdogTargetWire {
+  id: string;
+  ok: boolean;
+  detail: string | null;
+  http_status: number | null;
+  duration_ms: number | null;
+}
+
+interface WatchdogStatusWire {
+  reported_at: string | null;
+  run_at: string | null;
+  stale: boolean;
+  stale_after_seconds: number;
+  targets: WatchdogTargetWire[] | null;
+}
+
 interface HeldAppWire {
   app_id: string;
   count: number;
@@ -621,6 +655,7 @@ export interface DeliveryApiClient {
     params: CancelScheduledMessageParams,
   ): Promise<CancelScheduledMessageResult>;
   getHeldMessages(): Promise<HeldMessages>;
+  getWatchdogStatus(): Promise<WatchdogStatus>;
   listHeldFailures(): Promise<HeldFailuresList>;
   listHeartbeats(): Promise<HeartbeatCheck[]>;
   createHeartbeat(params: CreateHeartbeatParams): Promise<HeartbeatCheck>;
@@ -659,6 +694,7 @@ interface DestinationWire extends OwnerWire {
   state: string;
   pending: boolean;
   kind: string;
+  manifest_declared: boolean;
   filled_by: string | null;
   disabled_by: string | null;
   last_changed_by: string;
@@ -1205,6 +1241,46 @@ function mapHeldMessages(payload: unknown): HeldMessages {
   };
 }
 
+function mapWatchdogTarget(item: unknown): WatchdogTarget {
+  const wire = requireObject({
+    payload: item,
+    what: 'watchdog target',
+  }) as Partial<WatchdogTargetWire>;
+  if (typeof wire.id !== 'string') {
+    throw new Error('watchdog target: malformed response');
+  }
+  return {
+    id: wire.id,
+    ok: wire.ok === true,
+    detail: typeof wire.detail === 'string' ? wire.detail : null,
+    httpStatus: typeof wire.http_status === 'number' ? wire.http_status : null,
+    durationMs: typeof wire.duration_ms === 'number' ? wire.duration_ms : null,
+  };
+}
+
+/** Fails closed: an unparseable timestamp reads as never reported, and only an explicit
+ *  `stale: false` with a valid `reported_at` counts as fresh. */
+function mapWatchdogStatus(payload: unknown): WatchdogStatus {
+  const wire = requireObject({ payload, what: 'watchdog status' }) as Partial<WatchdogStatusWire>;
+  const reportedAt =
+    typeof wire.reported_at === 'string' && !Number.isNaN(Date.parse(wire.reported_at))
+      ? wire.reported_at
+      : null;
+  return {
+    reportedAt,
+    runAt:
+      typeof wire.run_at === 'string' && !Number.isNaN(Date.parse(wire.run_at))
+        ? wire.run_at
+        : null,
+    stale: wire.stale !== false || reportedAt === null,
+    staleAfterSeconds:
+      typeof wire.stale_after_seconds === 'number' && Number.isFinite(wire.stale_after_seconds)
+        ? wire.stale_after_seconds
+        : 0,
+    targets: Array.isArray(wire.targets) ? wire.targets.map(mapWatchdogTarget) : [],
+  };
+}
+
 function mapHeldFailures(payload: unknown): HeldFailuresList {
   const wire = requireObject({ payload, what: 'held failures' }) as Partial<HeldFailuresWire>;
   const failures = requireList<HeldFailureWire>({ value: wire.failures, what: 'held failures' });
@@ -1626,6 +1702,10 @@ export function createDeliveryApiClient({
 
     async getHeldMessages(): Promise<HeldMessages> {
       return mapHeldMessages(await request({ path: '/v1/admin/held-messages', method: 'GET' }));
+    },
+
+    async getWatchdogStatus(): Promise<WatchdogStatus> {
+      return mapWatchdogStatus(await request({ path: '/v1/admin/watchdog', method: 'GET' }));
     },
 
     async listHeldFailures(): Promise<HeldFailuresList> {

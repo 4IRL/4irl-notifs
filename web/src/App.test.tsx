@@ -118,6 +118,13 @@ function buildFakeDeliveryClient(overrides: Partial<DeliveryApiClient> = {}): De
     getHeldMessages: vi
       .fn()
       .mockResolvedValue({ apps: [], unassignedChecks: [], unassignedTotal: 0 }),
+    getWatchdogStatus: vi.fn().mockResolvedValue({
+      reportedAt: null,
+      runAt: null,
+      stale: true,
+      staleAfterSeconds: 900,
+      targets: [],
+    }),
     listHeldFailures: vi.fn().mockResolvedValue({ items: [], total: 0 }),
     ...overrides,
   };
@@ -1388,6 +1395,88 @@ describe('App tabs', () => {
     await user.click(tab(strings.tabRouting));
     await settle();
     expect(deliveryClient.getReadiness).toHaveBeenCalledTimes(2);
+  });
+
+  it('renders the watchdog card on the Overview landing with one status load, and not on Routing', async () => {
+    const user = userEvent.setup();
+    const deliveryClient = buildFakeDeliveryClient();
+    render(<App client={buildFakeClient()} deliveryClient={deliveryClient} destinationsEnabled />);
+
+    expect(await screen.findByRole('heading', { name: strings.watchdogHeading })).toBeVisible();
+    await waitFor(() => expect(deliveryClient.getWatchdogStatus).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText(strings.watchdogPillNoReport)).toBeInTheDocument();
+
+    await user.click(tab(strings.tabRouting));
+    expect(await screen.findByText(strings.destinationsEmpty)).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: strings.watchdogHeading })).toBeNull();
+    expect(deliveryClient.getWatchdogStatus).toHaveBeenCalledTimes(1);
+  });
+
+  it('an Overview, People, Overview switch makes exactly one extra quiet watchdog load', async () => {
+    const user = userEvent.setup();
+    const deliveryClient = buildFakeDeliveryClient();
+    render(<App client={buildFakeClient()} deliveryClient={deliveryClient} destinationsEnabled />);
+
+    await waitFor(() => expect(deliveryClient.getWatchdogStatus).toHaveBeenCalledTimes(1));
+
+    await user.click(tab(strings.tabPeople));
+    expect(deliveryClient.getWatchdogStatus).toHaveBeenCalledTimes(1);
+
+    await user.click(tab(strings.tabOverview));
+    await waitFor(() => expect(deliveryClient.getWatchdogStatus).toHaveBeenCalledTimes(2));
+  });
+
+  it('without destinationsEnabled the watchdog card is absent and never loads', async () => {
+    const deliveryClient = buildFakeDeliveryClient();
+    render(<App client={buildFakeClient()} deliveryClient={deliveryClient} />);
+
+    await screen.findByText(strings.usersEmpty);
+    expect(screen.queryByRole('heading', { name: strings.watchdogHeading })).toBeNull();
+    expect(deliveryClient.getWatchdogStatus).not.toHaveBeenCalled();
+  });
+
+  it('a readiness outage leaves the watchdog pill unchanged', async () => {
+    const deliveryClient = buildFakeDeliveryClient({
+      getReadiness: vi.fn().mockRejectedValue(new Error('unreachable')),
+    });
+    render(<App client={buildFakeClient()} deliveryClient={deliveryClient} destinationsEnabled />);
+
+    await waitFor(() => expect(deliveryClient.getReadiness).toHaveBeenCalled());
+    const watchdog = sectionByHeading(strings.watchdogHeading);
+    expect(await within(watchdog).findByText(strings.watchdogPillNoReport)).toBeInTheDocument();
+    expect(screen.queryByText(strings.deliveryStatusReady)).toBeNull();
+  });
+
+  it('a watchdog failure leaves the delivery card ready', async () => {
+    const deliveryClient = buildFakeDeliveryClient({
+      getWatchdogStatus: vi.fn().mockRejectedValue(new Error('boom')),
+    });
+    render(<App client={buildFakeClient()} deliveryClient={deliveryClient} destinationsEnabled />);
+
+    expect(await screen.findByText(strings.deliveryStatusReady)).toBeInTheDocument();
+    await waitFor(() => expect(deliveryClient.getWatchdogStatus).toHaveBeenCalled());
+    const watchdog = sectionByHeading(strings.watchdogHeading);
+    await waitFor(() =>
+      expect(within(watchdog).queryByText(strings.watchdogPillChecking)).toBeNull(),
+    );
+    expect(screen.getByText(strings.deliveryStatusReady)).toBeInTheDocument();
+  });
+
+  it('a Heartbeats-only visit does not load the watchdog status', async () => {
+    window.history.replaceState(null, '', '/#heartbeats');
+    const deliveryClient = buildFakeDeliveryClient();
+    render(
+      <App
+        client={buildFakeClient()}
+        deliveryClient={deliveryClient}
+        destinationsEnabled
+        heartbeatsEnabled
+      />,
+    );
+
+    expect(tab(strings.tabHeartbeats)).toHaveAttribute('aria-selected', 'true');
+    await waitFor(() => expect(deliveryClient.listHeartbeats).toHaveBeenCalled());
+    expect(deliveryClient.getWatchdogStatus).not.toHaveBeenCalled();
   });
 
   it('visiting Apps from the Overview landing adds only the Apps identity load, no routing calls until Routing is visited', async () => {

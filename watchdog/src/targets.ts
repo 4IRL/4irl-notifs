@@ -255,6 +255,9 @@ export function deepHealthTarget({
   };
 }
 
+/** Where the Worker pushes each run's summary (delivery-api; bearer token plus the Access service token). */
+export const REPORT_URL = 'https://notifs-delivery.4irl.app/v1/watchdog/report';
+
 /**
  * The probe list; the run logic is target-agnostic. An app sharing the hub's VPS joins with one
  * `deepHealthTarget` entry plus its `HEALTH_TOKEN_<APP>` field in `Env` and Worker secret

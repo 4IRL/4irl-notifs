@@ -54,6 +54,9 @@ jobs:
       # Internal credential shared by provisioning-api and delivery-api (required; the deploy
       # aborts before touching the VPS if it is missing or not 64 lowercase hex).
       PROVISIONING_INTERNAL_CREDENTIAL: ${{ secrets.PROVISIONING_INTERNAL_CREDENTIAL }}
+      # Watchdog Worker report token (required; the deploy aborts before touching the VPS if it is
+      # missing, not 64 lowercase hex, or the public local-dev value).
+      WATCHDOG_REPORT_TOKEN: ${{ secrets.WATCHDOG_REPORT_TOKEN }}
       # Nightly backup credentials (optional as a group: all five set writes secrets-persistent/backup.env,
       # none set skips it, a partial set aborts the deploy before touching the VPS).
       BACKUP_RESTIC_REPOSITORY: ${{ secrets.BACKUP_RESTIC_REPOSITORY }}

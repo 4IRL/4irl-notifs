@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	parkedDeliveriesVersion = 18
+	parkedDeliveriesVersion = 19
 
 	insertParkedTestMessageSQL = "INSERT INTO messages (app_id, channel, idempotency_key, to_destination, payload) " +
 		"VALUES ('urls4irl', 'alerts', $1, 'x', '{}'::jsonb) RETURNING id"
@@ -161,7 +161,7 @@ func TestParkedDeliveriesConversion(testInstance *testing.T) {
 		testInstance.Fatalf("load migrations: %v", loadErr)
 	}
 	if _, runErr := migrate.Run(ctx, migrate.NewPGStore(pool), loaded, slog.New(slog.DiscardHandler)); runErr != nil {
-		testInstance.Fatalf("apply 0018 over existing rows: %v", runErr)
+		testInstance.Fatalf("apply 0019 over existing rows: %v", runErr)
 	}
 
 	wantRows := []struct {

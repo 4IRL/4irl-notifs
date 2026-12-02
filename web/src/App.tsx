@@ -28,6 +28,8 @@ import { AppNamesContext } from './components/AppLabel';
 import { AppTabs } from './components/AppTabs';
 import type { TabId } from './components/AppTabs';
 import { DeliveryStatusCard } from './components/DeliveryStatusCard';
+import { WatchdogStatusCard } from './components/WatchdogStatusCard';
+import { useWatchdogStatus } from './hooks/useWatchdogStatus';
 import { DeliveryLog } from './components/DeliveryLog';
 import { AppIdentities } from './components/AppIdentities';
 import { DeliveryRegistry } from './components/DeliveryRegistry';
@@ -340,6 +342,14 @@ function App({
     started: readinessStarted,
   });
   const reloadReadiness = readiness.reload;
+
+  // The watchdog card's own load: gated on the Overview tab alone (not readinessStarted), so a
+  // Heartbeats-only visit fetches nothing, and independent of readiness.
+  const watchdog = useWatchdogStatus({
+    client: deliveryClient,
+    enabled: destinationsEnabled,
+    started: visitedTabs.has('overview'),
+  });
 
   const handleTabVisit = useCallback((tabId: TabId) => {
     setVisitedTabs((previous) => (previous.has(tabId) ? previous : new Set(previous).add(tabId)));
@@ -769,6 +779,14 @@ function App({
                         onRefresh={handleStatusCardRefresh}
                         held={cardHeld}
                         onRefreshHeld={startHeldRefresh}
+                      />
+                    )}
+                    {destinationsEnabled && (
+                      <WatchdogStatusCard
+                        result={watchdog.result}
+                        loadedAt={watchdog.loadedAt}
+                        reload={watchdog.reload}
+                        isActive={isActive}
                       />
                     )}
                     <NeedsAttention

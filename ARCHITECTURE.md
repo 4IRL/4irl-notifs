@@ -15,7 +15,7 @@ wired in Cloudflare — enough to operate and debug it. For how a *client app* i
 | **delivery-api**     | Go + Postgres, Docker (VPS)                     | `notifs-delivery.4irl.app` (Tunnel → `127.0.0.1:8300`) | Generic delivery service: `/healthz`, `/readyz`, the operator `/v1/admin` registry API, `/v1/messages` (submit, status read and `DELETE` cancel), the app-scoped `/v1/apps/{app_id}/…` CRUD (including `/personal-destinations`, with the operator `/v1/admin/personal-destinations` moderation routes), the app provisioning door `/v1/apps/{app_id}/{provision,deprovision,set-password,reset-password,ntfy-publisher}` (the only way an app reaches provisioning-api), the operator provisioning relay under `/v1/admin` (`provision`, `deprovision`, `reset-password`, `users`, `test-notify`, `apps/{app_id}/…`), `GET /healthz/provisioning`, the app identity exchange `/v1/app-identity/exchange`, the operator `/v1/admin/app-identity/*` approvals and the operator `/v1/admin/scheduled-messages` list and cancel, and the operator `GET /v1/admin/held-failures` list and `GET /v1/admin/held-messages` counts. Runs an in-process delivery worker (SSRF-guarded webhook and Discord sinks, an ntfy sink, and `to.recipient` delivery), a scheduled-message releaser (`RunReleaser`, 1 s), a held-message releaser (the same `RunReleaser` with kind `held`, 5 s, always on whatever `DELIVERY_HOLD_UNROUTED` is), a retention sweeper, the heartbeat checker (30 s tick) and the heartbeat prober (website probe loop, 10 s scan, bounded concurrency). Cloudflare Access is the network gate in front of it (path-scoped Access apps below); on top of that every app-facing endpoint needs the calling app's own delivery key, so the service knows which app is calling (see "App identity"). |
 | **person-service**   | Cloudflare Worker + D1                          | `notifs-people.4irl.app` | Reverse index `person_hash → email`. No auth of its own (Access is its boundary). |
 | **admin UI**         | React/Vite → Cloudflare Pages + Pages Functions | `notifs-admin.4irl.app`  | Human console. SPA + same-origin `/people`, `/apps` and `/delivery/*` proxy Functions. |
-| **watchdog**         | Cloudflare Worker (cron `*/5`) + one Workers KV key | none (cron-only, `workers_dev = false`) | External monitor on Cloudflare's network, independent of the VPS. Probes delivery-api `/readyz` (including `heartbeat_checker.stale`; a stale or malformed `heartbeat_prober` also pages, an absent one is tolerated so an older delivery-api stays quiet), provisioning-api (target id `provisioning-api`, probed through delivery-api `GET /healthz/provisioning`; reachability only, it does not detect internal-credential drift) and ntfy `/v1/health` through the Tunnel with the `notifs-watchdog` service token, and the urls4irl website (target id `urls4irl-site`, `https://urls.4irl.app/health/deep` through the urls4irl tunnel with the `X-Health-Token` header from the `HEALTH_TOKEN_URLS4IRL` secret, no Access token and not via the hub; a `deepHealthTarget` under the 4IRL deep-health contract, up only when the JSON body has `status` `Success`, `components.postgres`, `components.session_redis` and `components.metrics_redis` are present, and every reported component is `up`), keeps last-known state in KV, and posts changes, held-message alerts and a daily summary (16:00 UTC) to a dedicated Discord webhook. Held alerts read the status-neutral `held` block of `/readyz`: a first alert fires when the oldest held message is 15+ minutes old, 25+ messages are held, or 1+ heartbeat alert is unassigned; a reminder follows once per UTC date at 16:00 while anything is held; a `HELD CLEARED` note posts after two consecutive fresh all-zero runs. The alert state is an optional `held` object in the version-1 KV document (omitted while no alert is open). A failed probe is retried once after 30 s and only the retry's verdict can alert, so a transient failure (a stray 520, or the few seconds a production deploy takes to recreate the containers) stays quiet; each attempt (`watchdog: probe id=… attempt=… ok=… http=… duration_ms=…`) and each run (`watchdog: run state=… up=… down=… transitions=… discord=… kv_write=… duration_ms=… held=none/absent/ok/stale held_alert=open/closed`) is logged and kept by Workers Logs. A KV read that throws with nothing to post skips the state write, so the summary date and each target's `since` are not reset. |
+| **watchdog**         | Cloudflare Worker (cron `*/5`) + one Workers KV key | none (cron-only, `workers_dev = false`) | External monitor on Cloudflare's network, independent of the VPS. Probes delivery-api `/readyz` (including `heartbeat_checker.stale`; a stale or malformed `heartbeat_prober` also pages, an absent one is tolerated so an older delivery-api stays quiet), provisioning-api (target id `provisioning-api`, probed through delivery-api `GET /healthz/provisioning`; reachability only, it does not detect internal-credential drift) and ntfy `/v1/health` through the Tunnel with the `notifs-watchdog` service token, and the urls4irl website (target id `urls4irl-site`, `https://urls.4irl.app/health/deep` through the urls4irl tunnel with the `X-Health-Token` header from the `HEALTH_TOKEN_URLS4IRL` secret, no Access token and not via the hub; a `deepHealthTarget` under the 4IRL deep-health contract, up only when the JSON body has `status` `Success`, `components.postgres`, `components.session_redis` and `components.metrics_redis` are present, and every reported component is `up`), keeps last-known state in KV, and posts changes, held-message alerts and a daily summary (16:00 UTC) to a dedicated Discord webhook. Held alerts read the status-neutral `held` block of `/readyz`: a first alert fires when the oldest held message is 15+ minutes old, 25+ messages are held, or 1+ heartbeat alert is unassigned; a reminder follows once per UTC date at 16:00 while anything is held; a `HELD CLEARED` note posts after two consecutive fresh all-zero runs. The alert state is an optional `held` object in the version-1 KV document (omitted while no alert is open). A failed probe is retried once after 30 s and only the retry's verdict can alert, so a transient failure (a stray 520, or the few seconds a production deploy takes to recreate the containers) stays quiet; each attempt (`watchdog: probe id=… attempt=… ok=… http=… duration_ms=…`) and each run (`watchdog: run state=… up=… down=… transitions=… discord=… kv_write=… duration_ms=… held=none/absent/ok/stale held_alert=open/closed report=pushed/failed/skipped`) is logged and kept by Workers Logs. At the end of every run that produced probe results (after every Discord post and KV write, and also when the Discord post or the KV read failed) the Worker makes one best-effort `POST` of the run summary to delivery-api `/v1/watchdog/report` (bearer `WATCHDOG_REPORT_TOKEN`, the Access service token, 5 s timeout); a failure or timeout is logged as `report=failed` and never changes alerts or KV, and `report=skipped` means no token is set. A KV read that throws with nothing to post skips the state write, so the summary date and each target's `since` are not reset. |
 | **setup page**       | React/Vite → Cloudflare Pages (static)          | `notifs-setup.4irl.app`  | Public ntfy setup walkthrough linked from every app. No API calls, no Access. See "Setup page". |
 
 Two live environments: **local** (docker-compose: ntfy + person-service + provisioning-api + delivery-api + Postgres) and
@@ -44,6 +44,14 @@ the VPS; person-service + admin UI are Cloudflare-native.
   any app token can read other apps' ids and held counts; the operator accepted this.
   A destination is deliverable when it is enabled and its type is in the supported-types set (the one
   rule held counting uses; heartbeat flush uses it too).
+- `POST /v1/watchdog/report` — the external watchdog Worker's run summary (`{"run_at","targets":[{"id","ok","detail","http_status","duration_ms"}]}`, 1-16 targets, `ok` required, body at most 16 KiB).
+  It needs `Authorization: Bearer <DELIVERY_WATCHDOG_REPORT_TOKEN>` (`401` when missing or wrong; `503` while the
+  token is unset or under 32 bytes, so it fails closed). `200 {"stored":true|false}`: `false` when a strictly newer
+  run is already stored (a retry of the same run is stored again and re-pings). Each newly stored report (not a `stored:false` one) also pings the `notifs_ops/watchdog_report`
+  heartbeat check in-process (3 s timeout; a failed or missing check is only logged and never changes the response), so
+  the existing heartbeat checker alerts when reports stop. `GET /v1/admin/watchdog` (operator, through the admin proxy)
+  returns the latest report with `stale` (true when none, or when `reported_at` is more than 15 minutes old) and
+  `stale_after_seconds`; it is never a 404. `503` on both when the store is not wired.
 - `POST /v1/heartbeats/{app_id}/{name}` and `POST /v1/heartbeats/{app_id}/{name}/fail` — the app-facing
   pings (outside `/v1/admin`, so an app's Access token reaches them). They need an app key
   (`Authorization: Bearer dak_...`) whose app is the `{app_id}` in the path (another app's id is `403
@@ -252,15 +260,19 @@ the VPS; person-service + admin UI are Cloudflare-native.
   `failed` split (logged only when at least one message was released; a batch that only terminal-fails
   logs just `held message release failed`). "No route yet" pairs log at Debug only, so a quiet log with
   held messages means no route, not a stuck releaser.
-  Rollback note: rolling the delivery-api image back past any migration (0017 is the current highest,
+  Rollback note: rolling the delivery-api image back past any migration (0019 is the current highest,
   0012 is the held-message one) needs a paired schema rollback, or acceptance of `/readyz` `503 schema_mismatch` until rolled forward, because the version check fails
   in both directions. Migration 0017 makes an image-only rollback unsafe: pending destination rows
   (`sealed_secrets IS NULL`) and the `disabled_by` pair CHECK (`enabled = (disabled_by IS NULL)`) are not
-  understood by older code, so migrate and the new binary deploy together.
+  understood by older code, so migrate and the new binary deploy together. Likewise, rolling delivery-api
+  back past the watchdog-report change without also rolling back migration 0018 raises `/readyz`
+  `schema_mismatch`, and the watchdog probes `/readyz`, so an image rollback needs the paired schema
+  rollback (the migration is forward-only).
 
   **App-registered destination wire contract (0017).** A `DestinationView` (admin and app routes) carries
   `state` (`pending` | `active` | `disabled`), `pending`, `kind` (`business` | `health`), `filled_by`,
-  `disabled_by` (`app` | `operator` | `system`, null while enabled), `last_changed_by` and `last_changed_at`.
+  `disabled_by` (`app` | `operator` | `system`, null while enabled), `last_changed_by`, `last_changed_at` and
+  `manifest_declared` (true for a row an app manifest declared; always false for an operator-created row).
   Admin routes add the operator-only `waiting_count` (parked deliveries, 0 when none) and `oldest_waiting_at`
   (null when none); app routes never return them.
   Error bodies may carry a machine-readable `code` beside `error`. `kind` rules: existing app-owned rows are
@@ -272,6 +284,13 @@ the VPS; person-service + admin UI are Cloudflare-native.
   later); the worker defers deliveries to a pending destination by a fixed backoff without spending an
   attempt. Heartbeat alerts to an enabled pending destination are the one exception to the 409: they park as a
   delivery and go out when the URL is filled.
+  The onboard client uses `manifest_declared` for the prune rule: on the app-scoped path it marks every row
+  its manifest declares (including the runtime form `"registered": "runtime"`, a pending row it never
+  fills), and apply with prune deletes an app-owned row only when `manifest_declared` is true (a missing
+  field reads as false, fail closed). A declared kind that differs from the stored kind blocks the plan
+  (`kind-mismatch`; a stored-business, declared-health row needs an operator reclassify first). Deploy the
+  hub that returns `manifest_declared` before bumping a consumer's `notifs-app` pin, or the marker never
+  converges and apply exits 1.
 
 **Exposure and authentication.** delivery-api stays bound to `127.0.0.1:8300` and has two layers.
 Cloudflare Access is the network gate: it only says "some allowed service token", never which app. It is
@@ -283,6 +302,12 @@ stays operator-only through the Access `/v1/admin` split. The exchange endpoint 
 and the health checks need only the Access gate. provisioning-api is unreachable except through
 delivery-api: it has no public hostname and no host port in prod, and it rejects any call without the internal
 credential, so neither an app nor the admin UI can talk to it directly.
+
+`POST /v1/watchdog/report` sits outside `/v1/admin`, under the whole-host Access app (which admits the
+`notifs-watchdog` service token) and never goes through the admin proxy. Access alone would let any app token on
+the host post a fake "all healthy" report, so the route adds its own bearer secret
+(`DELIVERY_WATCHDOG_REPORT_TOKEN`, compared in constant time over SHA-256 digests; only the digest is kept in
+memory and the value is never logged).
 
 **Before the first app is onboarded, or the `notifs-watchdog` token is authorized** (the watchdog is a
 non-proxy token on this host too), split the hostname into two path-scoped Access apps, most specific
@@ -1156,6 +1181,17 @@ graph TD
   Prod runs both `PROVISIONING_APP_GRANT_MODE` and `PROVISIONING_INTERNAL_CREDENTIAL_MODE` as `enforce`
   (see "In-app checks" under the provisioning-api endpoints), and the prod compose publishes no host
   port for provisioning-api, so only delivery-api, holding the secret, can reach it.
+- **`DELIVERY_WATCHDOG_REPORT_TOKEN` (delivery-api, optional)**: the bearer secret the watchdog Worker presents
+  to `POST /v1/watchdog/report` (also accepted as `DELIVERY_WATCHDOG_REPORT_TOKEN_FILE`). At least 32 bytes; a
+  shorter value is logged as an error (length only) and treated as unset, and while it is unset the route
+  answers 503. The Worker holds the same value as its `WATCHDOG_REPORT_TOKEN` secret.
+- **`WATCHDOG_REPORT_TOKEN` (required repo secret)**: the production value of the token above, exactly 64
+  lowercase hex characters (`openssl rand -hex 32`), never the public local-dev value in `docker-compose.yml`.
+  The deploy fails before touching the VPS if it is missing, malformed or the dev value, writes it to
+  `secrets-persistent/WATCHDOG_REPORT_TOKEN` on every deploy, and `docker-compose.prod.yml` reads it only as
+  `DELIVERY_WATCHDOG_REPORT_TOKEN_FILE`. Set the same value on the Worker (runbook below). Like the other
+  file secrets it is read at startup only, so rotating it also needs `docker compose -f docker-compose.prod.yml
+  up -d --force-recreate delivery-api` on the VPS.
 - **person-service D1 schema** is applied by CI: `worker-deploy.yml` runs `wrangler d1 migrations apply
   person-service --remote` **before** `wrangler deploy`, so a new Worker code path never hits a table its
   migration hasn't created (idempotent — applied migrations are skipped). Adding a table = add a
@@ -1218,6 +1254,13 @@ the operator's shell; never commit one (the KV namespace id needs the repo owner
    VPS (or stop provisioning-api, which makes delivery-api's `/healthz/provisioning` fail) and expect a Discord "down" post within about 5 minutes
    and a "recovered" post after restoring it. To deploy a drill build by hand use `make watchdog-deploy`
    and watch the runs with `make watchdog-tail` (CI deploys post-merge).
+7. Report push (admin Overview tab card and the `notifs_ops/watchdog_report` dead-man check): generate the
+   token with `openssl rand -hex 32`, set it as the `WATCHDOG_REPORT_TOKEN` GitHub repository secret
+   **before** deploying this change (the deploy workflow validates it and writes
+   `secrets-persistent/WATCHDOG_REPORT_TOKEN` on the VPS), and run `npx wrangler secret put
+   WATCHDOG_REPORT_TOKEN` in `watchdog/` with the same value. The check starts its clock at creation (the
+   `ops/notifs-ops/manifest.json` apply), so a missing Worker secret or token, or Worker deploy lag, of more
+   than about 15 minutes after the deploy alerts the ops Discord channel.
 
 The Heartbeats admin section ships with its backend: `VITE_HEARTBEATS_ENABLED=true` is set in
 `pages-deploy.yml` in the same change as the backend. The same holds for **App identities**:
@@ -1290,6 +1333,9 @@ account IDs stay in the Cloudflare dashboard and are never committed.
 | Overview "Heartbeat checker stalled" row or the Heartbeats checker block shows "Stalled" / watchdog says "heartbeat checker stale" | The heartbeat checker has not ticked for 90 s (`/readyz` `heartbeat_checker.stale: true`): delivery-api is wedged or its checker loop died, or the process just started. Check `docker compose logs delivery-api`; a restart fixes a wedged loop. `/readyz` still answers 200, so the container stays healthy. |
 | Watchdog reports delivery-api (or another target) down | Read the Discord detail: `access denied (HTTP 403/3xx)` = `notifs-watchdog` token missing from that Access app or expired; `timeout`, `request failed` or `HTTP 5xx` (e.g. 502/530) = VPS, Tunnel or the service is down (the watchdog runs on Cloudflare's network, independent of the VPS, so this is a real outage); `readiness status …` = a `/readyz` problem. An alert means two probes 30 s apart both failed (a deploy that keeps a container down longer than that also alerts, and recovers on the next run). To see what each attempt returned (status, duration, detail) and whether the retry cleared a failure, read the Worker's logs (Cloudflare dashboard > Workers & Pages > `notifs-watchdog` > Logs, or `npx wrangler tail notifs-watchdog`) and search `watchdog: probe`. For `urls4irl-site` (and any other deep-health target): `unhealthy: <component>=down` (or `not configured`) = that component (`postgres`, `session_redis`, `metrics_redis`, or any other the app reports) is down on the VPS, `=missing` = a required component is absent from the body; `unauthorized: check HEALTH_TOKEN_URLS4IRL` = the Worker secret is wrong or urls4irl's prod `HEALTH_CHECK_TOKEN` is unset; `rate limited (HTTP 429)` = repeated bad tokens; `HTTP 503` without components = an unexpected body; `HTTP 502`/`HTTP 504` = the urls4irl app container is down or restarting behind nginx; `invalid JSON response` = nginx HTML fallback (e.g. the `/health/deep` location rule); `timeout`/`request failed` = VPS, tunnel or app down. A short DOWN/RECOVERED pair coinciding with a urls4irl release deploy is expected and is not suppressed. Nothing posts at all = the Worker is not running: `make watchdog-tail` (`npx wrangler tail notifs-watchdog`), then check the cron trigger and the secrets. |
 | Rotate secret → 404 right after a deploy              | The Pages UI deploys after `deploy-prod`, so this only happens if that job failed or the UI was deployed by hand; an old `delivery-api` binary has no `rotate-secret` route. Wait for the `deploy-prod` job, then retry (not "destination does not exist"). |
+| Watchdog card says "Stale" or "No report" | The admin Overview tab card shows the last report the Worker pushed. Stale means no report was stored for over 15 minutes; "No report" means none ever arrived. Check that the Worker runs (`make watchdog-tail`, look for `report=pushed` on the run line), that its `WATCHDOG_REPORT_TOKEN` secret is set (`report=skipped` = no token) and that the delivery-api token matches (`report=failed`, see the 401 row). A report with only older runs is ignored (`stored:false`), so a clock-skewed Worker looks stale. |
+| `notifs_ops/watchdog_report` heartbeat down | Reports stopped arriving for 15 minutes (5 min period plus 10 min grace): the Worker stopped, its cron is failing, or the token does not match (`report=failed` in `make watchdog-tail`). The check starts its clock at creation, so a missing Worker secret or token, or Worker deploy lag, of more than about 15 minutes after the deploy that first applies the manifest alerts the ops channel. A report that is only replayed (`stored:false`) does not ping. |
+| Report push 401 (`watchdog token required` or `invalid watchdog token`) or 503 (`watchdog reports unavailable`) | 401: the Worker's `WATCHDOG_REPORT_TOKEN` differs from the GitHub secret the VPS file was written from; re-set both to one value (and force-recreate delivery-api if the GitHub secret changed). 503: delivery-api has no usable token (unset, or under 32 bytes, see its startup log) or no report store; check `secrets-persistent/WATCHDOG_REPORT_TOKEN` exists and the compose `_FILE` env is present. |
 | Watchdog says "heartbeat prober stale" | The website probe loop has not scanned for 90 s (`/readyz` `heartbeat_prober.stale: true`): the prober loop died or is wedged, or the process just started. Check `docker compose logs delivery-api` for `heartbeat probe scan failed` / `heartbeat probe scan panicked`, then restart delivery-api. `/readyz` still answers 200. |
 | Watchdog says "HELD N app messages waiting" | Messages are held because no route or destination matches them. The per-app list (from `/readyz`, exposure accepted in the hold-and-release master Step 4) shows which apps; add a route or destination and the held messages release. Reminders repeat once per UTC date at 16:00 and say held messages are deleted after 7 days (default). |
 | Watchdog says "HELD N heartbeat alerts waiting" | Heartbeat alerts have no destination. Assign the check a destination; the alert releases. |

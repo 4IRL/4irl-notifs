@@ -616,6 +616,8 @@ describe('resolveManifest', () => {
       {
         name: 'myapp_ops',
         type: 'discord',
+        kind: null,
+        runtime: false,
         config: {},
         secrets: { webhook_url: 'https://discord.com/x' },
         enabled: true,
@@ -835,5 +837,143 @@ describe('lintDirectory', () => {
     } finally {
       globalThis.fetch = originalFetch;
     }
+  });
+});
+
+function runtimeEntry(overrides = {}) {
+  return {
+    name: 'myapp_contact',
+    type: 'discord',
+    kind: 'business',
+    registered: 'runtime',
+    ...overrides,
+  };
+}
+
+function runtimeManifest(entryOverrides = {}, manifestOverrides = {}) {
+  return baseAppManifest({
+    destinations: [runtimeEntry(entryOverrides)],
+    routes: [{ channel: 'contact', destinations: ['myapp_contact'] }],
+    ...manifestOverrides,
+  });
+}
+
+describe('runtime-registered destinations and kind', () => {
+  for (const type of ['discord', 'webhook']) {
+    for (const kind of ['business', 'health']) {
+      it(`lints and resolves a ${type}/${kind} runtime entry with an empty env`, () => {
+        const manifest = runtimeManifest({ type, kind });
+        assert.deepEqual(validateManifest(manifest, { fileName: 'myapp.json' }).errors, []);
+        const resolved = resolveManifest(manifest, { env: {} });
+        assert.deepEqual(resolved.destinations, [
+          {
+            name: 'myapp_contact',
+            type,
+            kind,
+            runtime: true,
+            enabled: null,
+            config: {},
+            secrets: {},
+          },
+        ]);
+      });
+    }
+  }
+
+  it('rejects secrets, config and enabled on a runtime entry at the right path', () => {
+    const secrets = validateManifest(
+      runtimeManifest({ secrets: { webhook_url: { env: 'X' } } }),
+    ).errors;
+    assert.deepEqual(errorPaths({ errors: secrets }), ['destinations[0].secrets']);
+    assert.equal(
+      secrets[0].message,
+      'runtime destinations take no secrets; the URL is filled in the hub',
+    );
+    assert.deepEqual(errorPaths(validateManifest(runtimeManifest({ config: {} }))), [
+      'destinations[0].config',
+    ]);
+    assert.deepEqual(errorPaths(validateManifest(runtimeManifest({ enabled: true }))), [
+      'destinations[0].enabled',
+    ]);
+  });
+
+  it('rejects a missing or invalid kind, a bad registered value and an ntfy type', () => {
+    const noKind = runtimeEntry();
+    delete noKind.kind;
+    assert.deepEqual(
+      errorPaths(validateManifest(baseAppManifest({ destinations: [noKind], routes: [] }))),
+      ['destinations[0].kind'],
+    );
+    assert.deepEqual(errorPaths(validateManifest(runtimeManifest({ kind: 'other' }))), [
+      'destinations[0].kind',
+    ]);
+    assert.deepEqual(errorPaths(validateManifest(runtimeManifest({ registered: 'static' }))), [
+      'destinations[0].registered',
+    ]);
+    assert.deepEqual(errorPaths(validateManifest(runtimeManifest({ type: 'ntfy' }))), [
+      'destinations[0].type',
+    ]);
+  });
+
+  it('lets routes and heartbeats name a runtime entry and still rejects undeclared names', () => {
+    const ok = runtimeManifest(
+      {},
+      {
+        heartbeats: [{ name: 'beat', period: '5m', grace: '2m', destinations: ['myapp_contact'] }],
+      },
+    );
+    assert.deepEqual(validateManifest(ok).errors, []);
+    const bad = runtimeManifest({}, { routes: [{ channel: 'c', destinations: ['myapp_nope'] }] });
+    const result = validateManifest(bad);
+    assert.ok(result.errors.some((e) => e.message === 'undeclared destination "myapp_nope"'));
+  });
+
+  it('rejects a runtime name without the app prefix', () => {
+    const result = validateManifest(runtimeManifest({ name: 'mc_ops' }, { routes: [] }));
+    assert.ok(errorPaths(result).includes('destinations[0].name'));
+  });
+
+  it('rejects an environments enabled override naming a runtime entry', () => {
+    const result = validateManifest(
+      runtimeManifest(
+        {},
+        { environments: { prod: { destinations: { myapp_contact: { enabled: false } } } } },
+      ),
+    );
+    assert.deepEqual(errorPaths(result), ['environments.prod.destinations.myapp_contact']);
+  });
+
+  it('keeps {env:} entries linting with and without kind and rejects an invalid kind', () => {
+    const withKind = baseAppManifest();
+    withKind.destinations[0].kind = 'health';
+    assert.deepEqual(validateManifest(withKind).errors, []);
+    const resolved = resolveManifest(withKind, { env: { MYAPP_OPS_WEBHOOK: 'https://x' } });
+    assert.equal(resolved.destinations[0].kind, 'health');
+    assert.equal(resolved.destinations[0].runtime, false);
+    const without = resolveManifest(baseAppManifest(), { env: { MYAPP_OPS_WEBHOOK: 'https://x' } });
+    assert.equal(without.destinations[0].kind, null);
+    const invalid = baseAppManifest();
+    invalid.destinations[0].kind = 'nope';
+    assert.deepEqual(errorPaths(validateManifest(invalid)), ['destinations[0].kind']);
+  });
+
+  it('rejects a duplicate runtime name and an undeclared heartbeat destination', () => {
+    const dup = baseAppManifest({
+      destinations: [runtimeEntry(), runtimeEntry({ type: 'webhook' })],
+      routes: [],
+    });
+    assert.deepEqual(errorPaths(validateManifest(dup)), ['destinations[1].name']);
+    const hb = runtimeManifest(
+      {},
+      { heartbeats: [{ name: 'beat', period: '5m', grace: '2m', destinations: ['myapp_nope'] }] },
+    );
+    assert.ok(
+      validateManifest(hb).errors.some((e) => e.message === 'undeclared destination "myapp_nope"'),
+    );
+  });
+
+  it('accepts a platform_ runtime entry in the platform manifest', () => {
+    const platform = { platform: true, destinations: [runtimeEntry({ name: 'platform_alerts' })] };
+    assert.deepEqual(validateManifest(platform, { fileName: '_platform.json' }).errors, []);
   });
 });

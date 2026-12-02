@@ -65,6 +65,40 @@ export interface DeliveryMockSeed {
   heldMessagesStatus?: number;
   /** When set, held-failures answers this status with an `{error}` body. */
   heldFailuresStatus?: number;
+  /** Body of GET /v1/admin/watchdog; defaults to a fresh report with every target up. */
+  watchdog?: Json;
+  /** When set, the watchdog route answers this status with an `{error}` body. */
+  watchdogStatus?: number;
+}
+
+/** One target of the watchdog report, as the admin route returns it. */
+export function watchdogTargetWire({
+  id,
+  ok = true,
+  detail = null,
+  httpStatus = 200,
+  durationMs = 142,
+}: {
+  id: string;
+  ok?: boolean;
+  detail?: string | null;
+  httpStatus?: number | null;
+  durationMs?: number | null;
+}): Json {
+  return { id, ok, detail, http_status: httpStatus, duration_ms: durationMs };
+}
+
+/** The default GET /v1/admin/watchdog body: a fresh report with four targets up. */
+export function watchdogFreshBody(): Json {
+  return {
+    reported_at: new Date(Date.now() - 3 * 60_000).toISOString(),
+    run_at: new Date(Date.now() - 3 * 60_000 - 3_000).toISOString(),
+    stale: false,
+    stale_after_seconds: 900,
+    targets: ['delivery-api', 'provisioning-api', 'ntfy', 'urls4irl-site'].map((id) =>
+      watchdogTargetWire({ id }),
+    ),
+  };
 }
 
 export interface DeliveryMock {
@@ -1144,6 +1178,18 @@ export async function mockDelivery(page: Page, seed: DeliveryMockSeed = {}): Pro
         route,
         body: seed.heldMessages ?? { apps: [], unassigned_checks: [], unassigned_total: 0 },
       });
+      return;
+    }
+    if (method === 'GET' && pathname === '/delivery/v1/admin/watchdog') {
+      if (seed.watchdogStatus !== undefined) {
+        await reply({
+          route,
+          status: seed.watchdogStatus,
+          body: { error: 'watchdog reports unavailable' },
+        });
+        return;
+      }
+      await reply({ route, body: seed.watchdog ?? watchdogFreshBody() });
       return;
     }
     if (method === 'GET' && pathname === '/delivery/v1/admin/held-failures') {

@@ -13,6 +13,12 @@
       "period": "24h",
       "grace": "12h",
       "destinations": ["notifs_ops_discord"]
+    },
+    {
+      "name": "watchdog_report",
+      "period": "5m",
+      "grace": "10m",
+      "destinations": ["notifs_ops_discord"]
     }
   ]
 }
