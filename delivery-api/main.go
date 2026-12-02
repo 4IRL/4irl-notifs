@@ -205,6 +205,16 @@ func checkInternalProvisioningURL(rawURL string) error {
 	return nil
 }
 
+// lateWake returns a wake callback that calls *target at call time, so a worker built after the
+// service that needs to wake it can be wired in afterwards. A nil *target is a no-op.
+func lateWake(target *func()) func() {
+	return func() {
+		if *target != nil {
+			(*target)()
+		}
+	}
+}
+
 // buildSinks returns the delivery sinks and the destination types message
 // submission accepts; both hold exactly the same types, so a type is never
 // accepted at submit that the worker could not deliver. The ntfy sink is added
@@ -420,11 +430,7 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 	var wakeWorker func()
 	registryService := registry.NewService(registry.NewPGStore(pool), sealer, logger,
 		registry.WithURLChecker(registry.NewURLChecker(nil, logger)),
-		registry.WithParkedReleased(func() {
-			if wakeWorker != nil {
-				wakeWorker()
-			}
-		}))
+		registry.WithParkedReleased(lateWake(&wakeWorker)))
 	// Personal destinations share the registry's SSRF registration check. The sealer is mandatory at
 	// startup (seal.FromEnv fails otherwise), so the service is always wired here.
 	personalService := personal.NewService(personal.NewPGStore(pool, sealer), sealer, logger,

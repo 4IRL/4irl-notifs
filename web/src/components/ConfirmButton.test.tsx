@@ -67,6 +67,52 @@ describe('ConfirmButton', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
+  it('is aria-disabled and described, and opens no dialog, while blocked', async () => {
+    const user = userEvent.setup();
+    render(
+      <>
+        <p id="why-blocked">Blocked because</p>
+        <ConfirmButton
+          triggerLabel="Remove"
+          triggerAriaLabel="Remove foo"
+          confirmLabel="Remove"
+          onConfirm={vi.fn()}
+          dialogTitle="Remove app?"
+          dialogItem={{ label: 'App', value: 'foo' }}
+          blocked
+          blockedDescribedBy="why-blocked"
+        />
+      </>,
+    );
+
+    const trigger = screen.getByRole('button', { name: 'Remove foo' });
+    expect(trigger).toHaveAttribute('aria-disabled', 'true');
+    expect(trigger).toHaveAttribute('aria-describedby', 'why-blocked');
+    await user.click(trigger);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('closes an open dialog without firing when blocked turns true', async () => {
+    const user = userEvent.setup();
+    const onConfirm = vi.fn();
+    const props = {
+      triggerLabel: 'Remove',
+      triggerAriaLabel: 'Remove foo',
+      confirmLabel: 'Remove',
+      onConfirm,
+      dialogTitle: 'Remove app?',
+      dialogItem: { label: 'App', value: 'foo' },
+    };
+    const { rerender } = render(<ConfirmButton {...props} />);
+    await user.click(screen.getByRole('button', { name: 'Remove foo' }));
+    await screen.findByRole('dialog');
+
+    rerender(<ConfirmButton {...props} blocked />);
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(onConfirm).not.toHaveBeenCalled();
+  });
+
   it('registers null when unmounted', () => {
     const registerTrigger = vi.fn();
     const { unmount } = renderDialog({ registerTrigger });

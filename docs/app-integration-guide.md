@@ -1778,6 +1778,7 @@ not a failure). A personal delivery goes dead, never sent, with these `dead_reas
 | `destination_deleted` | The destination was deleted (or no longer belongs to that person) |
 | `gone` | The endpoint answered `410 Gone`; the destination is also disabled (`disabled_by: "system"`) |
 | `unsupported_type` | No sink for its type is wired |
+| `destination_never_registered` | The delivery was parked because its destination had no URL yet, and none was registered within 7 days. Apps see a parked delivery as `pending` until it is released or goes dead |
 | `terminal_status` / `budget_exhausted` / `blocked_address` | As for any destination (SSRF-blocked address, rejected, or retries exhausted) |
 
 The operator's admin message views (scheduled list) show an empty `destinations` for recipient messages;

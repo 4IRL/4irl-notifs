@@ -523,6 +523,20 @@ func TestBuildHeartbeatWiresSupportedTypesIntoStoreAndService(testInstance *test
 	}
 }
 
+func TestLateWakeCallsTheLateAssignedFunctionAndToleratesNil(testInstance *testing.T) {
+	var target func()
+	wake := lateWake(&target)
+
+	wake() // nil target: must not panic
+
+	calls := 0
+	target = func() { calls++ }
+	wake()
+	if calls != 1 {
+		testInstance.Errorf("late-assigned wake calls = %d, want 1", calls)
+	}
+}
+
 func TestBuildMinterNeedsBothOriginAndCredential(testInstance *testing.T) {
 	const fakeCredential = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	const resolverErrorText = "read secret file for DELIVERY_PROVISIONING_CREDENTIAL: no such file"

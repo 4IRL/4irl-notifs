@@ -512,6 +512,23 @@ func TestTickSkipsPermanentSubmitRejectionsAndStillClears(t *testing.T) {
 	}
 }
 
+func TestTickPendingDestinationIsNotSkippedAndKeepsTheAlertPending(t *testing.T) {
+	store := &fakeStore{pending: []StoredCheck{downMissedCheck("ops_ntfy", "pager")}}
+	messages := &fakeMessages{}
+	messages.setError("pager", registry.ErrDestinationPending)
+	service, logs := newTestService(t, store, messages)
+
+	if err := service.Tick(context.Background()); err == nil {
+		t.Fatal("Tick returned nil, want an error: a pending destination is not a permanent rejection")
+	}
+	if cleared := store.clearedCalls(); len(cleared) != 0 {
+		t.Errorf("cleared = %v, want nothing: the alert must stay pending", cleared)
+	}
+	if strings.Contains(logs.String(), "destination skipped") {
+		t.Errorf("a pending destination must not be logged as skipped:\n%s", logs.String())
+	}
+}
+
 func TestTickTransientSubmitErrorKeepsTheAlertPendingAndRetriesWithTheSameKeys(t *testing.T) {
 	store := &fakeStore{pending: []StoredCheck{downMissedCheck("ops_ntfy", "pager")}}
 	messages := &fakeMessages{}
