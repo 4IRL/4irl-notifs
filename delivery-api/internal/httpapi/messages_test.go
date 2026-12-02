@@ -717,14 +717,26 @@ func TestListDeliveriesReturnsTheExactBody(testInstance *testing.T) {
 
 	const adminSuffix = `,"message_id":"` + sampleMessageID + `","app_id":"urls4irl","channel":"alerts",` +
 		`"destination_type":"webhook","target_kind":"destination","person_hash":null,` +
-		`"created_at":"2026-10-16T11:00:00Z","updated_at":"` + adminTimestampJSON + `"}`
+		`"created_at":"2026-10-16T11:00:00Z","updated_at":"` + adminTimestampJSON + `","parked_until":null,"destination_pending":false}`
 	assertResponse(testInstance, recorder, http.StatusOK,
 		`{"deliveries":[`+withAdminFields(pendingDeliveryJSON, adminSuffix)+`,`+
-			withAdminFields(deadDeliveryJSON, adminSuffix)+`,`+withAdminFields(deliveredDeliveryJSON, adminSuffix)+`]}`+"\n")
+			withAdminFields(deadDeliveryJSON, adminSuffix)+`,`+withAdminFields(deliveredDeliveryJSON, adminSuffix)+`],"parked_ttl_days":0}`+"\n")
 	want := []listDeliveriesCall{{state: "dead", limit: 3}}
 	if !reflect.DeepEqual(fake.listDeliveriesCalls, want) {
 		testInstance.Fatalf("ListDeliveries calls = %+v, want %+v", fake.listDeliveriesCalls, want)
 	}
+}
+
+func TestListDeliveriesReportsTheConfiguredParkedTTL(testInstance *testing.T) {
+	server := NewServer(ServerConfig{
+		Messages: &fakeMessages{}, ParkedTTLDays: 9, AppIdentity: permissiveAppKeys("/v1/admin/deliveries", ""),
+	})
+	request := httptest.NewRequest(http.MethodGet, "/v1/admin/deliveries?state=parked", nil)
+	authorizeAsApp(request)
+	recorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(recorder, request)
+
+	assertResponse(testInstance, recorder, http.StatusOK, `{"deliveries":[],"parked_ttl_days":9}`+"\n")
 }
 
 // withAdminFields appends the admin-only JSON fields (suffix starts with a comma
@@ -851,7 +863,7 @@ func TestReplayReturnsTheExactBody(testInstance *testing.T) {
 			`"last_status_code":400,"next_attempt_at":"2026-10-16T12:00:30Z","delivered_at":null,`+
 			`"message_id":"`+sampleMessageID+`","app_id":"urls4irl","channel":"alerts","destination_type":"webhook",`+
 			`"target_kind":"destination","person_hash":null,`+
-			`"created_at":"2026-10-16T11:00:00Z","updated_at":"`+adminTimestampJSON+`"}}`+"\n")
+			`"created_at":"2026-10-16T11:00:00Z","updated_at":"`+adminTimestampJSON+`","parked_until":null,"destination_pending":false}}`+"\n")
 	if !reflect.DeepEqual(fake.replayCalls, []int64{12}) {
 		testInstance.Fatalf("Replay calls = %v, want [12]", fake.replayCalls)
 	}
@@ -861,7 +873,7 @@ func TestListsAreNeverNull(testInstance *testing.T) {
 	fake := &fakeMessages{}
 
 	assertResponse(testInstance, serveMessages(fake, nil, http.MethodGet, "/v1/admin/deliveries", ""),
-		http.StatusOK, `{"deliveries":[]}`+"\n")
+		http.StatusOK, `{"deliveries":[],"parked_ttl_days":0}`+"\n")
 	assertResponse(testInstance, serveMessages(fake, nil, http.MethodGet, "/v1/admin/deliveries/1/attempts", ""),
 		http.StatusOK, `{"attempts":[]}`+"\n")
 

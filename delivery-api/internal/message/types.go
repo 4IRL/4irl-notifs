@@ -28,6 +28,11 @@ const (
 	// StateCancelled marks a delivery whose scheduled message was cancelled
 	// before release. It is final.
 	StateCancelled = "cancelled"
+	// StateParked marks a delivery waiting for its destination to be given a URL.
+	// It spends no attempts; filling the URL (or the sweep backstop) releases it
+	// to StatePending, and it dies after 7 days. Apps never see it (they see
+	// pending). RecordAttempt can never park.
+	StateParked = "parked"
 )
 
 // Message-level statuses returned by DeriveStatus. They are derived from the
@@ -78,6 +83,9 @@ const (
 	// DeadReasonOptedOut is a personal delivery whose app opt-in was withdrawn
 	// after the message was submitted; it is never sent.
 	DeadReasonOptedOut = "opted_out"
+	// DeadReasonDestinationNeverRegistered is a parked delivery whose destination
+	// was never given a URL within the 7-day parked window.
+	DeadReasonDestinationNeverRegistered = "destination_never_registered"
 )
 
 // Attempt outcomes, stored in delivery_attempts.outcome.
@@ -215,6 +223,12 @@ type Envelope struct {
 	// by route registration only (the app-key route), never decoded from a
 	// request body. The zero value is false, the fail-closed value: no hold.
 	Hold bool
+	// AllowPendingDestination lets a named send (ToDestination) to a destination
+	// with no URL yet create a delivery, which the worker then parks until the URL
+	// is filled. It is set only by heartbeat flush, never decoded from a request
+	// body. The zero value is false, the fail-closed value: such a send is refused
+	// with registry.ErrDestinationPending.
+	AllowPendingDestination bool
 }
 
 // DeliveryTarget is one resolved destination a message fans out to. The name
@@ -245,6 +259,9 @@ type Delivery struct {
 	DeliveredAt     *time.Time
 	CreatedAt       time.Time
 	UpdatedAt       time.Time
+	// ParkedUntil is the first-park expiry clock; nil until the delivery has
+	// been parked. It is kept after release and replay.
+	ParkedUntil *time.Time
 }
 
 // AdminDelivery is a Delivery plus the parent message's app and channel: the
@@ -253,6 +270,9 @@ type AdminDelivery struct {
 	Delivery
 	AppID   string
 	Channel string
+	// DestinationPending is true when the delivery's destination still exists and has no
+	// URL (sealed secrets); false for a null destination_id.
+	DestinationPending bool
 	// ToRecipient is the parent message's person hash; empty for a to.destination message.
 	ToRecipient string
 }
@@ -457,6 +477,9 @@ func DeriveStatus(deliveries []Delivery, state MessageState) string {
 			scheduled++
 		case StateCancelled:
 			cancelled++
+		case StateParked:
+			// A parked delivery is still waiting, so the message is not final.
+			return StatusPending
 		default:
 			return StatusPending
 		}

@@ -43,6 +43,8 @@ function buildDestination(name: string, enabled = true): DestinationSummary {
     filledBy: 'operator',
     disabledBy: null,
     lastChangedBy: 'operator',
+    waitingCount: 0,
+    oldestWaitingAt: null,
     lastChangedAt: '2026-10-01T00:00:00Z',
   };
 }
@@ -74,7 +76,7 @@ function buildClient(overrides: Partial<DeliveryApiClient> = {}): DeliveryApiCli
     createRoute: vi.fn(),
     updateRoute: vi.fn(),
     deleteRoute: vi.fn().mockResolvedValue(undefined),
-    listDeliveries: vi.fn().mockResolvedValue([]),
+    listDeliveries: vi.fn().mockResolvedValue({ deliveries: [], parkedTtlDays: null }),
     listAttempts: vi.fn().mockResolvedValue([]),
     replayDelivery: vi.fn(),
     listScheduledMessages: vi.fn().mockResolvedValue({ items: [], total: 0 }),

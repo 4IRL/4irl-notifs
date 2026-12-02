@@ -53,7 +53,7 @@ func (store *hookStore) takeHook() func() {
 
 func (store *hookStore) UpdateDestination(
 	ctx context.Context, name string, mutate func(registry.StoredDestination) (registry.StoredDestination, error),
-) (registry.StoredDestination, error) {
+) (registry.StoredDestination, int64, error) {
 	hook := store.takeHook()
 	return store.Store.UpdateDestination(ctx, name,
 		func(current registry.StoredDestination) (registry.StoredDestination, error) {

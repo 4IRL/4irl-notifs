@@ -49,6 +49,8 @@ describe('delivery api client', () => {
     owner_app_id: null,
     created_at: '2026-10-17T10:00:00Z',
     updated_at: '2026-10-17T11:00:00Z',
+    waiting_count: 0,
+    oldest_waiting_at: null,
   };
 
   const routeWire = {
@@ -112,8 +114,33 @@ describe('delivery api client', () => {
         disabledBy: null,
         lastChangedBy: 'operator',
         lastChangedAt: '2026-10-17T11:00:00Z',
+        waitingCount: 0,
+        oldestWaitingAt: null,
       },
     ]);
+  });
+
+  it('maps waiting_count and oldest_waiting_at, defaulting an absent pair to 0 and null', async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({
+        body: {
+          destinations: [
+            { ...destinationWire, waiting_count: 2, oldest_waiting_at: '2026-11-20T01:02:03Z' },
+          ],
+        },
+      }),
+    );
+    const [waiting] = await makeClient().listDestinations();
+    expect(waiting.waitingCount).toBe(2);
+    expect(waiting.oldestWaitingAt).toBe('2026-11-20T01:02:03Z');
+
+    const legacyWire: Record<string, unknown> = { ...destinationWire };
+    delete legacyWire.waiting_count;
+    delete legacyWire.oldest_waiting_at;
+    fetchMock.mockResolvedValueOnce(jsonResponse({ body: { destinations: [legacyWire] } }));
+    const [legacy] = await makeClient().listDestinations();
+    expect(legacy.waitingCount).toBe(0);
+    expect(legacy.oldestWaitingAt).toBeNull();
   });
 
   describe('destination state mapping', () => {
@@ -490,7 +517,7 @@ describe('delivery api client', () => {
   it('listDeliveries defaults the limit to 50 and maps the enriched fields', async () => {
     fetchMock.mockResolvedValue(jsonResponse({ body: { deliveries: [deliveryWire] } }));
 
-    const deliveries = await makeClient().listDeliveries({ state: 'dead' });
+    const { deliveries } = await makeClient().listDeliveries({ state: 'dead' });
 
     expect(lastCall().url).toBe(
       'https://admin.test/delivery/v1/admin/deliveries?state=dead&limit=50',
@@ -507,6 +534,28 @@ describe('delivery api client', () => {
       targetKind: 'personal',
       personHash: '76gzqgp4byjl6dje',
     });
+  });
+
+  it('listDeliveries maps parked_ttl_days and reads anything but a positive integer as null', async () => {
+    const cases: [unknown, number | null][] = [
+      [7, 7],
+      [1, 1],
+      [0, null],
+      [-3, null],
+      [1.5, null],
+      ['7', null],
+      [null, null],
+      [undefined, null],
+    ];
+    for (const [wireValue, want] of cases) {
+      fetchMock.mockResolvedValue(
+        jsonResponse({ body: { deliveries: [], parked_ttl_days: wireValue } }),
+      );
+
+      const { parkedTtlDays } = await makeClient().listDeliveries({ state: 'parked' });
+
+      expect(parkedTtlDays).toBe(want);
+    }
   });
 
   it('listDeliveries honors an explicit limit', async () => {
@@ -560,6 +609,63 @@ describe('delivery api client', () => {
     expect(headers['X-Requested-With']).toBeTruthy();
     expect(headers['Content-Type']).toBeUndefined();
     expect(replayed.state).toBe('pending');
+  });
+
+  it('maps destination_pending and parked_until, and reads them as false and null when absent', async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse({
+        body: {
+          deliveries: [
+            {
+              ...deliveryWire,
+              state: 'parked',
+              destination_pending: true,
+              parked_until: '2026-10-24T12:00:00Z',
+            },
+            { ...deliveryWire },
+          ],
+        },
+      }),
+    );
+
+    const { deliveries } = await makeClient().listDeliveries({ state: 'parked' });
+    const [parked, plain] = deliveries;
+
+    expect(parked.state).toBe('parked');
+    expect(parked.destinationPending).toBe(true);
+    expect(parked.parkedUntil).toBe('2026-10-24T12:00:00Z');
+    expect(plain.destinationPending).toBe(false);
+    expect(plain.parkedUntil).toBeNull();
+  });
+
+  it('replayDelivery maps a 409 destination_pending to the set-a-URL message and keeps the code', async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse({
+        status: 409,
+        body: { error: 'destination has no URL', code: 'destination_pending' },
+      }),
+    );
+
+    const rejection = await makeClient()
+      .replayDelivery({ deliveryId: 42 })
+      .catch((error: unknown) => error);
+
+    expect(rejection).toBeInstanceOf(ApiError);
+    expect((rejection as ApiError).message).toBe('Set a URL for this destination first');
+    expect((rejection as ApiError).code).toBe('destination_pending');
+    expect((rejection as ApiError).status).toBe(409);
+  });
+
+  it('replayDelivery leaves any other 409 message untouched', async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse({ status: 409, body: { error: 'delivery not dead' } }),
+    );
+
+    const rejection = await makeClient()
+      .replayDelivery({ deliveryId: 42 })
+      .catch((error: unknown) => error);
+
+    expect((rejection as ApiError).message).toBe('delivery not dead');
   });
 
   it('listScheduledMessages maps the wire shape and coerces a null list to []', async () => {
@@ -652,7 +758,7 @@ describe('delivery api client', () => {
       }),
     );
 
-    const deliveries = await makeClient().listDeliveries({ state: 'dead' });
+    const { deliveries } = await makeClient().listDeliveries({ state: 'dead' });
 
     expect(deliveries[0].targetKind).toBe('broadcast');
     expect(deliveries[0].personHash).toBeNull();

@@ -233,6 +233,16 @@ func checkInternalProvisioningURL(rawURL string) error {
 	return nil
 }
 
+// lateWake returns a wake callback that calls *target at call time, so a worker built after the
+// service that needs to wake it can be wired in afterwards. A nil *target is a no-op.
+func lateWake(target *func()) func() {
+	return func() {
+		if *target != nil {
+			(*target)()
+		}
+	}
+}
+
 // buildSinks returns the delivery sinks and the destination types message
 // submission accepts; both hold exactly the same types, so a type is never
 // accepted at submit that the worker could not deliver. The ntfy sink is added
@@ -443,8 +453,12 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 	// See ServerConfig.Registry for why it is set only here.
 	// The URL checker is the registration-time SSRF check for app-scoped destination writes: it resolves an
 	// app-supplied URL's host (net.DefaultResolver, 3 s timeout) and refuses any non-public address.
+	// The worker is built after the registry service, so the parked-release wake goes through a variable
+	// assigned right after dispatch.NewWorker; a write that releases nothing never calls it.
+	var wakeWorker func()
 	registryService := registry.NewService(registry.NewPGStore(pool), sealer, logger,
-		registry.WithURLChecker(registry.NewURLChecker(nil, logger)))
+		registry.WithURLChecker(registry.NewURLChecker(nil, logger)),
+		registry.WithParkedReleased(lateWake(&wakeWorker)))
 	// Personal destinations share the registry's SSRF registration check. The sealer is mandatory at
 	// startup (seal.FromEnv fails otherwise), so the service is always wired here.
 	personalService := personal.NewService(personal.NewPGStore(pool, sealer), sealer, logger,
@@ -482,6 +496,7 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 		Sinks:    sinks,
 		Logger:   logger,
 	})
+	wakeWorker = worker.Wake
 	messageService := message.NewService(hold.applyToService(message.ServiceConfig{
 		Store:              messageStore,
 		Resolver:           registryService,
@@ -521,6 +536,7 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 		ProvisioningHealth:   buildProvisioningHealth(provisionClient),
 		HeldSummary:          messageStore,
 		UnassignedAlerts:     heartbeatStore,
+		ParkedTTLDays:        dispatch.DefaultHeldTTLDays,
 		WatchdogReports:      watchdogreport.NewPGStore(pool),
 		WatchdogReportToken:  resolveWatchdogReportToken(secretenv.Resolve, logger),
 	}).Handler()
@@ -559,6 +575,13 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 				Wake:     worker.Wake,
 				Logger:   logger,
 			})
+		},
+		// Parked deliveries: the backstop release (wakes the worker) and the 7-day expiry (nothing to wake).
+		func(backgroundCtx context.Context) {
+			dispatch.RunReleaser(backgroundCtx, parkedReleaseConfig(messageStore, worker.Wake, logger))
+		},
+		func(backgroundCtx context.Context) {
+			dispatch.RunReleaser(backgroundCtx, parkedExpiryConfig(messageStore, logger))
 		},
 		func(backgroundCtx context.Context) {
 			heartbeat.RunChecker(backgroundCtx, heartbeat.CheckerConfig{
@@ -611,6 +634,35 @@ type resetWiring struct {
 	limiter httpapi.ResetLimiter
 	sweeper appidentity.ResetAttemptSweeper
 	window  time.Duration
+}
+
+// parkedStore is the slice of the message store the parked-delivery loops call.
+type parkedStore interface {
+	ReleaseParked(ctx context.Context, now time.Time, limit int) (int64, error)
+	ExpireParked(ctx context.Context, now time.Time, limit int) (int64, error)
+}
+
+// parkedReleaseConfig is the backstop loop that releases parked deliveries whose destination is already
+// filled and enabled (after a crash or a direct write); it wakes the worker.
+func parkedReleaseConfig(store parkedStore, wake func(), logger *slog.Logger) dispatch.ReleaserConfig {
+	return dispatch.ReleaserConfig{
+		Kind:     "parked",
+		Releaser: dispatch.ReleaserFunc(store.ReleaseParked),
+		Interval: dispatch.DefaultHeldReleaseInterval,
+		Wake:     wake,
+		Logger:   logger,
+	}
+}
+
+// parkedExpiryConfig is the loop that dead-letters parked deliveries past their 7 days; it has nothing to
+// wake because it only writes dead rows.
+func parkedExpiryConfig(store parkedStore, logger *slog.Logger) dispatch.ReleaserConfig {
+	return dispatch.ReleaserConfig{
+		Kind:     "parked-expiry",
+		Releaser: dispatch.ReleaserFunc(store.ExpireParked),
+		Interval: dispatch.DefaultHeldReleaseInterval,
+		Logger:   logger,
+	}
 }
 
 // newResetWiring hands the same store to the route's limiter and to the sweeper, so the sweep never prunes a

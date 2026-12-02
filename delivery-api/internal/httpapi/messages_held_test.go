@@ -33,6 +33,22 @@ func TestSubmitSetsHoldFromTheRouteNeverTheBody(testInstance *testing.T) {
 	}
 }
 
+func TestSubmitNeverLetsTheBodySetAllowPendingDestination(testInstance *testing.T) {
+	for _, field := range []string{`"allow_pending_destination":true`, `"AllowPendingDestination":true`} {
+		for _, path := range []string{"/v1/messages", "/v1/admin/messages"} {
+			fake := &fakeMessages{submitResult: sampleStoredMessage()}
+			body := strings.Replace(validSubmitBody, "{", "{"+field+",", 1)
+
+			recorder := serveMessages(fake, nil, http.MethodPost, path, body)
+
+			assertResponse(testInstance, recorder, http.StatusBadRequest, `{"error":"invalid JSON body"}`+"\n")
+			if len(fake.submitCalls) != 0 {
+				testInstance.Fatalf("%s %s: Submit calls = %d, want 0", path, field, len(fake.submitCalls))
+			}
+		}
+	}
+}
+
 func TestSubmitRejectsAHoldFieldInTheBodyOnBothRoutes(testInstance *testing.T) {
 	for _, field := range []string{`"hold":true`, `"held":true`} {
 		for _, path := range []string{"/v1/messages", "/v1/admin/messages"} {

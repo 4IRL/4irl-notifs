@@ -656,6 +656,11 @@ export const strings = {
   deliveryLogFilterLabel: 'Filter deliveries',
   deliveryLogFilterDead: 'Dead',
   deliveryLogFilterPending: 'Pending',
+  deliveryLogFilterParked: 'Parked',
+  deliveryLogParkedHint: ({ ttlDays }: { ttlDays: number | null }): string =>
+    `Parked deliveries wait ${
+      ttlDays === null ? 'a limited time' : `up to ${ttlDays} ${ttlDays === 1 ? 'day' : 'days'}`
+    } for their destination to get a URL and be enabled.`,
   deliveryLogFilterDelivered: 'Delivered',
   deliveryLogFilterReleaseFailed: 'Release failed',
   releaseFailuresHint:
@@ -685,8 +690,13 @@ export const strings = {
   columnLogLastStatus: 'Last status',
   columnLogUpdated: 'Updated',
   columnLogActions: 'Actions',
+  /** The narrow layout's single column for the attempt count and the last status code. */
+  columnLogAttemptsStatus: 'Attempts · status',
+  deliveryRowLabel: ({ id }: { id: number }): string => `delivery ${id}`,
   deliveryStateDead: 'Dead',
   deliveryStatePending: 'Pending',
+  deliveryStateParked: 'Parked',
+  parkedExpires: ({ at }: { at: string }): string => `expires ${at}`,
   deliveryStateDelivered: 'Delivered',
   deliveryMessageId: ({ id }: { id: string }): string => `msg ${id}`,
   showAttempts: ({ id }: { id: number }): string => `Show attempts for delivery ${id}`,
@@ -707,7 +717,9 @@ export const strings = {
   replayingDelivery: 'Replaying…',
   replayQueued: ({ next }: { next: string | null }): string =>
     next === null ? 'Replay queued' : `Replay queued — next attempt ${next}`,
-  destinationWasDeleted: 'destination was deleted',
+  deadReasonNeverRegistered: 'destination never registered',
+  deadReasonDestinationDeleted: 'destination deleted; cannot be replayed',
+  replayNeedsDestinationUrl: 'Set a URL for this destination first',
   personOptedOut: 'person opted out',
   deliveryPersonalEndpoint: ({ id }: { id: string }): string => `#${id}`,
   deliveryPersonalPill: 'Personal',

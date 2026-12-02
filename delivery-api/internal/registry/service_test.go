@@ -33,10 +33,17 @@ type fakeStore struct {
 	nextRouteID  int64
 	calls        []string
 	deleteErr    error
+	// deleteModes records the ParkedDeleteMode of every DeleteDestinationLocked call.
+	deleteModes []ParkedDeleteMode
 	// returnUnordered makes GetDestinationsByID ignore the name-order contract.
 	returnUnordered bool
 	// failures maps a recorded call name to the error that call returns.
 	failures map[string]error
+	// releasedOnUpdate is the released-parked count every UpdateDestination reports.
+	releasedOnUpdate int64
+	// parked is the summary ParkedSummaries reports per destination id; summaryIDs records each call's ids.
+	parked     map[int64]ParkedSummary
+	summaryIDs [][]int64
 }
 
 func newFakeStore() *fakeStore {
@@ -78,6 +85,21 @@ func (store *fakeStore) ListDestinations(context.Context) ([]StoredDestination, 
 	return store.sortedDestinations(), nil
 }
 
+func (store *fakeStore) ParkedSummaries(_ context.Context, ids []int64) (map[int64]ParkedSummary, error) {
+	store.record("ParkedSummaries")
+	store.summaryIDs = append(store.summaryIDs, append([]int64{}, ids...))
+	if failure := store.failures["ParkedSummaries"]; failure != nil {
+		return nil, failure
+	}
+	summaries := map[int64]ParkedSummary{}
+	for _, id := range ids {
+		if summary, ok := store.parked[id]; ok {
+			summaries[id] = summary
+		}
+	}
+	return summaries, nil
+}
+
 func (store *fakeStore) GetDestination(_ context.Context, name string) (StoredDestination, error) {
 	store.record("GetDestination")
 	if failure := store.failures["GetDestination"]; failure != nil {
@@ -110,25 +132,30 @@ func (store *fakeStore) GetDestinationsByID(_ context.Context, ids []int64) ([]S
 
 func (store *fakeStore) UpdateDestination(
 	_ context.Context, name string, mutate func(StoredDestination) (StoredDestination, error),
-) (StoredDestination, error) {
+) (StoredDestination, int64, error) {
 	store.record("UpdateDestination")
 	current, found := store.destinations[name]
 	if !found {
-		return StoredDestination{}, ErrDestinationNotFound
+		return StoredDestination{}, 0, ErrDestinationNotFound
 	}
 	mutated, mutateErr := mutate(current)
 	if mutateErr != nil {
-		return StoredDestination{}, mutateErr
+		return StoredDestination{}, 0, mutateErr
+	}
+	if failure := store.failures["UpdateDestination"]; failure != nil {
+		// A commit failure: the store reports the error and rolls back, whatever it counted.
+		return StoredDestination{}, 0, failure
 	}
 	mutated.ID, mutated.Name, mutated.Type = current.ID, current.Name, current.Type
 	store.destinations[name] = mutated
-	return mutated, nil
+	return mutated, store.releasedOnUpdate, nil
 }
 
 func (store *fakeStore) DeleteDestinationLocked(
-	_ context.Context, name string, guard func(StoredDestination) error,
+	_ context.Context, name string, guard func(StoredDestination) error, mode ParkedDeleteMode,
 ) (bool, error) {
 	store.record("DeleteDestinationLocked")
+	store.deleteModes = append(store.deleteModes, mode)
 	if store.deleteErr != nil {
 		return false, store.deleteErr
 	}
@@ -338,19 +365,18 @@ func (fixture serviceFixture) createDiscord(t *testing.T, name string) Destinati
 	if err != nil {
 		t.Fatalf("create %q: %v", name, err)
 	}
-	return view
+	return view.DestinationView
 }
 
-func (fixture serviceFixture) createWebhook(t *testing.T, name string) DestinationView {
+func (fixture serviceFixture) createWebhook(t *testing.T, name string) {
 	t.Helper()
-	view, err := fixture.service.CreateDestination(context.Background(), DestinationInput{
+	_, err := fixture.service.CreateDestination(context.Background(), DestinationInput{
 		Name: name, Type: TypeWebhook,
 		Secrets: map[string]string{"url": testWebhookURL, "signing_secret": testSigningSecret},
 	})
 	if err != nil {
 		t.Fatalf("create %q: %v", name, err)
 	}
-	return view
 }
 
 func (fixture serviceFixture) createRoute(t *testing.T, appPattern, channelPattern string, destinations ...string) RouteView {
@@ -980,6 +1006,14 @@ func TestDeleteDestination(t *testing.T) {
 	fixture.store.deleteErr = ErrDestinationInUse
 	if _, err = fixture.service.DeleteDestination(context.Background(), "ops"); !errors.Is(err, ErrDestinationInUse) {
 		t.Fatalf("want ErrDestinationInUse, got %v", err)
+	}
+	for index, mode := range fixture.store.deleteModes {
+		if mode != ParkedDeadLetter {
+			t.Fatalf("operator delete %d passed mode %v, want ParkedDeadLetter", index, mode)
+		}
+	}
+	if len(fixture.store.deleteModes) != 3 {
+		t.Fatalf("delete calls = %d, want 3", len(fixture.store.deleteModes))
 	}
 }
 

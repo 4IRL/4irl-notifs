@@ -64,7 +64,7 @@ func (server *Server) handleAppCreateDestination(responseWriter http.ResponseWri
 		server.writeServiceError(responseWriter, request, err)
 		return
 	}
-	writeJSON(responseWriter, http.StatusCreated, destinationResponseBody{Destination: view})
+	writeJSON(responseWriter, http.StatusCreated, appDestinationResponseBody{Destination: view})
 }
 
 // handleAppListDestinations serves GET /v1/apps/{app_id}/destinations: only the calling app's own.
@@ -82,7 +82,7 @@ func (server *Server) handleAppListDestinations(responseWriter http.ResponseWrit
 	if views == nil {
 		views = []registry.DestinationView{}
 	}
-	writeJSON(responseWriter, http.StatusOK, destinationsResponseBody{Destinations: views})
+	writeJSON(responseWriter, http.StatusOK, appDestinationsResponseBody{Destinations: views})
 }
 
 // handleAppGetDestination serves GET /v1/apps/{app_id}/destinations/{name}.
@@ -97,7 +97,7 @@ func (server *Server) handleAppGetDestination(responseWriter http.ResponseWriter
 		server.writeServiceError(responseWriter, request, err)
 		return
 	}
-	writeJSON(responseWriter, http.StatusOK, destinationResponseBody{Destination: view})
+	writeJSON(responseWriter, http.StatusOK, appDestinationResponseBody{Destination: view})
 }
 
 // handleAppUpdateDestination serves PATCH /v1/apps/{app_id}/destinations/{name}.
@@ -127,7 +127,7 @@ func (server *Server) handleAppUpdateDestination(responseWriter http.ResponseWri
 		server.writeServiceError(responseWriter, request, err)
 		return
 	}
-	writeJSON(responseWriter, http.StatusOK, destinationResponseBody{Destination: view})
+	writeJSON(responseWriter, http.StatusOK, appDestinationResponseBody{Destination: view})
 }
 
 // handleAppDeleteDestination serves DELETE /v1/apps/{app_id}/destinations/{name}. Unlike the operator's
@@ -168,7 +168,7 @@ func (server *Server) handleAppRotateSecret(responseWriter http.ResponseWriter, 
 		server.writeServiceError(responseWriter, request, err)
 		return
 	}
-	writeJSON(responseWriter, http.StatusOK, rotateSecretResponseBody{Destination: view, SigningSecret: signingSecret})
+	writeJSON(responseWriter, http.StatusOK, appRotateSecretResponseBody{Destination: view, SigningSecret: signingSecret})
 }
 
 // appAndDestinationName returns the authenticated app id and the {name} path value, checked against the

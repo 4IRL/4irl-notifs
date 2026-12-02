@@ -34,6 +34,7 @@ const (
 	COALESCE(array_agg(d.name ORDER BY d.name COLLATE "C") FILTER (WHERE d.id IS NOT NULL), '{}'::text[]),
 	COALESCE(array_agg(d.type ORDER BY d.name COLLATE "C") FILTER (WHERE d.id IS NOT NULL), '{}'::text[]),
 	COALESCE(array_agg(d.enabled ORDER BY d.name COLLATE "C") FILTER (WHERE d.id IS NOT NULL), '{}'::boolean[]),
+	COALESCE(array_agg(d.id ORDER BY d.name COLLATE "C") FILTER (WHERE d.id IS NOT NULL), '{}'::bigint[]),
 	` + probeColumns + `
 FROM heartbeat_checks c
 LEFT JOIN heartbeat_check_destinations cd ON cd.check_id = c.id
@@ -657,8 +658,9 @@ func scanCheck(row pgutil.RowScanner) (StoredCheck, error) {
 	var check StoredCheck
 	var names, types []string
 	var enabled []bool
+	var ids []int64
 	var probe probeRow
-	targets := append(checkScanTargets(&check), &names, &types, &enabled)
+	targets := append(checkScanTargets(&check), &names, &types, &enabled, &ids)
 	targets = append(targets, probe.targets()...)
 	if scanErr := row.Scan(targets...); scanErr != nil {
 		return StoredCheck{}, scanErr
@@ -668,7 +670,7 @@ func scanCheck(row pgutil.RowScanner) (StoredCheck, error) {
 	check.Destinations = make([]DestinationRef, 0, len(names))
 	for index, name := range names {
 		check.Destinations = append(check.Destinations, DestinationRef{
-			Name: name, Type: types[index], Enabled: enabled[index],
+			ID: ids[index], Name: name, Type: types[index], Enabled: enabled[index],
 		})
 	}
 	return check, nil

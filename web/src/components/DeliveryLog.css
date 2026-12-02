@@ -44,40 +44,41 @@
   overflow-wrap: anywhere;
 }
 
-.delivery-log__scroll {
-  overflow-x: auto;
-  max-width: 100%;
-}
-
-.delivery-log__table,
+/* The main table is the shared `admin-table` (adminTable.css): nowrap cells, a scrolling
+   wrapper, pinned titles and, on a narrow screen, a pinned kebab column. The nested attempts
+   table sits inside it, so it undoes what `.admin-table th/td` would otherwise apply to it
+   (pinned titles, no wrapping); the extra class out-specifies those rules. */
 .delivery-log__attempts {
   width: 100%;
   border-collapse: collapse;
 }
 
-.delivery-log__table th,
-.delivery-log__table td,
-.delivery-log__attempts th,
-.delivery-log__attempts td {
+.delivery-log__inset .delivery-log__attempts th,
+.delivery-log__inset .delivery-log__attempts td {
+  position: static;
   padding: var(--space-2) var(--space-3);
   text-align: left;
   vertical-align: top;
+  white-space: normal;
   border-bottom: 1px solid var(--border);
 }
 
-/* The main rows centre every cell so the State pill (and the Actions buttons)
-   sit mid-row beside multi-line cells; the nested attempts table stays top. */
-.delivery-log__table > tbody > tr > td {
-  vertical-align: middle;
-}
-
-.delivery-log__table th,
-.delivery-log__attempts th {
+.delivery-log__inset .delivery-log__attempts th {
+  background: none;
   color: var(--text);
   font-size: 0.75rem;
   font-variant: small-caps;
   letter-spacing: 0.08em;
   text-transform: uppercase;
+}
+
+/* A sub-line that wraps (a dead reason) is capped so a long one never widens the nowrap table.
+   `width: max-content` gives it a definite size, so the column keeps it (a bare wrappable line
+   would be squeezed to its longest word by the Destination column's fill). */
+.delivery-log__reason {
+  width: max-content;
+  max-width: 14rem;
+  white-space: normal;
 }
 
 .delivery-log__mono {

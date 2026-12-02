@@ -140,7 +140,7 @@ func (service *Service) UpdateAppDestination(
 	if err := service.checkPatchedURL(ctx, appID, current, patch); err != nil {
 		return DestinationView{}, err
 	}
-	stored, storeErr := service.store.UpdateDestination(ctx, name,
+	stored, released, storeErr := service.store.UpdateDestination(ctx, name,
 		func(locked StoredDestination) (StoredDestination, error) {
 			if !sameOwnedRow(locked, current, appID) {
 				return StoredDestination{}, ErrDestinationNotFound
@@ -158,13 +158,14 @@ func (service *Service) UpdateAppDestination(
 	if storeErr != nil {
 		return DestinationView{}, storeErr
 	}
+	service.notifyParkedReleased(released)
 	service.logger.InfoContext(ctx, "app destination updated", "app_id", appID, "destination", stored.Name)
 	return service.destinationView(ctx, stored), nil
 }
 
 // DeleteAppDestination removes the named destination when app appID owns it, in one statement that carries
 // the owner. It returns ErrDestinationNotFound when the destination is absent or owned by anyone else, and
-// ErrDestinationInUse when a route or heartbeat check still references it.
+// ErrDestinationInUse when a route or heartbeat check still references it or a delivery is parked on it.
 func (service *Service) DeleteAppDestination(ctx context.Context, appID, name string) error {
 	if err := validateOwnerAppID(appID); err != nil {
 		return err
@@ -177,7 +178,7 @@ func (service *Service) DeleteAppDestination(ctx context.Context, appID, name st
 			return ErrHealthDeleteOperatorOnly
 		}
 		return nil
-	})
+	}, ParkedRefuse)
 	if storeErr != nil {
 		return storeErr
 	}
@@ -212,7 +213,7 @@ func (service *Service) RotateAppWebhookSecret(
 		}
 	}
 	var newSecret string
-	stored, storeErr := service.store.UpdateDestination(ctx, name,
+	stored, released, storeErr := service.store.UpdateDestination(ctx, name,
 		func(locked StoredDestination) (StoredDestination, error) {
 			if !sameOwnedRow(locked, current, appID) {
 				return StoredDestination{}, ErrDestinationNotFound
@@ -227,6 +228,7 @@ func (service *Service) RotateAppWebhookSecret(
 	if storeErr != nil {
 		return DestinationView{}, "", storeErr
 	}
+	service.notifyParkedReleased(released)
 	service.logger.InfoContext(ctx, "app destination secret rotated", "app_id", appID, "destination", stored.Name)
 	return service.destinationView(ctx, stored), newSecret, nil
 }

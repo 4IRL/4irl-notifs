@@ -85,7 +85,7 @@ type SweeperConfig struct {
 
 // RunSweeper deletes expired messages immediately and then every
 // config.Interval until ctx is done. A sweep removes messages older than
-// config.Retention that have no pending or scheduled delivery; age counts from
+// config.Retention that have no pending, scheduled or parked delivery; age counts from
 // the latest of created_at, deliver_at, released_at and release_failed_at, or
 // from cancelled_at for a cancelled message (see message.PGStore.DeleteExpired),
 // and independently expires held

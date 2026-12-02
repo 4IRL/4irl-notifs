@@ -117,6 +117,41 @@ func (store *PGStore) GetDestination(ctx context.Context, name string) (StoredDe
 	return destination, nil
 }
 
+// ParkedSummaries returns, per destination id, how many deliveries are parked and the oldest parked_at
+// (when the oldest began waiting, not its created_at). A destination with no parked delivery is absent
+// from the map; callers read the zero ParkedSummary. One query per call. Reused by master Steps 5 and 6.
+func (store *PGStore) ParkedSummaries(
+	ctx context.Context, destinationIDs []int64,
+) (map[int64]ParkedSummary, error) {
+	summaries := map[int64]ParkedSummary{}
+	if len(destinationIDs) == 0 {
+		return summaries, nil
+	}
+	rows, queryErr := store.pool.Query(ctx,
+		`SELECT destination_id, count(*), min(parked_at) FROM message_deliveries
+WHERE state = 'parked' AND destination_id = ANY($1) GROUP BY destination_id`, destinationIDs)
+	if queryErr != nil {
+		return nil, pgutil.WrapDBError("parked summaries", queryErr)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var (
+			destinationID int64
+			summary       ParkedSummary
+			oldest        time.Time
+		)
+		if scanErr := rows.Scan(&destinationID, &summary.WaitingCount, &oldest); scanErr != nil {
+			return nil, pgutil.WrapDBError("parked summaries", scanErr)
+		}
+		summary.OldestWaitingAt = &oldest
+		summaries[destinationID] = summary
+	}
+	if rowsErr := rows.Err(); rowsErr != nil {
+		return nil, pgutil.WrapDBError("parked summaries", rowsErr)
+	}
+	return summaries, nil
+}
+
 // GetDestinationsByID returns the destinations whose ids are in ids, ordered by
 // name. Unmatched ids are omitted.
 func (store *PGStore) GetDestinationsByID(ctx context.Context, ids []int64) ([]StoredDestination, error) {
@@ -141,8 +176,9 @@ func (store *PGStore) GetDestinationsByID(ctx context.Context, ids []int64) ([]S
 // mutate error rolls back and is returned unchanged.
 func (store *PGStore) UpdateDestination(
 	ctx context.Context, name string, mutate func(StoredDestination) (StoredDestination, error),
-) (StoredDestination, error) {
+) (StoredDestination, int64, error) {
 	var updated StoredDestination
+	var released int64
 	txErr := pgutil.WithTx(ctx, store.pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 		current, scanErr := scanDestination(tx.QueryRow(ctx,
 			`SELECT `+destinationColumns+` FROM destinations WHERE name = $1 FOR UPDATE`, name))
@@ -173,13 +209,38 @@ WHERE id = $1 RETURNING `+destinationColumns,
 			}
 			return pgutil.WrapDBError("update destination", saveErr)
 		}
+		releasedCount, releaseErr := releaseParkedForDestination(ctx, tx, saved)
+		if releaseErr != nil {
+			return releaseErr
+		}
 		updated = saved
+		released = releasedCount
 		return nil
 	})
 	if txErr != nil {
-		return StoredDestination{}, txErr
+		return StoredDestination{}, 0, txErr
 	}
-	return updated, nil
+	return updated, released, nil
+}
+
+// releaseParkedForDestination moves the destination's parked deliveries to pending in the caller's
+// transaction when the saved row is enabled and has a URL (sealed secrets). It runs for every
+// UpdateDestination caller; a disable, or a rotate that leaves the row disabled or URL-less, fails the guard
+// and releases nothing. Every released row gets the same next_attempt_at, and ClaimDue orders by
+// (next_attempt_at, id), so release is oldest first. parked_until and parked_at are kept. It returns the
+// released count.
+func releaseParkedForDestination(ctx context.Context, tx pgx.Tx, saved StoredDestination) (int64, error) {
+	if !saved.Enabled || saved.SealedSecrets == nil {
+		return 0, nil
+	}
+	tag, execErr := tx.Exec(ctx,
+		`UPDATE message_deliveries
+SET state = 'pending', next_attempt_at = now(), budget_started_at = now(), budget_attempts = 0, updated_at = now()
+WHERE destination_id = $1 AND state = 'parked'`, saved.ID)
+	if execErr != nil {
+		return 0, pgutil.WrapDBError("release parked deliveries", execErr)
+	}
+	return tag.RowsAffected(), nil
 }
 
 // DeleteDestinationLocked is the one destination delete seam (master Step 3 extends it with the
@@ -188,7 +249,7 @@ WHERE id = $1 RETURNING `+destinationColumns,
 // guard allows the delete), then deletes it. SQLSTATE 23503 (a route or heartbeat check still references
 // it) maps to ErrDestinationInUse.
 func (store *PGStore) DeleteDestinationLocked(
-	ctx context.Context, name string, guard func(StoredDestination) error,
+	ctx context.Context, name string, guard func(StoredDestination) error, mode ParkedDeleteMode,
 ) (bool, error) {
 	deleted := false
 	txErr := pgutil.WithTx(ctx, store.pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
@@ -205,6 +266,9 @@ func (store *PGStore) DeleteDestinationLocked(
 				return guardErr
 			}
 		}
+		if parkedErr := applyParkedDeleteMode(ctx, tx, current.ID, mode); parkedErr != nil {
+			return parkedErr
+		}
 		if _, execErr := tx.Exec(ctx, `DELETE FROM destinations WHERE id = $1`, current.ID); execErr != nil {
 			return deleteDestinationError(execErr)
 		}
@@ -215,6 +279,44 @@ func (store *PGStore) DeleteDestinationLocked(
 		return false, txErr
 	}
 	return deleted, nil
+}
+
+// Literals mirrored from the message package (registry cannot import it): the dead reason and terminal
+// attempt text of a destination_deleted dead-letter.
+const (
+	deadReasonDestinationDeleted    = "destination_deleted"
+	attemptTextDestinationDeleted   = "destination no longer exists"
+	parkedDeadLetterWithAttemptsSQL = `WITH dead AS (
+  UPDATE message_deliveries
+  SET state = 'dead', dead_reason = $2, updated_at = now(), attempt_count = attempt_count + 1
+  WHERE destination_id = $1 AND state = 'parked'
+  RETURNING id, attempt_count)
+INSERT INTO delivery_attempts
+  (delivery_id, attempt_number, outcome, status_code, latency_ms, error, response_snippet, started_at)
+SELECT id, attempt_count, 'terminal', NULL, 0, $3, NULL, now() FROM dead`
+)
+
+// applyParkedDeleteMode runs inside DeleteDestinationLocked's transaction, after the destination row is
+// locked. Any mode other than ParkedDeadLetter refuses while a parked delivery exists (fail closed);
+// ParkedDeadLetter dead-letters them with one terminal attempt row each.
+func applyParkedDeleteMode(ctx context.Context, tx pgx.Tx, destinationID int64, mode ParkedDeleteMode) error {
+	if mode == ParkedDeadLetter {
+		if _, execErr := tx.Exec(ctx, parkedDeadLetterWithAttemptsSQL,
+			destinationID, deadReasonDestinationDeleted, attemptTextDestinationDeleted); execErr != nil {
+			return pgutil.WrapDBError("dead-letter parked deliveries", execErr)
+		}
+		return nil
+	}
+	var hasParked bool
+	if scanErr := tx.QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM message_deliveries WHERE destination_id = $1 AND state = 'parked')`,
+		destinationID).Scan(&hasParked); scanErr != nil {
+		return pgutil.WrapDBError("check parked deliveries", scanErr)
+	}
+	if hasParked {
+		return ErrDestinationInUse
+	}
+	return nil
 }
 
 // ListDestinationsByOwner returns the destinations owned by app appID, ordered by name.

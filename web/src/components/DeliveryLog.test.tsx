@@ -7,6 +7,7 @@ import { ApiError } from '../api/client';
 import type {
   AttemptSummary,
   DeliveryApiClient,
+  DeliveryList,
   DeliverySummary,
   HeldFailure,
   HeldFailuresList,
@@ -47,6 +48,8 @@ function buildDelivery(overrides: Partial<DeliverySummary> & { id: number }): De
     updatedAt: '2026-10-17T08:12:44Z',
     targetKind: 'destination',
     personHash: null,
+    destinationPending: false,
+    parkedUntil: null,
     ...overrides,
   };
 }
@@ -76,7 +79,7 @@ function buildClient(overrides: Partial<DeliveryApiClient> = {}): DeliveryApiCli
     createRoute: vi.fn(),
     updateRoute: vi.fn(),
     deleteRoute: vi.fn(),
-    listDeliveries: vi.fn().mockResolvedValue([]),
+    listDeliveries: vi.fn().mockResolvedValue({ deliveries: [], parkedTtlDays: null }),
     listAttempts: vi.fn().mockResolvedValue([]),
     replayDelivery: vi.fn(),
     listScheduledMessages: vi.fn().mockResolvedValue({ items: [], total: 0 }),
@@ -123,7 +126,9 @@ const TWO_DEAD = [
 
 describe('DeliveryLog', () => {
   it('loads the dead deliveries by default and renders the columns', async () => {
-    const client = buildClient({ listDeliveries: vi.fn().mockResolvedValue(TWO_DEAD) });
+    const client = buildClient({
+      listDeliveries: vi.fn().mockResolvedValue({ deliveries: TWO_DEAD, parkedTtlDays: null }),
+    });
     render(<DeliveryLog client={client} />);
 
     expect(screen.getByText(strings.deliveryLogLoading)).toBeInTheDocument();
@@ -144,7 +149,9 @@ describe('DeliveryLog', () => {
 
   it('requests the selected state and shows a per-filter empty text', async () => {
     const user = userEvent.setup();
-    const client = buildClient({ listDeliveries: vi.fn().mockResolvedValue([]) });
+    const client = buildClient({
+      listDeliveries: vi.fn().mockResolvedValue({ deliveries: [], parkedTtlDays: null }),
+    });
     render(<DeliveryLog client={client} />);
 
     expect(await screen.findByText('No dead deliveries.')).toBeInTheDocument();
@@ -169,29 +176,32 @@ describe('DeliveryLog', () => {
 
   it('shows the loading state on a filter change and discards a superseded response', async () => {
     const user = userEvent.setup();
-    const slowDead = deferred<DeliverySummary[]>();
+    const slowDead = deferred<DeliveryList>();
     const listDeliveries = vi
       .fn()
       .mockReturnValueOnce(slowDead.promise)
-      .mockResolvedValueOnce([
-        buildDelivery({ id: 7, state: 'pending', deadReason: null, destination: 'family_ntfy' }),
-      ]);
+      .mockResolvedValueOnce({
+        deliveries: [
+          buildDelivery({ id: 7, state: 'pending', deadReason: null, destination: 'family_ntfy' }),
+        ],
+        parkedTtlDays: null,
+      });
     render(<DeliveryLog client={buildClient({ listDeliveries })} />);
 
     await user.click(screen.getByRole('button', { name: strings.deliveryLogFilterPending }));
     expect(await screen.findByText('family_ntfy')).toBeInTheDocument();
 
-    slowDead.resolve(TWO_DEAD);
+    slowDead.resolve({ deliveries: TWO_DEAD, parkedTtlDays: null });
     await waitFor(() => expect(screen.queryByText('ops_discord')).not.toBeInTheDocument());
     expect(screen.getByText('family_ntfy')).toBeInTheDocument();
   });
 
   it('shows the loading state while Refresh is in flight', async () => {
     const user = userEvent.setup();
-    const second = deferred<DeliverySummary[]>();
+    const second = deferred<DeliveryList>();
     const listDeliveries = vi
       .fn()
-      .mockResolvedValueOnce(TWO_DEAD)
+      .mockResolvedValueOnce({ deliveries: TWO_DEAD, parkedTtlDays: null })
       .mockReturnValueOnce(second.promise);
     render(<DeliveryLog client={buildClient({ listDeliveries })} />);
 
@@ -200,7 +210,7 @@ describe('DeliveryLog', () => {
     expect(screen.getByText(strings.deliveryLogLoading)).toBeInTheDocument();
     expect(screen.queryByText('ops_discord')).not.toBeInTheDocument();
 
-    second.resolve([]);
+    second.resolve({ deliveries: [], parkedTtlDays: null });
     expect(await screen.findByText('No dead deliveries.')).toBeInTheDocument();
   });
 
@@ -208,7 +218,7 @@ describe('DeliveryLog', () => {
     const user = userEvent.setup();
     const snippet = '<script>alert(1)</script>';
     const client = buildClient({
-      listDeliveries: vi.fn().mockResolvedValue(TWO_DEAD),
+      listDeliveries: vi.fn().mockResolvedValue({ deliveries: TWO_DEAD, parkedTtlDays: null }),
       listAttempts: vi
         .fn()
         .mockResolvedValue([
@@ -247,7 +257,7 @@ describe('DeliveryLog', () => {
   it('shows an attempts load error inside the expanded row', async () => {
     const user = userEvent.setup();
     const client = buildClient({
-      listDeliveries: vi.fn().mockResolvedValue(TWO_DEAD),
+      listDeliveries: vi.fn().mockResolvedValue({ deliveries: TWO_DEAD, parkedTtlDays: null }),
       listAttempts: vi
         .fn()
         .mockRejectedValue(new ApiError({ message: 'attempts down', status: 500 })),
@@ -265,7 +275,7 @@ describe('DeliveryLog', () => {
     const user = userEvent.setup();
     const slow = deferred<AttemptSummary[]>();
     const client = buildClient({
-      listDeliveries: vi.fn().mockResolvedValue(TWO_DEAD),
+      listDeliveries: vi.fn().mockResolvedValue({ deliveries: TWO_DEAD, parkedTtlDays: null }),
       listAttempts: vi
         .fn()
         .mockReturnValueOnce(slow.promise)
@@ -285,30 +295,35 @@ describe('DeliveryLog', () => {
     expect(screen.getByText('second row error')).toBeInTheDocument();
   });
 
-  it('offers no Replay on a destination_deleted row and shows the hint instead', async () => {
+  it('offers no Replay on a destination_deleted row and shows only the new reason copy', async () => {
     const client = buildClient({
-      listDeliveries: vi
-        .fn()
-        .mockResolvedValue([buildDelivery({ id: 5, deadReason: 'destination_deleted' })]),
+      listDeliveries: vi.fn().mockResolvedValue({
+        deliveries: [buildDelivery({ id: 5, deadReason: 'destination_deleted' })],
+        parkedTtlDays: null,
+      }),
     });
     render(<DeliveryLog client={client} />);
 
-    expect(await screen.findByText(strings.destinationWasDeleted)).toBeInTheDocument();
+    expect(await screen.findByText('destination deleted; cannot be replayed')).toBeInTheDocument();
+    expect(screen.getAllByText(strings.deadReasonDestinationDeleted)).toHaveLength(1);
     expect(screen.queryByRole('button', { name: strings.replayDelivery({ id: 5 }) })).toBeNull();
   });
 
   it('marks a personal delivery with a Personal pill, endpoint number, type and person hash', async () => {
     const client = buildClient({
-      listDeliveries: vi.fn().mockResolvedValue([
-        buildDelivery({
-          id: 21,
-          destination: '@personal_12',
-          targetKind: 'personal',
-          personHash: '76gzqgp4byjl6dje',
-          deadReason: 'opted_out',
-        }),
-        buildDelivery({ id: 22 }),
-      ]),
+      listDeliveries: vi.fn().mockResolvedValue({
+        deliveries: [
+          buildDelivery({
+            id: 21,
+            destination: '@personal_12',
+            targetKind: 'personal',
+            personHash: '76gzqgp4byjl6dje',
+            deadReason: 'opted_out',
+          }),
+          buildDelivery({ id: 22 }),
+        ],
+        parkedTtlDays: null,
+      }),
     });
     render(<DeliveryLog client={client} />);
 
@@ -323,16 +338,19 @@ describe('DeliveryLog', () => {
 
   it('marks a broadcast delivery with a Broadcast pill, @broadcast and the sub line, no hash', async () => {
     const client = buildClient({
-      listDeliveries: vi.fn().mockResolvedValue([
-        buildDelivery({
-          id: 41,
-          destination: '@broadcast',
-          targetKind: 'broadcast',
-          personHash: null,
-        }),
-        buildDelivery({ id: 42 }),
-        buildDelivery({ id: 43, destination: '@recipient', targetKind: 'recipient' }),
-      ]),
+      listDeliveries: vi.fn().mockResolvedValue({
+        deliveries: [
+          buildDelivery({
+            id: 41,
+            destination: '@broadcast',
+            targetKind: 'broadcast',
+            personHash: null,
+          }),
+          buildDelivery({ id: 42 }),
+          buildDelivery({ id: 43, destination: '@recipient', targetKind: 'recipient' }),
+        ],
+        parkedTtlDays: null,
+      }),
     });
     render(<DeliveryLog client={client} />);
 
@@ -347,14 +365,17 @@ describe('DeliveryLog', () => {
   it('offers Replay on a dead broadcast with the broadcast confirm notice', async () => {
     const user = userEvent.setup();
     const client = buildClient({
-      listDeliveries: vi.fn().mockResolvedValue([
-        buildDelivery({
-          id: 44,
-          destination: '@broadcast',
-          targetKind: 'broadcast',
-          deadReason: 'no_publisher',
-        }),
-      ]),
+      listDeliveries: vi.fn().mockResolvedValue({
+        deliveries: [
+          buildDelivery({
+            id: 44,
+            destination: '@broadcast',
+            targetKind: 'broadcast',
+            deadReason: 'no_publisher',
+          }),
+        ],
+        parkedTtlDays: null,
+      }),
     });
     render(<DeliveryLog client={client} />);
 
@@ -368,29 +389,33 @@ describe('DeliveryLog', () => {
 
   it('shows opted out with no Replay and the person opted out hint', async () => {
     const client = buildClient({
-      listDeliveries: vi.fn().mockResolvedValue([
-        buildDelivery({
-          id: 30,
-          destination: '@personal_4',
-          targetKind: 'personal',
-          personHash: 'k3m2xq7wd4r5nb2a',
-          deadReason: 'opted_out',
-        }),
-      ]),
+      listDeliveries: vi.fn().mockResolvedValue({
+        deliveries: [
+          buildDelivery({
+            id: 30,
+            destination: '@personal_4',
+            targetKind: 'personal',
+            personHash: 'k3m2xq7wd4r5nb2a',
+            deadReason: 'opted_out',
+          }),
+        ],
+        parkedTtlDays: null,
+      }),
     });
     render(<DeliveryLog client={client} />);
 
     expect(await screen.findByText('opted out')).toBeInTheDocument();
     expect(screen.getByText(strings.personOptedOut)).toBeInTheDocument();
-    expect(screen.queryByText(strings.destinationWasDeleted)).toBeNull();
+    expect(screen.queryByText(strings.deadReasonDestinationDeleted)).toBeNull();
     expect(screen.queryByRole('button', { name: strings.replayDelivery({ id: 30 }) })).toBeNull();
   });
 
   it('keeps Replay on a destination_disabled row and shows no opted-out hint', async () => {
     const client = buildClient({
-      listDeliveries: vi
-        .fn()
-        .mockResolvedValue([buildDelivery({ id: 31, deadReason: 'destination_disabled' })]),
+      listDeliveries: vi.fn().mockResolvedValue({
+        deliveries: [buildDelivery({ id: 31, deadReason: 'destination_disabled' })],
+        parkedTtlDays: null,
+      }),
     });
     render(<DeliveryLog client={client} />);
 
@@ -398,15 +423,16 @@ describe('DeliveryLog', () => {
       await screen.findByRole('button', { name: strings.replayDelivery({ id: 31 }) }),
     ).toBeInTheDocument();
     expect(screen.queryByText(strings.personOptedOut)).toBeNull();
-    expect(screen.queryByText(strings.destinationWasDeleted)).toBeNull();
+    expect(screen.queryByText(strings.deadReasonDestinationDeleted)).toBeNull();
   });
 
   it('offers no Replay on non-dead rows', async () => {
     const user = userEvent.setup();
     const client = buildClient({
-      listDeliveries: vi
-        .fn()
-        .mockResolvedValue([buildDelivery({ id: 8, state: 'pending', deadReason: null })]),
+      listDeliveries: vi.fn().mockResolvedValue({
+        deliveries: [buildDelivery({ id: 8, state: 'pending', deadReason: null })],
+        parkedTtlDays: null,
+      }),
     });
     render(<DeliveryLog client={client} />);
 
@@ -417,7 +443,9 @@ describe('DeliveryLog', () => {
 
   it('gives each open replay confirm a per-row dismiss name', async () => {
     const user = userEvent.setup();
-    const client = buildClient({ listDeliveries: vi.fn().mockResolvedValue(TWO_DEAD) });
+    const client = buildClient({
+      listDeliveries: vi.fn().mockResolvedValue({ deliveries: TWO_DEAD, parkedTtlDays: null }),
+    });
     render(<DeliveryLog client={client} />);
 
     const subjects = [strings.replayDelivery({ id: 412 }), strings.replayDelivery({ id: 409 })];
@@ -437,7 +465,10 @@ describe('DeliveryLog', () => {
   it('replays: removes the row, announces above the table, focuses the next row', async () => {
     const user = userEvent.setup();
     const client = buildClient({
-      listDeliveries: vi.fn().mockResolvedValueOnce(TWO_DEAD).mockResolvedValue([TWO_DEAD[1]]),
+      listDeliveries: vi
+        .fn()
+        .mockResolvedValueOnce({ deliveries: TWO_DEAD, parkedTtlDays: null })
+        .mockResolvedValue({ deliveries: [TWO_DEAD[1]], parkedTtlDays: null }),
       replayDelivery: vi.fn().mockResolvedValue(
         buildDelivery({
           id: 412,
@@ -481,12 +512,12 @@ describe('DeliveryLog', () => {
 
   it('does not re-insert a replayed row from an earlier in-flight reload', async () => {
     const user = userEvent.setup();
-    const staleReload = deferred<DeliverySummary[]>();
+    const staleReload = deferred<DeliveryList>();
     const listDeliveries = vi
       .fn()
-      .mockResolvedValueOnce(TWO_DEAD)
+      .mockResolvedValueOnce({ deliveries: TWO_DEAD, parkedTtlDays: null })
       .mockReturnValueOnce(staleReload.promise)
-      .mockResolvedValue([TWO_DEAD[1]]);
+      .mockResolvedValue({ deliveries: [TWO_DEAD[1]], parkedTtlDays: null });
     const replay = deferred<DeliverySummary>();
     const client = buildClient({
       listDeliveries,
@@ -508,7 +539,7 @@ describe('DeliveryLog', () => {
     );
     await waitFor(() => expect(listDeliveries).toHaveBeenCalledTimes(3));
 
-    staleReload.resolve(TWO_DEAD);
+    staleReload.resolve({ deliveries: TWO_DEAD, parkedTtlDays: null });
     await staleReload.promise;
 
     await waitFor(() =>
@@ -520,7 +551,9 @@ describe('DeliveryLog', () => {
   it('focuses the section heading when the last row is replayed', async () => {
     const user = userEvent.setup();
     const client = buildClient({
-      listDeliveries: vi.fn().mockResolvedValue([buildDelivery({ id: 412 })]),
+      listDeliveries: vi
+        .fn()
+        .mockResolvedValue({ deliveries: [buildDelivery({ id: 412 })], parkedTtlDays: null }),
       replayDelivery: vi
         .fn()
         .mockResolvedValue(buildDelivery({ id: 412, state: 'pending', deadReason: null })),
@@ -544,7 +577,7 @@ describe('DeliveryLog', () => {
     const user = userEvent.setup();
     const pending = deferred<DeliverySummary>();
     const client = buildClient({
-      listDeliveries: vi.fn().mockResolvedValue(TWO_DEAD),
+      listDeliveries: vi.fn().mockResolvedValue({ deliveries: TWO_DEAD, parkedTtlDays: null }),
       replayDelivery: vi.fn().mockReturnValue(pending.promise),
     });
     render(<DeliveryLog client={client} />);
@@ -571,7 +604,7 @@ describe('DeliveryLog', () => {
   it('shows a 409 inline in the row and keeps the row', async () => {
     const user = userEvent.setup();
     const client = buildClient({
-      listDeliveries: vi.fn().mockResolvedValue(TWO_DEAD),
+      listDeliveries: vi.fn().mockResolvedValue({ deliveries: TWO_DEAD, parkedTtlDays: null }),
       replayDelivery: vi
         .fn()
         .mockRejectedValue(new ApiError({ message: 'delivery not dead', status: 409 })),
@@ -598,7 +631,9 @@ describe('DeliveryLog times in a non-UTC zone', () => {
   it('shows the updated time in the viewer zone and attempt times without a zone', async () => {
     const user = userEvent.setup();
     const client = buildClient({
-      listDeliveries: vi.fn().mockResolvedValue([buildDelivery({ id: 412 })]),
+      listDeliveries: vi
+        .fn()
+        .mockResolvedValue({ deliveries: [buildDelivery({ id: 412 })], parkedTtlDays: null }),
       listAttempts: vi.fn().mockResolvedValue([buildAttempt({ attemptNumber: 1 })]),
     });
     render(<DeliveryLog client={client} />);
@@ -653,11 +688,13 @@ describe('DeliveryLog filter menu', () => {
     expect(items.map((item) => item.textContent)).toEqual([
       strings.deliveryLogFilterDead,
       strings.deliveryLogFilterPending,
+      strings.deliveryLogFilterParked,
       strings.deliveryLogFilterDelivered,
       strings.deliveryLogFilterReleaseFailed,
     ]);
     expect(items.map((item) => item.getAttribute('aria-checked'))).toEqual([
       'true',
+      'false',
       'false',
       'false',
       'false',
@@ -709,9 +746,9 @@ describe('DeliveryLog filter menu', () => {
     expect(screen.queryByRole('menu')).toBeNull();
     expect(funnel).toHaveFocus();
 
-    // The first ArrowDown opens the menu on the current choice (Dead); two more reach Delivered.
+    // The first ArrowDown opens the menu on the current choice (Dead); three more reach Delivered.
     await user.keyboard('{ArrowDown}');
-    await user.keyboard('{ArrowDown}{ArrowDown}{Enter}');
+    await user.keyboard('{ArrowDown}{ArrowDown}{ArrowDown}{Enter}');
     expect(await screen.findByText('No delivered deliveries.')).toBeInTheDocument();
     expect(client.listDeliveries).toHaveBeenLastCalledWith({ state: 'delivered' });
     expect(funnel).toHaveFocus();
@@ -838,7 +875,7 @@ describe('DeliveryLog Release failed filter', () => {
           }),
         ]),
       ),
-      listDeliveries: vi.fn().mockResolvedValue(TWO_DEAD),
+      listDeliveries: vi.fn().mockResolvedValue({ deliveries: TWO_DEAD, parkedTtlDays: null }),
     });
     render(<DeliveryLog client={client} />);
 
@@ -1044,7 +1081,7 @@ describe('DeliveryLog Release failed filter', () => {
   it('resets the expanded attempts and the replay result when selected', async () => {
     const user = userEvent.setup();
     const client = buildClient({
-      listDeliveries: vi.fn().mockResolvedValue(TWO_DEAD),
+      listDeliveries: vi.fn().mockResolvedValue({ deliveries: TWO_DEAD, parkedTtlDays: null }),
       listAttempts: vi.fn().mockResolvedValue([buildAttempt({ attemptNumber: 1 })]),
     });
     render(<DeliveryLog client={client} />);
@@ -1068,7 +1105,10 @@ describe('DeliveryLog Release failed filter', () => {
   it('clears a shown replay result when Release failed is selected', async () => {
     const user = userEvent.setup();
     const client = buildClient({
-      listDeliveries: vi.fn().mockResolvedValueOnce(TWO_DEAD).mockResolvedValue([TWO_DEAD[1]]),
+      listDeliveries: vi
+        .fn()
+        .mockResolvedValueOnce({ deliveries: TWO_DEAD, parkedTtlDays: null })
+        .mockResolvedValue({ deliveries: [TWO_DEAD[1]], parkedTtlDays: null }),
       replayDelivery: vi
         .fn()
         .mockResolvedValue(buildDelivery({ id: 412, state: 'pending', deadReason: null })),
@@ -1085,7 +1125,7 @@ describe('DeliveryLog Release failed filter', () => {
 
   it('ignores a slow listDeliveries that resolves after switching to Release failed', async () => {
     const user = userEvent.setup();
-    const slowDeliveries = deferred<DeliverySummary[]>();
+    const slowDeliveries = deferred<DeliveryList>();
     const pendingFailures = deferred<HeldFailuresList>();
     const client = buildClient({
       listDeliveries: vi.fn().mockReturnValue(slowDeliveries.promise),
@@ -1097,7 +1137,7 @@ describe('DeliveryLog Release failed filter', () => {
     expect(screen.getByText(strings.releaseFailuresLoading)).toBeInTheDocument();
 
     await act(async () => {
-      slowDeliveries.resolve(TWO_DEAD);
+      slowDeliveries.resolve({ deliveries: TWO_DEAD, parkedTtlDays: null });
       await slowDeliveries.promise;
     });
 
@@ -1122,7 +1162,7 @@ describe('DeliveryLog Release failed filter', () => {
     const slowFailures = deferred<HeldFailuresList>();
     const client = buildClient({
       listHeldFailures: vi.fn().mockReturnValue(slowFailures.promise),
-      listDeliveries: vi.fn().mockResolvedValue(TWO_DEAD),
+      listDeliveries: vi.fn().mockResolvedValue({ deliveries: TWO_DEAD, parkedTtlDays: null }),
     });
     render(<DeliveryLog client={client} />);
 
@@ -1146,9 +1186,12 @@ describe('DeliveryLog Release failed filter', () => {
 
   it('never leaves Refresh busy after a superseded listDeliveries', async () => {
     const user = userEvent.setup();
-    const never = deferred<DeliverySummary[]>();
+    const never = deferred<DeliveryList>();
     const client = buildClient({
-      listDeliveries: vi.fn().mockReturnValueOnce(never.promise).mockResolvedValue(TWO_DEAD),
+      listDeliveries: vi
+        .fn()
+        .mockReturnValueOnce(never.promise)
+        .mockResolvedValue({ deliveries: TWO_DEAD, parkedTtlDays: null }),
     });
     render(<DeliveryLog client={client} />);
 
@@ -1165,7 +1208,7 @@ describe('DeliveryLog Release failed filter', () => {
     );
 
     await act(async () => {
-      never.resolve([]);
+      never.resolve({ deliveries: [], parkedTtlDays: null });
       await never.promise;
     });
     expect(screen.getByText('ops_discord')).toBeInTheDocument();
@@ -1174,7 +1217,7 @@ describe('DeliveryLog Release failed filter', () => {
   it('a replay finishing on another chip neither reloads release_failed nor shows a result', async () => {
     const user = userEvent.setup();
     const replay = deferred<DeliverySummary>();
-    const listDeliveries = vi.fn().mockResolvedValue(TWO_DEAD);
+    const listDeliveries = vi.fn().mockResolvedValue({ deliveries: TWO_DEAD, parkedTtlDays: null });
     const client = buildClient({
       listDeliveries,
       replayDelivery: vi.fn().mockReturnValue(replay.promise),
@@ -1206,7 +1249,7 @@ describe('DeliveryLog Release failed filter', () => {
     const user = userEvent.setup();
     const replay = deferred<DeliverySummary>();
     const client = buildClient({
-      listDeliveries: vi.fn().mockResolvedValue(TWO_DEAD),
+      listDeliveries: vi.fn().mockResolvedValue({ deliveries: TWO_DEAD, parkedTtlDays: null }),
       replayDelivery: vi.fn().mockReturnValue(replay.promise),
       listHeldFailures: vi.fn().mockResolvedValue(failuresList([buildFailure()])),
     });
@@ -1230,7 +1273,10 @@ describe('DeliveryLog Release failed filter', () => {
 
   it('a replay resolved on the same chip still shows the result and reloads', async () => {
     const user = userEvent.setup();
-    const listDeliveries = vi.fn().mockResolvedValueOnce(TWO_DEAD).mockResolvedValue([TWO_DEAD[1]]);
+    const listDeliveries = vi
+      .fn()
+      .mockResolvedValueOnce({ deliveries: TWO_DEAD, parkedTtlDays: null })
+      .mockResolvedValue({ deliveries: [TWO_DEAD[1]], parkedTtlDays: null });
     const client = buildClient({
       listDeliveries,
       replayDelivery: vi
@@ -1262,7 +1308,9 @@ describe('DeliveryLog deadFilterRequest', () => {
 
   it('selects Dead from Pending and loads dead deliveries', async () => {
     const user = userEvent.setup();
-    const client = buildClient({ listDeliveries: vi.fn().mockResolvedValue(TWO_DEAD) });
+    const client = buildClient({
+      listDeliveries: vi.fn().mockResolvedValue({ deliveries: TWO_DEAD, parkedTtlDays: null }),
+    });
     const view = render(<DeliveryLog client={client} deadFilterRequest={0} />);
     await user.click(await screen.findByRole('button', { name: strings.deliveryLogFilterPending }));
     await settle();
@@ -1286,7 +1334,9 @@ describe('DeliveryLog deadFilterRequest', () => {
   });
 
   it('reloads without changing the filter when already on Dead', async () => {
-    const client = buildClient({ listDeliveries: vi.fn().mockResolvedValue(TWO_DEAD) });
+    const client = buildClient({
+      listDeliveries: vi.fn().mockResolvedValue({ deliveries: TWO_DEAD, parkedTtlDays: null }),
+    });
     const view = render(<DeliveryLog client={client} deadFilterRequest={0} />);
     await screen.findByText('ops_discord');
     const callsBefore = callCount(client);
@@ -1299,7 +1349,10 @@ describe('DeliveryLog deadFilterRequest', () => {
   it('collapses the expanded row and clears the replay message on an already-Dead bump', async () => {
     const user = userEvent.setup();
     const client = buildClient({
-      listDeliveries: vi.fn().mockResolvedValueOnce(TWO_DEAD).mockResolvedValue([TWO_DEAD[1]]),
+      listDeliveries: vi
+        .fn()
+        .mockResolvedValueOnce({ deliveries: TWO_DEAD, parkedTtlDays: null })
+        .mockResolvedValue({ deliveries: [TWO_DEAD[1]], parkedTtlDays: null }),
       listAttempts: vi.fn().mockResolvedValue([]),
       replayDelivery: vi
         .fn()
@@ -1326,7 +1379,9 @@ describe('DeliveryLog deadFilterRequest', () => {
   });
 
   it('makes no extra call when mounted with a non-zero value', async () => {
-    const client = buildClient({ listDeliveries: vi.fn().mockResolvedValue(TWO_DEAD) });
+    const client = buildClient({
+      listDeliveries: vi.fn().mockResolvedValue({ deliveries: TWO_DEAD, parkedTtlDays: null }),
+    });
     render(<DeliveryLog client={client} deadFilterRequest={7} />);
     await screen.findByText('ops_discord');
     expect(client.listDeliveries).toHaveBeenCalledTimes(1);
@@ -1349,8 +1404,11 @@ describe('DeliveryLog deadFilterRequest', () => {
     const client = buildClient({
       listDeliveries: vi
         .fn()
-        .mockResolvedValueOnce(TWO_DEAD)
-        .mockResolvedValue([buildDelivery({ id: 77, destination: 'latest_hook' })]),
+        .mockResolvedValueOnce({ deliveries: TWO_DEAD, parkedTtlDays: null })
+        .mockResolvedValue({
+          deliveries: [buildDelivery({ id: 77, destination: 'latest_hook' })],
+          parkedTtlDays: null,
+        }),
     });
     const view = render(<DeliveryLog client={client} deadFilterRequest={0} />);
     await screen.findByText('ops_discord');
@@ -1364,7 +1422,9 @@ describe('DeliveryLog deadFilterRequest', () => {
   });
 
   it('issues one load per bump under StrictMode', async () => {
-    const client = buildClient({ listDeliveries: vi.fn().mockResolvedValue(TWO_DEAD) });
+    const client = buildClient({
+      listDeliveries: vi.fn().mockResolvedValue({ deliveries: TWO_DEAD, parkedTtlDays: null }),
+    });
     const view = render(
       <StrictMode>
         <DeliveryLog client={client} deadFilterRequest={0} />
@@ -1388,5 +1448,421 @@ describe('DeliveryLog deadFilterRequest', () => {
     await waitFor(() => expect(callCount(client)).toBe(base + 2));
     await settle();
     expect(callCount(client)).toBe(base + 2);
+  });
+});
+
+const PENDING_DEAD = buildDelivery({
+  id: 60,
+  deadReason: 'destination_never_registered',
+  destinationPending: true,
+});
+
+function replayName(id: number) {
+  return { name: strings.replayDelivery({ id }) };
+}
+
+describe('DeliveryLog parked state', () => {
+  it('requests state=parked from the chip, shows the hint and the empty text', async () => {
+    const user = userEvent.setup();
+    const client = buildClient();
+    render(<DeliveryLog client={client} />);
+
+    await screen.findByText('No dead deliveries.');
+    await user.click(screen.getByRole('button', { name: strings.deliveryLogFilterParked }));
+
+    expect(await screen.findByText('No parked deliveries.')).toBeInTheDocument();
+    expect(client.listDeliveries).toHaveBeenLastCalledWith({ state: 'parked' });
+    expect(screen.getByText(/Showing the newest 50 parked deliveries/)).toHaveTextContent(
+      strings.deliveryLogParkedHint({ ttlDays: null }),
+    );
+  });
+
+  it('puts the TTL the API served into the parked hint', async () => {
+    const user = userEvent.setup();
+    const client = buildClient({
+      listDeliveries: vi.fn().mockResolvedValue({ deliveries: [], parkedTtlDays: 9 }),
+    });
+    render(<DeliveryLog client={client} />);
+
+    await user.click(screen.getByRole('button', { name: strings.deliveryLogFilterParked }));
+
+    expect(await screen.findByText('No parked deliveries.')).toBeInTheDocument();
+    expect(screen.getByText(/Showing the newest 50 parked deliveries/)).toHaveTextContent(
+      'wait up to 9 days for their destination',
+    );
+  });
+
+  it('states no number in the parked hint when the API served no TTL', async () => {
+    const user = userEvent.setup();
+    render(<DeliveryLog client={buildClient()} />);
+
+    await user.click(screen.getByRole('button', { name: strings.deliveryLogFilterParked }));
+
+    expect(await screen.findByText('No parked deliveries.')).toBeInTheDocument();
+    const hint = screen.getByText(/Showing the newest 50 parked deliveries/);
+    expect(hint).toHaveTextContent('wait a limited time for their destination');
+    expect(hint.textContent ?? '').not.toMatch(/\d+ days?/);
+  });
+
+  it('lists the chips in order Dead, Pending, Parked, Delivered, Release failed', async () => {
+    render(<DeliveryLog client={buildClient()} />);
+
+    await screen.findByText('No dead deliveries.');
+    const chips = within(screen.getByRole('group', { name: strings.deliveryLogFilterLabel }))
+      .getAllByRole('button')
+      .map((chip) => chip.textContent);
+    expect(chips).toEqual([
+      strings.deliveryLogFilterDead,
+      strings.deliveryLogFilterPending,
+      strings.deliveryLogFilterParked,
+      strings.deliveryLogFilterDelivered,
+      strings.deliveryLogFilterReleaseFailed,
+    ]);
+  });
+
+  it('shows a parked row with the neutral pill, the expiry and no Replay', async () => {
+    const user = userEvent.setup();
+    const client = buildClient({
+      listDeliveries: vi.fn().mockResolvedValue({
+        deliveries: [
+          buildDelivery({
+            id: 61,
+            state: 'parked',
+            deadReason: null,
+            parkedUntil: '2026-10-24T12:00:00Z',
+            destinationPending: true,
+          }),
+        ],
+        parkedTtlDays: null,
+      }),
+    });
+    render(<DeliveryLog client={client} />);
+
+    await user.click(screen.getByRole('button', { name: strings.deliveryLogFilterParked }));
+    const pill = await screen.findByText(strings.deliveryStateParked, {
+      selector: 'span.delivery-log__pill',
+    });
+    expect(pill).toHaveClass('delivery-log__pill--neutral');
+    expect(pill).not.toHaveClass('delivery-log__pill--parked');
+    expect(
+      screen.getByText(strings.parkedExpires({ at: '2026-10-24 12:00 UTC' })),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', replayName(61))).toBeNull();
+    expect(screen.queryByText(strings.replayNeedsDestinationUrl)).toBeNull();
+  });
+
+  it('omits the expiry sub-line when parkedUntil is null', async () => {
+    const user = userEvent.setup();
+    const client = buildClient({
+      listDeliveries: vi.fn().mockResolvedValue({
+        deliveries: [
+          buildDelivery({ id: 62, state: 'parked', deadReason: null, parkedUntil: null }),
+        ],
+        parkedTtlDays: null,
+      }),
+    });
+    render(<DeliveryLog client={client} />);
+
+    await user.click(screen.getByRole('button', { name: strings.deliveryLogFilterParked }));
+    await screen.findByText(strings.deliveryStateParked, { selector: 'span.delivery-log__pill' });
+    expect(screen.queryByText(/expires/)).toBeNull();
+  });
+
+  it('reads the never-registered reason in plain words', async () => {
+    const client = buildClient({
+      listDeliveries: vi.fn().mockResolvedValue({
+        deliveries: [buildDelivery({ id: 63, deadReason: 'destination_never_registered' })],
+        parkedTtlDays: null,
+      }),
+    });
+    render(<DeliveryLog client={client} />);
+
+    expect(await screen.findByText('destination never registered')).toBeInTheDocument();
+  });
+});
+
+describe('DeliveryLog blocked Replay', () => {
+  it('is focusable, aria-disabled and described, and opens nothing on click, Enter or Space', async () => {
+    const user = userEvent.setup();
+    const client = buildClient({
+      listDeliveries: vi
+        .fn()
+        .mockResolvedValue({ deliveries: [PENDING_DEAD], parkedTtlDays: null }),
+    });
+    render(<DeliveryLog client={client} />);
+
+    const replay = await screen.findByRole('button', replayName(60));
+    expect(replay).toHaveAttribute('aria-disabled', 'true');
+    expect(replay).toHaveAccessibleDescription(strings.replayNeedsDestinationUrl);
+
+    await user.click(replay);
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    replay.focus();
+    expect(replay).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await user.keyboard(' ');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(client.replayDelivery).not.toHaveBeenCalled();
+  });
+
+  it('replays normally when the destination is not pending', async () => {
+    const user = userEvent.setup();
+    const client = buildClient({
+      listDeliveries: vi.fn().mockResolvedValue({
+        deliveries: [buildDelivery({ id: 64, deadReason: 'destination_never_registered' })],
+        parkedTtlDays: null,
+      }),
+      replayDelivery: vi
+        .fn()
+        .mockResolvedValue(buildDelivery({ id: 64, state: 'pending', deadReason: null })),
+    });
+    render(<DeliveryLog client={client} />);
+
+    const replay = await screen.findByRole('button', replayName(64));
+    expect(replay).not.toHaveAttribute('aria-disabled');
+    await user.click(replay);
+    await user.click(
+      screen.getByRole('button', { name: strings.confirmReplayDelivery({ id: 64 }) }),
+    );
+
+    expect(client.replayDelivery).toHaveBeenCalledWith({ deliveryId: 64 });
+  });
+
+  it('shows a 409 destination_pending inline, then blocks the row and keeps focus on the same Replay', async () => {
+    const user = userEvent.setup();
+    const client = buildClient({
+      listDeliveries: vi.fn().mockResolvedValue({
+        deliveries: [buildDelivery({ id: 65, deadReason: 'destination_disabled' })],
+        parkedTtlDays: null,
+      }),
+      replayDelivery: vi.fn().mockRejectedValue(
+        new ApiError({
+          status: 409,
+          code: 'destination_pending',
+          message: strings.replayNeedsDestinationUrl,
+        }),
+      ),
+    });
+    render(<DeliveryLog client={client} />);
+
+    const replay = await screen.findByRole('button', replayName(65));
+    await user.click(replay);
+    await user.click(
+      screen.getByRole('button', { name: strings.confirmReplayDelivery({ id: 65 }) }),
+    );
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(strings.replayNeedsDestinationUrl);
+    await waitFor(() => expect(replay).toHaveAttribute('aria-disabled', 'true'));
+    expect(screen.getByRole('button', replayName(65))).toBe(replay);
+    expect(replay).toHaveAccessibleDescription(strings.replayNeedsDestinationUrl);
+    await waitFor(() => expect(document.activeElement).toBe(replay));
+
+    await user.click(replay);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(client.replayDelivery).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not block a row after a different 409 error', async () => {
+    const user = userEvent.setup();
+    const client = buildClient({
+      listDeliveries: vi.fn().mockResolvedValue({
+        deliveries: [buildDelivery({ id: 66, deadReason: 'destination_disabled' })],
+        parkedTtlDays: null,
+      }),
+      replayDelivery: vi
+        .fn()
+        .mockRejectedValue(new ApiError({ message: 'delivery not dead', status: 409 })),
+    });
+    render(<DeliveryLog client={client} />);
+
+    await user.click(await screen.findByRole('button', replayName(66)));
+    await user.click(
+      screen.getByRole('button', { name: strings.confirmReplayDelivery({ id: 66 }) }),
+    );
+
+    await screen.findByRole('alert');
+    expect(screen.getByRole('button', replayName(66))).not.toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it('keeps the snapshot until Refresh, then follows the new flag', async () => {
+    const user = userEvent.setup();
+    const listDeliveries = vi
+      .fn()
+      .mockResolvedValueOnce({ deliveries: [PENDING_DEAD], parkedTtlDays: null })
+      .mockResolvedValue({
+        deliveries: [{ ...PENDING_DEAD, destinationPending: false }],
+        parkedTtlDays: null,
+      });
+    render(<DeliveryLog client={buildClient({ listDeliveries })} />);
+
+    const replay = await screen.findByRole('button', replayName(60));
+    expect(replay).toHaveAttribute('aria-disabled', 'true');
+    // The mocked flag has flipped, but nothing reloads the log.
+    expect(screen.getByRole('button', replayName(60))).toHaveAttribute('aria-disabled', 'true');
+    expect(listDeliveries).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole('button', { name: strings.deliveryLogRefresh }));
+    await waitFor(() =>
+      expect(screen.getByRole('button', replayName(60))).not.toHaveAttribute('aria-disabled'),
+    );
+  });
+
+  it('clears the 409 override and the alert on Refresh when the flag is now false', async () => {
+    const user = userEvent.setup();
+    const client = buildClient({
+      listDeliveries: vi.fn().mockResolvedValue({
+        deliveries: [buildDelivery({ id: 67, deadReason: 'destination_disabled' })],
+        parkedTtlDays: null,
+      }),
+      replayDelivery: vi
+        .fn()
+        .mockRejectedValue(
+          new ApiError({ status: 409, code: 'destination_pending', message: 'x' }),
+        ),
+    });
+    render(<DeliveryLog client={client} />);
+
+    await user.click(await screen.findByRole('button', replayName(67)));
+    await user.click(
+      screen.getByRole('button', { name: strings.confirmReplayDelivery({ id: 67 }) }),
+    );
+    await screen.findByRole('alert');
+    await waitFor(() =>
+      expect(screen.getByRole('button', replayName(67))).toHaveAttribute('aria-disabled', 'true'),
+    );
+
+    await user.click(screen.getByRole('button', { name: strings.deliveryLogRefresh }));
+
+    await waitFor(() =>
+      expect(screen.getByRole('button', replayName(67))).not.toHaveAttribute('aria-disabled'),
+    );
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+});
+
+describe('DeliveryLog compact row menu', () => {
+  const REPLAYABLE = buildDelivery({ id: 71, attemptCount: 3, lastStatusCode: 503 });
+
+  function kebabName(id: number) {
+    return { name: strings.rowActionsFor({ row: strings.deliveryRowLabel({ id }) }) };
+  }
+
+  it('folds Attempts and Last status into one column and swaps the buttons for one kebab per row', async () => {
+    setCompactViewport(true);
+    const client = buildClient({
+      listDeliveries: vi.fn().mockResolvedValue({ deliveries: [REPLAYABLE], parkedTtlDays: null }),
+    });
+    render(<DeliveryLog client={client} />);
+
+    await screen.findByRole('button', kebabName(71));
+    expect(
+      screen.getByRole('columnheader', { name: strings.columnLogAttemptsStatus }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('columnheader', { name: strings.columnLogAttempts })).toBeNull();
+    expect(screen.queryByRole('columnheader', { name: strings.columnLogLastStatus })).toBeNull();
+    expect(screen.getByText(`3${strings.separator}503`)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: strings.showAttempts({ id: 71 }) })).toBeNull();
+    expect(screen.queryByRole('button', { name: strings.replayDelivery({ id: 71 }) })).toBeNull();
+  });
+
+  it('offers Show attempts and Replay in the menu; Replay confirms through the dialog', async () => {
+    const user = userEvent.setup();
+    const replayDelivery = vi
+      .fn()
+      .mockResolvedValue(buildDelivery({ id: 71, state: 'pending', deadReason: null }));
+    setCompactViewport(true);
+    const client = buildClient({
+      listDeliveries: vi
+        .fn()
+        .mockResolvedValueOnce({ deliveries: [REPLAYABLE], parkedTtlDays: null })
+        .mockResolvedValue({ deliveries: [], parkedTtlDays: null }),
+      replayDelivery,
+    });
+    render(<DeliveryLog client={client} />);
+
+    await user.click(await screen.findByRole('button', kebabName(71)));
+    const menu = screen.getByRole('menu');
+    expect(
+      within(menu).getByRole('menuitem', { name: strings.showAttempts({ id: 71 }) }),
+    ).toBeInTheDocument();
+    await user.click(
+      within(menu).getByRole('menuitem', { name: strings.replayDelivery({ id: 71 }) }),
+    );
+
+    const dialog = screen.getByRole('dialog', { name: strings.replayDeliveryDialogTitle });
+    expect(replayDelivery).not.toHaveBeenCalled();
+    await user.click(
+      within(dialog).getByRole('button', { name: strings.confirmReplayDelivery({ id: 71 }) }),
+    );
+    await waitFor(() => expect(replayDelivery).toHaveBeenCalledWith({ deliveryId: 71 }));
+  });
+
+  it('toggles the attempts row from the menu', async () => {
+    const user = userEvent.setup();
+    const listAttempts = vi.fn().mockResolvedValue([buildAttempt({ attemptNumber: 1 })]);
+    setCompactViewport(true);
+    const client = buildClient({
+      listDeliveries: vi.fn().mockResolvedValue({ deliveries: [REPLAYABLE], parkedTtlDays: null }),
+      listAttempts,
+    });
+    render(<DeliveryLog client={client} />);
+
+    await user.click(await screen.findByRole('button', kebabName(71)));
+    await user.click(screen.getByRole('menuitem', { name: strings.showAttempts({ id: 71 }) }));
+    await waitFor(() => expect(listAttempts).toHaveBeenCalledWith({ deliveryId: 71 }));
+
+    await user.click(screen.getByRole('button', kebabName(71)));
+    expect(
+      screen.getByRole('menuitem', { name: strings.hideAttempts({ id: 71 }) }),
+    ).toBeInTheDocument();
+  });
+
+  it('keeps a blocked Replay in the menu, disabled, with the reason as the menu note', async () => {
+    const user = userEvent.setup();
+    const replayDelivery = vi.fn();
+    setCompactViewport(true);
+    const client = buildClient({
+      listDeliveries: vi
+        .fn()
+        .mockResolvedValue({ deliveries: [PENDING_DEAD], parkedTtlDays: null }),
+      replayDelivery,
+    });
+    render(<DeliveryLog client={client} />);
+
+    await user.click(await screen.findByRole('button', kebabName(60)));
+    const replay = screen.getByRole('menuitem', { name: strings.replayDelivery({ id: 60 }) });
+    expect(replay).toHaveAttribute('aria-disabled', 'true');
+    expect(
+      within(screen.getByRole('menu')).getByText(strings.replayNeedsDestinationUrl),
+    ).toBeInTheDocument();
+
+    await user.click(replay);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(replayDelivery).not.toHaveBeenCalled();
+  });
+
+  it('offers no Replay for a deleted destination or an opted-out person, and says why for the latter', async () => {
+    const user = userEvent.setup();
+    setCompactViewport(true);
+    const client = buildClient({
+      listDeliveries: vi.fn().mockResolvedValue({
+        deliveries: [
+          buildDelivery({ id: 81, deadReason: 'destination_deleted' }),
+          buildDelivery({ id: 82, deadReason: 'opted_out' }),
+        ],
+        parkedTtlDays: null,
+      }),
+    });
+    render(<DeliveryLog client={client} />);
+
+    await user.click(await screen.findByRole('button', kebabName(81)));
+    expect(screen.queryByRole('menuitem', { name: strings.replayDelivery({ id: 81 }) })).toBeNull();
+    await user.keyboard('{Escape}');
+
+    await user.click(screen.getByRole('button', kebabName(82)));
+    expect(screen.queryByRole('menuitem', { name: strings.replayDelivery({ id: 82 }) })).toBeNull();
+    expect(within(screen.getByRole('menu')).getByText(strings.personOptedOut)).toBeInTheDocument();
   });
 });

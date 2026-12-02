@@ -802,6 +802,14 @@ func TestDeleteAppDestination(testInstance *testing.T) {
 	if err := fixture.service.DeleteAppDestination(ctx, appA, "app_a_other"); !errors.Is(err, ErrDestinationInUse) {
 		testInstance.Fatalf("delete of a linked destination err = %v, want in use", err)
 	}
+	if len(fixture.store.deleteModes) == 0 {
+		testInstance.Fatalf("no delete reached the store")
+	}
+	for index, mode := range fixture.store.deleteModes {
+		if mode != ParkedRefuse {
+			testInstance.Fatalf("app delete %d passed mode %v, want ParkedRefuse", index, mode)
+		}
+	}
 }
 
 func TestAppDestinationViewsMaskSecretsAsAdminOnesDo(testInstance *testing.T) {
@@ -817,7 +825,7 @@ func TestAppDestinationViewsMaskSecretsAsAdminOnesDo(testInstance *testing.T) {
 	if err != nil {
 		testInstance.Fatalf("GetDestination: %v", err)
 	}
-	if !reflect.DeepEqual(got, admin) || !reflect.DeepEqual(created.Secrets, admin.Secrets) {
+	if !reflect.DeepEqual(got, admin.DestinationView) || !reflect.DeepEqual(created.Secrets, admin.Secrets) {
 		testInstance.Fatalf("app view %+v differs from the admin view %+v", got, admin)
 	}
 	for key, value := range got.Secrets {

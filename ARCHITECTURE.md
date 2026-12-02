@@ -60,7 +60,8 @@ the VPS; person-service + admin UI are Cloudflare-native.
   tab). A check holds 0-20 destinations (a destination a check uses cannot be
   deleted); a `down` or `recovered` alert is one message per destination through the normal pipeline. With no
   destination, or none deliverable, the alert stays pending (flush clears it only after at least one deliverable
-  destination accepted it) and is counted in the readyz `unassigned_alerts` block. That count covers only checks
+  destination accepted it; an enabled pending destination with no URL yet counts as deliverable, so its alert
+  parks and clears, while a disabled one never counts; alerts are keyed per destination id) and is counted in the readyz `unassigned_alerts` block. That count covers only checks
   with no deliverable destination: an alert held solely because every deliverable destination permanently
   rejects the Submit (unknown, disabled at the registry, unsupported type at Submit) is not counted and shows up
   only in the throttled waiting log. `PATCH` with `"destinations":[]` clears them; omitted or `null` leaves them
@@ -213,10 +214,12 @@ the VPS; person-service + admin UI are Cloudflare-native.
   `/v1/admin/deliveries` (`GET`, optional `state` and `limit`), `GET /v1/admin/deliveries/{id}/attempts`
   and `POST /v1/admin/deliveries/{id}/replay`; the list and replay return the admin delivery view
   (the app-facing fields plus `message_id`, `app_id`, `channel`, `destination_type`, `created_at`,
-  `updated_at`). The full envelope contract is in `docs/app-integration-guide.md`.
+  `updated_at`); the list body also carries `parked_ttl_days` (how long a parked delivery waits for its
+  destination, from `dispatch.DefaultHeldTTLDays`), which the admin UI shows in the Parked hint instead
+  of hardcoding it. The full envelope contract is in `docs/app-integration-guide.md`.
 - Retention sweeper: an in-process sweeper deletes messages older than `DELIVERY_RETENTION_DAYS`
-  (default 30, integer 1-3650; an invalid value fails startup). A message with a `pending` or
-  `scheduled` delivery is never deleted. A message's age counts from the latest of `created_at`,
+  (default 30, integer 1-3650; an invalid value fails startup). A message with a `pending`,
+  `scheduled` or parked delivery is never deleted. A message's age counts from the latest of `created_at`,
   `deliver_at`, `released_at` and `release_failed_at`, so a long-scheduled or long-held message keeps its
   full retention after release; a cancelled message ages from `cancelled_at` instead. A still-held message
   is never deleted by this sweep; it expires after `DELIVERY_HELD_TTL_DAYS`.
@@ -257,7 +260,7 @@ the VPS; person-service + admin UI are Cloudflare-native.
   `failed` split (logged only when at least one message was released; a batch that only terminal-fails
   logs just `held message release failed`). "No route yet" pairs log at Debug only, so a quiet log with
   held messages means no route, not a stuck releaser.
-  Rollback note: rolling the delivery-api image back past any migration (0018 is the current highest,
+  Rollback note: rolling the delivery-api image back past any migration (0019 is the current highest,
   0012 is the held-message one) needs a paired schema rollback, or acceptance of `/readyz` `503 schema_mismatch` until rolled forward, because the version check fails
   in both directions. Migration 0017 makes an image-only rollback unsafe: pending destination rows
   (`sealed_secrets IS NULL`) and the `disabled_by` pair CHECK (`enabled = (disabled_by IS NULL)`) are not
@@ -270,14 +273,19 @@ the VPS; person-service + admin UI are Cloudflare-native.
   `state` (`pending` | `active` | `disabled`), `pending`, `kind` (`business` | `health`), `filled_by`,
   `disabled_by` (`app` | `operator` | `system`, null while enabled), `last_changed_by`, `last_changed_at` and
   `manifest_declared` (true for a row an app manifest declared; always false for an operator-created row).
+  Admin routes add the operator-only `waiting_count` (parked deliveries, 0 when none) and `oldest_waiting_at`
+  (null when none); app routes never return them.
   Error bodies may carry a machine-readable `code` beside `error`. `kind` rules: existing app-owned rows are
   backfilled to `business` and every other existing row to `health`; an app key cannot change `kind`
   (403 `kind_immutable`), cannot set a health row's URL (403 `health_secret_operator_only`) or delete a
   filled health row (403 `health_delete_operator_only`), and cannot re-enable or edit a row the operator
   disabled (403 `operator_disabled`); a send to a destination with no URL yet is 409 `destination_pending`.
   A webhook or discord create with no URL secret now returns 201 as a pending row (the URL is filled
-  later); the worker defers deliveries to a pending destination by a fixed backoff without spending an
-  attempt, and heartbeat alerts to it are skipped with a warning (interim until master Step 3).
+  later); the worker parks deliveries to a pending destination without spending an
+  attempt, releases them when the URL is filled, and dead-letters them `destination_never_registered` after 7
+  days; the fixed backoff remains only for the empty-URL-secret fail-closed case. Heartbeat alerts to an
+  enabled pending destination are the one exception to the 409: they park as a delivery and go out when the
+  URL is filled.
   The onboard client uses `manifest_declared` for the prune rule: on the app-scoped path it marks every row
   its manifest declares (including the runtime form `"registered": "runtime"`, a pending row it never
   fills), and apply with prune deletes an app-owned row only when `manifest_declared` is true (a missing

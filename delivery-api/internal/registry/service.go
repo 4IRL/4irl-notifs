@@ -92,6 +92,22 @@ type Service struct {
 	// URLs (app-scoped writes only). Nil means no checker is configured, and an
 	// app-scoped write that carries a URL then fails closed.
 	urlChecker DestinationURLChecker
+	// onParkedReleased wakes the delivery worker after a destination write released parked deliveries. Nil
+	// is a no-op.
+	onParkedReleased func()
+}
+
+// WithParkedReleased sets the callback run after a destination write commits and released at least one
+// parked delivery (main.go wires it to the worker's Wake). The callback may be nil.
+func WithParkedReleased(callback func()) Option {
+	return func(service *Service) { service.onParkedReleased = callback }
+}
+
+// notifyParkedReleased calls the wake callback only when the committed write released parked deliveries.
+func (service *Service) notifyParkedReleased(released int64) {
+	if released > 0 && service.onParkedReleased != nil {
+		service.onParkedReleased()
+	}
 }
 
 // NewService builds a Service over store and sealer. A nil logger defaults to
@@ -109,29 +125,32 @@ func NewService(store Store, sealer *seal.Sealer, logger *slog.Logger, options .
 
 // CreateDestination validates, seals the secrets and stores a new destination.
 // A validation failure returns a *ValidationError and never calls the store.
-func (service *Service) CreateDestination(ctx context.Context, input DestinationInput) (DestinationView, error) {
+func (service *Service) CreateDestination(
+	ctx context.Context, input DestinationInput,
+) (AdminDestinationView, error) {
 	if err := ValidateDestinationName(input.Name); err != nil {
-		return DestinationView{}, err
+		return AdminDestinationView{}, err
 	}
 	if err := ValidateDestinationType(input.Type); err != nil {
-		return DestinationView{}, err
+		return AdminDestinationView{}, err
 	}
 	prepared, prepareErr := prepareCreate(input)
 	if prepareErr != nil {
-		return DestinationView{}, prepareErr
+		return AdminDestinationView{}, prepareErr
 	}
 	sealed, sealErr := service.sealForCreate(input.Name, prepared)
 	if sealErr != nil {
-		return DestinationView{}, sealErr
+		return AdminDestinationView{}, sealErr
 	}
 	input.ManifestDeclared = false
 	destination := service.newStoredDestination(input, prepared, sealed, ActorOperator)
 	destination.OwnerKind = OwnerOperator
 	stored, storeErr := service.store.InsertDestination(ctx, destination)
 	if storeErr != nil {
-		return DestinationView{}, storeErr
+		return AdminDestinationView{}, storeErr
 	}
-	return service.destinationView(ctx, stored), nil
+	// A new destination has no deliveries, so no summary query is needed.
+	return AdminDestinationView{DestinationView: service.destinationView(ctx, stored)}, nil
 }
 
 // preparedCreate is the validated, defaulted form of a create request.
@@ -200,26 +219,34 @@ func (service *Service) newStoredDestination(
 // ListDestinations returns every destination with masked secrets. A row whose
 // sealed blob cannot be opened is still listed, with an error-masked secrets
 // map, and the failure is logged.
-func (service *Service) ListDestinations(ctx context.Context) ([]DestinationView, error) {
+func (service *Service) ListDestinations(ctx context.Context) ([]AdminDestinationView, error) {
 	stored, storeErr := service.store.ListDestinations(ctx)
 	if storeErr != nil {
 		return nil, storeErr
 	}
-	views := make([]DestinationView, 0, len(stored))
+	ids := make([]int64, 0, len(stored))
 	for _, destination := range stored {
-		views = append(views, service.destinationView(ctx, destination))
+		ids = append(ids, destination.ID)
+	}
+	summaries, summaryErr := service.store.ParkedSummaries(ctx, ids)
+	if summaryErr != nil {
+		return nil, summaryErr
+	}
+	views := make([]AdminDestinationView, 0, len(stored))
+	for _, destination := range stored {
+		views = append(views, adminView(service.destinationView(ctx, destination), summaries[destination.ID]))
 	}
 	return views, nil
 }
 
 // GetDestination returns the named destination with masked secrets, or
 // ErrDestinationNotFound.
-func (service *Service) GetDestination(ctx context.Context, name string) (DestinationView, error) {
+func (service *Service) GetDestination(ctx context.Context, name string) (AdminDestinationView, error) {
 	stored, storeErr := service.store.GetDestination(ctx, name)
 	if storeErr != nil {
-		return DestinationView{}, storeErr
+		return AdminDestinationView{}, storeErr
 	}
-	return service.destinationView(ctx, stored), nil
+	return service.adminDestinationView(ctx, stored)
 }
 
 // UpdateDestination applies patch to the named destination atomically in the
@@ -229,15 +256,16 @@ func (service *Service) GetDestination(ctx context.Context, name string) (Destin
 // Enabling a destination clears its disabled reason.
 func (service *Service) UpdateDestination(
 	ctx context.Context, name string, patch DestinationPatch,
-) (DestinationView, error) {
-	stored, storeErr := service.store.UpdateDestination(ctx, name,
+) (AdminDestinationView, error) {
+	stored, released, storeErr := service.store.UpdateDestination(ctx, name,
 		func(current StoredDestination) (StoredDestination, error) {
 			return service.applyDestinationPatch(current, patch, ActorOperator)
 		})
 	if storeErr != nil {
-		return DestinationView{}, storeErr
+		return AdminDestinationView{}, storeErr
 	}
-	return service.destinationView(ctx, stored), nil
+	service.notifyParkedReleased(released)
+	return service.committedAdminView(ctx, stored), nil
 }
 
 // RotateWebhookSecret rotates the signing secret of the named webhook
@@ -250,9 +278,9 @@ func (service *Service) UpdateDestination(
 // missing one ErrDestinationNotFound; nothing is written on any error.
 func (service *Service) RotateWebhookSecret(
 	ctx context.Context, name string, overlapHours int,
-) (DestinationView, string, error) {
+) (AdminDestinationView, string, error) {
 	var newSecret string
-	stored, storeErr := service.store.UpdateDestination(ctx, name,
+	stored, released, storeErr := service.store.UpdateDestination(ctx, name,
 		func(current StoredDestination) (StoredDestination, error) {
 			rotated, secret, rotateErr := service.rotateSecret(current, overlapHours, ActorOperator)
 			if rotateErr != nil {
@@ -262,9 +290,10 @@ func (service *Service) RotateWebhookSecret(
 			return rotated, nil
 		})
 	if storeErr != nil {
-		return DestinationView{}, "", storeErr
+		return AdminDestinationView{}, "", storeErr
 	}
-	return service.destinationView(ctx, stored), newSecret, nil
+	service.notifyParkedReleased(released)
+	return service.committedAdminView(ctx, stored), newSecret, nil
 }
 
 // rotateSecret is the RotateWebhookSecret mutate step: it runs inside the
@@ -360,7 +389,7 @@ func generateSigningSecret() (string, error) {
 func (service *Service) DisableDestination(
 	ctx context.Context, name string, destinationID int64, reason string,
 ) error {
-	_, storeErr := service.store.UpdateDestination(ctx, name,
+	_, released, storeErr := service.store.UpdateDestination(ctx, name,
 		func(current StoredDestination) (StoredDestination, error) {
 			if current.ID != destinationID {
 				return StoredDestination{}, ErrDestinationNotFound
@@ -375,13 +404,16 @@ func (service *Service) DisableDestination(
 			current.DisabledBy = &system
 			return current, nil
 		})
+	if storeErr == nil {
+		service.notifyParkedReleased(released)
+	}
 	return storeErr
 }
 
 // DeleteDestination removes the named destination and reports whether it
 // existed. A destination a route or heartbeat check still references returns ErrDestinationInUse.
 func (service *Service) DeleteDestination(ctx context.Context, name string) (bool, error) {
-	return service.store.DeleteDestinationLocked(ctx, name, nil)
+	return service.store.DeleteDestinationLocked(ctx, name, nil, ParkedDeadLetter)
 }
 
 // CreateRoute validates the patterns and destination names, then stores the
@@ -776,6 +808,39 @@ func (service *Service) destinationView(ctx context.Context, stored StoredDestin
 		CreatedAt:        stored.CreatedAt,
 		UpdatedAt:        stored.UpdatedAt,
 	}
+}
+
+// adminView attaches a parked summary to a public view.
+func adminView(view DestinationView, summary ParkedSummary) AdminDestinationView {
+	return AdminDestinationView{
+		DestinationView: view,
+		WaitingCount:    summary.WaitingCount,
+		OldestWaitingAt: summary.OldestWaitingAt,
+	}
+}
+
+// committedAdminView builds the operator view after a write has committed. The summary is best effort: a
+// failed read must not report the write as failed or lose a one-time secret, so it is logged and the view
+// carries the zero summary.
+func (service *Service) committedAdminView(ctx context.Context, stored StoredDestination) AdminDestinationView {
+	view, viewErr := service.adminDestinationView(ctx, stored)
+	if viewErr != nil {
+		service.logger.ErrorContext(ctx, "parked summary unavailable after destination write",
+			"destination", stored.Name, "error", viewErr)
+		return adminView(service.destinationView(ctx, stored), ParkedSummary{})
+	}
+	return view
+}
+
+// adminDestinationView builds the operator view of stored with its parked summary (one query).
+func (service *Service) adminDestinationView(
+	ctx context.Context, stored StoredDestination,
+) (AdminDestinationView, error) {
+	summaries, summaryErr := service.store.ParkedSummaries(ctx, []int64{stored.ID})
+	if summaryErr != nil {
+		return AdminDestinationView{}, summaryErr
+	}
+	return adminView(service.destinationView(ctx, stored), summaries[stored.ID]), nil
 }
 
 // routeView builds the public view of a stored route, never with nil

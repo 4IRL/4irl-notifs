@@ -113,6 +113,9 @@ type Queue interface {
 	// DeferDelivery pushes a pending delivery's next_attempt_at out and resets its
 	// budget clock, recording no attempt.
 	DeferDelivery(ctx context.Context, deliveryID int64, nextAttemptAt time.Time) error
+	// ParkDelivery parks a delivery to a destination with no URL yet (or
+	// dead-letters or releases it; see message.ParkOutcome).
+	ParkDelivery(ctx context.Context, deliveryID int64, request message.ParkRequest) (message.ParkOutcome, error)
 }
 
 // Resolver is the slice of the registry the worker needs. It is satisfied by
@@ -359,7 +362,7 @@ func (worker *Worker) process(ctx context.Context, claim message.Claim) {
 		return
 	}
 
-	if worker.deferIfNoURL(ctx, claim, destination) {
+	if worker.holdIfNoURL(ctx, claim, destination) {
 		return
 	}
 
@@ -411,23 +414,69 @@ func (worker *Worker) process(ctx context.Context, claim message.Claim) {
 	}
 }
 
-// deferIfNoURL reschedules the claim without an attempt when the destination has
-// no URL yet: either it is pending, or it is a URL-bearing type whose URL secret
-// is empty (fail closed: the worker never sends with an empty secret). It
-// reports whether the delivery was handled (deferred, or left to its lease when
-// the defer itself failed). No attempt row, counter change or budget check.
+// holdIfNoURL handles a claim whose destination has no URL yet. A pending
+// destination parks the delivery (no attempt spent; a fill or the release sweep
+// moves it back to pending). A non-pending URL-bearing type whose URL secret is
+// empty is corruption and fails closed: the delivery is rescheduled without an
+// attempt, never sent. It reports whether the delivery was handled.
 //
-// Interim: message.Await returns early only when every pending delivery has
-// AttemptCount >= 1, and a deferred delivery never gets an attempt row, so a
-// ?wait= fan-out that includes a pending destination blocks to its cap (10 s)
-// and holds an await slot. Master Step 3 (parking) owns any change.
-func (worker *Worker) deferIfNoURL(ctx context.Context, claim message.Claim, destination registry.ResolvedDestination) bool {
-	if !destination.Pending {
-		urlKey := registry.URLSecretKey(destination.Type)
-		if urlKey == "" || destination.Secrets[urlKey] != "" {
-			return false
-		}
+// message.Await treats any non-pending delivery as attempted, so a ?wait=
+// fan-out that includes a pending destination returns once the delivery parks.
+func (worker *Worker) holdIfNoURL(ctx context.Context, claim message.Claim, destination registry.ResolvedDestination) bool {
+	if destination.Pending {
+		worker.park(ctx, claim, destination)
+		return true
 	}
+	urlKey := registry.URLSecretKey(destination.Type)
+	if urlKey == "" || destination.Secrets[urlKey] != "" {
+		return false
+	}
+	worker.deferEmptySecret(ctx, claim)
+	return true
+}
+
+// park parks the claim and logs the outcome. A failure leaves the lease to
+// expire, so the delivery is looked at again.
+func (worker *Worker) park(ctx context.Context, claim message.Claim, destination registry.ResolvedDestination) {
+	parkCtx, cancelPark := context.WithTimeout(context.WithoutCancel(ctx), deferTimeout)
+	defer cancelPark()
+	if claim.Delivery.DestinationID == nil {
+		worker.config.Logger.Error("pending destination has no id on the delivery; the lease will expire",
+			"message_id", claim.Delivery.MessageID, "delivery_id", claim.Delivery.ID)
+		return
+	}
+	outcome, parkErr := worker.config.Queue.ParkDelivery(parkCtx, claim.Delivery.ID, message.ParkRequest{
+		DestinationID:   *claim.Delivery.DestinationID,
+		Now:             worker.config.Now(),
+		TTL:             time.Duration(DefaultHeldTTLDays) * 24 * time.Hour,
+		MaxParkedPerApp: message.DefaultMaxHeldPerApp,
+	})
+	attrs := []any{
+		"message_id", claim.Delivery.MessageID, "delivery_id", claim.Delivery.ID,
+		"destination_id", destination.ID, "app", claim.Message.Envelope.AppID,
+	}
+	if parkErr != nil {
+		worker.config.Logger.Error("park delivery failed; the lease will expire", append(attrs, "error", parkErr)...)
+		return
+	}
+	switch outcome {
+	case message.ParkOutcomeParked:
+		worker.config.Logger.Info("delivery parked", attrs...)
+	case message.ParkOutcomeDeadAtCap:
+		worker.config.Logger.Warn("parked cap reached; delivery dead", attrs...)
+	case message.ParkOutcomeDeadDestinationDeleted:
+		worker.config.Logger.Warn("destination deleted while parking; delivery dead", attrs...)
+	case message.ParkOutcomeLeftPending:
+		worker.config.Logger.Info("destination filled while parking; delivery left pending", attrs...)
+		worker.Wake()
+	case message.ParkOutcomeSkipped:
+		// The row is no longer pending; nothing to do.
+	}
+}
+
+// deferEmptySecret reschedules a claim whose URL-bearing destination has an
+// empty URL secret, without an attempt (fail closed).
+func (worker *Worker) deferEmptySecret(ctx context.Context, claim message.Claim) {
 	deferCtx, cancelDefer := context.WithTimeout(context.WithoutCancel(ctx), deferTimeout)
 	defer cancelDefer()
 	nextAttemptAt := worker.config.Now().Add(PendingDestinationBackoff)
@@ -435,12 +484,11 @@ func (worker *Worker) deferIfNoURL(ctx context.Context, claim message.Claim, des
 		worker.config.Logger.Error("defer delivery to a destination without a URL failed; the lease will expire",
 			"message_id", claim.Delivery.MessageID, "delivery_id", claim.Delivery.ID,
 			"destination", claim.Delivery.DestinationName, "error", deferErr)
-		return true
+		return
 	}
-	worker.config.Logger.Info("destination has no URL yet; delivery deferred",
+	worker.config.Logger.Info("destination has an empty URL secret; delivery deferred",
 		"message_id", claim.Delivery.MessageID, "delivery_id", claim.Delivery.ID,
 		"destination", claim.Delivery.DestinationName, "next_attempt_at", nextAttemptAt)
-	return true
 }
 
 // disablePersonal disables a personal destination after it reported gone, on its

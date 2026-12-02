@@ -158,6 +158,9 @@ func (validationError *ValidationError) Error() string { return validationError.
 // DestinationRef is a check's destination as listed: just enough for an
 // operator view and for the checker to skip a disabled destination.
 type DestinationRef struct {
+	// ID is the destination's row id; the alert idempotency key uses it so a
+	// rename never changes the key.
+	ID      int64
 	Name    string
 	Type    string
 	Enabled bool

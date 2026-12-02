@@ -32,19 +32,19 @@ const sampleRotatedSecret = "ROTATEDsecretROTATEDsecretROTATEDsecret1234"
 // fakeRegistry is a scripted Registry. Each method returns its <name>Result and
 // <name>Err and records its arguments in <name>Calls.
 type fakeRegistry struct {
-	createDestinationResult registry.DestinationView
+	createDestinationResult registry.AdminDestinationView
 	createDestinationErr    error
 	createDestinationCalls  []registry.DestinationInput
 
-	listDestinationsResult []registry.DestinationView
+	listDestinationsResult []registry.AdminDestinationView
 	listDestinationsErr    error
 	listDestinationsCalls  int
 
-	getDestinationResult registry.DestinationView
+	getDestinationResult registry.AdminDestinationView
 	getDestinationErr    error
 	getDestinationCalls  []string
 
-	updateDestinationResult registry.DestinationView
+	updateDestinationResult registry.AdminDestinationView
 	updateDestinationErr    error
 	updateDestinationCalls  []updateDestinationCall
 
@@ -52,7 +52,7 @@ type fakeRegistry struct {
 	deleteDestinationErr    error
 	deleteDestinationCalls  []string
 
-	rotateSecretResult registry.DestinationView
+	rotateSecretResult registry.AdminDestinationView
 	rotateSecretSecret string
 	rotateSecretErr    error
 	rotateSecretCalls  []rotateSecretCall
@@ -93,22 +93,22 @@ type updateRouteCall struct {
 	patch registry.RoutePatch
 }
 
-func (fake *fakeRegistry) CreateDestination(_ context.Context, input registry.DestinationInput) (registry.DestinationView, error) {
+func (fake *fakeRegistry) CreateDestination(_ context.Context, input registry.DestinationInput) (registry.AdminDestinationView, error) {
 	fake.createDestinationCalls = append(fake.createDestinationCalls, input)
 	return fake.createDestinationResult, fake.createDestinationErr
 }
 
-func (fake *fakeRegistry) ListDestinations(context.Context) ([]registry.DestinationView, error) {
+func (fake *fakeRegistry) ListDestinations(context.Context) ([]registry.AdminDestinationView, error) {
 	fake.listDestinationsCalls++
 	return fake.listDestinationsResult, fake.listDestinationsErr
 }
 
-func (fake *fakeRegistry) GetDestination(_ context.Context, name string) (registry.DestinationView, error) {
+func (fake *fakeRegistry) GetDestination(_ context.Context, name string) (registry.AdminDestinationView, error) {
 	fake.getDestinationCalls = append(fake.getDestinationCalls, name)
 	return fake.getDestinationResult, fake.getDestinationErr
 }
 
-func (fake *fakeRegistry) UpdateDestination(_ context.Context, name string, patch registry.DestinationPatch) (registry.DestinationView, error) {
+func (fake *fakeRegistry) UpdateDestination(_ context.Context, name string, patch registry.DestinationPatch) (registry.AdminDestinationView, error) {
 	fake.updateDestinationCalls = append(fake.updateDestinationCalls, updateDestinationCall{name: name, patch: patch})
 	return fake.updateDestinationResult, fake.updateDestinationErr
 }
@@ -118,7 +118,7 @@ func (fake *fakeRegistry) DeleteDestination(_ context.Context, name string) (boo
 	return fake.deleteDestinationResult, fake.deleteDestinationErr
 }
 
-func (fake *fakeRegistry) RotateWebhookSecret(_ context.Context, name string, overlapHours int) (registry.DestinationView, string, error) {
+func (fake *fakeRegistry) RotateWebhookSecret(_ context.Context, name string, overlapHours int) (registry.AdminDestinationView, string, error) {
 	fake.rotateSecretCalls = append(fake.rotateSecretCalls, rotateSecretCall{name: name, overlapHours: overlapHours})
 	return fake.rotateSecretResult, fake.rotateSecretSecret, fake.rotateSecretErr
 }
@@ -175,8 +175,8 @@ func failingRegistry(err error) *fakeRegistry {
 	}
 }
 
-func sampleDestinationView() registry.DestinationView {
-	return registry.DestinationView{
+func sampleDestinationView() registry.AdminDestinationView {
+	return registry.AdminDestinationView{DestinationView: registry.DestinationView{
 		ID:            7,
 		Name:          "ops_ntfy",
 		Type:          "ntfy",
@@ -190,14 +190,15 @@ func sampleDestinationView() registry.DestinationView {
 		OwnerKind:     registry.OwnerOperator,
 		CreatedAt:     adminTimestamp,
 		UpdatedAt:     adminTimestamp,
-	}
+	}}
 }
 
 const sampleDestinationJSON = `{"id":7,"name":"ops_ntfy","type":"ntfy","state":"active","pending":false,` +
 	`"kind":"health","enabled":true,"disabled_reason":null,"filled_by":null,"disabled_by":null,` +
 	`"last_changed_by":"operator","last_changed_at":"` + adminTimestampJSON + `",` +
 	`"config":{"topic":"ops"},"secrets":{"token":"****abcd"},"owner_kind":"operator","owner_app_id":null,` +
-	`"manifest_declared":false,"created_at":"` + adminTimestampJSON + `","updated_at":"` + adminTimestampJSON + `"}`
+	`"manifest_declared":false,"created_at":"` + adminTimestampJSON + `","updated_at":"` + adminTimestampJSON + `",` +
+	`"waiting_count":0,"oldest_waiting_at":null}`
 
 func sampleRouteView() registry.RouteView {
 	return registry.RouteView{
@@ -336,7 +337,7 @@ func TestAdminHappyPaths(testInstance *testing.T) {
 		testInstance.Run(testCase.name, func(subTest *testing.T) {
 			fake := &fakeRegistry{
 				createDestinationResult: sampleDestinationView(),
-				listDestinationsResult:  []registry.DestinationView{sampleDestinationView()},
+				listDestinationsResult:  []registry.AdminDestinationView{sampleDestinationView()},
 				getDestinationResult:    sampleDestinationView(),
 				updateDestinationResult: sampleDestinationView(),
 				deleteDestinationResult: true,

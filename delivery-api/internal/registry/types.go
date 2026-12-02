@@ -211,6 +211,22 @@ type DestinationView struct {
 	UpdatedAt        time.Time `json:"updated_at"`
 }
 
+// AdminDestinationView is the operator-only representation of a destination: the public view plus how
+// many deliveries wait on it. Apps never receive these two fields; the app methods return DestinationView.
+type AdminDestinationView struct {
+	DestinationView
+	// WaitingCount is the number of parked deliveries; always present, 0 when none.
+	WaitingCount int `json:"waiting_count"`
+	// OldestWaitingAt is the oldest parked_at among them; null when none.
+	OldestWaitingAt *time.Time `json:"oldest_waiting_at"`
+}
+
+// ParkedSummary is one destination's parked-delivery summary.
+type ParkedSummary struct {
+	WaitingCount    int
+	OldestWaitingAt *time.Time
+}
+
 // RouteView is the public representation of a route.
 type RouteView struct {
 	ID             int64     `json:"id"`

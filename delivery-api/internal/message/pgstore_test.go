@@ -140,6 +140,7 @@ func TestValidateAttemptResult(testInstance *testing.T) {
 		{name: "dead without a reason", result: attemptResultOf(OutcomeTerminal, StateDead, nil, time.Time{}), wantErr: true},
 		{name: "dead with an empty reason", result: attemptResultOf(OutcomeTerminal, StateDead, &emptyReason, time.Time{}), wantErr: true},
 		{name: "unknown state fails closed", result: attemptResultOf(OutcomeTerminal, "archived", nil, time.Time{}), wantErr: true},
+		{name: "parked is never a recorded transition", result: attemptResultOf(OutcomeRetryable, StateParked, nil, later), wantErr: true},
 		{name: "empty result fails closed", result: AttemptResult{}, wantErr: true},
 		{name: "success outcome with a dead state", result: attemptResultOf(OutcomeSuccess, StateDead, &reason, time.Time{}), wantErr: true},
 		{name: "success outcome with a pending state", result: attemptResultOf(OutcomeSuccess, StatePending, nil, later), wantErr: true},

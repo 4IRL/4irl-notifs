@@ -109,7 +109,7 @@ function buildClient(overrides: Partial<DeliveryApiClient> = {}): DeliveryApiCli
     createRoute: vi.fn(),
     updateRoute: vi.fn(),
     deleteRoute: vi.fn(),
-    listDeliveries: vi.fn().mockResolvedValue([]),
+    listDeliveries: vi.fn().mockResolvedValue({ deliveries: [], parkedTtlDays: null }),
     listAttempts: vi.fn().mockResolvedValue([]),
     replayDelivery: vi.fn(),
     listScheduledMessages: vi.fn().mockResolvedValue({ items: [], total: 0 }),

@@ -67,8 +67,11 @@ func TestRotateWebhookSecretRunsInsideTheStoreUpdate(t *testing.T) {
 		t.Fatalf("rotate: %v", err)
 	}
 
-	if len(fixture.store.calls) != 1 || fixture.store.calls[0] != "UpdateDestination" {
-		t.Fatalf("store calls = %v, want exactly one UpdateDestination (mutate path)", fixture.store.calls)
+	// One UpdateDestination (the mutate path, no separate read-modify-write), then the operator view's
+	// single read-only parked summary.
+	if len(fixture.store.calls) != 2 || fixture.store.calls[0] != "UpdateDestination" ||
+		fixture.store.calls[1] != "ParkedSummaries" {
+		t.Fatalf("store calls = %v, want UpdateDestination then ParkedSummaries", fixture.store.calls)
 	}
 }
 
@@ -183,5 +186,19 @@ func TestRotateWebhookSecretUnreadableSecretsWritesNothing(t *testing.T) {
 	after := fixture.store.destinations["hook"]
 	if !bytes.Equal(after.SealedSecrets, stored.SealedSecrets) || len(after.Config) != 0 {
 		t.Fatal("an unreadable-secrets rotation wrote to the row")
+	}
+}
+
+func TestRotateWebhookSecretReturnsSecretWhenParkedSummaryFails(t *testing.T) {
+	fixture := newRotateFixture(t)
+	fixture.createWebhook(t, "hook")
+	fixture.store.failures = map[string]error{"ParkedSummaries": errors.New("summary read failed")}
+
+	_, secret, err := fixture.service.RotateWebhookSecret(context.Background(), "hook", 1)
+	if err != nil {
+		t.Fatalf("rotate = %v, want success (the write committed)", err)
+	}
+	if secret == "" {
+		t.Fatal("one-time signing secret was lost")
 	}
 }

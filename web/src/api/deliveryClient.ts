@@ -8,7 +8,7 @@ import { ApiError } from './client';
 
 export type DestinationType = 'ntfy' | 'discord' | 'webhook';
 
-export type DeliveryState = 'pending' | 'delivered' | 'dead';
+export type DeliveryState = 'pending' | 'parked' | 'delivered' | 'dead';
 
 /** Who owns a registry object. `unknown` is the fail-closed reading of a missing,
  *  unrecognised or inconsistent wire owner; it is never shown as `operator`. */
@@ -37,6 +37,10 @@ export interface DestinationSummary extends OwnerFields {
   disabledBy: DestinationDisabledBy | null;
   lastChangedBy: DestinationActor | null;
   lastChangedAt: string;
+  /** Deliveries parked on this destination (operator-only; not rendered yet). */
+  waitingCount: number;
+  /** When the oldest parked delivery began waiting; null when none. */
+  oldestWaitingAt: string | null;
   name: string;
   type: DestinationType;
   enabled: boolean;
@@ -77,6 +81,10 @@ export interface DeliverySummary {
   targetKind: DeliveryTargetKind;
   /** The message's recipient hash for recipient and personal rows, else null. */
   personHash: string | null;
+  /** True while the destination exists with no URL (a snapshot; a missing flag reads false). */
+  destinationPending: boolean;
+  /** The first-park expiry; null until the delivery was parked. */
+  parkedUntil: string | null;
 }
 
 /** Which kind of target a delivery went to. */
@@ -198,6 +206,13 @@ export interface RouteIdParam {
 export interface ListDeliveriesParams {
   state: DeliveryState;
   limit?: number;
+}
+
+/** The operator delivery list plus how long delivery-api lets a delivery stay parked. */
+export interface DeliveryList {
+  deliveries: DeliverySummary[];
+  /** Days a parked delivery waits for its destination; null when the server did not say. */
+  parkedTtlDays: number | null;
 }
 
 export interface DeliveryIdParam {
@@ -632,7 +647,7 @@ export interface DeliveryApiClient {
   createRoute(params: CreateRouteParams): Promise<RouteSummary>;
   updateRoute(params: UpdateRouteParams): Promise<RouteSummary>;
   deleteRoute(param: RouteIdParam): Promise<void>;
-  listDeliveries(params: ListDeliveriesParams): Promise<DeliverySummary[]>;
+  listDeliveries(params: ListDeliveriesParams): Promise<DeliveryList>;
   listAttempts(param: DeliveryIdParam): Promise<AttemptSummary[]>;
   replayDelivery(param: DeliveryIdParam): Promise<DeliverySummary>;
   listScheduledMessages(params: ListScheduledMessagesParams): Promise<ScheduledMessagesList>;
@@ -692,6 +707,8 @@ interface DestinationWire extends OwnerWire {
   secrets: Record<string, string> | null;
   created_at: string;
   updated_at: string;
+  waiting_count: number;
+  oldest_waiting_at: string | null;
 }
 
 interface RouteWire extends OwnerWire {
@@ -721,6 +738,8 @@ interface DeliveryWire {
   updated_at: string;
   target_kind: DeliveryTargetKind;
   person_hash: string | null;
+  destination_pending?: boolean;
+  parked_until?: string | null;
 }
 
 interface ScheduledMessageWire {
@@ -1067,6 +1086,8 @@ function mapDestination(wire: DestinationWire): DestinationSummary {
     disabledBy: mapDestinationDisabledBy(wire.disabled_by),
     lastChangedBy: mapDestinationActor(wire.last_changed_by),
     lastChangedAt: wire.last_changed_at,
+    waitingCount: wire.waiting_count ?? 0,
+    oldestWaitingAt: wire.oldest_waiting_at ?? null,
   };
 }
 
@@ -1152,6 +1173,8 @@ function mapDelivery(wire: DeliveryWire): DeliverySummary {
     updatedAt: wire.updated_at,
     targetKind: wire.target_kind,
     personHash: wire.person_hash,
+    destinationPending: wire.destination_pending === true,
+    parkedUntil: wire.parked_until ?? null,
   };
 }
 
@@ -1619,12 +1642,17 @@ export function createDeliveryApiClient({
     async listDeliveries({
       state,
       limit = DEFAULT_DELIVERIES_LIMIT,
-    }: ListDeliveriesParams): Promise<DeliverySummary[]> {
+    }: ListDeliveriesParams): Promise<DeliveryList> {
       const wire = (await request({
         path: `/v1/admin/deliveries?state=${encodeURIComponent(state)}&limit=${limit}`,
         method: 'GET',
-      })) as { deliveries: DeliveryWire[] | null };
-      return (wire.deliveries ?? []).map(mapDelivery);
+      })) as { deliveries: DeliveryWire[] | null; parked_ttl_days?: number | null };
+      // Fail closed: anything but a positive whole number is "not told", never a made-up TTL.
+      const ttl = wire.parked_ttl_days;
+      return {
+        deliveries: (wire.deliveries ?? []).map(mapDelivery),
+        parkedTtlDays: typeof ttl === 'number' && Number.isInteger(ttl) && ttl > 0 ? ttl : null,
+      };
     },
 
     async listAttempts({ deliveryId }: DeliveryIdParam): Promise<AttemptSummary[]> {
@@ -1636,10 +1664,26 @@ export function createDeliveryApiClient({
     },
 
     async replayDelivery({ deliveryId }: DeliveryIdParam): Promise<DeliverySummary> {
-      const wire = (await request({
-        path: `/v1/admin/deliveries/${deliveryId}/replay`,
-        method: 'POST',
-      })) as { delivery: DeliveryWire };
+      let wire: { delivery: DeliveryWire };
+      try {
+        wire = (await request({
+          path: `/v1/admin/deliveries/${deliveryId}/replay`,
+          method: 'POST',
+        })) as { delivery: DeliveryWire };
+      } catch (rejection) {
+        if (
+          rejection instanceof ApiError &&
+          rejection.status === 409 &&
+          rejection.code === 'destination_pending'
+        ) {
+          throw new ApiError({
+            status: rejection.status,
+            code: rejection.code,
+            message: strings.replayNeedsDestinationUrl,
+          });
+        }
+        throw rejection;
+      }
       return mapDelivery(wire.delivery);
     },
 

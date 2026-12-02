@@ -176,7 +176,7 @@ func TestUpdatesHoldRowLocksWhileMutating(testInstance *testing.T) {
 	route := mustInsertRoute(ctx, testInstance, store, "app", "*", []string{"locked"})
 
 	testInstance.Run("destination", func(subTest *testing.T) {
-		_, err := store.UpdateDestination(ctx, "locked",
+		_, _, err := store.UpdateDestination(ctx, "locked",
 			func(current registry.StoredDestination) (registry.StoredDestination, error) {
 				expectLockNotAvailable(ctx, subTest, pool,
 					"SELECT 1 FROM destinations WHERE name = $1 FOR UPDATE NOWAIT", "locked")
@@ -295,7 +295,7 @@ func TestUpdateDestinationIgnoresImmutableFields(testInstance *testing.T) {
 	ctx, store, _ := newTestStore(testInstance)
 
 	inserted := mustInsertDestination(ctx, testInstance, store, "immutable")
-	updated, err := store.UpdateDestination(ctx, "immutable",
+	updated, _, err := store.UpdateDestination(ctx, "immutable",
 		func(current registry.StoredDestination) (registry.StoredDestination, error) {
 			current.ID += 100
 			current.Name = "renamed"
@@ -329,7 +329,7 @@ func TestUpdateReferencedDestinationKeepsRouteLinks(testInstance *testing.T) {
 	mustInsertDestination(ctx, testInstance, store, "linked")
 	route := mustInsertRoute(ctx, testInstance, store, "app", "*", []string{"linked"})
 
-	if _, err := store.UpdateDestination(ctx, "linked",
+	if _, _, err := store.UpdateDestination(ctx, "linked",
 		func(current registry.StoredDestination) (registry.StoredDestination, error) {
 			current.Config = map[string]string{"topic": "changed"}
 			return current, nil

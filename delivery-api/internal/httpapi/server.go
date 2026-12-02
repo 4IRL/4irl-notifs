@@ -61,12 +61,12 @@ type CheckerFreshness interface {
 // endpoints call. *registry.Service satisfies it. Resolve is deliberately not
 // part of it: resolution is for the delivery path, not the admin API.
 type Registry interface {
-	CreateDestination(ctx context.Context, input registry.DestinationInput) (registry.DestinationView, error)
-	ListDestinations(ctx context.Context) ([]registry.DestinationView, error)
-	GetDestination(ctx context.Context, name string) (registry.DestinationView, error)
-	UpdateDestination(ctx context.Context, name string, patch registry.DestinationPatch) (registry.DestinationView, error)
+	CreateDestination(ctx context.Context, input registry.DestinationInput) (registry.AdminDestinationView, error)
+	ListDestinations(ctx context.Context) ([]registry.AdminDestinationView, error)
+	GetDestination(ctx context.Context, name string) (registry.AdminDestinationView, error)
+	UpdateDestination(ctx context.Context, name string, patch registry.DestinationPatch) (registry.AdminDestinationView, error)
 	DeleteDestination(ctx context.Context, name string) (bool, error)
-	RotateWebhookSecret(ctx context.Context, name string, overlapHours int) (registry.DestinationView, string, error)
+	RotateWebhookSecret(ctx context.Context, name string, overlapHours int) (registry.AdminDestinationView, string, error)
 	CreateRoute(ctx context.Context, input registry.RouteInput) (registry.RouteView, error)
 	ListRoutes(ctx context.Context) ([]registry.RouteView, error)
 	GetRoute(ctx context.Context, id int64) (registry.RouteView, error)
@@ -185,6 +185,10 @@ type ServerConfig struct {
 	// Now supplies the time the heartbeat views derive their state at; defaults to
 	// time.Now. Tests set it to run on a fixed clock.
 	Now func() time.Time
+	// ParkedTTLDays is how many days a parked delivery waits for its destination; the
+	// operator delivery list reports it so the admin UI never hardcodes it. Zero (unset)
+	// is reported as 0 and the UI then states no number.
+	ParkedTTLDays int
 }
 
 // Server wraps an *http.ServeMux exposing the delivery HTTP API.
@@ -219,6 +223,7 @@ type Server struct {
 	heldSummary      HeldMessageSummarizer
 	unassignedAlerts UnassignedAlertLister
 	now              func() time.Time
+	parkedTTLDays    int
 	// watchdogReports backs the watchdog report routes; watchdogTokenDigest is the SHA-256 of the report
 	// token (watchdogTokenSet false means unset). The Once values keep the unset-token and missing-check
 	// Warns to one per process.
@@ -296,6 +301,7 @@ func NewServer(config ServerConfig) *Server {
 		heldSummary:          config.HeldSummary,
 		unassignedAlerts:     config.UnassignedAlerts,
 		now:                  config.Now,
+		parkedTTLDays:        config.ParkedTTLDays,
 		held:                 config.Held,
 		watchdogReports:      config.WatchdogReports,
 		mux:                  http.NewServeMux(),

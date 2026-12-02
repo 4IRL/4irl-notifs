@@ -90,7 +90,7 @@ function buildFakeDeliveryClient(overrides: Partial<DeliveryApiClient> = {}): De
     createRoute: vi.fn(),
     updateRoute: vi.fn(),
     deleteRoute: vi.fn().mockResolvedValue(undefined),
-    listDeliveries: vi.fn().mockResolvedValue([]),
+    listDeliveries: vi.fn().mockResolvedValue({ deliveries: [], parkedTtlDays: null }),
     listAttempts: vi.fn().mockResolvedValue([]),
     replayDelivery: vi.fn(),
     listScheduledMessages: vi.fn().mockResolvedValue({ items: [], total: 0 }),
@@ -2161,6 +2161,8 @@ describe('App tabs', () => {
         filledBy: 'operator',
         disabledBy: null,
         lastChangedBy: 'operator',
+        waitingCount: 0,
+        oldestWaitingAt: null,
         lastChangedAt: '2026-10-01T00:00:00Z',
       };
     }
@@ -4010,11 +4012,11 @@ describe('App Overview needs attention', () => {
 
   it('keeps the previous counts while a reload is in flight and ignores a stale response', async () => {
     const user = userEvent.setup();
-    const refresh = deferred<unknown[]>();
-    const edge = deferred<unknown[]>();
+    const refresh = deferred<unknown>();
+    const edge = deferred<unknown>();
     const listDeliveries = vi
       .fn()
-      .mockResolvedValueOnce([deadRow])
+      .mockResolvedValueOnce({ deliveries: [deadRow], parkedTtlDays: null })
       .mockReturnValueOnce(refresh.promise)
       .mockReturnValueOnce(edge.promise);
     render(
@@ -4037,11 +4039,11 @@ describe('App Overview needs attention', () => {
     await user.click(tab(strings.tabOverview));
     await waitFor(() => expect(listDeliveries).toHaveBeenCalledTimes(3));
     await act(async () => {
-      edge.resolve([]);
+      edge.resolve({ deliveries: [], parkedTtlDays: null });
     });
     expect(await screen.findByText(strings.attentionAllClear)).toBeInTheDocument();
     await act(async () => {
-      refresh.resolve([deadRow]);
+      refresh.resolve({ deliveries: [deadRow], parkedTtlDays: null });
     });
     await settle();
     expect(screen.getByText(strings.attentionAllClear)).toBeInTheDocument();
@@ -4154,11 +4156,12 @@ describe('App Overview needs attention', () => {
   describe('Dead deliveries link', () => {
     function deadClient() {
       return buildFakeDeliveryClient({
-        listDeliveries: vi
-          .fn()
-          .mockImplementation(({ state }: { state: string }) =>
-            Promise.resolve(state === 'dead' ? [deadRow] : []),
-          ),
+        listDeliveries: vi.fn().mockImplementation(({ state }: { state: string }) =>
+          Promise.resolve({
+            deliveries: state === 'dead' ? [deadRow] : [],
+            parkedTtlDays: null,
+          }),
+        ),
       });
     }
     const deadLink = 'Open Activity, 1 dead delivery';

@@ -1770,6 +1770,112 @@ test.describe('admin UI task tabs', () => {
     expect(mock.unmocked).toEqual([]);
   });
 
+  test('delivery log: parked filter and a blocked replay on a pending destination (desktop)', async ({
+    page,
+  }) => {
+    const mock = await mockDelivery(page, {
+      deliveries: {
+        dead: [
+          deliveryWire({
+            id: 21,
+            deadReason: 'destination_never_registered',
+            destinationPending: true,
+          }),
+          deliveryWire({
+            id: 22,
+            deadReason: 'destination_never_registered',
+            destinationPending: false,
+          }),
+        ],
+        parked: [
+          deliveryWire({
+            id: 23,
+            state: 'parked',
+            destinationPending: true,
+            parkedUntil: '2099-01-08T08:00:00Z',
+          }),
+        ],
+      },
+    });
+
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto('/#activity');
+    const log = page.getByRole('region', { name: 'Delivery log' });
+    const blocked = log.getByRole('button', { name: 'Replay delivery 21', exact: true });
+    await expect(blocked).toHaveAttribute('aria-disabled', 'true');
+    await expect(blocked).toHaveAccessibleDescription('Set a URL for this destination first');
+    // Playwright treats aria-disabled as not enabled; force the click the app must ignore.
+    await blocked.click({ force: true });
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(
+      log.getByRole('button', { name: 'Replay delivery 22', exact: true }),
+    ).not.toHaveAttribute('aria-disabled', 'true');
+    await expect(log.getByText('destination never registered')).toHaveCount(2);
+
+    await log.getByRole('button', { name: 'Parked', exact: true }).click();
+    await expect(log.getByText(/^expires 2099-01-08/)).toBeVisible();
+    await expect(log.locator('.delivery-log__pill--neutral')).toHaveText('Parked');
+    await expect(log.getByRole('button', { name: /^Replay delivery/ })).toHaveCount(0);
+    expect(mock.reads.map((request) => request.search)).toEqual(
+      expect.arrayContaining(['?state=parked&limit=50']),
+    );
+    expect(mock.mutations.filter((request) => request.pathname.endsWith('/replay'))).toEqual([]);
+    expect(mock.unmocked).toEqual([]);
+  });
+
+  test('delivery log: parked filter and blocked replay at 390px', async ({ page }) => {
+    const mock = await mockDelivery(page, {
+      deliveries: {
+        dead: [
+          deliveryWire({
+            id: 31,
+            deadReason: 'destination_never_registered',
+            destinationPending: true,
+          }),
+        ],
+        parked: [
+          deliveryWire({
+            id: 32,
+            state: 'parked',
+            destinationPending: true,
+            parkedUntil: '2099-01-08T08:00:00Z',
+          }),
+        ],
+      },
+    });
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/#activity');
+    const log = page.getByRole('region', { name: 'Delivery log' });
+    // No inline buttons at 390px: one kebab per row, pinned at the wrapper's end edge.
+    await expect(log.getByRole('button', { name: 'Replay delivery 31', exact: true })).toHaveCount(
+      0,
+    );
+    const kebab = log.getByRole('button', { name: 'Actions for delivery 31', exact: true });
+    await expect(kebab).toBeVisible();
+    const kebabBox = await kebab.boundingBox();
+    expect(kebabBox?.height ?? 0).toBeGreaterThanOrEqual(44);
+    expect((kebabBox?.x ?? 0) + (kebabBox?.width ?? 0)).toBeLessThanOrEqual(390);
+
+    // A blocked Replay stays in the menu, disabled, with the reason as the menu's note.
+    await kebab.click();
+    const menu = page.getByRole('menu', { name: 'Actions for delivery 31' });
+    await expect(menu.getByRole('menuitem', { name: 'Replay delivery 31' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
+    await expect(menu.getByText('Set a URL for this destination first')).toBeVisible();
+    await page.keyboard.press('Escape');
+
+    await log.getByRole('button', { name: 'Filter deliveries' }).click();
+    await page.getByRole('menuitemradio', { name: 'Parked' }).click();
+    await expect(log.getByText(/^expires 2099-01-08/)).toBeVisible();
+    expect(mock.reads.map((request) => request.search)).toEqual(
+      expect.arrayContaining(['?state=parked&limit=50']),
+    );
+    expect(mock.unmocked).toEqual([]);
+  });
+
   test('pending sends: keep sends nothing, cancel needs two activations and reloads in place', async ({
     page,
   }) => {
@@ -4573,7 +4679,8 @@ test.describe('admin UI task tabs', () => {
     await page.goto('/#activity');
     const log = page.getByRole('region', { name: 'Delivery log' });
     await expect(log.getByText('Broadcast', { exact: true })).toBeVisible();
-    await log.getByRole('button', { name: 'Show attempts for delivery 7', exact: true }).click();
+    await log.getByRole('button', { name: 'Actions for delivery 7', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Show attempts for delivery 7' }).click();
     await expect(log.getByText(longSnippet.trim())).toBeVisible();
 
     const overflow = await page.evaluate(() => ({

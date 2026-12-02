@@ -245,7 +245,7 @@ func (service *Service) flush(ctx context.Context, check StoredCheck) error {
 			service.logSkipped(check, destination.Name, reason)
 			continue
 		}
-		envelope, envelopeErr := buildAlertEnvelope(check, kind, destination.Name)
+		envelope, envelopeErr := buildAlertEnvelope(check, kind, destination)
 		if envelopeErr != nil {
 			failures = append(failures, fmt.Errorf("build alert for destination %q: %w", destination.Name, envelopeErr))
 			continue
@@ -257,10 +257,6 @@ func (service *Service) flush(ctx context.Context, check StoredCheck) error {
 			accepted++
 		case errors.Is(submitErr, registry.ErrUnknownDestination),
 			errors.Is(submitErr, registry.ErrDestinationDisabled),
-			// Interim: a pending destination holds the alert back at alert level (not
-			// parked as a delivery). Master Step 3 owns any change here and in
-			// undeliverableCheckPredicate (heartbeat/unassigned.go).
-			errors.Is(submitErr, registry.ErrDestinationPending),
 			errors.Is(submitErr, message.ErrUnsupportedDestinationType):
 			service.logSkipped(check, destination.Name, submitErr.Error())
 		default:
@@ -309,8 +305,9 @@ type alertPayload struct {
 
 // buildAlertEnvelope renders the alert for one destination. The idempotency key
 // is stable per check, alert and destination, so a retried flush never delivers
-// twice.
-func buildAlertEnvelope(check StoredCheck, kind string, destination string) (message.Envelope, error) {
+// twice. The key uses the destination id, not its name, so a rename never changes
+// it. The name still goes in ToDestination. A pending destination's alert parks.
+func buildAlertEnvelope(check StoredCheck, kind string, destination DestinationRef) (message.Envelope, error) {
 	lastPing := formatTime(check.LastPingAt)
 	downSince := formatTime(check.DownSince)
 	payload := alertPayload{
@@ -349,11 +346,14 @@ func buildAlertEnvelope(check StoredCheck, kind string, destination string) (mes
 	return message.Envelope{
 		AppID:          check.AppID,
 		Channel:        AlertChannel,
-		IdempotencyKey: "hb:" + strconv.FormatInt(check.ID, 10) + ":" + strconv.Itoa(check.AlertSeq) + ":" + destination,
-		ToDestination:  destination,
-		Critical:       critical,
-		Payload:        encoded,
-		Display:        &display,
+		IdempotencyKey: "hb:" + strconv.FormatInt(check.ID, 10) + ":" + strconv.Itoa(check.AlertSeq) + ":" + strconv.FormatInt(destination.ID, 10),
+		ToDestination:  destination.Name,
+
+		// Heartbeat flush is the only caller that sets this; see the field's doc.
+		AllowPendingDestination: true,
+		Critical:                critical,
+		Payload:                 encoded,
+		Display:                 &display,
 	}, nil
 }
 

@@ -3,9 +3,16 @@ package registry
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 )
+
+// adminGolden is the operator wire form of an app golden: the same bytes plus the two operator-only keys.
+func adminGolden(appGolden string, waitingCount int, oldestWaitingAt string) string {
+	suffix := `,"waiting_count":` + string(rune('0'+waitingCount)) + `,"oldest_waiting_at":` + oldestWaitingAt + `}`
+	return strings.TrimSuffix(appGolden, "}") + suffix
+}
 
 // The golden strings pin the destination wire contract (master plan "Wire contract fixed once"): the admin UI
 // and apps parse these exact keys. Timestamps are fixed so the JSON is stable.
@@ -88,12 +95,20 @@ func TestDestinationViewGoldenJSON(testInstance *testing.T) {
 		if err != nil {
 			testInstance.Fatalf("get %s: %v", testCase.name, err)
 		}
-		encoded, marshalErr := json.Marshal(view)
+		// The app wire form (the embedded public view) stays byte-identical to the app golden.
+		encoded, marshalErr := json.Marshal(view.DestinationView)
 		if marshalErr != nil {
 			testInstance.Fatalf("marshal %s: %v", testCase.name, marshalErr)
 		}
 		if string(encoded) != testCase.want {
 			testInstance.Errorf("%s view JSON =\n%s\nwant\n%s", testCase.name, encoded, testCase.want)
+		}
+		adminEncoded, adminMarshalErr := json.Marshal(view)
+		if adminMarshalErr != nil {
+			testInstance.Fatalf("marshal admin %s: %v", testCase.name, adminMarshalErr)
+		}
+		if wantAdmin := adminGolden(testCase.want, 0, "null"); string(adminEncoded) != wantAdmin {
+			testInstance.Errorf("%s admin JSON =\n%s\nwant\n%s", testCase.name, adminEncoded, wantAdmin)
 		}
 		if view.State != testCase.state || view.Enabled != (view.State != StateDisabled) {
 			testInstance.Errorf("%s state = %q enabled = %v, want state %q with enabled == (state != disabled)",
@@ -103,5 +118,94 @@ func TestDestinationViewGoldenJSON(testInstance *testing.T) {
 	if fixture.logs.Len() != 0 {
 		testInstance.Errorf("viewing destinations logged %q, want nothing (no secrets-open failure for a pending row)",
 			fixture.logs.String())
+	}
+}
+
+// TestAppDestinationViewCarriesNoWaitingKeys asserts on the encoded JSON that the app methods never expose the
+// operator-only parked summary, even when the destination has parked deliveries.
+func TestAppDestinationViewCarriesNoWaitingKeys(testInstance *testing.T) {
+	fixture := newServiceFixture(testInstance)
+	ctx := context.Background()
+	fixture.createDiscord(testInstance, "owned_hook")
+	row := fixture.store.destinations["owned_hook"]
+	row.OwnerKind, row.OwnerAppID = OwnerApp, strPtr("billing")
+	fixture.store.destinations["owned_hook"] = row
+	oldest := time.Date(2026, 11, 20, 1, 2, 3, 0, time.UTC)
+	fixture.store.parked = map[int64]ParkedSummary{row.ID: {WaitingCount: 2, OldestWaitingAt: &oldest}}
+
+	view, getErr := fixture.service.GetAppDestination(ctx, "billing", "owned_hook")
+	if getErr != nil {
+		testInstance.Fatalf("get app destination: %v", getErr)
+	}
+	views, listErr := fixture.service.ListAppDestinations(ctx, "billing")
+	if listErr != nil {
+		testInstance.Fatalf("list app destinations: %v", listErr)
+	}
+	for label, value := range map[string]any{"get": view, "list": views} {
+		encoded, marshalErr := json.Marshal(value)
+		if marshalErr != nil {
+			testInstance.Fatalf("marshal %s: %v", label, marshalErr)
+		}
+		if strings.Contains(string(encoded), "waiting_count") || strings.Contains(string(encoded), "oldest_waiting_at") {
+			testInstance.Errorf("app %s JSON carries an operator-only key: %s", label, encoded)
+		}
+	}
+}
+
+func TestAdminDestinationViewShowsParkedSummary(testInstance *testing.T) {
+	fixture := newServiceFixture(testInstance)
+	ctx := context.Background()
+	fixture.createDiscord(testInstance, "waiting_hook")
+	fixture.createDiscord(testInstance, "idle_hook")
+	waitingID := fixture.store.destinations["waiting_hook"].ID
+	oldest := time.Date(2026, 11, 20, 1, 2, 3, 0, time.UTC)
+	fixture.store.parked = map[int64]ParkedSummary{waitingID: {WaitingCount: 2, OldestWaitingAt: &oldest}}
+
+	view, err := fixture.service.GetDestination(ctx, "waiting_hook")
+	if err != nil {
+		testInstance.Fatalf("get: %v", err)
+	}
+	encoded, marshalErr := json.Marshal(view)
+	if marshalErr != nil {
+		testInstance.Fatalf("marshal: %v", marshalErr)
+	}
+	if !strings.HasSuffix(string(encoded), `,"waiting_count":2,"oldest_waiting_at":"2026-11-20T01:02:03Z"}`) {
+		testInstance.Errorf("waiting view JSON = %s", encoded)
+	}
+	idle, idleErr := fixture.service.GetDestination(ctx, "idle_hook")
+	if idleErr != nil {
+		testInstance.Fatalf("get idle: %v", idleErr)
+	}
+	idleEncoded, idleMarshalErr := json.Marshal(idle)
+	if idleMarshalErr != nil {
+		testInstance.Fatalf("marshal idle: %v", idleMarshalErr)
+	}
+	if !strings.HasSuffix(string(idleEncoded), `,"waiting_count":0,"oldest_waiting_at":null}`) {
+		testInstance.Errorf("idle view JSON = %s", idleEncoded)
+	}
+}
+
+func TestListDestinationsQueriesParkedSummariesOnce(testInstance *testing.T) {
+	fixture := newServiceFixture(testInstance)
+	for _, name := range []string{"hook_a", "hook_b", "hook_c"} {
+		fixture.createDiscord(testInstance, name)
+	}
+	fixture.store.summaryIDs = nil
+	oldest := time.Date(2026, 11, 20, 1, 2, 3, 0, time.UTC)
+	fixture.store.parked = map[int64]ParkedSummary{fixture.store.destinations["hook_b"].ID: {WaitingCount: 1, OldestWaitingAt: &oldest}}
+
+	views, err := fixture.service.ListDestinations(context.Background())
+	if err != nil {
+		testInstance.Fatalf("list: %v", err)
+	}
+	if len(fixture.store.summaryIDs) != 1 || len(fixture.store.summaryIDs[0]) != 3 {
+		testInstance.Fatalf("ParkedSummaries calls = %v, want exactly one call with three ids", fixture.store.summaryIDs)
+	}
+	waiting := map[string]int{}
+	for _, view := range views {
+		waiting[view.Name] = view.WaitingCount
+	}
+	if waiting["hook_a"] != 0 || waiting["hook_b"] != 1 || waiting["hook_c"] != 0 {
+		testInstance.Errorf("waiting counts = %v", waiting)
 	}
 }
