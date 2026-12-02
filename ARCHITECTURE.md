@@ -218,8 +218,8 @@ the VPS; person-service + admin UI are Cloudflare-native.
   destination, from `dispatch.DefaultHeldTTLDays`), which the admin UI shows in the Parked hint instead
   of hardcoding it. The full envelope contract is in `docs/app-integration-guide.md`.
 - Retention sweeper: an in-process sweeper deletes messages older than `DELIVERY_RETENTION_DAYS`
-  (default 30, integer 1-3650; an invalid value fails startup). A message with a `pending` or
-  `scheduled` delivery is never deleted. A message's age counts from the latest of `created_at`,
+  (default 30, integer 1-3650; an invalid value fails startup). A message with a `pending`,
+  `scheduled` or parked delivery is never deleted. A message's age counts from the latest of `created_at`,
   `deliver_at`, `released_at` and `release_failed_at`, so a long-scheduled or long-held message keeps its
   full retention after release; a cancelled message ages from `cancelled_at` instead. A still-held message
   is never deleted by this sweep; it expires after `DELIVERY_HELD_TTL_DAYS`.
@@ -281,9 +281,11 @@ the VPS; person-service + admin UI are Cloudflare-native.
   filled health row (403 `health_delete_operator_only`), and cannot re-enable or edit a row the operator
   disabled (403 `operator_disabled`); a send to a destination with no URL yet is 409 `destination_pending`.
   A webhook or discord create with no URL secret now returns 201 as a pending row (the URL is filled
-  later); the worker defers deliveries to a pending destination by a fixed backoff without spending an
-  attempt. Heartbeat alerts to an enabled pending destination are the one exception to the 409: they park as a
-  delivery and go out when the URL is filled.
+  later); the worker parks deliveries to a pending destination without spending an
+  attempt, releases them when the URL is filled, and dead-letters them `destination_never_registered` after 7
+  days; the fixed backoff remains only for the empty-URL-secret fail-closed case. Heartbeat alerts to an
+  enabled pending destination are the one exception to the 409: they park as a delivery and go out when the
+  URL is filled.
   The onboard client uses `manifest_declared` for the prune rule: on the app-scoped path it marks every row
   its manifest declares (including the runtime form `"registered": "runtime"`, a pending row it never
   fills), and apply with prune deletes an app-owned row only when `manifest_declared` is true (a missing
