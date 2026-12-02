@@ -508,6 +508,7 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 		ProvisioningHealth:   buildProvisioningHealth(provisionClient),
 		HeldSummary:          messageStore,
 		UnassignedAlerts:     heartbeatStore,
+		ParkedTTLDays:        dispatch.DefaultHeldTTLDays,
 	}).Handler()
 
 	listenAddress := envOrDefault("LISTEN_ADDRESS", defaultListenAddress)

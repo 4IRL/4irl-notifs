@@ -1103,7 +1103,7 @@ export async function mockDelivery(page: Page, seed: DeliveryMockSeed = {}): Pro
     }
     if (method === 'GET' && pathname === '/delivery/v1/admin/deliveries') {
       const state = url.searchParams.get('state') ?? '';
-      await reply({ route, body: { deliveries: deliveries[state] ?? [] } });
+      await reply({ route, body: { deliveries: deliveries[state] ?? [], parked_ttl_days: 7 } });
       return;
     }
     const attemptsMatch = /^\/delivery\/v1\/admin\/deliveries\/(\d+)\/attempts$/.exec(pathname);

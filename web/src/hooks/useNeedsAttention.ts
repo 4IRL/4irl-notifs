@@ -221,7 +221,10 @@ export function useNeedsAttention({
     enabled: deliveryLogEnabled,
     mounted,
     fetchState: async (apiClient) =>
-      deadState(await apiClient.listDeliveries({ state: 'dead', limit: DEFAULT_DELIVERIES_LIMIT })),
+      deadState(
+        (await apiClient.listDeliveries({ state: 'dead', limit: DEFAULT_DELIVERIES_LIMIT }))
+          .deliveries,
+      ),
   });
 
   // Stalled: keep the last settled value (derived during render, no effect setState).

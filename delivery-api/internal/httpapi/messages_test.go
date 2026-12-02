@@ -720,11 +720,23 @@ func TestListDeliveriesReturnsTheExactBody(testInstance *testing.T) {
 		`"created_at":"2026-10-16T11:00:00Z","updated_at":"` + adminTimestampJSON + `","parked_until":null,"destination_pending":false}`
 	assertResponse(testInstance, recorder, http.StatusOK,
 		`{"deliveries":[`+withAdminFields(pendingDeliveryJSON, adminSuffix)+`,`+
-			withAdminFields(deadDeliveryJSON, adminSuffix)+`,`+withAdminFields(deliveredDeliveryJSON, adminSuffix)+`]}`+"\n")
+			withAdminFields(deadDeliveryJSON, adminSuffix)+`,`+withAdminFields(deliveredDeliveryJSON, adminSuffix)+`],"parked_ttl_days":0}`+"\n")
 	want := []listDeliveriesCall{{state: "dead", limit: 3}}
 	if !reflect.DeepEqual(fake.listDeliveriesCalls, want) {
 		testInstance.Fatalf("ListDeliveries calls = %+v, want %+v", fake.listDeliveriesCalls, want)
 	}
+}
+
+func TestListDeliveriesReportsTheConfiguredParkedTTL(testInstance *testing.T) {
+	server := NewServer(ServerConfig{
+		Messages: &fakeMessages{}, ParkedTTLDays: 9, AppIdentity: permissiveAppKeys("/v1/admin/deliveries", ""),
+	})
+	request := httptest.NewRequest(http.MethodGet, "/v1/admin/deliveries?state=parked", nil)
+	authorizeAsApp(request)
+	recorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(recorder, request)
+
+	assertResponse(testInstance, recorder, http.StatusOK, `{"deliveries":[],"parked_ttl_days":9}`+"\n")
 }
 
 // withAdminFields appends the admin-only JSON fields (suffix starts with a comma
@@ -861,7 +873,7 @@ func TestListsAreNeverNull(testInstance *testing.T) {
 	fake := &fakeMessages{}
 
 	assertResponse(testInstance, serveMessages(fake, nil, http.MethodGet, "/v1/admin/deliveries", ""),
-		http.StatusOK, `{"deliveries":[]}`+"\n")
+		http.StatusOK, `{"deliveries":[],"parked_ttl_days":0}`+"\n")
 	assertResponse(testInstance, serveMessages(fake, nil, http.MethodGet, "/v1/admin/deliveries/1/attempts", ""),
 		http.StatusOK, `{"attempts":[]}`+"\n")
 

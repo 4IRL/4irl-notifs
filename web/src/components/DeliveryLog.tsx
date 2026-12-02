@@ -203,6 +203,7 @@ export function DeliveryLog({ client, deadFilterRequest }: DeliveryLogProps): JS
   const blockedIdPrefix = useId();
   const [filter, setFilter] = useState<LogFilter>(DEAD_FILTER);
   const [deliveries, setDeliveries] = useState<DeliverySummary[]>([]);
+  const [parkedTtlDays, setParkedTtlDays] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [expandedId, setExpandedId] = useState<number | null>(null);
@@ -238,7 +239,8 @@ export function DeliveryLog({ client, deadFilterRequest }: DeliveryLogProps): JS
           return;
         }
         if (outcome.ok) {
-          setDeliveries(outcome.value);
+          setDeliveries(outcome.value.deliveries);
+          setParkedTtlDays(outcome.value.parkedTtlDays);
           setBlockedIds({});
           setRowErrors({});
           setError(null);
@@ -534,7 +536,7 @@ export function DeliveryLog({ client, deadFilterRequest }: DeliveryLogProps): JS
           <>
             {strings.deliveryLogHint({ state: filter })}
             {filter === 'dead' && ` ${strings.deliveryLogReplayHint}`}
-            {filter === 'parked' && ` ${strings.deliveryLogParkedHint}`}
+            {filter === 'parked' && ` ${strings.deliveryLogParkedHint({ ttlDays: parkedTtlDays })}`}
           </>
         )}
       </p>

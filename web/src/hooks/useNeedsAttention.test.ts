@@ -61,7 +61,9 @@ function buildClient(overrides: Partial<Mocks> = {}): { client: DeliveryApiClien
   const mocks: Mocks = {
     listHeartbeats: vi.fn(() => Promise.resolve([] as HeartbeatCheck[])),
     listIdentityRequests: vi.fn(() => Promise.resolve([pendingRequest('a'), pendingRequest('b')])),
-    listDeliveries: vi.fn(() => Promise.resolve(deliveries(3))),
+    listDeliveries: vi.fn(() =>
+      Promise.resolve({ deliveries: deliveries(3), parkedTtlDays: null }),
+    ),
     ...overrides,
   };
   return { client: mocks as unknown as DeliveryApiClient, ...mocks };
@@ -234,7 +236,9 @@ describe('useNeedsAttention fetched sources', () => {
   it('loads counts, caps dead at the limit, and leaves one failing source from blanking the others', async () => {
     const mocks = buildClient({
       listHeartbeats: vi.fn(() => Promise.reject(new Error('boom'))),
-      listDeliveries: vi.fn(() => Promise.resolve(deliveries(DEFAULT_DELIVERIES_LIMIT))),
+      listDeliveries: vi.fn(() =>
+        Promise.resolve({ deliveries: deliveries(DEFAULT_DELIVERIES_LIMIT), parkedTtlDays: null }),
+      ),
     });
     const hook = render(props({ client: mocks.client, ...FETCHED }));
     expect(summary(hook.result.current.items, 'pending')).toBe('loading');

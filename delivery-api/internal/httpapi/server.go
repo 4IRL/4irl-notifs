@@ -176,6 +176,10 @@ type ServerConfig struct {
 	// Now supplies the time the heartbeat views derive their state at; defaults to
 	// time.Now. Tests set it to run on a fixed clock.
 	Now func() time.Time
+	// ParkedTTLDays is how many days a parked delivery waits for its destination; the
+	// operator delivery list reports it so the admin UI never hardcodes it. Zero (unset)
+	// is reported as 0 and the UI then states no number.
+	ParkedTTLDays int
 }
 
 // Server wraps an *http.ServeMux exposing the delivery HTTP API.
@@ -210,6 +214,7 @@ type Server struct {
 	heldSummary      HeldMessageSummarizer
 	unassignedAlerts UnassignedAlertLister
 	now              func() time.Time
+	parkedTTLDays    int
 	// held backs the held block of GET /readyz; nil omits the block.
 	held HeldReporter
 	mux  *http.ServeMux
@@ -279,6 +284,7 @@ func NewServer(config ServerConfig) *Server {
 		heldSummary:          config.HeldSummary,
 		unassignedAlerts:     config.UnassignedAlerts,
 		now:                  config.Now,
+		parkedTTLDays:        config.ParkedTTLDays,
 		held:                 config.Held,
 		mux:                  http.NewServeMux(),
 	}

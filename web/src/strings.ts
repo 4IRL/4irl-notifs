@@ -615,8 +615,10 @@ export const strings = {
   deliveryLogFilterDead: 'Dead',
   deliveryLogFilterPending: 'Pending',
   deliveryLogFilterParked: 'Parked',
-  deliveryLogParkedHint:
-    'Parked deliveries wait up to 7 days for their destination to get a URL and be enabled.',
+  deliveryLogParkedHint: ({ ttlDays }: { ttlDays: number | null }): string =>
+    `Parked deliveries wait ${
+      ttlDays === null ? 'a limited time' : `up to ${ttlDays} ${ttlDays === 1 ? 'day' : 'days'}`
+    } for their destination to get a URL and be enabled.`,
   deliveryLogFilterDelivered: 'Delivered',
   deliveryLogFilterReleaseFailed: 'Release failed',
   releaseFailuresHint:

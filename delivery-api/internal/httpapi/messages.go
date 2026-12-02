@@ -297,8 +297,11 @@ type messageResponseBody struct {
 }
 
 // deliveriesResponseBody wraps the delivery list; the slice is never nil.
+// ParkedTTLDays is how long a parked delivery waits for its destination (0 when the
+// server was not told), so the admin UI never hardcodes the number.
 type deliveriesResponseBody struct {
-	Deliveries []adminDeliveryView `json:"deliveries"`
+	Deliveries    []adminDeliveryView `json:"deliveries"`
+	ParkedTTLDays int                 `json:"parked_ttl_days"`
 }
 
 // deliveryResponseBody wraps one admin delivery view.
@@ -553,7 +556,9 @@ func (server *Server) handleListDeliveries(responseWriter http.ResponseWriter, r
 	for _, delivery := range deliveries {
 		views = append(views, newAdminDeliveryView(delivery))
 	}
-	writeJSON(responseWriter, http.StatusOK, deliveriesResponseBody{Deliveries: views})
+	writeJSON(responseWriter, http.StatusOK, deliveriesResponseBody{
+		Deliveries: views, ParkedTTLDays: server.parkedTTLDays,
+	})
 }
 
 // handleListAttempts serves GET /v1/admin/deliveries/{id}/attempts.

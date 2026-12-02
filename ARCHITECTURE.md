@@ -206,7 +206,9 @@ the VPS; person-service + admin UI are Cloudflare-native.
   `/v1/admin/deliveries` (`GET`, optional `state` and `limit`), `GET /v1/admin/deliveries/{id}/attempts`
   and `POST /v1/admin/deliveries/{id}/replay`; the list and replay return the admin delivery view
   (the app-facing fields plus `message_id`, `app_id`, `channel`, `destination_type`, `created_at`,
-  `updated_at`). The full envelope contract is in `docs/app-integration-guide.md`.
+  `updated_at`); the list body also carries `parked_ttl_days` (how long a parked delivery waits for its
+  destination, from `dispatch.DefaultHeldTTLDays`), which the admin UI shows in the Parked hint instead
+  of hardcoding it. The full envelope contract is in `docs/app-integration-guide.md`.
 - Retention sweeper: an in-process sweeper deletes messages older than `DELIVERY_RETENTION_DAYS`
   (default 30, integer 1-3650; an invalid value fails startup). A message with a `pending` or
   `scheduled` delivery is never deleted. A message's age counts from the latest of `created_at`,

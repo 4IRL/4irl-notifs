@@ -208,6 +208,13 @@ export interface ListDeliveriesParams {
   limit?: number;
 }
 
+/** The operator delivery list plus how long delivery-api lets a delivery stay parked. */
+export interface DeliveryList {
+  deliveries: DeliverySummary[];
+  /** Days a parked delivery waits for its destination; null when the server did not say. */
+  parkedTtlDays: number | null;
+}
+
 export interface DeliveryIdParam {
   deliveryId: number;
 }
@@ -606,7 +613,7 @@ export interface DeliveryApiClient {
   createRoute(params: CreateRouteParams): Promise<RouteSummary>;
   updateRoute(params: UpdateRouteParams): Promise<RouteSummary>;
   deleteRoute(param: RouteIdParam): Promise<void>;
-  listDeliveries(params: ListDeliveriesParams): Promise<DeliverySummary[]>;
+  listDeliveries(params: ListDeliveriesParams): Promise<DeliveryList>;
   listAttempts(param: DeliveryIdParam): Promise<AttemptSummary[]>;
   replayDelivery(param: DeliveryIdParam): Promise<DeliverySummary>;
   listScheduledMessages(params: ListScheduledMessagesParams): Promise<ScheduledMessagesList>;
@@ -1559,12 +1566,17 @@ export function createDeliveryApiClient({
     async listDeliveries({
       state,
       limit = DEFAULT_DELIVERIES_LIMIT,
-    }: ListDeliveriesParams): Promise<DeliverySummary[]> {
+    }: ListDeliveriesParams): Promise<DeliveryList> {
       const wire = (await request({
         path: `/v1/admin/deliveries?state=${encodeURIComponent(state)}&limit=${limit}`,
         method: 'GET',
-      })) as { deliveries: DeliveryWire[] | null };
-      return (wire.deliveries ?? []).map(mapDelivery);
+      })) as { deliveries: DeliveryWire[] | null; parked_ttl_days?: number | null };
+      // Fail closed: anything but a positive whole number is "not told", never a made-up TTL.
+      const ttl = wire.parked_ttl_days;
+      return {
+        deliveries: (wire.deliveries ?? []).map(mapDelivery),
+        parkedTtlDays: typeof ttl === 'number' && Number.isInteger(ttl) && ttl > 0 ? ttl : null,
+      };
     },
 
     async listAttempts({ deliveryId }: DeliveryIdParam): Promise<AttemptSummary[]> {

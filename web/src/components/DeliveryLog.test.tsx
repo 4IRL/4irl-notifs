@@ -7,6 +7,7 @@ import { ApiError } from '../api/client';
 import type {
   AttemptSummary,
   DeliveryApiClient,
+  DeliveryList,
   DeliverySummary,
   HeldFailure,
   HeldFailuresList,
@@ -78,7 +79,7 @@ function buildClient(overrides: Partial<DeliveryApiClient> = {}): DeliveryApiCli
     createRoute: vi.fn(),
     updateRoute: vi.fn(),
     deleteRoute: vi.fn(),
-    listDeliveries: vi.fn().mockResolvedValue([]),
+    listDeliveries: vi.fn().mockResolvedValue({ deliveries: [], parkedTtlDays: null }),
     listAttempts: vi.fn().mockResolvedValue([]),
     replayDelivery: vi.fn(),
     listScheduledMessages: vi.fn().mockResolvedValue({ items: [], total: 0 }),
@@ -118,7 +119,9 @@ const TWO_DEAD = [
 
 describe('DeliveryLog', () => {
   it('loads the dead deliveries by default and renders the columns', async () => {
-    const client = buildClient({ listDeliveries: vi.fn().mockResolvedValue(TWO_DEAD) });
+    const client = buildClient({
+      listDeliveries: vi.fn().mockResolvedValue({ deliveries: TWO_DEAD, parkedTtlDays: null }),
+    });
     render(<DeliveryLog client={client} />);
 
     expect(screen.getByText(strings.deliveryLogLoading)).toBeInTheDocument();
@@ -139,7 +142,9 @@ describe('DeliveryLog', () => {
 
   it('requests the selected state and shows a per-filter empty text', async () => {
     const user = userEvent.setup();
-    const client = buildClient({ listDeliveries: vi.fn().mockResolvedValue([]) });
+    const client = buildClient({
+      listDeliveries: vi.fn().mockResolvedValue({ deliveries: [], parkedTtlDays: null }),
+    });
     render(<DeliveryLog client={client} />);
 
     expect(await screen.findByText('No dead deliveries.')).toBeInTheDocument();
@@ -164,29 +169,32 @@ describe('DeliveryLog', () => {
 
   it('shows the loading state on a filter change and discards a superseded response', async () => {
     const user = userEvent.setup();
-    const slowDead = deferred<DeliverySummary[]>();
+    const slowDead = deferred<DeliveryList>();
     const listDeliveries = vi
       .fn()
       .mockReturnValueOnce(slowDead.promise)
-      .mockResolvedValueOnce([
-        buildDelivery({ id: 7, state: 'pending', deadReason: null, destination: 'family_ntfy' }),
-      ]);
+      .mockResolvedValueOnce({
+        deliveries: [
+          buildDelivery({ id: 7, state: 'pending', deadReason: null, destination: 'family_ntfy' }),
+        ],
+        parkedTtlDays: null,
+      });
     render(<DeliveryLog client={buildClient({ listDeliveries })} />);
 
     await user.click(screen.getByRole('button', { name: strings.deliveryLogFilterPending }));
     expect(await screen.findByText('family_ntfy')).toBeInTheDocument();
 
-    slowDead.resolve(TWO_DEAD);
+    slowDead.resolve({ deliveries: TWO_DEAD, parkedTtlDays: null });
     await waitFor(() => expect(screen.queryByText('ops_discord')).not.toBeInTheDocument());
     expect(screen.getByText('family_ntfy')).toBeInTheDocument();
   });
 
   it('shows the loading state while Refresh is in flight', async () => {
     const user = userEvent.setup();
-    const second = deferred<DeliverySummary[]>();
+    const second = deferred<DeliveryList>();
     const listDeliveries = vi
       .fn()
-      .mockResolvedValueOnce(TWO_DEAD)
+      .mockResolvedValueOnce({ deliveries: TWO_DEAD, parkedTtlDays: null })
       .mockReturnValueOnce(second.promise);
     render(<DeliveryLog client={buildClient({ listDeliveries })} />);
 
@@ -195,7 +203,7 @@ describe('DeliveryLog', () => {
     expect(screen.getByText(strings.deliveryLogLoading)).toBeInTheDocument();
     expect(screen.queryByText('ops_discord')).not.toBeInTheDocument();
 
-    second.resolve([]);
+    second.resolve({ deliveries: [], parkedTtlDays: null });
     expect(await screen.findByText('No dead deliveries.')).toBeInTheDocument();
   });
 
@@ -203,7 +211,7 @@ describe('DeliveryLog', () => {
     const user = userEvent.setup();
     const snippet = '<script>alert(1)</script>';
     const client = buildClient({
-      listDeliveries: vi.fn().mockResolvedValue(TWO_DEAD),
+      listDeliveries: vi.fn().mockResolvedValue({ deliveries: TWO_DEAD, parkedTtlDays: null }),
       listAttempts: vi
         .fn()
         .mockResolvedValue([
@@ -242,7 +250,7 @@ describe('DeliveryLog', () => {
   it('shows an attempts load error inside the expanded row', async () => {
     const user = userEvent.setup();
     const client = buildClient({
-      listDeliveries: vi.fn().mockResolvedValue(TWO_DEAD),
+      listDeliveries: vi.fn().mockResolvedValue({ deliveries: TWO_DEAD, parkedTtlDays: null }),
       listAttempts: vi
         .fn()
         .mockRejectedValue(new ApiError({ message: 'attempts down', status: 500 })),
@@ -260,7 +268,7 @@ describe('DeliveryLog', () => {
     const user = userEvent.setup();
     const slow = deferred<AttemptSummary[]>();
     const client = buildClient({
-      listDeliveries: vi.fn().mockResolvedValue(TWO_DEAD),
+      listDeliveries: vi.fn().mockResolvedValue({ deliveries: TWO_DEAD, parkedTtlDays: null }),
       listAttempts: vi
         .fn()
         .mockReturnValueOnce(slow.promise)
@@ -282,9 +290,10 @@ describe('DeliveryLog', () => {
 
   it('offers no Replay on a destination_deleted row and shows only the new reason copy', async () => {
     const client = buildClient({
-      listDeliveries: vi
-        .fn()
-        .mockResolvedValue([buildDelivery({ id: 5, deadReason: 'destination_deleted' })]),
+      listDeliveries: vi.fn().mockResolvedValue({
+        deliveries: [buildDelivery({ id: 5, deadReason: 'destination_deleted' })],
+        parkedTtlDays: null,
+      }),
     });
     render(<DeliveryLog client={client} />);
 
@@ -295,16 +304,19 @@ describe('DeliveryLog', () => {
 
   it('marks a personal delivery with a Personal pill, endpoint number, type and person hash', async () => {
     const client = buildClient({
-      listDeliveries: vi.fn().mockResolvedValue([
-        buildDelivery({
-          id: 21,
-          destination: '@personal_12',
-          targetKind: 'personal',
-          personHash: '76gzqgp4byjl6dje',
-          deadReason: 'opted_out',
-        }),
-        buildDelivery({ id: 22 }),
-      ]),
+      listDeliveries: vi.fn().mockResolvedValue({
+        deliveries: [
+          buildDelivery({
+            id: 21,
+            destination: '@personal_12',
+            targetKind: 'personal',
+            personHash: '76gzqgp4byjl6dje',
+            deadReason: 'opted_out',
+          }),
+          buildDelivery({ id: 22 }),
+        ],
+        parkedTtlDays: null,
+      }),
     });
     render(<DeliveryLog client={client} />);
 
@@ -319,16 +331,19 @@ describe('DeliveryLog', () => {
 
   it('marks a broadcast delivery with a Broadcast pill, @broadcast and the sub line, no hash', async () => {
     const client = buildClient({
-      listDeliveries: vi.fn().mockResolvedValue([
-        buildDelivery({
-          id: 41,
-          destination: '@broadcast',
-          targetKind: 'broadcast',
-          personHash: null,
-        }),
-        buildDelivery({ id: 42 }),
-        buildDelivery({ id: 43, destination: '@recipient', targetKind: 'recipient' }),
-      ]),
+      listDeliveries: vi.fn().mockResolvedValue({
+        deliveries: [
+          buildDelivery({
+            id: 41,
+            destination: '@broadcast',
+            targetKind: 'broadcast',
+            personHash: null,
+          }),
+          buildDelivery({ id: 42 }),
+          buildDelivery({ id: 43, destination: '@recipient', targetKind: 'recipient' }),
+        ],
+        parkedTtlDays: null,
+      }),
     });
     render(<DeliveryLog client={client} />);
 
@@ -343,14 +358,17 @@ describe('DeliveryLog', () => {
   it('offers Replay on a dead broadcast with the broadcast confirm notice', async () => {
     const user = userEvent.setup();
     const client = buildClient({
-      listDeliveries: vi.fn().mockResolvedValue([
-        buildDelivery({
-          id: 44,
-          destination: '@broadcast',
-          targetKind: 'broadcast',
-          deadReason: 'no_publisher',
-        }),
-      ]),
+      listDeliveries: vi.fn().mockResolvedValue({
+        deliveries: [
+          buildDelivery({
+            id: 44,
+            destination: '@broadcast',
+            targetKind: 'broadcast',
+            deadReason: 'no_publisher',
+          }),
+        ],
+        parkedTtlDays: null,
+      }),
     });
     render(<DeliveryLog client={client} />);
 
@@ -364,15 +382,18 @@ describe('DeliveryLog', () => {
 
   it('shows opted out with no Replay and the person opted out hint', async () => {
     const client = buildClient({
-      listDeliveries: vi.fn().mockResolvedValue([
-        buildDelivery({
-          id: 30,
-          destination: '@personal_4',
-          targetKind: 'personal',
-          personHash: 'k3m2xq7wd4r5nb2a',
-          deadReason: 'opted_out',
-        }),
-      ]),
+      listDeliveries: vi.fn().mockResolvedValue({
+        deliveries: [
+          buildDelivery({
+            id: 30,
+            destination: '@personal_4',
+            targetKind: 'personal',
+            personHash: 'k3m2xq7wd4r5nb2a',
+            deadReason: 'opted_out',
+          }),
+        ],
+        parkedTtlDays: null,
+      }),
     });
     render(<DeliveryLog client={client} />);
 
@@ -384,9 +405,10 @@ describe('DeliveryLog', () => {
 
   it('keeps Replay on a destination_disabled row and shows no opted-out hint', async () => {
     const client = buildClient({
-      listDeliveries: vi
-        .fn()
-        .mockResolvedValue([buildDelivery({ id: 31, deadReason: 'destination_disabled' })]),
+      listDeliveries: vi.fn().mockResolvedValue({
+        deliveries: [buildDelivery({ id: 31, deadReason: 'destination_disabled' })],
+        parkedTtlDays: null,
+      }),
     });
     render(<DeliveryLog client={client} />);
 
@@ -400,9 +422,10 @@ describe('DeliveryLog', () => {
   it('offers no Replay on non-dead rows', async () => {
     const user = userEvent.setup();
     const client = buildClient({
-      listDeliveries: vi
-        .fn()
-        .mockResolvedValue([buildDelivery({ id: 8, state: 'pending', deadReason: null })]),
+      listDeliveries: vi.fn().mockResolvedValue({
+        deliveries: [buildDelivery({ id: 8, state: 'pending', deadReason: null })],
+        parkedTtlDays: null,
+      }),
     });
     render(<DeliveryLog client={client} />);
 
@@ -413,7 +436,9 @@ describe('DeliveryLog', () => {
 
   it('gives each open replay confirm a per-row dismiss name', async () => {
     const user = userEvent.setup();
-    const client = buildClient({ listDeliveries: vi.fn().mockResolvedValue(TWO_DEAD) });
+    const client = buildClient({
+      listDeliveries: vi.fn().mockResolvedValue({ deliveries: TWO_DEAD, parkedTtlDays: null }),
+    });
     render(<DeliveryLog client={client} />);
 
     const subjects = [strings.replayDelivery({ id: 412 }), strings.replayDelivery({ id: 409 })];
@@ -433,7 +458,10 @@ describe('DeliveryLog', () => {
   it('replays: removes the row, announces above the table, focuses the next row', async () => {
     const user = userEvent.setup();
     const client = buildClient({
-      listDeliveries: vi.fn().mockResolvedValueOnce(TWO_DEAD).mockResolvedValue([TWO_DEAD[1]]),
+      listDeliveries: vi
+        .fn()
+        .mockResolvedValueOnce({ deliveries: TWO_DEAD, parkedTtlDays: null })
+        .mockResolvedValue({ deliveries: [TWO_DEAD[1]], parkedTtlDays: null }),
       replayDelivery: vi.fn().mockResolvedValue(
         buildDelivery({
           id: 412,
@@ -477,12 +505,12 @@ describe('DeliveryLog', () => {
 
   it('does not re-insert a replayed row from an earlier in-flight reload', async () => {
     const user = userEvent.setup();
-    const staleReload = deferred<DeliverySummary[]>();
+    const staleReload = deferred<DeliveryList>();
     const listDeliveries = vi
       .fn()
-      .mockResolvedValueOnce(TWO_DEAD)
+      .mockResolvedValueOnce({ deliveries: TWO_DEAD, parkedTtlDays: null })
       .mockReturnValueOnce(staleReload.promise)
-      .mockResolvedValue([TWO_DEAD[1]]);
+      .mockResolvedValue({ deliveries: [TWO_DEAD[1]], parkedTtlDays: null });
     const replay = deferred<DeliverySummary>();
     const client = buildClient({
       listDeliveries,
@@ -504,7 +532,7 @@ describe('DeliveryLog', () => {
     );
     await waitFor(() => expect(listDeliveries).toHaveBeenCalledTimes(3));
 
-    staleReload.resolve(TWO_DEAD);
+    staleReload.resolve({ deliveries: TWO_DEAD, parkedTtlDays: null });
     await staleReload.promise;
 
     await waitFor(() =>
@@ -516,7 +544,9 @@ describe('DeliveryLog', () => {
   it('focuses the section heading when the last row is replayed', async () => {
     const user = userEvent.setup();
     const client = buildClient({
-      listDeliveries: vi.fn().mockResolvedValue([buildDelivery({ id: 412 })]),
+      listDeliveries: vi
+        .fn()
+        .mockResolvedValue({ deliveries: [buildDelivery({ id: 412 })], parkedTtlDays: null }),
       replayDelivery: vi
         .fn()
         .mockResolvedValue(buildDelivery({ id: 412, state: 'pending', deadReason: null })),
@@ -540,7 +570,7 @@ describe('DeliveryLog', () => {
     const user = userEvent.setup();
     const pending = deferred<DeliverySummary>();
     const client = buildClient({
-      listDeliveries: vi.fn().mockResolvedValue(TWO_DEAD),
+      listDeliveries: vi.fn().mockResolvedValue({ deliveries: TWO_DEAD, parkedTtlDays: null }),
       replayDelivery: vi.fn().mockReturnValue(pending.promise),
     });
     render(<DeliveryLog client={client} />);
@@ -567,7 +597,7 @@ describe('DeliveryLog', () => {
   it('shows a 409 inline in the row and keeps the row', async () => {
     const user = userEvent.setup();
     const client = buildClient({
-      listDeliveries: vi.fn().mockResolvedValue(TWO_DEAD),
+      listDeliveries: vi.fn().mockResolvedValue({ deliveries: TWO_DEAD, parkedTtlDays: null }),
       replayDelivery: vi
         .fn()
         .mockRejectedValue(new ApiError({ message: 'delivery not dead', status: 409 })),
@@ -594,7 +624,9 @@ describe('DeliveryLog times in a non-UTC zone', () => {
   it('shows the updated time in the viewer zone and attempt times without a zone', async () => {
     const user = userEvent.setup();
     const client = buildClient({
-      listDeliveries: vi.fn().mockResolvedValue([buildDelivery({ id: 412 })]),
+      listDeliveries: vi
+        .fn()
+        .mockResolvedValue({ deliveries: [buildDelivery({ id: 412 })], parkedTtlDays: null }),
       listAttempts: vi.fn().mockResolvedValue([buildAttempt({ attemptNumber: 1 })]),
     });
     render(<DeliveryLog client={client} />);
@@ -836,7 +868,7 @@ describe('DeliveryLog Release failed filter', () => {
           }),
         ]),
       ),
-      listDeliveries: vi.fn().mockResolvedValue(TWO_DEAD),
+      listDeliveries: vi.fn().mockResolvedValue({ deliveries: TWO_DEAD, parkedTtlDays: null }),
     });
     render(<DeliveryLog client={client} />);
 
@@ -1042,7 +1074,7 @@ describe('DeliveryLog Release failed filter', () => {
   it('resets the expanded attempts and the replay result when selected', async () => {
     const user = userEvent.setup();
     const client = buildClient({
-      listDeliveries: vi.fn().mockResolvedValue(TWO_DEAD),
+      listDeliveries: vi.fn().mockResolvedValue({ deliveries: TWO_DEAD, parkedTtlDays: null }),
       listAttempts: vi.fn().mockResolvedValue([buildAttempt({ attemptNumber: 1 })]),
     });
     render(<DeliveryLog client={client} />);
@@ -1066,7 +1098,10 @@ describe('DeliveryLog Release failed filter', () => {
   it('clears a shown replay result when Release failed is selected', async () => {
     const user = userEvent.setup();
     const client = buildClient({
-      listDeliveries: vi.fn().mockResolvedValueOnce(TWO_DEAD).mockResolvedValue([TWO_DEAD[1]]),
+      listDeliveries: vi
+        .fn()
+        .mockResolvedValueOnce({ deliveries: TWO_DEAD, parkedTtlDays: null })
+        .mockResolvedValue({ deliveries: [TWO_DEAD[1]], parkedTtlDays: null }),
       replayDelivery: vi
         .fn()
         .mockResolvedValue(buildDelivery({ id: 412, state: 'pending', deadReason: null })),
@@ -1083,7 +1118,7 @@ describe('DeliveryLog Release failed filter', () => {
 
   it('ignores a slow listDeliveries that resolves after switching to Release failed', async () => {
     const user = userEvent.setup();
-    const slowDeliveries = deferred<DeliverySummary[]>();
+    const slowDeliveries = deferred<DeliveryList>();
     const pendingFailures = deferred<HeldFailuresList>();
     const client = buildClient({
       listDeliveries: vi.fn().mockReturnValue(slowDeliveries.promise),
@@ -1095,7 +1130,7 @@ describe('DeliveryLog Release failed filter', () => {
     expect(screen.getByText(strings.releaseFailuresLoading)).toBeInTheDocument();
 
     await act(async () => {
-      slowDeliveries.resolve(TWO_DEAD);
+      slowDeliveries.resolve({ deliveries: TWO_DEAD, parkedTtlDays: null });
       await slowDeliveries.promise;
     });
 
@@ -1120,7 +1155,7 @@ describe('DeliveryLog Release failed filter', () => {
     const slowFailures = deferred<HeldFailuresList>();
     const client = buildClient({
       listHeldFailures: vi.fn().mockReturnValue(slowFailures.promise),
-      listDeliveries: vi.fn().mockResolvedValue(TWO_DEAD),
+      listDeliveries: vi.fn().mockResolvedValue({ deliveries: TWO_DEAD, parkedTtlDays: null }),
     });
     render(<DeliveryLog client={client} />);
 
@@ -1144,9 +1179,12 @@ describe('DeliveryLog Release failed filter', () => {
 
   it('never leaves Refresh busy after a superseded listDeliveries', async () => {
     const user = userEvent.setup();
-    const never = deferred<DeliverySummary[]>();
+    const never = deferred<DeliveryList>();
     const client = buildClient({
-      listDeliveries: vi.fn().mockReturnValueOnce(never.promise).mockResolvedValue(TWO_DEAD),
+      listDeliveries: vi
+        .fn()
+        .mockReturnValueOnce(never.promise)
+        .mockResolvedValue({ deliveries: TWO_DEAD, parkedTtlDays: null }),
     });
     render(<DeliveryLog client={client} />);
 
@@ -1163,7 +1201,7 @@ describe('DeliveryLog Release failed filter', () => {
     );
 
     await act(async () => {
-      never.resolve([]);
+      never.resolve({ deliveries: [], parkedTtlDays: null });
       await never.promise;
     });
     expect(screen.getByText('ops_discord')).toBeInTheDocument();
@@ -1172,7 +1210,7 @@ describe('DeliveryLog Release failed filter', () => {
   it('a replay finishing on another chip neither reloads release_failed nor shows a result', async () => {
     const user = userEvent.setup();
     const replay = deferred<DeliverySummary>();
-    const listDeliveries = vi.fn().mockResolvedValue(TWO_DEAD);
+    const listDeliveries = vi.fn().mockResolvedValue({ deliveries: TWO_DEAD, parkedTtlDays: null });
     const client = buildClient({
       listDeliveries,
       replayDelivery: vi.fn().mockReturnValue(replay.promise),
@@ -1204,7 +1242,7 @@ describe('DeliveryLog Release failed filter', () => {
     const user = userEvent.setup();
     const replay = deferred<DeliverySummary>();
     const client = buildClient({
-      listDeliveries: vi.fn().mockResolvedValue(TWO_DEAD),
+      listDeliveries: vi.fn().mockResolvedValue({ deliveries: TWO_DEAD, parkedTtlDays: null }),
       replayDelivery: vi.fn().mockReturnValue(replay.promise),
       listHeldFailures: vi.fn().mockResolvedValue(failuresList([buildFailure()])),
     });
@@ -1228,7 +1266,10 @@ describe('DeliveryLog Release failed filter', () => {
 
   it('a replay resolved on the same chip still shows the result and reloads', async () => {
     const user = userEvent.setup();
-    const listDeliveries = vi.fn().mockResolvedValueOnce(TWO_DEAD).mockResolvedValue([TWO_DEAD[1]]);
+    const listDeliveries = vi
+      .fn()
+      .mockResolvedValueOnce({ deliveries: TWO_DEAD, parkedTtlDays: null })
+      .mockResolvedValue({ deliveries: [TWO_DEAD[1]], parkedTtlDays: null });
     const client = buildClient({
       listDeliveries,
       replayDelivery: vi
@@ -1260,7 +1301,9 @@ describe('DeliveryLog deadFilterRequest', () => {
 
   it('selects Dead from Pending and loads dead deliveries', async () => {
     const user = userEvent.setup();
-    const client = buildClient({ listDeliveries: vi.fn().mockResolvedValue(TWO_DEAD) });
+    const client = buildClient({
+      listDeliveries: vi.fn().mockResolvedValue({ deliveries: TWO_DEAD, parkedTtlDays: null }),
+    });
     const view = render(<DeliveryLog client={client} deadFilterRequest={0} />);
     await user.click(await screen.findByRole('button', { name: strings.deliveryLogFilterPending }));
     await settle();
@@ -1284,7 +1327,9 @@ describe('DeliveryLog deadFilterRequest', () => {
   });
 
   it('reloads without changing the filter when already on Dead', async () => {
-    const client = buildClient({ listDeliveries: vi.fn().mockResolvedValue(TWO_DEAD) });
+    const client = buildClient({
+      listDeliveries: vi.fn().mockResolvedValue({ deliveries: TWO_DEAD, parkedTtlDays: null }),
+    });
     const view = render(<DeliveryLog client={client} deadFilterRequest={0} />);
     await screen.findByText('ops_discord');
     const callsBefore = callCount(client);
@@ -1297,7 +1342,10 @@ describe('DeliveryLog deadFilterRequest', () => {
   it('collapses the expanded row and clears the replay message on an already-Dead bump', async () => {
     const user = userEvent.setup();
     const client = buildClient({
-      listDeliveries: vi.fn().mockResolvedValueOnce(TWO_DEAD).mockResolvedValue([TWO_DEAD[1]]),
+      listDeliveries: vi
+        .fn()
+        .mockResolvedValueOnce({ deliveries: TWO_DEAD, parkedTtlDays: null })
+        .mockResolvedValue({ deliveries: [TWO_DEAD[1]], parkedTtlDays: null }),
       listAttempts: vi.fn().mockResolvedValue([]),
       replayDelivery: vi
         .fn()
@@ -1324,7 +1372,9 @@ describe('DeliveryLog deadFilterRequest', () => {
   });
 
   it('makes no extra call when mounted with a non-zero value', async () => {
-    const client = buildClient({ listDeliveries: vi.fn().mockResolvedValue(TWO_DEAD) });
+    const client = buildClient({
+      listDeliveries: vi.fn().mockResolvedValue({ deliveries: TWO_DEAD, parkedTtlDays: null }),
+    });
     render(<DeliveryLog client={client} deadFilterRequest={7} />);
     await screen.findByText('ops_discord');
     expect(client.listDeliveries).toHaveBeenCalledTimes(1);
@@ -1347,8 +1397,11 @@ describe('DeliveryLog deadFilterRequest', () => {
     const client = buildClient({
       listDeliveries: vi
         .fn()
-        .mockResolvedValueOnce(TWO_DEAD)
-        .mockResolvedValue([buildDelivery({ id: 77, destination: 'latest_hook' })]),
+        .mockResolvedValueOnce({ deliveries: TWO_DEAD, parkedTtlDays: null })
+        .mockResolvedValue({
+          deliveries: [buildDelivery({ id: 77, destination: 'latest_hook' })],
+          parkedTtlDays: null,
+        }),
     });
     const view = render(<DeliveryLog client={client} deadFilterRequest={0} />);
     await screen.findByText('ops_discord');
@@ -1362,7 +1415,9 @@ describe('DeliveryLog deadFilterRequest', () => {
   });
 
   it('issues one load per bump under StrictMode', async () => {
-    const client = buildClient({ listDeliveries: vi.fn().mockResolvedValue(TWO_DEAD) });
+    const client = buildClient({
+      listDeliveries: vi.fn().mockResolvedValue({ deliveries: TWO_DEAD, parkedTtlDays: null }),
+    });
     const view = render(
       <StrictMode>
         <DeliveryLog client={client} deadFilterRequest={0} />
@@ -1411,8 +1466,35 @@ describe('DeliveryLog parked state', () => {
     expect(await screen.findByText('No parked deliveries.')).toBeInTheDocument();
     expect(client.listDeliveries).toHaveBeenLastCalledWith({ state: 'parked' });
     expect(screen.getByText(/Showing the newest 50 parked deliveries/)).toHaveTextContent(
-      strings.deliveryLogParkedHint,
+      strings.deliveryLogParkedHint({ ttlDays: null }),
     );
+  });
+
+  it('puts the TTL the API served into the parked hint', async () => {
+    const user = userEvent.setup();
+    const client = buildClient({
+      listDeliveries: vi.fn().mockResolvedValue({ deliveries: [], parkedTtlDays: 9 }),
+    });
+    render(<DeliveryLog client={client} />);
+
+    await user.click(screen.getByRole('button', { name: strings.deliveryLogFilterParked }));
+
+    expect(await screen.findByText('No parked deliveries.')).toBeInTheDocument();
+    expect(screen.getByText(/Showing the newest 50 parked deliveries/)).toHaveTextContent(
+      'wait up to 9 days for their destination',
+    );
+  });
+
+  it('states no number in the parked hint when the API served no TTL', async () => {
+    const user = userEvent.setup();
+    render(<DeliveryLog client={buildClient()} />);
+
+    await user.click(screen.getByRole('button', { name: strings.deliveryLogFilterParked }));
+
+    expect(await screen.findByText('No parked deliveries.')).toBeInTheDocument();
+    const hint = screen.getByText(/Showing the newest 50 parked deliveries/);
+    expect(hint).toHaveTextContent('wait a limited time for their destination');
+    expect(hint.textContent ?? '').not.toMatch(/\d+ days?/);
   });
 
   it('lists the chips in order Dead, Pending, Parked, Delivered, Release failed', async () => {
@@ -1434,15 +1516,18 @@ describe('DeliveryLog parked state', () => {
   it('shows a parked row with the neutral pill, the expiry and no Replay', async () => {
     const user = userEvent.setup();
     const client = buildClient({
-      listDeliveries: vi.fn().mockResolvedValue([
-        buildDelivery({
-          id: 61,
-          state: 'parked',
-          deadReason: null,
-          parkedUntil: '2026-10-24T12:00:00Z',
-          destinationPending: true,
-        }),
-      ]),
+      listDeliveries: vi.fn().mockResolvedValue({
+        deliveries: [
+          buildDelivery({
+            id: 61,
+            state: 'parked',
+            deadReason: null,
+            parkedUntil: '2026-10-24T12:00:00Z',
+            destinationPending: true,
+          }),
+        ],
+        parkedTtlDays: null,
+      }),
     });
     render(<DeliveryLog client={client} />);
 
@@ -1462,11 +1547,12 @@ describe('DeliveryLog parked state', () => {
   it('omits the expiry sub-line when parkedUntil is null', async () => {
     const user = userEvent.setup();
     const client = buildClient({
-      listDeliveries: vi
-        .fn()
-        .mockResolvedValue([
+      listDeliveries: vi.fn().mockResolvedValue({
+        deliveries: [
           buildDelivery({ id: 62, state: 'parked', deadReason: null, parkedUntil: null }),
-        ]),
+        ],
+        parkedTtlDays: null,
+      }),
     });
     render(<DeliveryLog client={client} />);
 
@@ -1477,9 +1563,10 @@ describe('DeliveryLog parked state', () => {
 
   it('reads the never-registered reason in plain words', async () => {
     const client = buildClient({
-      listDeliveries: vi
-        .fn()
-        .mockResolvedValue([buildDelivery({ id: 63, deadReason: 'destination_never_registered' })]),
+      listDeliveries: vi.fn().mockResolvedValue({
+        deliveries: [buildDelivery({ id: 63, deadReason: 'destination_never_registered' })],
+        parkedTtlDays: null,
+      }),
     });
     render(<DeliveryLog client={client} />);
 
@@ -1490,7 +1577,11 @@ describe('DeliveryLog parked state', () => {
 describe('DeliveryLog blocked Replay', () => {
   it('is focusable, aria-disabled and described, and opens nothing on click, Enter or Space', async () => {
     const user = userEvent.setup();
-    const client = buildClient({ listDeliveries: vi.fn().mockResolvedValue([PENDING_DEAD]) });
+    const client = buildClient({
+      listDeliveries: vi
+        .fn()
+        .mockResolvedValue({ deliveries: [PENDING_DEAD], parkedTtlDays: null }),
+    });
     render(<DeliveryLog client={client} />);
 
     const replay = await screen.findByRole('button', replayName(60));
@@ -1512,9 +1603,10 @@ describe('DeliveryLog blocked Replay', () => {
   it('replays normally when the destination is not pending', async () => {
     const user = userEvent.setup();
     const client = buildClient({
-      listDeliveries: vi
-        .fn()
-        .mockResolvedValue([buildDelivery({ id: 64, deadReason: 'destination_never_registered' })]),
+      listDeliveries: vi.fn().mockResolvedValue({
+        deliveries: [buildDelivery({ id: 64, deadReason: 'destination_never_registered' })],
+        parkedTtlDays: null,
+      }),
       replayDelivery: vi
         .fn()
         .mockResolvedValue(buildDelivery({ id: 64, state: 'pending', deadReason: null })),
@@ -1534,9 +1626,10 @@ describe('DeliveryLog blocked Replay', () => {
   it('shows a 409 destination_pending inline, then blocks the row and keeps focus on the same Replay', async () => {
     const user = userEvent.setup();
     const client = buildClient({
-      listDeliveries: vi
-        .fn()
-        .mockResolvedValue([buildDelivery({ id: 65, deadReason: 'destination_disabled' })]),
+      listDeliveries: vi.fn().mockResolvedValue({
+        deliveries: [buildDelivery({ id: 65, deadReason: 'destination_disabled' })],
+        parkedTtlDays: null,
+      }),
       replayDelivery: vi.fn().mockRejectedValue(
         new ApiError({
           status: 409,
@@ -1567,9 +1660,10 @@ describe('DeliveryLog blocked Replay', () => {
   it('does not block a row after a different 409 error', async () => {
     const user = userEvent.setup();
     const client = buildClient({
-      listDeliveries: vi
-        .fn()
-        .mockResolvedValue([buildDelivery({ id: 66, deadReason: 'destination_disabled' })]),
+      listDeliveries: vi.fn().mockResolvedValue({
+        deliveries: [buildDelivery({ id: 66, deadReason: 'destination_disabled' })],
+        parkedTtlDays: null,
+      }),
       replayDelivery: vi
         .fn()
         .mockRejectedValue(new ApiError({ message: 'delivery not dead', status: 409 })),
@@ -1589,8 +1683,11 @@ describe('DeliveryLog blocked Replay', () => {
     const user = userEvent.setup();
     const listDeliveries = vi
       .fn()
-      .mockResolvedValueOnce([PENDING_DEAD])
-      .mockResolvedValue([{ ...PENDING_DEAD, destinationPending: false }]);
+      .mockResolvedValueOnce({ deliveries: [PENDING_DEAD], parkedTtlDays: null })
+      .mockResolvedValue({
+        deliveries: [{ ...PENDING_DEAD, destinationPending: false }],
+        parkedTtlDays: null,
+      });
     render(<DeliveryLog client={buildClient({ listDeliveries })} />);
 
     const replay = await screen.findByRole('button', replayName(60));
@@ -1608,9 +1705,10 @@ describe('DeliveryLog blocked Replay', () => {
   it('clears the 409 override and the alert on Refresh when the flag is now false', async () => {
     const user = userEvent.setup();
     const client = buildClient({
-      listDeliveries: vi
-        .fn()
-        .mockResolvedValue([buildDelivery({ id: 67, deadReason: 'destination_disabled' })]),
+      listDeliveries: vi.fn().mockResolvedValue({
+        deliveries: [buildDelivery({ id: 67, deadReason: 'destination_disabled' })],
+        parkedTtlDays: null,
+      }),
       replayDelivery: vi
         .fn()
         .mockRejectedValue(
@@ -1646,7 +1744,9 @@ describe('DeliveryLog compact row menu', () => {
 
   it('folds Attempts and Last status into one column and swaps the buttons for one kebab per row', async () => {
     setCompactViewport(true);
-    const client = buildClient({ listDeliveries: vi.fn().mockResolvedValue([REPLAYABLE]) });
+    const client = buildClient({
+      listDeliveries: vi.fn().mockResolvedValue({ deliveries: [REPLAYABLE], parkedTtlDays: null }),
+    });
     render(<DeliveryLog client={client} />);
 
     await screen.findByRole('button', kebabName(71));
@@ -1667,7 +1767,10 @@ describe('DeliveryLog compact row menu', () => {
       .mockResolvedValue(buildDelivery({ id: 71, state: 'pending', deadReason: null }));
     setCompactViewport(true);
     const client = buildClient({
-      listDeliveries: vi.fn().mockResolvedValueOnce([REPLAYABLE]).mockResolvedValue([]),
+      listDeliveries: vi
+        .fn()
+        .mockResolvedValueOnce({ deliveries: [REPLAYABLE], parkedTtlDays: null })
+        .mockResolvedValue({ deliveries: [], parkedTtlDays: null }),
       replayDelivery,
     });
     render(<DeliveryLog client={client} />);
@@ -1694,7 +1797,7 @@ describe('DeliveryLog compact row menu', () => {
     const listAttempts = vi.fn().mockResolvedValue([buildAttempt({ attemptNumber: 1 })]);
     setCompactViewport(true);
     const client = buildClient({
-      listDeliveries: vi.fn().mockResolvedValue([REPLAYABLE]),
+      listDeliveries: vi.fn().mockResolvedValue({ deliveries: [REPLAYABLE], parkedTtlDays: null }),
       listAttempts,
     });
     render(<DeliveryLog client={client} />);
@@ -1714,7 +1817,9 @@ describe('DeliveryLog compact row menu', () => {
     const replayDelivery = vi.fn();
     setCompactViewport(true);
     const client = buildClient({
-      listDeliveries: vi.fn().mockResolvedValue([PENDING_DEAD]),
+      listDeliveries: vi
+        .fn()
+        .mockResolvedValue({ deliveries: [PENDING_DEAD], parkedTtlDays: null }),
       replayDelivery,
     });
     render(<DeliveryLog client={client} />);
@@ -1735,12 +1840,13 @@ describe('DeliveryLog compact row menu', () => {
     const user = userEvent.setup();
     setCompactViewport(true);
     const client = buildClient({
-      listDeliveries: vi
-        .fn()
-        .mockResolvedValue([
+      listDeliveries: vi.fn().mockResolvedValue({
+        deliveries: [
           buildDelivery({ id: 81, deadReason: 'destination_deleted' }),
           buildDelivery({ id: 82, deadReason: 'opted_out' }),
-        ]),
+        ],
+        parkedTtlDays: null,
+      }),
     });
     render(<DeliveryLog client={client} />);
 

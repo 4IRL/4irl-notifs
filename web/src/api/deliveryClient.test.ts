@@ -516,7 +516,7 @@ describe('delivery api client', () => {
   it('listDeliveries defaults the limit to 50 and maps the enriched fields', async () => {
     fetchMock.mockResolvedValue(jsonResponse({ body: { deliveries: [deliveryWire] } }));
 
-    const deliveries = await makeClient().listDeliveries({ state: 'dead' });
+    const { deliveries } = await makeClient().listDeliveries({ state: 'dead' });
 
     expect(lastCall().url).toBe(
       'https://admin.test/delivery/v1/admin/deliveries?state=dead&limit=50',
@@ -533,6 +533,28 @@ describe('delivery api client', () => {
       targetKind: 'personal',
       personHash: '76gzqgp4byjl6dje',
     });
+  });
+
+  it('listDeliveries maps parked_ttl_days and reads anything but a positive integer as null', async () => {
+    const cases: [unknown, number | null][] = [
+      [7, 7],
+      [1, 1],
+      [0, null],
+      [-3, null],
+      [1.5, null],
+      ['7', null],
+      [null, null],
+      [undefined, null],
+    ];
+    for (const [wireValue, want] of cases) {
+      fetchMock.mockResolvedValue(
+        jsonResponse({ body: { deliveries: [], parked_ttl_days: wireValue } }),
+      );
+
+      const { parkedTtlDays } = await makeClient().listDeliveries({ state: 'parked' });
+
+      expect(parkedTtlDays).toBe(want);
+    }
   });
 
   it('listDeliveries honors an explicit limit', async () => {
@@ -605,7 +627,8 @@ describe('delivery api client', () => {
       }),
     );
 
-    const [parked, plain] = await makeClient().listDeliveries({ state: 'parked' });
+    const { deliveries } = await makeClient().listDeliveries({ state: 'parked' });
+    const [parked, plain] = deliveries;
 
     expect(parked.state).toBe('parked');
     expect(parked.destinationPending).toBe(true);
@@ -734,7 +757,7 @@ describe('delivery api client', () => {
       }),
     );
 
-    const deliveries = await makeClient().listDeliveries({ state: 'dead' });
+    const { deliveries } = await makeClient().listDeliveries({ state: 'dead' });
 
     expect(deliveries[0].targetKind).toBe('broadcast');
     expect(deliveries[0].personHash).toBeNull();
