@@ -717,7 +717,7 @@ export async function expectCellsCenteredInRow({ row }: { row: Locator }): Promi
   }
 }
 
-/** The Actions kebab of the row named `row` (narrow layout only). */
+/** The Actions kebab of the row named `row` (rendered at every width). */
 export function rowKebab({ page, row }: { page: Page; row: string }): Locator {
   return page.getByRole('button', { name: `Actions for ${row}`, exact: true });
 }
