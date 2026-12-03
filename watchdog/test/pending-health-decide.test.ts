@@ -104,6 +104,22 @@ describe('decidePendingHealth', () => {
     expect(result).toEqual({ next: OPEN_42, lines: [], opened: [] });
   });
 
+  it.each([
+    ['stale', { stale: true }],
+    ['truncated', { more: 2 }],
+  ])('alerts a new over-threshold destination without clearing an omitted open one on a %s snapshot', (_label, overrides) => {
+    const result = decide({
+      previous: OPEN_42,
+      snap: snapshot([destination({ id: 57, name: 'other_ops', oldestAgeSeconds: 3601 })], overrides),
+    });
+    expect(result.lines.length).toBe(1);
+    expect(result.lines[0]).toContain('PENDING HEALTH');
+    expect(result.lines[0]).toContain('`other_ops`');
+    expect(result.lines.join('\n')).not.toContain('CLEARED');
+    expect(Object.keys(result.next ?? {})).toEqual(['42', '57']);
+    expect(result.opened.map((entry) => entry.id)).toEqual([57]);
+  });
+
   it('lets a stale snapshot open an alert', () => {
     const result = decide({ snap: snapshot([destination()], { stale: true }) });
     expect(result.lines.length).toBe(1);
