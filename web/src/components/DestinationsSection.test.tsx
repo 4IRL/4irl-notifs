@@ -7,8 +7,8 @@ import type { DeliveryApiClient, DestinationSummary } from '../api/deliveryClien
 import { useDestinations } from '../hooks/useDestinations';
 import { strings } from '../strings';
 import { chooseRowAction, findRowKebab, openRowMenu } from '../test-row-menu';
-import { setCompactViewport } from '../test-viewport';
 import { useTimeZone } from '../test-timezone';
+import { setCompactViewport } from '../test-viewport';
 import { DestinationsSection } from './DestinationsSection';
 
 afterEach(() => {
