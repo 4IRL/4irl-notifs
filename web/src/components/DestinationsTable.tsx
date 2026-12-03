@@ -14,7 +14,7 @@ import { RowActionsMenu } from './RowActionsMenu';
 import type { RowMenuItem } from './RowActionsMenu';
 import { destinationActionLabels } from './rowActionLabels';
 import { revealFocusedControl } from './adminTableFocus';
-import { deleteConfirmNotice } from './waitingDestinations';
+import { canSetUrlOf, deleteConfirmNotice } from './waitingDestinations';
 import './adminTable.css';
 import './DestinationsTable.css';
 
@@ -319,9 +319,8 @@ export function DestinationsTable({
                 onSelect: () => onEdit(name),
               });
             }
-            const hasUrl = destination.type !== 'ntfy' && !unreadable;
             const urlLabel = destination.pending ? labels.setUrl : labels.replaceUrl;
-            if (hasUrl) {
+            if (canSetUrlOf(destination)) {
               menuItems.push({
                 id: 'url',
                 label: urlLabel.visible,

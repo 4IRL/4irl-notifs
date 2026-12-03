@@ -447,11 +447,7 @@ export function DestinationsSection({
 
   function openFill({ name, openerKey }: { name: string; openerKey: string }) {
     const destination = destinations.find((candidate) => candidate.name === name);
-    if (
-      destination === undefined ||
-      destination.type === 'ntfy' ||
-      hasUnreadableSecrets(destination.secrets)
-    ) {
+    if (destination === undefined || !canSetUrlOf(destination)) {
       return;
     }
     // One dialog at a time: opening the fill dialog closes Add and Edit.
