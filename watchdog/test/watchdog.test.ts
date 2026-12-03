@@ -862,7 +862,7 @@ describe('probe and run logging', () => {
     await run({ at: MORNING, routes: healthyRoutes(MORNING) });
     expect(logLines()).toContainEqual(
       expect.stringMatching(
-        /^watchdog: run state=loaded up=4 down=0 transitions=0 discord=none kv_write=written duration_ms=\d+ held=absent held_alert=closed report=pushed$/,
+        /^watchdog: run state=loaded up=4 down=0 transitions=0 discord=none kv_write=written duration_ms=\d+ held=absent held_alert=closed pending_health=absent pending_alerts=0 report=pushed$/,
       ),
     );
     logSpy.mockClear();
@@ -882,7 +882,7 @@ describe('probe and run logging', () => {
     await run({ at: MORNING, routes });
     expect(logLines()).toContainEqual(
       expect.stringMatching(
-        /^watchdog: run state=loaded up=3 down=1 transitions=1 discord=failed kv_write=skipped duration_ms=\d+ held=absent held_alert=closed report=pushed$/,
+        /^watchdog: run state=loaded up=3 down=1 transitions=1 discord=failed kv_write=skipped duration_ms=\d+ held=absent held_alert=closed pending_health=absent pending_alerts=0 report=pushed$/,
       ),
     );
   });
@@ -1263,13 +1263,13 @@ describe('held messages', () => {
     await run({ at: day(9), routes: healthyRoutes(day(9)) });
     logSpy.mockClear();
     await run({ at: day(10), routes: withHeld(day(10), heldBlock()) });
-    expect(logLines()).toContainEqual(expect.stringMatching(/^watchdog: run .* held=ok held_alert=open report=pushed$/));
+    expect(logLines()).toContainEqual(expect.stringMatching(/^watchdog: run .* held=ok held_alert=open pending_health=absent pending_alerts=0 report=pushed$/));
     logSpy.mockClear();
     await run({ at: day(10, 5), routes: withHeld(day(10, 5), heldBlock({ stale: true })) });
-    expect(logLines()).toContainEqual(expect.stringMatching(/^watchdog: run .* held=stale held_alert=open report=pushed$/));
+    expect(logLines()).toContainEqual(expect.stringMatching(/^watchdog: run .* held=stale held_alert=open pending_health=absent pending_alerts=0 report=pushed$/));
     logSpy.mockClear();
     await run({ at: day(10, 10), routes: withHeld(day(10, 10), heldBlock()), kvOptions: { getThrows: true } });
-    expect(logLines()).toContainEqual(expect.stringMatching(/^watchdog: run .* held=none held_alert=closed report=pushed$/));
+    expect(logLines()).toContainEqual(expect.stringMatching(/^watchdog: run .* held=none held_alert=closed pending_health=none pending_alerts=0 report=pushed$/));
   });
 
   it('never puts the webhook URL or Access secrets in held lines', async () => {

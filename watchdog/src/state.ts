@@ -1,4 +1,4 @@
-import type { HeldState, TargetState, WatchdogState } from './types';
+import type { HeldState, PendingHealthEntry, PendingHealthState, TargetState, WatchdogState } from './types';
 
 export const STATE_KEY = 'state';
 
@@ -26,6 +26,7 @@ function isTargetState(value: unknown): value is TargetState {
 }
 
 const HELD_MALFORMED_WARNING = 'watchdog: stored held state is malformed, dropping it';
+const PENDING_HEALTH_MALFORMED_WARNING = 'watchdog: stored pending_health state is malformed, dropping the bad part';
 const ISO_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
 function isParseableTimestamp(value: unknown): value is string {
@@ -50,6 +51,40 @@ function isHeldState(value: unknown): value is HeldState {
     isRealDate(candidate.last_reminder_date) &&
     (candidate.zero_seen_at === null || isParseableTimestamp(candidate.zero_seen_at))
   );
+}
+
+const POSITIVE_INTEGER_KEY = /^[1-9]\d*$/;
+
+/** Keeps the valid entries of a stored `pending_health` record (ascending id order); undefined when none is left. */
+function parsePendingHealthState(value: unknown): PendingHealthState | undefined {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    console.warn(PENDING_HEALTH_MALFORMED_WARNING);
+    return undefined;
+  }
+  const valid: Array<[number, PendingHealthEntry]> = [];
+  for (const [key, entry] of Object.entries(value)) {
+    const candidate = typeof entry === 'object' && entry !== null ? (entry as Record<string, unknown>) : null;
+    if (
+      !POSITIVE_INTEGER_KEY.test(key) ||
+      !Number.isSafeInteger(Number(key)) ||
+      candidate === null ||
+      !isParseableTimestamp(candidate.alert_since) ||
+      typeof candidate.name !== 'string'
+    ) {
+      console.warn(PENDING_HEALTH_MALFORMED_WARNING);
+      continue;
+    }
+    valid.push([Number(key), { alert_since: candidate.alert_since, name: candidate.name }]);
+  }
+  if (valid.length === 0) {
+    return undefined;
+  }
+  valid.sort((left, right) => left[0] - right[0]);
+  const result: PendingHealthState = {};
+  for (const [id, entry] of valid) {
+    result[String(id)] = entry;
+  }
+  return result;
 }
 
 /** Parses a stored state document; returns null for anything that is not a valid version-1 state. */
@@ -89,6 +124,12 @@ export function parseState(raw: string): WatchdogState | null {
       state.held = { alert_since, last_reminder_date, zero_seen_at };
     } else {
       console.warn(HELD_MALFORMED_WARNING);
+    }
+  }
+  if (candidate.pending_health !== undefined) {
+    const pendingHealth = parsePendingHealthState(candidate.pending_health);
+    if (pendingHealth !== undefined) {
+      state.pending_health = pendingHealth;
     }
   }
   return state;

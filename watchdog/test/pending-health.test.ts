@@ -1,20 +1,29 @@
+import { env } from 'cloudflare:test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { MockInstance } from 'vitest';
 import golden from '../../delivery-api/internal/httpapi/testdata/readyz_pending_health.golden.json';
+import { DISCORD_CONTENT_LIMIT } from '../src/format';
 import { parseHeldBlock } from '../src/held';
 import { parsePendingHealthBlock } from '../src/pending-health';
 import { probeTarget } from '../src/probe';
 import { TARGETS } from '../src/targets';
+import { parseState } from '../src/state';
 import {
+  MINUTE,
   MORNING,
+  REPORT_URL,
   buildEnv,
   healthyDelivery,
   healthyRoutes,
   heldBlock,
   pendingHealthBlock,
   pendingHealthDelivery,
+  readStoredState,
+  runScheduled,
   spyKv,
   stubFetch,
   type Route,
+  type Routes,
 } from './harness';
 
 describe('parsePendingHealthBlock', () => {
@@ -35,6 +44,16 @@ describe('parsePendingHealthBlock', () => {
     expect(second?.enabled).toBe(false);
     expect(second?.waitingCount).toBe(1);
     expect(second?.oldestAgeSeconds).toBe(900);
+  });
+
+  it('de-duplicates destinations by id, first occurrence wins', () => {
+    const base = pendingHealthBlock() as { destinations: Array<Record<string, unknown>> };
+    const first = base.destinations[0]!;
+    const parsed = parsePendingHealthBlock(
+      pendingHealthBlock({ destinations: [first, { ...first, name: 'second_copy' }, { ...first, id: 43, name: 'other' }] }),
+    );
+    expect(parsed?.destinations.map((destination) => destination.id)).toEqual([42, 43]);
+    expect(parsed?.destinations[0]?.name).toBe('minecrafting_backups_ops');
   });
 
   it('ignores unknown keys', () => {
@@ -74,6 +93,286 @@ describe('parsePendingHealthBlock', () => {
     ['missing stale', pendingHealthBlock({ stale: undefined })],
   ])('returns null for %s', (_label, value) => {
     expect(parsePendingHealthBlock(value)).toBeNull();
+  });
+});
+
+describe('pending-health alerts end to end', () => {
+  let warnSpy: MockInstance<typeof console.warn>;
+  let logSpy: MockInstance<typeof console.log>;
+
+  beforeEach(async () => {
+    await env.WATCHDOG_STATE.delete('state');
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    logSpy = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  const at = (minutes: number) => MORNING + minutes * MINUTE;
+
+  function destinationJson(id: number, overrides: Record<string, unknown> = {}): Record<string, unknown> {
+    return {
+      id,
+      name: `dest${id}`,
+      owner_app_id: 'app-one',
+      enabled: true,
+      waiting_count: 2,
+      oldest_waiting_at: '2026-10-19T08:00:00Z',
+      oldest_age_seconds: 7200,
+      ...overrides,
+    };
+  }
+
+  function routesFor({ now, pendingHealth, held, overrides = {} }: {
+    now: number;
+    pendingHealth: unknown;
+    held?: unknown;
+    overrides?: Partial<Routes>;
+  }): Routes {
+    return { ...healthyRoutes(now), delivery: pendingHealthDelivery({ now, pendingHealth, held }), ...overrides };
+  }
+
+  function block(destinations: Array<Record<string, unknown>>, overrides: Record<string, unknown> = {}) {
+    return pendingHealthBlock({ destinations, ...overrides });
+  }
+
+  async function run({ now, routes }: { now: number; routes: Routes }) {
+    const stub = stubFetch(routes);
+    const kv = spyKv();
+    await runScheduled({ at: now, workerEnv: buildEnv({ kv: kv.kv }) });
+    expect(stub.callsTo(REPORT_URL)).toHaveLength(1);
+    return { stub, kv };
+  }
+
+  async function seed(): Promise<void> {
+    await run({ now: at(0), routes: healthyRoutes(at(0)) });
+  }
+
+  async function raw(): Promise<string | null> {
+    return env.WATCHDOG_STATE.get('state');
+  }
+
+  it('alerts once, stays quiet while listed, and posts one neutral recovery', async () => {
+    await seed();
+    const opened = await run({ now: at(5), routes: routesFor({ now: at(5), pendingHealth: block([destinationJson(42)]) }) });
+    const posts = opened.stub.discordPosts();
+    expect(posts.length).toBe(1);
+    expect(posts[0]?.content).toContain('PENDING HEALTH');
+    expect(posts[0]?.content).toContain('`dest42` from `app-one`: 2 messages waiting');
+    expect((await readStoredState())?.pending_health).toEqual({
+      '42': { alert_since: new Date(at(5)).toISOString(), name: 'dest42' },
+    });
+    const before = await raw();
+    const quiet = await run({ now: at(10), routes: routesFor({ now: at(10), pendingHealth: block([destinationJson(42)]) }) });
+    expect(quiet.stub.discordPosts().length).toBe(0);
+    expect(quiet.kv.put).not.toHaveBeenCalled();
+    expect(await raw()).toBe(before);
+    const cleared = await run({ now: at(15), routes: routesFor({ now: at(15), pendingHealth: block([]) }) });
+    expect(cleared.stub.discordPosts().length).toBe(1);
+    expect(cleared.stub.discordPosts()[0]?.content).toContain(
+      '`dest42` no longer has messages waiting (filled, expired or removed) (open 10 min)',
+    );
+    expect(await raw()).not.toContain('pending_health');
+    const after = await run({ now: at(20), routes: routesFor({ now: at(20), pendingHealth: block([]) }) });
+    expect(after.stub.discordPosts().length).toBe(0);
+  });
+
+  it('does not alert for a destination under an hour old, whatever its count', async () => {
+    await seed();
+    const result = await run({
+      now: at(5),
+      routes: routesFor({ now: at(5), pendingHealth: block([destinationJson(42, { waiting_count: 900, oldest_age_seconds: 3600 })]) }),
+    });
+    expect(result.stub.discordPosts().length).toBe(0);
+    expect((await readStoredState())?.pending_health).toBeUndefined();
+  });
+
+  it('never alerts for a business-kind destination because the block omits it', async () => {
+    await seed();
+    const result = await run({ now: at(5), routes: routesFor({ now: at(5), pendingHealth: block([]) }) });
+    expect(result.stub.discordPosts().length).toBe(0);
+  });
+
+  it('skips the decision when the stored state was not loaded', async () => {
+    await env.WATCHDOG_STATE.put('state', 'not json');
+    const result = await run({ now: at(5), routes: routesFor({ now: at(5), pendingHealth: block([destinationJson(42)]) }) });
+    expect(result.stub.discordPosts().length).toBe(0);
+    expect(await raw()).not.toContain('pending_health');
+  });
+
+  it('opens an alert from a stale snapshot but never clears on one or on a truncated one', async () => {
+    await seed();
+    const stale = await run({
+      now: at(5),
+      routes: routesFor({ now: at(5), pendingHealth: block([destinationJson(42)], { stale: true }) }),
+    });
+    expect(stale.stub.discordPosts().length).toBe(1);
+    const before = await raw();
+    for (const [minutes, overrides] of [
+      [10, { stale: true }],
+      [15, { destinations_more: 3 }],
+    ] as const) {
+      const result = await run({
+        now: at(minutes),
+        routes: routesFor({ now: at(minutes), pendingHealth: block([], overrides) }),
+      });
+      expect(result.stub.discordPosts().length).toBe(0);
+      expect(result.kv.put).not.toHaveBeenCalled();
+      expect(await raw()).toBe(before);
+    }
+  });
+
+  it.each([
+    ['absent', undefined],
+    ['unavailable', { available: false }],
+    ['malformed', { available: true, stale: false, destinations: 'x', destinations_more: 0 }],
+  ])('leaves an open entry untouched when the block is %s', async (_label, pendingHealth) => {
+    await seed();
+    await run({ now: at(5), routes: routesFor({ now: at(5), pendingHealth: block([destinationJson(42)]) }) });
+    const before = await raw();
+    const routes =
+      pendingHealth === undefined
+        ? healthyRoutes(at(10))
+        : routesFor({ now: at(10), pendingHealth });
+    const result = await run({ now: at(10), routes });
+    expect(result.stub.discordPosts().length).toBe(0);
+    expect(result.kv.put).not.toHaveBeenCalled();
+    expect(await raw()).toBe(before);
+  });
+
+  it('keeps an entry open when the age dips under the threshold and does not re-alert', async () => {
+    await seed();
+    await run({ now: at(5), routes: routesFor({ now: at(5), pendingHealth: block([destinationJson(42)]) }) });
+    const dipped = await run({
+      now: at(10),
+      routes: routesFor({ now: at(10), pendingHealth: block([destinationJson(42, { oldest_age_seconds: 60 })]) }),
+    });
+    expect(dipped.stub.discordPosts().length).toBe(0);
+    const crossed = await run({ now: at(15), routes: routesFor({ now: at(15), pendingHealth: block([destinationJson(42)]) }) });
+    expect(crossed.stub.discordPosts().length).toBe(0);
+    expect(Object.keys((await readStoredState())?.pending_health ?? {})).toEqual(['42']);
+  });
+
+  it('alerts and recovers two destinations independently', async () => {
+    await seed();
+    await run({
+      now: at(5),
+      routes: routesFor({ now: at(5), pendingHealth: block([destinationJson(7), destinationJson(9)]) }),
+    });
+    const cleared = await run({ now: at(10), routes: routesFor({ now: at(10), pendingHealth: block([destinationJson(9)]) }) });
+    const content = cleared.stub.discordPosts()[0]?.content ?? '';
+    expect(content).toContain('`dest7` no longer');
+    expect(content).not.toContain('dest9');
+    expect(Object.keys((await readStoredState())?.pending_health ?? {})).toEqual(['9']);
+  });
+
+  it('caps a mass clear at 5 named lines, keeps the message under 2000 characters and empties the state', async () => {
+    await seed();
+    const stored = JSON.parse((await raw()) ?? '{}');
+    stored.pending_health = {};
+    for (let id = 1; id <= 40; id += 1) {
+      stored.pending_health[String(id)] = { alert_since: '2026-10-19T08:00:00.000Z', name: 'n'.repeat(80) };
+    }
+    await env.WATCHDOG_STATE.put('state', JSON.stringify(stored));
+    const result = await run({ now: at(5), routes: routesFor({ now: at(5), pendingHealth: block([]) }) });
+    const content = result.stub.discordPosts()[0]?.content ?? '';
+    expect(content.length).toBeLessThanOrEqual(DISCORD_CONTENT_LIMIT);
+    expect(content).toContain('…and 35 more pending health destinations cleared');
+    expect(await raw()).not.toContain('pending_health');
+  });
+
+  it('drops a malformed stored entry with a warning and keeps targets and held', async () => {
+    await seed();
+    const stored = JSON.parse((await raw()) ?? '{}');
+    stored.held = { alert_since: '2026-10-19T09:00:00.000Z', last_reminder_date: '2026-10-19', zero_seen_at: null };
+    stored.pending_health = {
+      '42': { alert_since: '2026-10-19T09:00:00.000Z', name: 'kept' },
+      abc: { alert_since: '2026-10-19T09:00:00.000Z', name: 'bad key' },
+      '43': { alert_since: 'nope', name: 'bad time' },
+      '44': { alert_since: '2026-10-19T09:00:00.000Z', name: 5 },
+    };
+    const parsed = parseState(JSON.stringify(stored));
+    expect(Object.keys(parsed?.pending_health ?? {})).toEqual(['42']);
+    expect(parsed?.held?.last_reminder_date).toBe('2026-10-19');
+    expect(Object.keys(parsed?.targets ?? {}).length).toBe(4);
+    expect(warnSpy).toHaveBeenCalled();
+    expect(parseState(JSON.stringify({ ...stored, pending_health: [] }))?.pending_health).toBeUndefined();
+    expect(parseState(JSON.stringify({ ...stored, pending_health: 'x' }))?.targets).toBeDefined();
+  });
+
+  it('writes no state after a failed Discord post and posts the same alert next run', async () => {
+    await seed();
+    const failing = await run({
+      now: at(5),
+      routes: routesFor({
+        now: at(5),
+        pendingHealth: block([destinationJson(42)]),
+        overrides: { discord: () => new Response('no', { status: 500 }) },
+      }),
+    });
+    expect(failing.stub.discordPosts().length).toBe(1);
+    expect(failing.kv.put).not.toHaveBeenCalled();
+    expect((await readStoredState())?.pending_health).toBeUndefined();
+    const retry = await run({ now: at(10), routes: routesFor({ now: at(10), pendingHealth: block([destinationJson(42)]) }) });
+    expect(retry.stub.discordPosts()[0]?.content).toContain('`dest42`');
+  });
+
+  it('names at most 5 new destinations per run and the rest on the next run', async () => {
+    await seed();
+    const seven = Array.from({ length: 7 }, (_unused, index) => destinationJson(index + 1));
+    const first = await run({ now: at(5), routes: routesFor({ now: at(5), pendingHealth: block(seven) }) });
+    const firstContent = first.stub.discordPosts()[0]?.content ?? '';
+    expect(firstContent).toContain('…and 2 more pending health destinations');
+    expect(firstContent).not.toContain('`dest6`');
+    expect(Object.keys((await readStoredState())?.pending_health ?? {}).length).toBe(5);
+    const second = await run({ now: at(10), routes: routesFor({ now: at(10), pendingHealth: block(seven) }) });
+    const secondContent = second.stub.discordPosts()[0]?.content ?? '';
+    expect(secondContent).toContain('`dest6`');
+    expect(secondContent).toContain('`dest7`');
+    expect(secondContent).not.toContain('more pending health');
+    expect(Object.keys((await readStoredState())?.pending_health ?? {}).length).toBe(7);
+  });
+
+  it('logs the pending_health and pending_alerts tokens and no URL or secret', async () => {
+    await seed();
+    await run({ now: at(5), routes: routesFor({ now: at(5), pendingHealth: block([destinationJson(42)]) }) });
+    const line = logSpy.mock.calls.flat().map(String).filter((text) => text.startsWith('watchdog: run')).pop() ?? '';
+    expect(line).toContain('pending_health=ok pending_alerts=1');
+    const absent = await run({ now: at(10), routes: healthyRoutes(at(10)) });
+    expect(absent.stub.discordPosts().length).toBe(0);
+    const absentLine = logSpy.mock.calls.flat().map(String).filter((text) => text.startsWith('watchdog: run')).pop() ?? '';
+    expect(absentLine).toContain('pending_health=absent pending_alerts=1');
+    expect(absentLine).not.toContain('https://');
+  });
+
+  it('keeps the held headline and the 2000 character limit with the held worst case plus 20 alerting destinations', async () => {
+    await seed();
+    const apps = Array.from({ length: 20 }, (_unused, index) => ({
+      app_id: String.fromCharCode(97 + index).repeat(40),
+      count: 100 - index,
+    }));
+    const heldWorst = heldBlock({
+      stale: true,
+      total: 400,
+      messages: { count: 300, oldest_held_at: '2026-10-19T09:00:00Z', oldest_age_seconds: 200_000 },
+      unassigned_alerts: { count: 40 },
+      apps,
+      apps_more: 15,
+    });
+    const twenty = Array.from({ length: 20 }, (_unused, index) =>
+      destinationJson(index + 1, { name: 'n'.repeat(80), owner_app_id: 'o'.repeat(80) }),
+    );
+    const first = await run({
+      now: at(5),
+      routes: routesFor({ now: at(5), pendingHealth: block(twenty), held: heldWorst }),
+    });
+    const content = first.stub.discordPosts()[0]?.content ?? '';
+    expect(content.length).toBeLessThanOrEqual(DISCORD_CONTENT_LIMIT);
+    expect(content).toContain('HELD');
+    expect(content.indexOf('HELD')).toBeLessThan(content.indexOf('PENDING HEALTH'));
   });
 });
 

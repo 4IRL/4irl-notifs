@@ -231,6 +231,7 @@ export async function readStoredState(): Promise<{
   targets: Record<string, { status: string; since: string; detail: string | null }>;
   last_summary_date: string | null;
   held?: { alert_since: string; last_reminder_date: string; zero_seen_at: string | null };
+  pending_health?: Record<string, { alert_since: string; name: string }>;
 } | null> {
   const raw = await env.WATCHDOG_STATE.get('state');
   return raw === null ? null : JSON.parse(raw);

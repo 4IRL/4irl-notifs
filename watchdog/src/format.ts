@@ -26,6 +26,26 @@ export function formatSince(iso: string): string {
   return iso.slice(5, 16).replace('T', ' ');
 }
 
+const ELLIPSIS = '…';
+
+/**
+ * Makes untrusted text safe inside one alert line: strips backticks, turns control and line-separator
+ * characters into spaces, trims, returns `fallback` when nothing is left and truncates to `maxLength`
+ * characters with an ellipsis.
+ */
+export function sanitiseLine({ text, maxLength, fallback }: { text: string; maxLength: number; fallback: string }): string {
+  // eslint-disable-next-line no-control-regex
+  const cleaned = text.replace(/`/g, '').replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ').trim();
+  if (cleaned === '') {
+    return fallback;
+  }
+  const chars = Array.from(cleaned);
+  if (chars.length <= maxLength) {
+    return cleaned;
+  }
+  return `${chars.slice(0, maxLength - 1).join('')}${ELLIPSIS}`;
+}
+
 /** Cuts text to the Discord content limit without splitting a surrogate pair. */
 export function truncateContent(text: string): string {
   if (text.length <= DISCORD_CONTENT_LIMIT) {

@@ -48,7 +48,19 @@ export interface WatchdogState {
   last_summary_date: string | null;
   /** Present only while a held-message alert is open; omitted (never null) otherwise. */
   held?: HeldState;
+  /** Open pending-health alerts keyed by destination id; omitted (never null or empty) when none is open. */
+  pending_health?: PendingHealthState;
 }
+
+/** One open pending-health alert. */
+export interface PendingHealthEntry {
+  /** ISO timestamp of the run that named the destination in an alert. */
+  alert_since: string;
+  /** Destination name at alert time, used for the recovery line. */
+  name: string;
+}
+
+export type PendingHealthState = Record<string, PendingHealthEntry>;
 
 /** An open held-message alert. */
 export interface HeldState {
