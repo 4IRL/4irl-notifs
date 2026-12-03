@@ -194,21 +194,28 @@ export function FillUrlForm({
     return true;
   }
 
+  /** Refetches the row; a failure is reported (404 hands off to the owner) and yields null. */
+  async function fetchLatestOrReport(): Promise<DestinationSummary | null> {
+    try {
+      return await fetchLatest();
+    } catch (rejection: unknown) {
+      if (isNotFound(rejection)) {
+        onRowGone();
+      } else {
+        setError(messageOf({ rejection, fallback: strings.genericError }));
+      }
+      return null;
+    }
+  }
+
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy || stale !== null || !validate()) {
       return;
     }
     run(async () => {
-      let latest: DestinationSummary;
-      try {
-        latest = await fetchLatest();
-      } catch (rejection: unknown) {
-        if (isNotFound(rejection)) {
-          onRowGone();
-        } else {
-          setError(messageOf({ rejection, fallback: strings.genericError }));
-        }
+      const latest = await fetchLatestOrReport();
+      if (latest === null) {
         return;
       }
       if (latest.lastChangedAt !== baseline.lastChangedAt) {
@@ -233,15 +240,8 @@ export function FillUrlForm({
       return;
     }
     run(async () => {
-      let latest: DestinationSummary;
-      try {
-        latest = await fetchLatest();
-      } catch (rejection: unknown) {
-        if (isNotFound(rejection)) {
-          onRowGone();
-        } else {
-          setError(messageOf({ rejection, fallback: strings.genericError }));
-        }
+      const latest = await fetchLatestOrReport();
+      if (latest === null) {
         return;
       }
       const nextSecret = initialSecretOf(latest);
