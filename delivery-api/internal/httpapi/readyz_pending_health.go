@@ -57,13 +57,16 @@ type pendingHealthDestination struct {
 // fillReporterBlocks sets the held and pending_health blocks. When both
 // reporters are set they refresh concurrently and the handler waits for both,
 // so worst-case latency is the slower refresh, not their sum (see the
-// heldRefreshTimeout budget in internal/readiness).
+// heldRefreshTimeout budget in internal/readiness). net/http only recovers
+// panics on the request goroutine, so each spawned fetch recovers itself: a
+// reporter panic is logged and that block is omitted (left nil).
 func (server *Server) fillReporterBlocks(ctx context.Context, body *readinessResponseBody) {
 	var waitGroup sync.WaitGroup
 	if server.held != nil {
 		waitGroup.Add(1)
 		go func() {
 			defer waitGroup.Done()
+			defer server.recoverReporterPanic("held")
 			body.Held = server.heldStatus(ctx)
 		}()
 	}
@@ -71,10 +74,18 @@ func (server *Server) fillReporterBlocks(ctx context.Context, body *readinessRes
 		waitGroup.Add(1)
 		go func() {
 			defer waitGroup.Done()
+			defer server.recoverReporterPanic("pending_health")
 			body.PendingHealth = server.pendingHealthStatus(server.pendingHealth.PendingHealthSnapshot(ctx))
 		}()
 	}
 	waitGroup.Wait()
+}
+
+// recoverReporterPanic must be deferred directly by the goroutine it guards.
+func (server *Server) recoverReporterPanic(blockName string) {
+	if recovered := recover(); recovered != nil {
+		server.logger.Error("readyz reporter panicked; block omitted", "block", blockName, "panic", recovered)
+	}
 }
 
 // pendingHealthStatus renders a snapshot. oldest_age_seconds is computed from

@@ -174,6 +174,46 @@ func TestReadyzReportersAreIndependent(testInstance *testing.T) {
 	}
 }
 
+type panickingHeldReporter struct{}
+
+func (panickingHeldReporter) HeldSnapshot(context.Context) HeldSnapshot {
+	panic("held reporter boom")
+}
+
+type panickingPendingReporter struct{}
+
+func (panickingPendingReporter) PendingHealthSnapshot(context.Context) PendingHealthSnapshot {
+	panic("pending reporter boom")
+}
+
+func TestReadyzReporterPanicOmitsOnlyThatBlock(testInstance *testing.T) {
+	testCases := []struct {
+		name        string
+		config      ServerConfig
+		wantHeld    bool
+		wantPending bool
+	}{
+		{"held panics", ServerConfig{
+			Held:          panickingHeldReporter{},
+			PendingHealth: &scriptedPendingReporter{snapshot: goldenSnapshot()},
+		}, false, true},
+		{"pending panics", ServerConfig{
+			Held:          &scriptedHeldReporter{snapshot: HeldSnapshot{Available: true, AsOf: pendingTestNow}},
+			PendingHealth: panickingPendingReporter{},
+		}, true, false},
+	}
+	for _, testCase := range testCases {
+		testCase.config.Readiness = readinessFor(false)
+		code, status, held, pending := servePendingReadyz(testInstance, testCase.config)
+		if code != http.StatusOK || status != statusOK {
+			testInstance.Errorf("%s: code, status = %d, %q", testCase.name, code, status)
+		}
+		if (held != "") != testCase.wantHeld || (pending != "") != testCase.wantPending {
+			testInstance.Errorf("%s: held = %q pending = %q", testCase.name, held, pending)
+		}
+	}
+}
+
 // blockingHeldReporter signals it has started, then waits for release.
 type blockingHeldReporter struct {
 	started chan<- struct{}
