@@ -17,7 +17,9 @@ const (
 	HeldAppsLimit = 20
 	// heldRefreshTimeout bounds one refresh (both queries). Worst-case probe
 	// latency is this plus checkTimeout (about 4s), which must stay under the
-	// compose healthcheck timeout of 5s.
+	// compose healthcheck timeout of 5s. The pending-health refresh runs
+	// concurrently with this one and has the same bound, so the worst case is
+	// the slower of the two, max(held, pending health), not their sum.
 	heldRefreshTimeout = 2 * time.Second
 )
 

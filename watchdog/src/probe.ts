@@ -106,7 +106,11 @@ export async function probeTarget({
       return finish(timeoutVerdict());
     }
     const result = finish(verdict);
-    return verdict.held === undefined ? result : { ...result, held: verdict.held };
+    return {
+      ...result,
+      ...(verdict.held === undefined ? {} : { held: verdict.held }),
+      ...(verdict.pendingHealth === undefined ? {} : { pendingHealth: verdict.pendingHealth }),
+    };
   } catch (error) {
     if (abort.signal.aborted) {
       return finish(timeoutVerdict());

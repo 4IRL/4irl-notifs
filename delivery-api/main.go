@@ -520,6 +520,7 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 		HeartbeatChecker:     heartbeatFreshness,
 		HeartbeatProber:      prober.freshness,
 		Held:                 readiness.NewHeldCache(readiness.HeldConfig{Messages: messageStore, Alerts: heartbeatStore, Logger: logger}),
+		PendingHealth:        readiness.NewPendingHealthCache(readiness.PendingHealthConfig{Counter: registry.NewPGStore(pool), Logger: logger}),
 		Registry:             registryService,
 		AppRegistry:          registryService,
 		Messages:             messageService,

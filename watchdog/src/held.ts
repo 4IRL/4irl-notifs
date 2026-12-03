@@ -1,4 +1,4 @@
-import { formatDuration, formatSince } from './format';
+import { formatDuration, formatSince, sanitiseLine } from './format';
 import type { HeldApp, HeldSnapshot, HeldState } from './types';
 
 export const HELD_ALERT_AGE_SECONDS = 900;
@@ -11,7 +11,6 @@ export const HELD_REMINDER_MIN_LEAD_HOURS = 6;
 const MS_PER_SECOND = 1000;
 const MS_PER_HOUR = 3_600_000;
 const MS_PER_DAY = 86_400_000;
-const ELLIPSIS = '…';
 const UNNAMED_APP = '(unnamed)';
 const ALERT_PREFIX = '🟠 **HELD**';
 const STALE_LINE = '⚠️ Held counts are stale (delivery-api could not refresh them).';
@@ -24,16 +23,7 @@ function plural({ count, singular, pluralForm }: { count: number; singular: stri
 }
 
 function sanitiseAppId(appId: string): string {
-  // eslint-disable-next-line no-control-regex
-  const cleaned = appId.replace(/`/g, '').replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ').trim();
-  if (cleaned === '') {
-    return UNNAMED_APP;
-  }
-  const chars = Array.from(cleaned);
-  if (chars.length <= HELD_APP_ID_MAX) {
-    return cleaned;
-  }
-  return `${chars.slice(0, HELD_APP_ID_MAX - 1).join('')}${ELLIPSIS}`;
+  return sanitiseLine({ text: appId, maxLength: HELD_APP_ID_MAX, fallback: UNNAMED_APP });
 }
 
 function appsLine(snapshot: HeldSnapshot): string | null {
@@ -161,13 +151,13 @@ export function decideHeld({
   return { next, lines: [] };
 }
 
-function asRecord(value: unknown): Record<string, unknown> | null {
+export function asRecord(value: unknown): Record<string, unknown> | null {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : null;
 }
 
-function isCount(value: unknown): value is number {
+export function isCount(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 }
 

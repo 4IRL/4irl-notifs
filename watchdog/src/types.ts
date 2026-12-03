@@ -48,7 +48,19 @@ export interface WatchdogState {
   last_summary_date: string | null;
   /** Present only while a held-message alert is open; omitted (never null) otherwise. */
   held?: HeldState;
+  /** Open pending-health alerts keyed by destination id; omitted (never null or empty) when none is open. */
+  pending_health?: PendingHealthState;
 }
+
+/** One open pending-health alert. */
+export interface PendingHealthEntry {
+  /** ISO timestamp of the run that named the destination in an alert. */
+  alert_since: string;
+  /** Destination name at alert time, used for the recovery line. */
+  name: string;
+}
+
+export type PendingHealthState = Record<string, PendingHealthEntry>;
 
 /** An open held-message alert. */
 export interface HeldState {
@@ -80,10 +92,32 @@ export interface HeldSnapshot {
   appsMore: number;
 }
 
+/** One health destination with no webhook URL yet and messages waiting for it. */
+export interface PendingHealthDestination {
+  id: number;
+  name: string;
+  /** Owning app id; null for an operator-owned destination. */
+  appId: string | null;
+  enabled: boolean;
+  waitingCount: number;
+  oldestAgeSeconds: number;
+}
+
+/** The validated in-memory form of one probe's `pending_health` block from delivery-api `/readyz`. */
+export interface PendingHealthSnapshot {
+  /** delivery-api could not refresh the block (block.stale === true). */
+  stale: boolean;
+  destinations: PendingHealthDestination[];
+  /** Qualifying destinations beyond the capped list. */
+  more: number;
+}
+
 export interface ProbeVerdict {
   ok: boolean;
   /** Human-readable failure detail; null when ok. */
   detail: string | null;
+  /** Waiting-health destinations, set only by the delivery-api evaluator for an HTTP 200 body with a valid block. */
+  pendingHealth?: PendingHealthSnapshot;
   /** Held-message counts, set only by the delivery-api evaluator for an HTTP 200 body with a valid block. */
   held?: HeldSnapshot;
 }
@@ -113,4 +147,6 @@ export interface ProbeResult {
   durationMs: number;
   /** Copied from the verdict only for a non-aborted probe. */
   held?: HeldSnapshot;
+  /** Copied from the verdict only for a non-aborted probe. */
+  pendingHealth?: PendingHealthSnapshot;
 }

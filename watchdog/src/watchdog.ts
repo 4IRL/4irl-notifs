@@ -1,5 +1,6 @@
 import { formatDuration, formatSince, truncateContent } from './format';
 import { decideHeld } from './held';
+import { decidePendingHealth, dropUnpostedAlerts, type OpenedAlert } from './pending-health';
 import { PROBE_TIMEOUT_MS, discardBody, probeWithRetry } from './probe';
 import { buildReport, pushReport } from './report';
 import { readState, writeState } from './state';
@@ -106,11 +107,13 @@ function buildMessage({
   stateRead,
   changeLines,
   heldLines,
+  pendingHealthLines,
   summary,
 }: {
   stateRead: StateRead;
   changeLines: readonly string[];
   heldLines: readonly string[];
+  pendingHealthLines: readonly string[];
   summary: string | null;
 }): string | null {
   const sections: string[] = [];
@@ -120,6 +123,9 @@ function buildMessage({
   }
   if (heldLines.length > 0) {
     sections.push(heldLines.join('\n'));
+  }
+  if (pendingHealthLines.length > 0) {
+    sections.push(pendingHealthLines.join('\n'));
   }
   if (summary !== null) {
     sections.push(summary);
@@ -163,6 +169,7 @@ export async function runWatchdog({ env, now }: { env: Env; now: number }): Prom
 
   let discord: 'none' | 'posted' | 'failed' = 'none';
   let heldStatus: 'none' | 'absent' | 'ok' | 'stale' = 'none';
+  let pendingHealthStatus: 'none' | 'absent' | 'ok' | 'stale' = 'none';
   let kvWrite: 'skipped' | 'unchanged' | 'written' | 'failed' = 'skipped';
   try {
     const today = nowIso.slice(0, 10);
@@ -203,12 +210,47 @@ export async function runWatchdog({ env, now }: { env: Env; now: number }): Prom
       }
     }
 
-    const content = buildMessage({
+    // Pending-health alerts follow the same rule: decided only on a loaded state.
+    let pendingHealthLines: string[] = [];
+    let openedAlerts: OpenedAlert[] = [];
+    if (stateRead.kind === 'loaded') {
+      const snapshot = results.find((result) => result.id === 'delivery-api')?.pendingHealth;
+      if (snapshot === undefined) {
+        pendingHealthStatus = 'absent';
+      } else {
+        pendingHealthStatus = snapshot.stale ? 'stale' : 'ok';
+      }
+      const decision = decidePendingHealth({
+        previous: stateRead.state?.pending_health,
+        snapshot,
+        nowIso,
+        nowMs: now,
+      });
+      pendingHealthLines = decision.lines;
+      openedAlerts = decision.opened;
+      if (decision.next !== undefined) {
+        next.pending_health = decision.next;
+      }
+    }
+
+    const builtContent = buildMessage({
       stateRead,
       changeLines,
       heldLines,
+      pendingHealthLines,
       summary: summaryDue ? summaryBlock(next.targets) : null,
     });
+    // Cut here (postToDiscord's own cut is then a no-op) so a pending-health entry opened this run is
+    // only stored when its alert line is in the posted text; a cut line is re-alerted on the next run.
+    const content = builtContent === null ? null : truncateContent(builtContent);
+    if (content !== null && openedAlerts.length > 0) {
+      const kept = dropUnpostedAlerts({ state: next.pending_health, opened: openedAlerts, postedContent: content });
+      if (kept === undefined) {
+        delete next.pending_health;
+      } else {
+        next.pending_health = kept;
+      }
+    }
     if (content !== null) {
       const posted = await postToDiscord({ webhookUrl, content });
       discord = posted ? 'posted' : 'failed';
@@ -236,11 +278,14 @@ export async function runWatchdog({ env, now }: { env: Env; now: number }): Prom
     }
     const states = Object.values(next.targets);
     const downCount = states.filter((state) => state.status === 'down').length;
+    // pending_alerts counts next.pending_health, which is only carried over when KV state loaded, so it is 0 on an unreadable-state run (paired with pending_health=none).
     console.log(
       `watchdog: run state=${stateRead.kind === 'loaded' ? 'loaded' : stateRead.reason} ` +
         `up=${states.length - downCount} down=${downCount} transitions=${changeLines.length} ` +
         `discord=${discord} kv_write=${kvWrite} duration_ms=${Date.now() - startedAt} ` +
-        `held=${heldStatus} held_alert=${next.held === undefined ? 'closed' : 'open'} report=${report}`,
+        `held=${heldStatus} held_alert=${next.held === undefined ? 'closed' : 'open'} ` +
+        `pending_health=${pendingHealthStatus} pending_alerts=${Object.keys(next.pending_health ?? {}).length} ` +
+        `report=${report}`,
     );
   }
 }
