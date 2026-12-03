@@ -265,6 +265,7 @@ export async function runWatchdog({ env, now }: { env: Env; now: number }): Prom
     }
     const states = Object.values(next.targets);
     const downCount = states.filter((state) => state.status === 'down').length;
+    // pending_alerts counts next.pending_health, which is only carried over when KV state loaded, so it is 0 on an unreadable-state run (paired with pending_health=none).
     console.log(
       `watchdog: run state=${stateRead.kind === 'loaded' ? 'loaded' : stateRead.reason} ` +
         `up=${states.length - downCount} down=${downCount} transitions=${changeLines.length} ` +
