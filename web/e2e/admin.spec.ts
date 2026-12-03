@@ -1435,9 +1435,14 @@ async function expectPinnedTable({ wrapper }: { wrapper: Locator }): Promise<voi
       // Every body cell that scrolls (not pinned) is a different, non-sticky cell.
       scrollingCellsAreNotSticky: Array.from(
         element.querySelectorAll(
-          'tbody td:not(.admin-table__lead):not(.destinations__reveal-cell)',
+          'tbody td:not(.admin-table__lead):not(.destinations__reveal-cell):not(.admin-table__kebab)',
         ),
       ).every((cell) => getComputedStyle(cell).position === 'static'),
+      // The one other pinned cell is a row-menu (kebab) Actions cell: the Destinations table
+      // keeps its actions in one at every width, pinned to the end edge.
+      kebabCellsArePinned: Array.from(
+        element.querySelectorAll('tbody td.admin-table__kebab'),
+      ).every((cell) => getComputedStyle(cell).position === 'sticky'),
       // No cell may wrap: computed white-space is nowrap everywhere (the editor row aside).
       wrappingCells: cells
         .filter((cell) => getComputedStyle(cell).whiteSpace !== 'nowrap')
@@ -1501,6 +1506,7 @@ async function expectPinnedTable({ wrapper }: { wrapper: Locator }): Promise<voi
   }
   // The Actions cell and every other column scroll away.
   expect(report.scrollingCellsAreNotSticky).toBe(true);
+  expect(report.kebabCellsArePinned).toBe(true);
   expect(report.wrappingCells).toEqual([]);
   expect(report.stackedButtonRows).toBe(0);
 }
@@ -1632,7 +1638,8 @@ test.describe('admin UI task tabs', () => {
     });
 
     // Send a test delivery.
-    await page.getByRole('button', { name: 'Send test to hook1', exact: true }).click();
+    let menu = await openRowMenu({ page, row: 'hook1' });
+    await menu.getByRole('menuitem', { name: 'Send test to hook1', exact: true }).click();
     // Scoped to the destinations table: the watchdog card also shows "HTTP 200" target facts.
     await expect(page.locator('.destinations__table').getByText('HTTP 200')).toBeVisible();
     const sendTest = mock.mutations.find(
@@ -1654,7 +1661,8 @@ test.describe('admin UI task tabs', () => {
     expect(envelope.idempotency_key).toMatch(UUID_PATTERN);
 
     // Rotate the signing secret and see the one-time reveal.
-    await page.getByRole('button', { name: 'Edit hook1', exact: true }).click();
+    menu = await openRowMenu({ page, row: 'hook1' });
+    await menu.getByRole('menuitem', { name: 'Edit hook1', exact: true }).click();
     await page.getByRole('button', { name: 'Rotate hook1', exact: true }).click();
     await page
       .getByRole('dialog', { name: 'Edit destination hook1' })
@@ -1671,12 +1679,14 @@ test.describe('admin UI task tabs', () => {
     await expect(page.getByText('rotated_signing_secret_e2e_0123456789abcdef')).toBeHidden();
 
     // Disable through the confirm.
-    await page.getByRole('button', { name: 'Disable hook1', exact: true }).click();
+    menu = await openRowMenu({ page, row: 'hook1' });
+    await menu.getByRole('menuitem', { name: 'Disable hook1', exact: true }).click();
     await page
       .getByRole('dialog')
       .getByRole('button', { name: 'Confirm disable hook1', exact: true })
       .click();
-    await expect(page.getByRole('button', { name: 'Enable hook1', exact: true })).toBeVisible();
+    menu = await openRowMenu({ page, row: 'hook1' });
+    await expect(menu.getByRole('menuitem', { name: 'Enable hook1', exact: true })).toBeVisible();
     const disable = mock.mutations.find((request) => request.method === 'PATCH');
     expect(disable?.pathname).toBe('/delivery/v1/admin/destinations/hook1');
     expect(disable?.body).toEqual({ enabled: false });
@@ -3574,13 +3584,32 @@ test.describe('admin UI task tabs', () => {
       const unknown = body.nth(2);
 
       await expect(operator.locator('.owner-badge--operator')).toHaveText('Owner: Operator');
-      await expect(operator.locator('.admin-table__note')).toHaveCount(0);
       await expect(app.locator('.owner-badge--app')).toHaveText('Owner: App · chores4irl');
-      await expect(app.locator('.admin-table__note')).toHaveText(managedInline);
       await expect(app.getByText(managed)).toHaveCount(0);
       await expect(unknown.locator('.owner-badge--unknown')).toHaveText('Owner: Unknown');
       await expect(unknown.locator('.owner-badge--operator')).toHaveCount(0);
-      await expect(unknown.locator('.admin-table__note')).toHaveText(unknownInline);
+      if (table === '.destinations__table') {
+        // The destination actions live in the row menu, whose first line is the short note.
+        for (const [row, name, note] of [
+          [operator, 'ops_hook', null],
+          [app, 'chores4irl_hook', managedInline],
+          [unknown, 'mystery_hook', unknownInline],
+        ] as const) {
+          await expect(row.locator('.admin-table__note')).toHaveCount(0);
+          const menu = await openRowMenu({ page, row: name });
+          if (note === null) {
+            await expect(menu.locator('.row-menu__note')).toHaveCount(0);
+          } else {
+            await expect(menu.locator('.row-menu__note')).toHaveText(note);
+          }
+          await page.keyboard.press('Escape');
+          await expect(menu).toBeHidden();
+        }
+      } else {
+        await expect(operator.locator('.admin-table__note')).toHaveCount(0);
+        await expect(app.locator('.admin-table__note')).toHaveText(managedInline);
+        await expect(unknown.locator('.admin-table__note')).toHaveText(unknownInline);
+      }
 
       for (const row of [operator, app, unknown]) {
         await expectCenteredInRow({ badge: row.locator('.owner-badge'), row });
@@ -3605,7 +3634,8 @@ test.describe('admin UI task tabs', () => {
     await page.getByRole('button', { name: 'Cancel Delete route 2', exact: true }).click();
 
     // Editing opens the shared dialog and inserts no editor row into the table.
-    await page.getByRole('button', { name: 'Edit chores4irl_hook', exact: true }).click();
+    const editMenu = await openRowMenu({ page, row: 'chores4irl_hook' });
+    await editMenu.getByRole('menuitem', { name: 'Edit chores4irl_hook', exact: true }).click();
     await expect(
       page.getByRole('dialog', { name: 'Edit destination chores4irl_hook' }),
     ).toBeVisible();
@@ -4270,11 +4300,14 @@ test.describe('admin UI task tabs', () => {
 
     await page.setViewportSize({ width: 800, height: 1000 });
     await page.goto('/#routing');
-    // No kebab anywhere: the inline buttons are the row actions, at the compact size.
-    await expect(page.locator('.row-menu__trigger')).toHaveCount(0);
-    await expectCompactButton(
-      page.getByRole('button', { name: 'Send test to dest_1', exact: true }),
-    );
+    // Only the Destinations table keeps its actions in a kebab; the others have inline buttons
+    // at the compact size.
+    await expect(
+      page.locator(
+        ':is(.routes__table, .heartbeats__table, .app-identities__table) .row-menu__trigger',
+      ),
+    ).toHaveCount(0);
+    await expect(rowKebab({ page, row: 'dest_1' })).toBeVisible();
     await expectCompactButton(page.getByRole('button', { name: 'Edit route 1', exact: true }));
     for (const [index, wrapper] of tableWrappers(page).entries()) {
       await openTab({ page, name: tabOfWrapper(index) });
@@ -4320,7 +4353,9 @@ test.describe('admin UI task tabs', () => {
   test.describe('on a wide touch screen', () => {
     test.use({ viewport: { width: 800, height: 900 }, hasTouch: true, isMobile: true });
 
-    test('the roomy layout keeps the inline row buttons at 44px', async ({ page }) => {
+    test('the roomy layout keeps the inline row buttons at 44px, and the destination kebab and its menu items', async ({
+      page,
+    }) => {
       const mock = await mockDelivery(page, {
         destinations: [destinationWire({ name: 'hook1', type: 'webhook' })],
         routes: [routeWire({ id: 1 })],
@@ -4336,10 +4371,16 @@ test.describe('admin UI task tabs', () => {
 
       await page.goto('/#routing');
       expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
-      await expect(page.locator('.row-menu__trigger')).toHaveCount(0);
-      for (const name of ['Send test to hook1', 'Edit hook1', 'Delete hook1', 'Edit route 1']) {
-        await expectTouchTarget(page.getByRole('button', { name, exact: true }));
+      // The Destinations table keeps its actions in a kebab at every width; nothing else does here.
+      await expect(page.locator('.row-menu__trigger')).toHaveCount(1);
+      await expectTouchTarget(rowKebab({ page, row: 'hook1' }));
+      const destinationMenu = await openRowMenu({ page, row: 'hook1' });
+      for (const item of await destinationMenu.getByRole('menuitem').all()) {
+        await expectTouchTarget(item);
       }
+      await page.keyboard.press('Escape');
+      await expect(destinationMenu).toBeHidden();
+      await expectTouchTarget(page.getByRole('button', { name: 'Edit route 1', exact: true }));
       await openTab({ page, name: 'Apps' });
       for (const name of [
         'Approve identity request for urls4irl',
@@ -4391,8 +4432,11 @@ test.describe('admin UI task tabs', () => {
 
     // ... and the very next pixel is the roomy layout, first column pinned, with no kebab.
     await page.setViewportSize({ width: 481, height: 900 });
-    await expect(page.locator('.row-menu__trigger')).toHaveCount(0);
-    await expect(page.getByRole('button', { name: 'Delete hook1', exact: true })).toBeVisible();
+    // Only the Destinations table keeps its kebab (at every width); the route and heartbeat
+    // rows have their inline buttons.
+    await expect(page.locator('.row-menu__trigger')).toHaveCount(1);
+    await expect(rowKebab({ page, row: 'hook1' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Edit route 1', exact: true })).toBeVisible();
     await openTab({ page, name: 'Apps' });
     await expect(
       page.getByRole('button', { name: 'Approve identity request for urls4irl', exact: true }),
@@ -4926,13 +4970,22 @@ test.describe('admin UI task tabs', () => {
         name: 'Destinations',
         wrapper: page.locator('.destinations__scroll'),
         lines: '.destinations__sub, .destinations__result, .destinations__row-error',
-        firstRowVisible: ['Test', 'Edit', 'Disable', 'Delete'],
-        firstRowNames: ['Send test to hook1', 'Edit hook1', 'Disable hook1', 'Delete hook1'],
+        // Five inline buttons overflowed 1280px, so the Destinations actions are one kebab.
+        kebab: 'hook1',
+        firstRowVisible: ['Test', 'Edit', 'Replace URL', 'Disable', 'Delete'],
+        firstRowNames: [
+          'Send test to hook1',
+          'Edit hook1',
+          'Replace URL for hook1',
+          'Disable hook1',
+          'Delete hook1',
+        ],
       },
       {
         name: 'Routes',
         wrapper: page.locator('.routes__scroll'),
         lines: '.routes__sub, .routes__row-error',
+        kebab: null,
         firstRowVisible: ['Edit', 'Delete'],
         firstRowNames: ['Edit route 1', 'Delete route 1'],
       },
@@ -4940,6 +4993,7 @@ test.describe('admin UI task tabs', () => {
         name: 'Heartbeats',
         wrapper: page.locator('.heartbeats__scroll'),
         lines: '.heartbeats__sub, .heartbeats__row-error',
+        kebab: null,
         firstRowVisible: ['Edit', 'Pause', 'Delete'],
         firstRowNames: [
           'Edit urls4irl/nightly_backup',
@@ -4955,16 +5009,47 @@ test.describe('admin UI task tabs', () => {
       // The row already names its object: each button shows the bare verb, and is still called
       // by the verb plus the object.
       const first = table.wrapper.locator('tbody tr').first().locator('button');
-      await expect(first).toHaveText(table.firstRowVisible);
-      for (const [index, name] of table.firstRowNames.entries()) {
-        await expect(first.nth(index)).toHaveAttribute('aria-label', name);
+      if (table.kebab === null) {
+        await expect(first).toHaveText(table.firstRowVisible);
+        for (const [index, name] of table.firstRowNames.entries()) {
+          await expect(first.nth(index)).toHaveAttribute('aria-label', name);
+        }
+      } else {
+        // One kebab per row, no inline buttons; its menu holds the same verbs, each still named
+        // by the verb plus the object.
+        await expect(first).toHaveCount(1);
+        await expect(first).toHaveAttribute('aria-label', `Actions for ${table.kebab}`);
+        await expect(table.wrapper.locator('tbody .row-menu__trigger')).toHaveCount(3);
+        await expect(table.wrapper.locator('tbody button:not(.row-menu__trigger)')).toHaveCount(0);
+        const menu = await openRowMenu({ page, row: table.kebab });
+        const items = menu.getByRole('menuitem');
+        await expect(items).toHaveText(table.firstRowVisible);
+        for (const [index, name] of table.firstRowNames.entries()) {
+          await expect(items.nth(index)).toHaveAttribute('aria-label', name);
+        }
+        await page.keyboard.press('Escape');
+        await expect(menu).toBeHidden();
       }
       // The owner note (an app-owned row's, and an unknown owner's) is a short single line,
-      // fully visible: no ellipsis, no clipping, no `title` fallback.
+      // fully visible: no ellipsis, no clipping, no `title` fallback. The Destinations notes
+      // are the first line of each row's menu instead.
       const notes = table.wrapper.locator('.admin-table__note');
-      await expect(notes).toHaveCount(2);
-      await expect(notes.nth(0)).toHaveText('Edits are overridden on next deploy');
-      await expect(notes.nth(1)).toHaveText('Owner unknown — edits may be overridden');
+      if (table.kebab !== null) {
+        await expect(notes).toHaveCount(0);
+        for (const [row, note] of [
+          ['chores4irl_hook', 'Edits are overridden on next deploy'],
+          ['mystery_hook', 'Owner unknown — edits may be overridden'],
+        ]) {
+          const menu = await openRowMenu({ page, row });
+          await expect(menu.locator('.row-menu__note')).toHaveText(note);
+          await page.keyboard.press('Escape');
+          await expect(menu).toBeHidden();
+        }
+      } else {
+        await expect(notes).toHaveCount(2);
+        await expect(notes.nth(0)).toHaveText('Edits are overridden on next deploy');
+        await expect(notes.nth(1)).toHaveText('Owner unknown — edits may be overridden');
+      }
       for (const note of await notes.all()) {
         await expect(note).not.toHaveAttribute('title', /.+/);
         const shown = await note.evaluate((element) => ({
@@ -4984,9 +5069,11 @@ test.describe('admin UI task tabs', () => {
         .toEqual([]);
     }
 
-    // A long test result under Test, and a long error under Delete, do not widen the cell.
+    // A long test result (under the Destinations status) and a long error under Delete do not
+    // widen the cell.
     await openTab({ page, name: 'Routing' });
-    await page.getByRole('button', { name: 'Send test to hook1', exact: true }).click();
+    const testMenu = await openRowMenu({ page, row: 'hook1' });
+    await testMenu.getByRole('menuitem', { name: 'Send test to hook1', exact: true }).click();
     await expect(page.getByText(longReason)).toBeVisible();
     await expect
       .poll(
@@ -4997,13 +5084,27 @@ test.describe('admin UI task tabs', () => {
     for (const [index, table] of tables.entries()) {
       const target = ['hook1', 'route 1', 'urls4irl/nightly_backup'][index];
       await openTab({ page, name: table.name === 'Heartbeats' ? 'Heartbeats' : 'Routing' });
-      await table.wrapper.getByRole('button', { name: `Delete ${target}`, exact: true }).click();
+      if (table.kebab === null) {
+        await table.wrapper.getByRole('button', { name: `Delete ${target}`, exact: true }).click();
+      } else {
+        const deleteMenu = await openRowMenu({ page, row: target });
+        await deleteMenu.getByRole('menuitem', { name: `Delete ${target}`, exact: true }).click();
+      }
       // Every table confirms in a body-level dialog.
       await page
         .getByRole('dialog')
         .getByRole('button', { name: `Confirm delete ${target}`, exact: true })
         .click();
-      await expect(table.wrapper.getByText(longError.trim())).toBeVisible();
+      if (table.kebab === null) {
+        await expect(table.wrapper.getByText(longError.trim())).toBeVisible();
+      } else {
+        // The error is flagged on the kebab and read in the menu.
+        await expect(rowKebab({ page, row: target })).toHaveAttribute('data-has-error', 'true');
+        const errorMenu = await openRowMenu({ page, row: target });
+        await expect(errorMenu.locator('.row-menu__error')).toHaveText(longError.trim());
+        await page.keyboard.press('Escape');
+        await expect(errorMenu).toBeHidden();
+      }
       await expect
         .poll(() => actionsFitViolations({ wrapper: table.wrapper, extraLines: table.lines }), {
           message: `${table.name} with a long row error`,
@@ -5078,6 +5179,8 @@ test.describe('admin UI task tabs', () => {
     confirm: string;
     cancel: string;
     mutation: RegExp;
+    /** The row whose kebab menu holds the trigger, when the table keeps its actions there. */
+    kebabRow?: string;
   }
 
   const DIALOG_CASES: DialogCase[] = [
@@ -5090,6 +5193,7 @@ test.describe('admin UI task tabs', () => {
       confirm: 'Confirm delete chores4irl_hook',
       cancel: 'Cancel Delete chores4irl_hook',
       mutation: /^DELETE \/delivery\/v1\/admin\/destinations\/chores4irl_hook$/,
+      kebabRow: 'chores4irl_hook',
     },
     {
       label: 'destinations Disable (unknown owner)',
@@ -5100,6 +5204,7 @@ test.describe('admin UI task tabs', () => {
       confirm: 'Confirm disable mystery_hook',
       cancel: 'Cancel Disable mystery_hook',
       mutation: /^PATCH \/delivery\/v1\/admin\/destinations\/mystery_hook$/,
+      kebabRow: 'mystery_hook',
     },
     {
       label: 'destinations Delete (disabled destination)',
@@ -5110,6 +5215,7 @@ test.describe('admin UI task tabs', () => {
       confirm: 'Confirm delete off_hook',
       cancel: 'Cancel Delete off_hook',
       mutation: /^DELETE \/delivery\/v1\/admin\/destinations\/off_hook$/,
+      kebabRow: 'off_hook',
     },
     {
       label: 'routes Delete (app-owned)',
@@ -5215,7 +5321,12 @@ test.describe('admin UI task tabs', () => {
       await page.setViewportSize({ width: 1280, height: 900 });
       await page.goto(`/#${dialogHash(dialogCase.label)}`);
 
-      const trigger = page.getByRole('button', { name: dialogCase.trigger, exact: true });
+      // Destination actions live in the row's kebab menu: the menu item opens the dialog and
+      // focus comes back to the kebab.
+      const trigger =
+        dialogCase.kebabRow === undefined
+          ? page.getByRole('button', { name: dialogCase.trigger, exact: true })
+          : rowKebab({ page, row: dialogCase.kebabRow });
       await expect(trigger).toBeVisible();
       await trigger.scrollIntoViewIfNeeded();
       const dialog = page.getByRole('dialog');
@@ -5223,7 +5334,12 @@ test.describe('admin UI task tabs', () => {
       const rowButtonCount = await row.getByRole('button').count();
 
       const open = async () => {
-        await trigger.click();
+        if (dialogCase.kebabRow === undefined) {
+          await trigger.click();
+        } else {
+          const menu = await openRowMenu({ page, row: dialogCase.kebabRow });
+          await menu.getByRole('menuitem', { name: dialogCase.trigger, exact: true }).click();
+        }
         await expect(dialog).toBeVisible();
         await expect(dialog.getByRole('heading', { name: dialogCase.title })).toBeVisible();
         await expect(dialog.locator('.modal__item')).toContainText(dialogCase.itemLabel);

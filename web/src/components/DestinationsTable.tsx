@@ -4,7 +4,7 @@ import type { JSX } from 'react';
 import type { DestinationSummary } from '../api/deliveryClient';
 import { useCompactTable } from '../hooks/useCompactTable';
 import { strings } from '../strings';
-import { ConfirmButton } from './ConfirmButton';
+import { actorLabel } from './actorLabel';
 import { hasUnreadableSecrets } from './destinationFields';
 import { formatDateTimeZone } from './formatLocalTime';
 import { formatRelativePast } from './formatRelative';
@@ -18,7 +18,7 @@ import './adminTable.css';
 import './DestinationsTable.css';
 
 /** Mutating actions that carry a per-row busy flag. */
-export type DestinationAction = 'test' | 'toggle' | 'delete' | 'save' | 'rotate';
+export type DestinationAction = 'test' | 'toggle' | 'delete' | 'save' | 'rotate' | 'fill';
 
 /** Outcome of a send-test, shown under the row actions. */
 export type TestResult =
@@ -31,7 +31,9 @@ export interface SecretRevealState {
   secret: string;
   /** RFC3339 expiry of the previous secret after a rotation; null for a fresh add. */
   previousExpiresAt: string | null;
-  source: 'add' | 'rotate';
+  source: 'add' | 'rotate' | 'fill';
+  /** A fill of a disabled row: the reveal also says the row stays disabled. */
+  disabled?: boolean;
 }
 
 interface DestinationsTableProps {
@@ -48,6 +50,8 @@ interface DestinationsTableProps {
   registerControl: (params: { key: string; element: HTMLElement | null }) => void;
   /** Opens the edit dialog for the destination. */
   onEdit: (name: string) => void;
+  /** Opens the Set URL / Replace URL dialog; `openerKey` is the focus key of the trigger. */
+  onFillUrl: (params: { name: string; openerKey: string }) => void;
   onSendTest: (name: string) => void;
   onSetEnabled: (params: { name: string; enabled: boolean }) => void;
   onDelete: (name: string) => void;
@@ -88,12 +92,6 @@ function stateLabel(state: string): { label: string; modifier: string } {
   }
 }
 
-function actorLabel(actor: string | null): string {
-  return actor === 'app' || actor === 'operator' || actor === 'system'
-    ? actor
-    : strings.destinationActorUnknown;
-}
-
 /**
  * Who changed the row and when, who disabled it, and whether the app set its URL. Always renders
  * the last-changed line (an unknown actor reads "unknown"), so history never silently vanishes.
@@ -131,18 +129,7 @@ function HistoryLines({
   );
 }
 
-/**
- * `underButtons`: the line sits in the Actions cell, under the row's buttons, where it must fit
- * the width the buttons give the cell rather than widen it (see adminTable.css).
- */
-function TestResultLine({
-  result,
-  underButtons,
-}: {
-  result: TestResult | undefined;
-  underButtons: boolean;
-}): JSX.Element {
-  const aux = underButtons ? ' admin-table__aux' : '';
+function TestResultLine({ result }: { result: TestResult | undefined }): JSX.Element {
   let content: JSX.Element | null = null;
   if (result?.kind === 'delivery') {
     const pill = stateLabel(result.state);
@@ -166,11 +153,11 @@ function TestResultLine({
   return (
     <>
       {/* Always rendered, text-only changes, so assistive tech announces the result. */}
-      <div role="status" aria-live="polite" className={`destinations__result${aux}`}>
+      <div role="status" aria-live="polite" className="destinations__result">
         {content}
       </div>
       {result?.kind === 'error' && (
-        <p role="alert" className={`destinations__row-error${aux}`}>
+        <p role="alert" className="destinations__row-error">
           {result.message}
         </p>
       )}
@@ -199,9 +186,14 @@ export function RevealBox({
       <p>
         {reveal.source === 'rotate'
           ? strings.revealLeadNew({ name })
-          : strings.revealLeadAdded({ name })}
+          : reveal.source === 'fill'
+            ? strings.revealLeadFilled({ name })
+            : strings.revealLeadAdded({ name })}
       </p>
       <p className="destinations__secret">{reveal.secret}</p>
+      {reveal.source === 'fill' && reveal.disabled === true && (
+        <p className="destinations__hint">{strings.revealFilledDisabledNote({ name })}</p>
+      )}
       {reveal.previousExpiresAt !== null && (
         <p className="destinations__hint">
           {strings.revealPreviousValidUntil({
@@ -226,6 +218,7 @@ export function DestinationsTable({
   now,
   registerControl,
   onEdit,
+  onFillUrl,
   onSendTest,
   onSetEnabled,
   onDelete,
@@ -276,7 +269,7 @@ export function DestinationsTable({
             {columns.map((column) => headers[column])}
             <th
               scope="col"
-              className={`admin-table__actions${compact ? ' admin-table__kebab' : ''}`}
+              className="admin-table__actions admin-table__kebab"
               aria-label={strings.columnDestActions}
             />
           </tr>
@@ -291,13 +284,6 @@ export function DestinationsTable({
             const testBusy = isBusy({ action: 'test', name });
             const pendingId = `dest-pending-${name}`;
             const testBlocked = !destination.enabled || destination.pending || testBusy;
-            const testDescribedBy =
-              [
-                !destination.enabled ? reasonId : null,
-                destination.pending && !unreadable ? pendingId : null,
-              ]
-                .filter((id) => id !== null)
-                .join(' ') || undefined;
             const toggleBusy = isBusy({ action: 'toggle', name });
             const deleteBusy = isBusy({ action: 'delete', name });
             const rowError = rowErrors[name];
@@ -314,6 +300,13 @@ export function DestinationsTable({
                 label: testBusy ? strings.sendTestToSending : labels.test.visible,
                 ariaLabel: testBusy ? undefined : labels.test.accessible,
                 disabled: testBlocked,
+                describedBy:
+                  [
+                    !destination.enabled ? reasonId : null,
+                    destination.pending && !unreadable ? pendingId : null,
+                  ]
+                    .filter((id) => id !== null)
+                    .join(' ') || undefined,
                 onSelect: () => onSendTest(name),
               },
             ];
@@ -323,6 +316,16 @@ export function DestinationsTable({
                 label: labels.edit.visible,
                 ariaLabel: labels.edit.accessible,
                 onSelect: () => onEdit(name),
+              });
+            }
+            const hasUrl = destination.type !== 'ntfy' && !unreadable;
+            const urlLabel = destination.pending ? labels.setUrl : labels.replaceUrl;
+            if (hasUrl) {
+              menuItems.push({
+                id: 'url',
+                label: urlLabel.visible,
+                ariaLabel: urlLabel.accessible,
+                onSelect: () => onFillUrl({ name, openerKey: `url:${name}` }),
               });
             }
             if (destination.enabled) {
@@ -439,9 +442,9 @@ export function DestinationsTable({
                       className="destinations__sub"
                     />
                   )}
-                  {/* The narrow layout has no room for the result under the buttons, so it
-                      reads under the row's state. */}
-                  {compact && <TestResultLine result={testResults[name]} underButtons={false} />}
+                  {/* The row actions live in a kebab menu, so the result reads under the
+                      row's state. */}
+                  <TestResultLine result={testResults[name]} />
                 </td>
               ),
             };
@@ -450,108 +453,17 @@ export function DestinationsTable({
               <Fragment key={name}>
                 <tr>
                   {columns.map((column) => cells[column])}
-                  {compact ? (
-                    <td className="admin-table__actions admin-table__kebab">
-                      <RowActionsMenu
-                        rowLabel={name}
-                        items={menuItems}
-                        note={ownerInlineNote}
-                        errors={rowError === undefined ? undefined : [rowError]}
-                        focusKeys={[`first:${name}`, `edit:${name}`, `enable:${name}`]}
-                        registerControl={registerControl}
-                      />
-                    </td>
-                  ) : (
-                    <td className="admin-table__actions">
-                      <div className="destinations__actions">
-                        <button
-                          ref={(element) => registerControl({ key: `first:${name}`, element })}
-                          type="button"
-                          className="destinations__button"
-                          aria-label={testBusy ? undefined : labels.test.accessible}
-                          aria-disabled={testBlocked ? 'true' : undefined}
-                          aria-describedby={testDescribedBy}
-                          onClick={() => {
-                            if (testBlocked) {
-                              return;
-                            }
-                            onSendTest(name);
-                          }}
-                        >
-                          {testBusy ? strings.sendTestToSending : labels.test.visible}
-                        </button>
-                        {!unreadable && (
-                          <button
-                            ref={(element) => registerControl({ key: `edit:${name}`, element })}
-                            type="button"
-                            className="destinations__button"
-                            aria-label={labels.edit.accessible}
-                            aria-haspopup="dialog"
-                            onClick={() => onEdit(name)}
-                          >
-                            {labels.edit.visible}
-                          </button>
-                        )}
-                        {destination.enabled ? (
-                          <ConfirmButton
-                            triggerLabel={labels.disable.visible}
-                            triggerAriaLabel={labels.disable.accessible}
-                            confirmLabel={labels.confirmDisable.visible}
-                            confirmAriaLabel={labels.confirmDisable.accessible}
-                            dismissAriaLabel={labels.cancelDisable.accessible}
-                            className="destinations__button destinations__button--danger"
-                            confirmNotice={ownerNote ?? undefined}
-                            busy={toggleBusy}
-                            busyLabel={strings.disablingDestination}
-                            dialogTitle={strings.disableDestinationDialogTitle}
-                            dialogItem={{ label: strings.dialogItemDestination, value: name }}
-                            onConfirm={() => onSetEnabled({ name, enabled: false })}
-                          />
-                        ) : (
-                          <button
-                            ref={(element) => registerControl({ key: `enable:${name}`, element })}
-                            type="button"
-                            className="destinations__button"
-                            aria-label={toggleBusy ? undefined : labels.enable.accessible}
-                            aria-disabled={toggleBusy ? 'true' : undefined}
-                            onClick={() => {
-                              if (toggleBusy) {
-                                return;
-                              }
-                              onSetEnabled({ name, enabled: true });
-                            }}
-                          >
-                            {toggleBusy ? strings.enablingDestination : labels.enable.visible}
-                          </button>
-                        )}
-                        <ConfirmButton
-                          triggerLabel={labels.delete.visible}
-                          triggerAriaLabel={labels.delete.accessible}
-                          confirmLabel={labels.confirmDelete.visible}
-                          confirmAriaLabel={labels.confirmDelete.accessible}
-                          dismissAriaLabel={labels.cancelDelete.accessible}
-                          className="destinations__button destinations__button--danger"
-                          confirmNotice={ownerNote ?? undefined}
-                          busy={deleteBusy}
-                          busyLabel={strings.deletingDestination}
-                          dialogTitle={strings.deleteDestinationDialogTitle}
-                          dialogItem={{ label: strings.dialogItemDestination, value: name }}
-                          onConfirm={() => onDelete(name)}
-                        />
-                      </div>
-                      {ownerNote !== null && (
-                        <span className="destinations__sub admin-table__aux admin-table__note">
-                          {ownerInlineNote}
-                        </span>
-                      )}
-                      <TestResultLine result={testResults[name]} underButtons />
-                      {rowError !== undefined && (
-                        <p role="alert" className="destinations__row-error admin-table__aux">
-                          {rowError}
-                        </p>
-                      )}
-                    </td>
-                  )}
+                  <td className="admin-table__actions admin-table__kebab">
+                    <RowActionsMenu
+                      rowLabel={name}
+                      items={menuItems}
+                      note={ownerInlineNote}
+                      busy={testBusy || toggleBusy || deleteBusy}
+                      errors={rowError === undefined ? undefined : [rowError]}
+                      focusKeys={[`first:${name}`, `edit:${name}`, `url:${name}`, `enable:${name}`]}
+                      registerControl={registerControl}
+                    />
+                  </td>
                 </tr>
                 {reveal !== undefined && !isEditing && (
                   <tr>

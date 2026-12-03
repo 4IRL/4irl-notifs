@@ -617,6 +617,61 @@ export const strings = {
   revealPreviousValidUntil: ({ when }: { when: string }): string =>
     `Previous secret valid until ${when}.`,
   revealDismiss: 'Done / I have saved it',
+  revealLeadFilled: ({ name }: { name: string }): string => `Signing secret for ${name}`,
+  revealFilledDisabledNote: ({ name }: { name: string }): string =>
+    `${name} stays disabled. Waiting messages are released once you enable it, and are kept only 7 days.`,
+
+  // Set URL / Replace URL (fill) dialog.
+  rowActionSetUrl: 'Set URL',
+  rowActionReplaceUrl: 'Replace URL',
+  setUrlFor: ({ name }: { name: string }): string => `Set URL for ${name}`,
+  replaceUrlFor: ({ name }: { name: string }): string => `Replace URL for ${name}`,
+  // The dialog titles intentionally track the row menu's accessible names (setUrlFor/replaceUrlFor).
+  setUrlTitle: ({ name }: { name: string }): string => `Set URL for ${name}`,
+  replaceUrlTitle: ({ name }: { name: string }): string => `Replace URL for ${name}`,
+  fillMetaOwner: 'Owner',
+  fillMetaKind: 'Kind',
+  fillMetaWaiting: 'Waiting',
+  fillMetaChanged: 'Last changed',
+  fillMetaState: 'State',
+  fillKindLabels: { business: 'Business', health: 'Health' },
+  fillWaitingCount: ({ count }: { count: number }): string => `${count} waiting`,
+  fillDisabledKept: 'Saving a URL keeps it disabled',
+  fillNoticeWaiting:
+    'Waiting messages are kept for 7 days, then marked failed. Saving a URL delivers them; failed ones can be replayed from Activity once a URL is set.',
+  fillNoticeDisabled:
+    'This destination is disabled. Waiting messages are released once you enable it; they are kept only 7 days from when they arrived.',
+  fillUrlRequired: 'Enter a URL.',
+  fillOptionalLabel: ({ label }: { label: string }): string => `${label} (optional)`,
+  fillWaitingCountSince: ({ count, when }: { count: number; when: string }): string =>
+    `${count} waiting · waiting since ${when}`,
+  fillSigningSecretHint:
+    'Leave blank to keep the current signing secret. A secret typed here replaces it immediately, with no overlap; the receiver must be updated at once. Use Rotate in Edit for an overlap window.',
+  fillSaveAction: 'Save URL',
+  fillWhoApp: ({ appId }: { appId: string }): string => `The app (${appId})`,
+  fillWhoOperator: 'An operator',
+  fillWhoSomeone: 'Someone',
+  fillStaleChanged: ({
+    who,
+    when,
+    relative,
+  }: {
+    who: string;
+    when: string;
+    relative: string;
+  }): string =>
+    `This destination changed while the dialog was open. ${who} changed it at ${when} (${relative}).`,
+  fillReloadAction: 'Reload (discard my URL)',
+  fillReplaceAnywayAction: 'Replace anyway',
+  fillModeNowFilled:
+    'The app has since set a URL; the signing secret is now optional and kept unless you enter one.',
+  fillModeNowPending:
+    'This destination is waiting for a URL again; a signing secret is now required.',
+  fillStatusActive: ({ name }: { name: string }): string => `${name} is now active.`,
+  fillStatusDisabled: ({ name }: { name: string }): string =>
+    `URL saved for ${name}; it stays disabled. Waiting messages are released once you enable it, and are kept only 7 days.`,
+  fillStatusRefreshFailed: ({ name }: { name: string }): string =>
+    `URL saved for ${name}, but the list could not be refreshed. Refresh to see its state.`,
 
   // Routes section.
   routesHeading: 'Routes',

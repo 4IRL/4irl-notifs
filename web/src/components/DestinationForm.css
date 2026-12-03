@@ -166,3 +166,37 @@
   margin: 0;
   overflow-wrap: anywhere;
 }
+
+/* Set URL / Replace URL dialog. */
+.fill-form__meta {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0 0 var(--space-3);
+}
+
+.fill-form__meta div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.fill-form__meta dt {
+  font-weight: 600;
+}
+
+.fill-form__meta dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.fill-form__stale {
+  border: 1px solid var(--danger);
+  background: var(--danger-bg);
+  border-radius: var(--radius);
+  padding: var(--space-2) var(--space-3);
+  margin: var(--space-2) 0;
+}
+
+.fill-form__button {
+  min-height: 44px;
+}

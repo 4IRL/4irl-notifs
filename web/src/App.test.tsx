@@ -11,6 +11,7 @@ import type { DeliveryApiClient, DestinationSummary, HeldMessages } from './api/
 import type { PersonApiClient } from './api/personClient';
 import { TICK_MS } from './components/heartbeatRowState';
 import { strings } from './strings';
+import { chooseRowAction, openRowMenu } from './test-row-menu';
 
 // buildFakeClient returns an ApiClient test double with vi.fn() methods,
 // overridable per test.
@@ -2386,13 +2387,16 @@ describe('App tabs', () => {
       await user.click(tab(strings.tabHeartbeats));
       await screen.findByText(strings.heartbeatsEmpty);
       await user.click(tab(strings.tabRouting));
-      await user.click(await screen.findByRole('button', { name: 'Disable ops_discord' }));
+      await chooseRowAction({ user, row: 'ops_discord', name: 'Disable ops_discord' });
       // Mounting Destinations, Routes and Heartbeats together made exactly one fetch.
       expect(deliveryClient.listDestinations).toHaveBeenCalledTimes(1);
       await user.click(screen.getByRole('button', { name: 'Confirm disable ops_discord' }));
 
       // The disable swaps in Enable once the refreshed (disabled) list lands.
-      expect(await screen.findByRole('button', { name: 'Enable ops_discord' })).toBeInTheDocument();
+      await openRowMenu({ user, row: 'ops_discord' });
+      expect(
+        await screen.findByRole('menuitem', { name: 'Enable ops_discord' }),
+      ).toBeInTheDocument();
       expect(deliveryClient.updateDestination).toHaveBeenCalledTimes(1);
       // One initial load plus the Destinations section's own refresh; Heartbeats adds none.
       expect(deliveryClient.listDestinations).toHaveBeenCalledTimes(2);
@@ -2427,10 +2431,11 @@ describe('App tabs', () => {
 
       // The mutation happens on the Routing tab, which hides the open add form.
       await user.click(tab(strings.tabRouting));
-      await user.click(await screen.findByRole('button', { name: 'Disable ops_discord' }));
+      await chooseRowAction({ user, row: 'ops_discord', name: 'Disable ops_discord' });
       await user.click(screen.getByRole('button', { name: 'Confirm disable ops_discord' }));
 
-      await screen.findByRole('button', { name: 'Enable ops_discord' });
+      await openRowMenu({ user, row: 'ops_discord' });
+      await screen.findByRole('menuitem', { name: 'Enable ops_discord' });
       await waitFor(() =>
         expect(
           within(form)
@@ -2463,11 +2468,11 @@ describe('App tabs', () => {
       await waitFor(() => expect(add).not.toHaveAttribute('aria-disabled'));
 
       await user.click(tab(strings.tabRouting));
-      await user.click(
-        await screen.findByRole('button', {
-          name: strings.deleteDestination({ name: 'ops_discord' }),
-        }),
-      );
+      await chooseRowAction({
+        user,
+        row: 'ops_discord',
+        name: strings.deleteDestination({ name: 'ops_discord' }),
+      });
       await user.click(
         screen.getByRole('button', {
           name: strings.confirmDeleteDestination({ name: 'ops_discord' }),
@@ -2475,11 +2480,7 @@ describe('App tabs', () => {
       );
 
       await waitFor(() =>
-        expect(
-          screen.queryByRole('button', {
-            name: strings.deleteDestination({ name: 'ops_discord' }),
-          }),
-        ).toBeNull(),
+        expect(screen.queryByRole('button', { name: 'Actions for ops_discord' })).toBeNull(),
       );
       await user.click(tab(strings.tabHeartbeats));
       const addAfter = screen.getByRole('button', { name: strings.addHeartbeatAction });

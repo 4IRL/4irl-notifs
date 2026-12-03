@@ -6,6 +6,7 @@ import { ApiError } from '../api/client';
 import type { DeliveryApiClient, DestinationSummary, RouteSummary } from '../api/deliveryClient';
 import { useDestinations } from '../hooks/useDestinations';
 import { strings } from '../strings';
+import { chooseRowAction, openRowMenu } from '../test-row-menu';
 import { DeliveryRegistry } from './DeliveryRegistry';
 import { RoutesSection } from './RoutesSection';
 import type { DestinationsLoadState } from './RoutesSection';
@@ -824,11 +825,12 @@ describe('DeliveryRegistry shared destinations', () => {
     const updateDestination = vi.fn().mockResolvedValue(buildDestination('ops_discord', false));
     render(<RegistryHost client={buildClient({ listDestinations, updateDestination })} />);
 
-    await user.click(await screen.findByRole('button', { name: 'Disable ops_discord' }));
+    await chooseRowAction({ user, row: 'ops_discord', name: 'Disable ops_discord' });
     expect(listDestinations).toHaveBeenCalledTimes(1);
     await user.click(button('Confirm disable ops_discord'));
 
-    expect(await screen.findByRole('button', { name: 'Enable ops_discord' })).toBeTruthy();
+    await openRowMenu({ user, row: 'ops_discord' });
+    expect(await screen.findByRole('menuitem', { name: 'Enable ops_discord' })).toBeTruthy();
     expect(listDestinations).toHaveBeenCalledTimes(2);
   });
 });
@@ -846,7 +848,7 @@ describe('destination delete refreshes routes', () => {
       .mockResolvedValueOnce([buildRoute({ id: 1, destinations: ['family_ntfy'] })]);
     const client = buildClient({ listDestinations, listRoutes });
     render(<RegistryHost client={client} />);
-    await user.click(await screen.findByRole('button', { name: 'Delete ops_discord' }));
+    await chooseRowAction({ user, row: 'ops_discord', name: 'Delete ops_discord' });
     await user.click(button('Confirm delete ops_discord'));
     await waitFor(() => expect(listRoutes).toHaveBeenCalledTimes(2));
     await waitFor(() => {

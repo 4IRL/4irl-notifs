@@ -16,6 +16,8 @@ export interface ActionLabel {
 export interface DestinationActionLabels {
   test: ActionLabel;
   edit: ActionLabel;
+  setUrl: ActionLabel;
+  replaceUrl: ActionLabel;
   disable: ActionLabel;
   confirmDisable: ActionLabel;
   cancelDisable: ActionLabel;
@@ -39,6 +41,11 @@ export function destinationActionLabels({ name }: { name: string }): Destination
   return {
     test: { visible: strings.rowActionTest, accessible: strings.sendTestTo({ name }) },
     edit: { visible: strings.rowActionEdit, accessible: strings.editDestination({ name }) },
+    setUrl: { visible: strings.rowActionSetUrl, accessible: strings.setUrlFor({ name }) },
+    replaceUrl: {
+      visible: strings.rowActionReplaceUrl,
+      accessible: strings.replaceUrlFor({ name }),
+    },
     disable: { visible: strings.rowActionDisable, accessible: disable },
     confirmDisable: {
       visible: strings.rowActionConfirmDisable,
