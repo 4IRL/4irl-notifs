@@ -45,8 +45,8 @@ const OPEN_42: PendingHealthState = { '42': { alert_since: OPENED_ISO, name: 'mi
 
 describe('decidePendingHealth', () => {
   it('returns the previous state and no lines for an undefined snapshot', () => {
-    expect(decide({ previous: OPEN_42, snap: undefined })).toEqual({ next: OPEN_42, lines: [] });
-    expect(decide({ snap: undefined })).toEqual({ next: undefined, lines: [] });
+    expect(decide({ previous: OPEN_42, snap: undefined })).toEqual({ next: OPEN_42, lines: [], opened: [] });
+    expect(decide({ snap: undefined })).toEqual({ next: undefined, lines: [], opened: [] });
   });
 
   it.each([
@@ -62,7 +62,7 @@ describe('decidePendingHealth', () => {
 
   it('is driven by age, not count', () => {
     const result = decide({ snap: snapshot([destination({ waitingCount: 5000, oldestAgeSeconds: 600 })]) });
-    expect(result).toEqual({ next: undefined, lines: [] });
+    expect(result).toEqual({ next: undefined, lines: [], opened: [] });
   });
 
   it('opens an alert line naming destination, app, count and age, and records the entry', () => {
@@ -101,7 +101,7 @@ describe('decidePendingHealth', () => {
     ['truncated', { more: 2 }],
   ])('keeps an unlisted open entry on a %s snapshot', (_label, overrides) => {
     const result = decide({ previous: OPEN_42, snap: snapshot([], overrides) });
-    expect(result).toEqual({ next: OPEN_42, lines: [] });
+    expect(result).toEqual({ next: OPEN_42, lines: [], opened: [] });
   });
 
   it('lets a stale snapshot open an alert', () => {

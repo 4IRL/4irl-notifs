@@ -11,6 +11,12 @@ const UNNAMED_DESTINATION = '(unnamed)';
 const ALERT_PREFIX = '🟠 **PENDING HEALTH**';
 const CLEARED_PREFIX = '🟢 **PENDING HEALTH CLEARED**';
 
+/** A destination whose alert opened this run, with the exact line that announces it. */
+export interface OpenedAlert {
+  id: number;
+  line: string;
+}
+
 function cleanName(text: string): string {
   return sanitiseLine({ text, maxLength: PENDING_HEALTH_NAME_MAX, fallback: UNNAMED_DESTINATION });
 }
@@ -42,9 +48,9 @@ export function decidePendingHealth({
   snapshot: PendingHealthSnapshot | undefined;
   nowIso: string;
   nowMs: number;
-}): { next: PendingHealthState | undefined; lines: string[] } {
+}): { next: PendingHealthState | undefined; lines: string[]; opened: OpenedAlert[] } {
   if (snapshot === undefined) {
-    return { next: previous, lines: [] };
+    return { next: previous, lines: [], opened: [] };
   }
   const open = previous ?? {};
   const listed = new Set(snapshot.destinations.map((destination) => String(destination.id)));
@@ -73,9 +79,12 @@ export function decidePendingHealth({
       destination.oldestAgeSeconds > PENDING_HEALTH_ALERT_AGE_SECONDS && !Object.hasOwn(open, String(destination.id)),
   );
   const named = candidates.slice(0, PENDING_HEALTH_ALERTS_PER_RUN);
+  const opened: OpenedAlert[] = [];
   for (const destination of named) {
+    const line = alertLine(destination);
     entries.set(destination.id, { alert_since: nowIso, name: destination.name });
-    lines.push(alertLine(destination));
+    lines.push(line);
+    opened.push({ id: destination.id, line });
   }
   const overCap = candidates.length - named.length;
   if (overCap > 0) {
@@ -83,13 +92,48 @@ export function decidePendingHealth({
   }
 
   if (entries.size === 0) {
-    return { next: undefined, lines };
+    return { next: undefined, lines, opened };
   }
   const next: PendingHealthState = {};
   for (const id of [...entries.keys()].sort((left, right) => left - right)) {
     next[String(id)] = entries.get(id) as { alert_since: string; name: string };
   }
-  return { next, lines };
+  return { next, lines, opened };
+}
+
+/**
+ * Drops the entries opened this run whose alert line is not in the posted content (cut by the Discord
+ * length limit), so a destination is never stored open without having been alerted; it is re-alerted
+ * on the next run. Entries that were already open and recovery handling are left unchanged. Returns
+ * undefined when no entry remains.
+ */
+export function dropUnpostedAlerts({
+  state,
+  opened,
+  postedContent,
+}: {
+  state: PendingHealthState | undefined;
+  opened: readonly OpenedAlert[];
+  postedContent: string;
+}): PendingHealthState | undefined {
+  if (state === undefined || opened.length === 0) {
+    return state;
+  }
+  // Count whole-line matches so two identical alert lines are each matched by one posted line.
+  const postedCounts = new Map<string, number>();
+  for (const postedLine of postedContent.split('\n')) {
+    postedCounts.set(postedLine, (postedCounts.get(postedLine) ?? 0) + 1);
+  }
+  const kept: PendingHealthState = { ...state };
+  for (const { id, line } of opened) {
+    const remaining = postedCounts.get(line) ?? 0;
+    if (remaining > 0) {
+      postedCounts.set(line, remaining - 1);
+    } else {
+      delete kept[String(id)];
+    }
+  }
+  return Object.keys(kept).length === 0 ? undefined : kept;
 }
 
 function parseDestination(value: unknown): PendingHealthDestination | null {

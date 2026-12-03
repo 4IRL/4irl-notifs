@@ -1,6 +1,6 @@
 import { formatDuration, formatSince, truncateContent } from './format';
 import { decideHeld } from './held';
-import { decidePendingHealth } from './pending-health';
+import { decidePendingHealth, dropUnpostedAlerts, type OpenedAlert } from './pending-health';
 import { PROBE_TIMEOUT_MS, discardBody, probeWithRetry } from './probe';
 import { buildReport, pushReport } from './report';
 import { readState, writeState } from './state';
@@ -212,6 +212,7 @@ export async function runWatchdog({ env, now }: { env: Env; now: number }): Prom
 
     // Pending-health alerts follow the same rule: decided only on a loaded state.
     let pendingHealthLines: string[] = [];
+    let openedAlerts: OpenedAlert[] = [];
     if (stateRead.kind === 'loaded') {
       const snapshot = results.find((result) => result.id === 'delivery-api')?.pendingHealth;
       if (snapshot === undefined) {
@@ -226,18 +227,30 @@ export async function runWatchdog({ env, now }: { env: Env; now: number }): Prom
         nowMs: now,
       });
       pendingHealthLines = decision.lines;
+      openedAlerts = decision.opened;
       if (decision.next !== undefined) {
         next.pending_health = decision.next;
       }
     }
 
-    const content = buildMessage({
+    const builtContent = buildMessage({
       stateRead,
       changeLines,
       heldLines,
       pendingHealthLines,
       summary: summaryDue ? summaryBlock(next.targets) : null,
     });
+    // Cut here (postToDiscord's own cut is then a no-op) so a pending-health entry opened this run is
+    // only stored when its alert line is in the posted text; a cut line is re-alerted on the next run.
+    const content = builtContent === null ? null : truncateContent(builtContent);
+    if (content !== null && openedAlerts.length > 0) {
+      const kept = dropUnpostedAlerts({ state: next.pending_health, opened: openedAlerts, postedContent: content });
+      if (kept === undefined) {
+        delete next.pending_health;
+      } else {
+        next.pending_health = kept;
+      }
+    }
     if (content !== null) {
       const posted = await postToDiscord({ webhookUrl, content });
       discord = posted ? 'posted' : 'failed';

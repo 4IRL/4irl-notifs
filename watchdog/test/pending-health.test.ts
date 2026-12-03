@@ -4,7 +4,7 @@ import type { MockInstance } from 'vitest';
 import golden from '../../delivery-api/internal/httpapi/testdata/readyz_pending_health.golden.json';
 import { DISCORD_CONTENT_LIMIT } from '../src/format';
 import { parseHeldBlock } from '../src/held';
-import { parsePendingHealthBlock } from '../src/pending-health';
+import { dropUnpostedAlerts, parsePendingHealthBlock } from '../src/pending-health';
 import { probeTarget } from '../src/probe';
 import { TARGETS } from '../src/targets';
 import { parseState } from '../src/state';
@@ -373,6 +373,73 @@ describe('pending-health alerts end to end', () => {
     expect(content.length).toBeLessThanOrEqual(DISCORD_CONTENT_LIMIT);
     expect(content).toContain('HELD');
     expect(content.indexOf('HELD')).toBeLessThan(content.indexOf('PENDING HEALTH'));
+    // Every destination stored open was announced: one posted alert line per stored entry.
+    const storedIds = Object.keys((await readStoredState())?.pending_health ?? {});
+    const postedAlertLines = content.split('\n').filter((line) => line.startsWith('🟠 **PENDING HEALTH**'));
+    expect(storedIds.length).toBe(postedAlertLines.length);
+  });
+
+  it('stores only the destinations whose alert line is in the posted content', async () => {
+    await seed();
+    const five = Array.from({ length: 5 }, (_unused, index) =>
+      destinationJson(index + 1, { name: `dest${index + 1}-${'n'.repeat(35)}`, owner_app_id: 'o'.repeat(40) }),
+    );
+    const heldWorst = heldBlock({
+      stale: true,
+      total: 400,
+      messages: { count: 300, oldest_held_at: '2026-10-19T09:00:00Z', oldest_age_seconds: 200_000 },
+      unassigned_alerts: { count: 40 },
+      apps: Array.from({ length: 20 }, (_unused, index) => ({
+        app_id: String.fromCharCode(97 + index).repeat(40),
+        count: 100 - index,
+      })),
+      apps_more: 15,
+    });
+    const first = await run({
+      now: at(5),
+      routes: routesFor({ now: at(5), pendingHealth: block(five), held: heldWorst }),
+    });
+    const content = first.stub.discordPosts()[0]?.content ?? '';
+    const storedIds = Object.keys((await readStoredState())?.pending_health ?? {});
+    for (const id of storedIds) {
+      expect(content.includes(`dest${id}-`)).toBe(true);
+    }
+  });
+});
+
+describe('dropUnpostedAlerts', () => {
+  const entry = (name: string) => ({ alert_since: '2026-10-19T09:00:00.000Z', name });
+  const state = { '1': entry('one'), '2': entry('two'), '3': entry('three') };
+
+  it('drops a newly opened entry whose line was cut and keeps previously open entries', () => {
+    const kept = dropUnpostedAlerts({
+      state,
+      opened: [
+        { id: 2, line: 'line two' },
+        { id: 3, line: 'line three' },
+      ],
+      postedContent: 'header\nline two\nline thr…',
+    });
+    expect(Object.keys(kept ?? {})).toEqual(['1', '2']);
+  });
+
+  it('matches repeated identical lines one posted line each', () => {
+    const kept = dropUnpostedAlerts({
+      state,
+      opened: [
+        { id: 2, line: 'same' },
+        { id: 3, line: 'same' },
+      ],
+      postedContent: 'same',
+    });
+    expect(Object.keys(kept ?? {})).toEqual(['1', '2']);
+  });
+
+  it('returns undefined when no entry remains and the state untouched when nothing opened', () => {
+    expect(
+      dropUnpostedAlerts({ state: { '2': entry('two') }, opened: [{ id: 2, line: 'x' }], postedContent: 'y' }),
+    ).toBeUndefined();
+    expect(dropUnpostedAlerts({ state, opened: [], postedContent: '' })).toBe(state);
   });
 });
 
