@@ -303,6 +303,23 @@ describe('pending-health alerts end to end', () => {
     expect(parseState(JSON.stringify({ ...stored, pending_health: 'x' }))?.targets).toBeDefined();
   });
 
+  const validEntry = { alert_since: '2026-10-19T09:00:00.000Z', name: 'entry' };
+  it.each([
+    ['an empty record', {}],
+    ["the key '0'", { '0': validEntry }],
+    ["the key '01'", { '01': validEntry }],
+    ['a key above MAX_SAFE_INTEGER', { '9007199254740993': validEntry }],
+    ['a null entry value', { '42': null }],
+    ['an array entry value', { '42': [validEntry] }],
+  ])('drops pending_health for %s and keeps targets', async (_label, pendingHealth) => {
+    await seed();
+    const stored = JSON.parse((await raw()) ?? '{}');
+    stored.pending_health = pendingHealth;
+    const parsed = parseState(JSON.stringify(stored));
+    expect(parsed?.pending_health).toBeUndefined();
+    expect(Object.keys(parsed?.targets ?? {}).length).toBe(4);
+  });
+
   it('writes no state after a failed Discord post and posts the same alert next run', async () => {
     await seed();
     const failing = await run({
