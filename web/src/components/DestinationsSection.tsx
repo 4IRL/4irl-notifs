@@ -17,9 +17,9 @@ import type { DestinationAction, SecretRevealState, TestResult } from './Destina
 import { EditDestinationForm } from './EditDestinationForm';
 import type { EditDestinationSubmission } from './EditDestinationForm';
 import { EditModal } from './EditModal';
+import type { ConfirmStep } from './EditModal';
 import { FillUrlForm } from './FillUrlForm';
 import type { FillSavedOutcome } from './FillUrlForm';
-import type { ConfirmStep } from './EditModal';
 import type { DestinationsLoadState } from './RoutesSection';
 import { messageOf, withoutKey } from './rowState';
 import {
