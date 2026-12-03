@@ -22,6 +22,15 @@ import type { FillSavedOutcome } from './FillUrlForm';
 import type { ConfirmStep } from './EditModal';
 import type { DestinationsLoadState } from './RoutesSection';
 import { messageOf, withoutKey } from './rowState';
+import {
+  WAITING_DELETE_PREFIX,
+  WAITING_ERROR_PREFIX,
+  WAITING_HEADING_KEY,
+  WAITING_URL_PREFIX,
+  canSetUrlOf,
+  waitingDestinationsOf,
+} from './waitingDestinations';
+import { WaitingDestinations } from './WaitingDestinations';
 import './DestinationsTable.css';
 
 interface DestinationsSectionProps {
@@ -39,8 +48,6 @@ interface DestinationsSectionProps {
 
 const HEADING_KEY = 'heading';
 const ADD_KEY = 'add';
-const WAITING_HEADING_KEY = 'waiting-heading';
-const WAITING_URL_PREFIX = 'waiting-url:';
 const MAX_REFRESH_ATTEMPTS = 3;
 const NOW_TICK_MS = 30_000;
 // Stamped on the edit dialog so a focused element inside it resolves to its destination row.
@@ -186,14 +193,20 @@ export function DestinationsSection({
     return exclusiveByKey({ key: `${action}:${name}`, work });
   }
 
+  /** Clears both the table's error and the Waiting list's (`waiting:<name>`) for the row. */
   function clearRowError(name: string) {
-    setRowErrors((current) => withoutKey({ record: current, key: name }));
+    setRowErrors((current) =>
+      withoutKey({
+        record: withoutKey({ record: current, key: name }),
+        key: `${WAITING_ERROR_PREFIX}${name}`,
+      }),
+    );
   }
 
   function forgetDestination(name: string) {
     updateReveals((current) => withoutKey({ record: current, key: name }));
     setTestResults((current) => withoutKey({ record: current, key: name }));
-    setRowErrors((current) => withoutKey({ record: current, key: name }));
+    clearRowError(name);
     if (editingNameRef.current === name) {
       setEditor(null);
     }
@@ -254,11 +267,36 @@ export function DestinationsSection({
     }).catch(() => undefined);
   }
 
-  function handleDelete(name: string) {
+  /**
+   * Deletes a destination. `origin` says which surface's control was used: it keys the failure
+   * (`waiting:<name>` for the Waiting list, the bare name for the table) so a refusal shows once,
+   * and picks the focus target afterwards.
+   */
+  function handleDelete({ name, origin }: { name: string; origin: 'table' | 'waiting' }) {
     setStatus('');
     clearRowError(name);
-    const index = destinations.findIndex((destination) => destination.name === name);
-    const neighbour = destinations[index + 1] ?? destinations[index - 1];
+    const deleted = destinations.find((destination) => destination.name === name);
+    const waitingCount = deleted?.waitingCount ?? 0;
+    let focusKey: string;
+    if (origin === 'waiting') {
+      // The neighbour comes from the Waiting order captured before the delete.
+      const waiting = waitingDestinationsOf(destinations);
+      const index = waiting.findIndex((destination) => destination.name === name);
+      const neighbour = waiting[index + 1] ?? waiting[index - 1];
+      if (neighbour !== undefined) {
+        // A row without a Set URL control never registers its url key; its delete key always exists.
+        focusKey = canSetUrlOf(neighbour)
+          ? `${WAITING_URL_PREFIX}${neighbour.name}`
+          : `${WAITING_DELETE_PREFIX}${neighbour.name}`;
+      } else {
+        focusKey = destinations.length > 1 ? WAITING_HEADING_KEY : HEADING_KEY;
+      }
+    } else {
+      const index = destinations.findIndex((destination) => destination.name === name);
+      const neighbour = destinations[index + 1] ?? destinations[index - 1];
+      focusKey = neighbour === undefined ? HEADING_KEY : `first:${neighbour.name}`;
+    }
+    const errorKey = origin === 'waiting' ? `${WAITING_ERROR_PREFIX}${name}` : name;
     exclusive({
       action: 'delete',
       name,
@@ -268,11 +306,16 @@ export function DestinationsSection({
           forgetDestination(name);
           await reload();
           onDestinationDeleted?.();
-          requestFocus(neighbour === undefined ? HEADING_KEY : `first:${neighbour.name}`);
+          setStatus(
+            waitingCount > 0
+              ? strings.destinationDeletedDiscarded({ name, count: waitingCount })
+              : strings.destinationDeleted({ name }),
+          );
+          requestFocus(focusKey);
         } catch (rejection: unknown) {
           setRowErrors((current) => ({
             ...current,
-            [name]: messageOf({ rejection, fallback: strings.genericError }),
+            [errorKey]: messageOf({ rejection, fallback: strings.genericError }),
           }));
         }
       },
@@ -617,6 +660,17 @@ export function DestinationsSection({
         <p className="destinations__status">{strings.destinationsEmpty}</p>
       )}
       {!loading && destinations.length > 0 && (
+        <WaitingDestinations
+          destinations={destinations}
+          isBusy={isBusy}
+          rowErrors={rowErrors}
+          now={now}
+          registerControl={registerControl}
+          onFillUrl={openFill}
+          onDelete={(name) => handleDelete({ name, origin: 'waiting' })}
+        />
+      )}
+      {!loading && destinations.length > 0 && (
         <DestinationsTable
           destinations={destinations}
           editingName={editingName}
@@ -630,7 +684,7 @@ export function DestinationsSection({
           onFillUrl={openFill}
           onSendTest={handleSendTest}
           onSetEnabled={handleSetEnabled}
-          onDelete={handleDelete}
+          onDelete={(name) => handleDelete({ name, origin: 'table' })}
           onDismissReveal={dismissReveal}
         />
       )}

@@ -213,7 +213,10 @@ describe('pending target and change history', () => {
     });
     renderSection(client);
 
-    expect(await screen.findByText(strings.destinationWaitingForUrl)).toBeInTheDocument();
+    // The Waiting section's heading carries the same words: the pill is the span.
+    expect(
+      await screen.findByText(strings.destinationWaitingForUrl, { selector: 'span' }),
+    ).toBeInTheDocument();
     await openRowMenu({ user, row: 'ops_discord' });
     const trigger = screen.getByRole('menuitem', { name: 'Send test to ops_discord' });
     expect(trigger).toHaveAttribute('aria-disabled', 'true');

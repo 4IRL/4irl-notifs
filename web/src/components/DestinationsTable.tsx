@@ -14,6 +14,7 @@ import { RowActionsMenu } from './RowActionsMenu';
 import type { RowMenuItem } from './RowActionsMenu';
 import { destinationActionLabels } from './rowActionLabels';
 import { revealFocusedControl } from './adminTableFocus';
+import { deleteConfirmNotice } from './waitingDestinations';
 import './adminTable.css';
 import './DestinationsTable.css';
 
@@ -366,7 +367,7 @@ export function DestinationsTable({
                 confirmAriaLabel: labels.confirmDelete.accessible,
                 cancelLabel: labels.cancelDelete.visible,
                 cancelAriaLabel: labels.cancelDelete.accessible,
-                notice: ownerNote ?? undefined,
+                notice: deleteConfirmNotice(destination),
                 dialogTitle: strings.deleteDestinationDialogTitle,
                 dialogItem: { label: strings.dialogItemDestination, value: name },
                 onConfirm: () => onDelete(name),

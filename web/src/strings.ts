@@ -673,6 +673,23 @@ export const strings = {
   fillStatusRefreshFailed: ({ name }: { name: string }): string =>
     `URL saved for ${name}, but the list could not be refreshed. Refresh to see its state.`,
 
+  // "Waiting for a URL" section and the delete confirmation's waiting-message count.
+  waitingHeading: 'Waiting for a URL',
+  waitingHint:
+    'These destinations were declared by an app but have no URL yet. Messages for them are kept for 7 days, then marked failed. You can replay them once a URL is set.',
+  waitingTableLabel: 'Destinations waiting for a URL',
+  waitingEmpty: 'No destinations are waiting for a URL.',
+  columnWaitingKind: 'Kind',
+  columnWaitingMessages: 'Waiting messages',
+  waitingNothing: 'nothing waiting',
+  waitingSince: ({ when }: { when: string }): string => `waiting since ${when}`,
+  waitingRowLabel: ({ name }: { name: string }): string => `${name} (waiting for a URL)`,
+  deleteWaitingNotice: ({ count }: { count: number }): string =>
+    `About ${count} waiting ${count === 1 ? 'message' : 'messages'} (as of the last refresh) will be discarded and cannot be replayed.`,
+  destinationDeleted: ({ name }: { name: string }): string => `Deleted ${name}.`,
+  destinationDeletedDiscarded: ({ name, count }: { name: string; count: number }): string =>
+    `Deleted ${name}; about ${count} waiting ${count === 1 ? 'message' : 'messages'} discarded (as of the last refresh).`,
+
   // Routes section.
   routesHeading: 'Routes',
   routesLoading: 'Loading routes…',

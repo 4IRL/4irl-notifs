@@ -449,8 +449,12 @@ describe('Destinations pending target and history, narrow layout', () => {
     renderDestinations(client);
     await screen.findByRole('button', { name: 'Actions for ops_discord' });
 
-    expect(screen.getByText(strings.destinationWaitingForUrl)).toBeInTheDocument();
-    expect(screen.getByText('Disabled by system')).toBeInTheDocument();
+    // The Waiting section's heading carries the same words: the pill is the span.
+    expect(
+      screen.getByText(strings.destinationWaitingForUrl, { selector: 'span' }),
+    ).toBeInTheDocument();
+    // Once in the Waiting list and once in the table.
+    expect(screen.getAllByText('Disabled by system')).toHaveLength(2);
     expect(screen.getByText(/Last changed by app/)).toBeInTheDocument();
     expect(screen.getByText(new RegExp(`^${strings.destinationUrlSetByApp}`))).toBeInTheDocument();
   });
