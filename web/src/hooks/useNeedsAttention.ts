@@ -3,7 +3,13 @@ import type { MutableRefObject } from 'react';
 
 import { DEFAULT_DELIVERIES_LIMIT } from '../api/deliveryClient';
 import type { DeliveryApiClient, ReadinessResult } from '../api/deliveryClient';
-import { deadState, downCheckCount, pendingIdentityCount, stalledState } from '../needsAttention';
+import {
+  deadState,
+  downCheckCount,
+  pendingIdentityCount,
+  stalledState,
+  waitingHealthCount,
+} from '../needsAttention';
 import type { AttentionItem, AttentionState } from '../needsAttention';
 
 /** Matches the repo's other client-side timeout (`RESET_TIMEOUT_MS`) and the 30 s tick. */
@@ -27,6 +33,7 @@ interface UseNeedsAttentionArgs {
   appIdentitiesEnabled: boolean;
   deliveryLogEnabled: boolean;
   appsSectionEnabled: boolean;
+  destinationsEnabled: boolean;
   readinessResult: ReadinessResult | null;
   unprovisioned: UnprovisionedInput;
 }
@@ -188,6 +195,7 @@ export function useNeedsAttention({
   appIdentitiesEnabled,
   deliveryLogEnabled,
   appsSectionEnabled,
+  destinationsEnabled,
   readinessResult,
   unprovisioned,
 }: UseNeedsAttentionArgs): { items: AttentionItem[]; reload: () => Promise<void> } {
@@ -214,6 +222,14 @@ export function useNeedsAttention({
     mounted,
     fetchState: async (apiClient) =>
       readyCount(pendingIdentityCount(await apiClient.listIdentityRequests())),
+  });
+  const waitingUrl = useFetchedSource({
+    client,
+    started,
+    enabled: destinationsEnabled,
+    mounted,
+    fetchState: async (apiClient) =>
+      readyCount(waitingHealthCount(await apiClient.listDestinations())),
   });
   const dead = useFetchedSource({
     client,
@@ -280,16 +296,20 @@ export function useNeedsAttention({
     }
     items.push({ key: 'unprovisioned', state });
   }
+  if (destinationsEnabled) {
+    items.push({ key: 'waitingUrl', state: waitingUrl.state });
+  }
   if (deliveryLogEnabled) {
     items.push({ key: 'dead', state: dead.state });
   }
 
   const reloadDown = down.reload;
   const reloadPending = pending.reload;
+  const reloadWaitingUrl = waitingUrl.reload;
   const reloadDead = dead.reload;
   const reload = useCallback(async (): Promise<void> => {
-    await Promise.all([reloadDown(), reloadPending(), reloadDead()]);
-  }, [reloadDown, reloadPending, reloadDead]);
+    await Promise.all([reloadDown(), reloadPending(), reloadWaitingUrl(), reloadDead()]);
+  }, [reloadDown, reloadPending, reloadWaitingUrl, reloadDead]);
 
   return { items, reload };
 }

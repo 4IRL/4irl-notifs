@@ -7,6 +7,7 @@ import { DEFAULT_DELIVERIES_LIMIT } from '../api/deliveryClient';
 import type {
   DeliveryApiClient,
   DeliverySummary,
+  DestinationSummary,
   HeartbeatCheck,
   IdentityRequest,
   ReadinessResult,
@@ -51,7 +52,12 @@ function deliveries(count: number): DeliverySummary[] {
   );
 }
 
+function destination(overrides: Partial<DestinationSummary>): DestinationSummary {
+  return { pending: false, kind: 'health', ...overrides } as DestinationSummary;
+}
+
 type Mocks = {
+  listDestinations: ReturnType<typeof vi.fn>;
   listHeartbeats: ReturnType<typeof vi.fn>;
   listIdentityRequests: ReturnType<typeof vi.fn>;
   listDeliveries: ReturnType<typeof vi.fn>;
@@ -59,6 +65,14 @@ type Mocks = {
 
 function buildClient(overrides: Partial<Mocks> = {}): { client: DeliveryApiClient } & Mocks {
   const mocks: Mocks = {
+    listDestinations: vi.fn(() =>
+      Promise.resolve([
+        destination({ pending: true, kind: 'health' }),
+        destination({ pending: true, kind: 'health', state: 'disabled' }),
+        destination({ pending: true, kind: 'business' }),
+        destination({ pending: false, kind: 'health' }),
+      ]),
+    ),
     listHeartbeats: vi.fn(() => Promise.resolve([] as HeartbeatCheck[])),
     listIdentityRequests: vi.fn(() => Promise.resolve([pendingRequest('a'), pendingRequest('b')])),
     listDeliveries: vi.fn(() =>
@@ -76,6 +90,7 @@ interface HookProps {
   appIdentitiesEnabled: boolean;
   deliveryLogEnabled: boolean;
   appsSectionEnabled: boolean;
+  destinationsEnabled: boolean;
   readinessResult: ReadinessResult | null;
   unprovisioned: UnprovisionedInput;
 }
@@ -95,6 +110,7 @@ function props(overrides: Partial<HookProps> = {}): HookProps {
     appIdentitiesEnabled: false,
     deliveryLogEnabled: false,
     appsSectionEnabled: false,
+    destinationsEnabled: false,
     readinessResult: null,
     unprovisioned: IDLE_UNPROVISIONED,
     ...overrides,
@@ -229,6 +245,86 @@ describe('useNeedsAttention gating', () => {
       state: 'dead',
       limit: DEFAULT_DELIVERIES_LIMIT,
     });
+  });
+});
+
+describe('useNeedsAttention waitingUrl source', () => {
+  it('counts only pending health rows (disabled+pending counts, business and filled do not)', async () => {
+    const mocks = buildClient();
+    const hook = render(props({ client: mocks.client, destinationsEnabled: true }));
+    expect(summary(hook.result.current.items, 'waitingUrl')).toBe('loading');
+    await flush();
+    expect(summary(hook.result.current.items, 'waitingUrl')).toBe('ready:2:false');
+  });
+
+  it('keeps waitingUrl distinct from the identity-request pending item', async () => {
+    const mocks = buildClient();
+    const hook = render(
+      props({ client: mocks.client, destinationsEnabled: true, appIdentitiesEnabled: true }),
+    );
+    await flush();
+    expect(hook.result.current.items.map((entry) => entry.key)).toEqual(['pending', 'waitingUrl']);
+    expect(summary(hook.result.current.items, 'pending')).toBe('ready:2:false');
+    expect(summary(hook.result.current.items, 'waitingUrl')).toBe('ready:2:false');
+  });
+
+  it('reads zero when no health destination waits', async () => {
+    const mocks = buildClient({
+      listDestinations: vi.fn(() => Promise.resolve([destination({ pending: false })])),
+    });
+    const hook = render(props({ client: mocks.client, destinationsEnabled: true }));
+    await flush();
+    expect(summary(hook.result.current.items, 'waitingUrl')).toBe('ready:0:false');
+  });
+
+  it('drops the item after a fill when the Overview reactivation reloads', async () => {
+    const listDestinations = vi
+      .fn()
+      .mockResolvedValueOnce([destination({ pending: true })])
+      .mockResolvedValueOnce([destination({ pending: false })]);
+    const mocks = buildClient({ listDestinations });
+    const hook = render(props({ client: mocks.client, destinationsEnabled: true }));
+    await flush();
+    expect(summary(hook.result.current.items, 'waitingUrl')).toBe('ready:1:false');
+    await act(async () => {
+      await hook.result.current.reload();
+    });
+    expect(mocks.listDestinations).toHaveBeenCalledTimes(2);
+    expect(summary(hook.result.current.items, 'waitingUrl')).toBe('ready:0:false');
+  });
+
+  it('is unavailable on a failed read, never a false zero', async () => {
+    const mocks = buildClient({
+      listDestinations: vi.fn(() => Promise.reject(new Error('boom'))),
+    });
+    const hook = render(props({ client: mocks.client, destinationsEnabled: true }));
+    await flush();
+    expect(summary(hook.result.current.items, 'waitingUrl')).toBe('unavailable');
+  });
+
+  it('turns unavailable after the source timeout', async () => {
+    useFakeClock();
+    const mocks = buildClient({
+      listDestinations: vi.fn(() => new Promise<DestinationSummary[]>(() => {})),
+    });
+    const hook = render(props({ client: mocks.client, destinationsEnabled: true }));
+    await flush();
+    expect(summary(hook.result.current.items, 'waitingUrl')).toBe('loading');
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(ATTENTION_SOURCE_TIMEOUT_MS);
+    });
+    expect(summary(hook.result.current.items, 'waitingUrl')).toBe('unavailable');
+  });
+
+  it('makes no fetch and adds no item when the destinations flag is off', async () => {
+    const mocks = buildClient();
+    const hook = render(props({ client: mocks.client, appIdentitiesEnabled: true }));
+    await flush();
+    await act(async () => {
+      await hook.result.current.reload();
+    });
+    expect(mocks.listDestinations).not.toHaveBeenCalled();
+    expect(summary(hook.result.current.items, 'waitingUrl')).toBe('absent');
   });
 });
 

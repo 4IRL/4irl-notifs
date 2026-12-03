@@ -23,6 +23,7 @@ const TARGET_LABELS: Partial<Record<TabId, string>> = {
   heartbeats: strings.tabHeartbeats,
   apps: strings.tabApps,
   activity: strings.tabActivity,
+  routing: strings.tabRouting,
 };
 
 const READY_PILL_LABELS: Record<AttentionKey, string> = {
@@ -31,6 +32,7 @@ const READY_PILL_LABELS: Record<AttentionKey, string> = {
   pending: strings.attentionPillPending,
   unprovisioned: strings.attentionPillUnprovisioned,
   dead: strings.attentionPillDead,
+  waitingUrl: strings.attentionPillWaiting,
 };
 
 function summaryText(summary: AttentionSummary): string {
@@ -156,6 +158,9 @@ export function NeedsAttention({
               ? strings.attentionUnprovisionedHintRefresh
               : strings.attentionUnprovisionedHintReload}
           </span>
+        )}
+        {key === 'waitingUrl' && state.status === 'ready' && (
+          <span className="attention__hint">{strings.attentionWaitingUrlHint}</span>
         )}
         <a className="attention__link" href={`#${target}`} onClick={handleClick}>
           {strings.attentionOpen({ tab: TARGET_LABELS[target] ?? target })}

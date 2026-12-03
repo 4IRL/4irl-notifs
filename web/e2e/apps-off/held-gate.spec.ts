@@ -28,8 +28,8 @@ test('with Apps off, held-messages is read once at page load and tab visits add 
   // A short settle lets a (wrongly) repeated read fire before asserting there was none.
   await page.waitForTimeout(500);
   expect(readsOf({ mock, pathname: HELD_PATH })).toBe(1);
-  // Overview never starts the destinations load.
-  expect(readsOf({ mock, pathname: DESTINATIONS_PATH })).toBe(0);
+  // Overview reads destinations once, for the Needs attention waiting-URL count only.
+  await expect.poll(() => readsOf({ mock, pathname: DESTINATIONS_PATH })).toBe(1);
 
   await page.getByRole('tab', { name: 'Heartbeats', exact: true }).click();
   const checker = page.getByRole('region', { name: 'Heartbeat checker' });
@@ -47,6 +47,7 @@ test('with Apps off, held-messages is read once at page load and tab visits add 
 
   expect(readsOf({ mock, pathname: HELD_PATH })).toBe(1);
   expect(readsOf({ mock, pathname: READYZ_PATH })).toBe(1);
-  expect(readsOf({ mock, pathname: DESTINATIONS_PATH })).toBe(1);
+  // The Overview attention read plus the one shared Heartbeats/Routing load.
+  await expect.poll(() => readsOf({ mock, pathname: DESTINATIONS_PATH })).toBe(2);
   expect(mock.unmocked).toEqual([]);
 });

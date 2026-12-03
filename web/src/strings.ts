@@ -2,6 +2,8 @@
 // user-facing string; every label, action, message, and heading lives here so
 // wording stays consistent and is changed in one place.
 
+import type { AttentionKey } from './attentionKey';
+
 /** Parameters for the token-reveal lead line. */
 interface TokenRevealParams {
   userId: string;
@@ -328,10 +330,12 @@ export const strings = {
   attentionPillPending: 'Pending',
   attentionPillUnprovisioned: 'Unprovisioned',
   attentionPillDead: 'Dead',
+  attentionPillWaiting: 'Waiting',
   attentionPillUnavailable: 'Unavailable',
   attentionPillChecking: 'Checking…',
   attentionUnprovisionedHintRefresh: 'Use Refresh, or reload the page.',
   attentionUnprovisionedHintReload: 'Reload the page.',
+  attentionWaitingUrlHint: 'See Waiting for a URL on Routing',
   attentionOpen: ({ tab }: { tab: string }): string => `Open ${tab}`,
   // Row text for one attention item. `countText` is the count, or '50+' when capped.
   attentionRowReady: ({
@@ -339,7 +343,7 @@ export const strings = {
     count,
     countText,
   }: {
-    key: 'down' | 'stalled' | 'pending' | 'unprovisioned' | 'dead';
+    key: AttentionKey;
     count: number;
     countText: string;
   }): string => {
@@ -355,11 +359,13 @@ export const strings = {
         return `${countText} unprovisioned ${one ? 'app' : 'apps'}`;
       case 'dead':
         return `${countText} dead ${one ? 'delivery' : 'deliveries'}`;
+      case 'waitingUrl':
+        return one
+          ? `${countText} health destination is waiting for a URL`
+          : `${countText} health destinations are waiting for a URL`;
     }
   },
-  attentionRowUnavailable: (
-    key: 'down' | 'stalled' | 'pending' | 'unprovisioned' | 'dead',
-  ): string => {
+  attentionRowUnavailable: (key: AttentionKey): string => {
     switch (key) {
       case 'down':
         return 'Down checks unavailable';
@@ -371,9 +377,11 @@ export const strings = {
         return 'Unprovisioned apps unavailable';
       case 'dead':
         return 'Dead deliveries unavailable';
+      case 'waitingUrl':
+        return 'Waiting destinations unavailable';
     }
   },
-  attentionRowLoading: (key: 'down' | 'stalled' | 'pending' | 'unprovisioned' | 'dead'): string => {
+  attentionRowLoading: (key: AttentionKey): string => {
     switch (key) {
       case 'down':
         return 'Down checks';
@@ -385,6 +393,8 @@ export const strings = {
         return 'Unprovisioned apps';
       case 'dead':
         return 'Dead deliveries';
+      case 'waitingUrl':
+        return 'Waiting destinations';
     }
   },
   // Hidden accessible-name suffix appended to the visible link text.
@@ -394,18 +404,19 @@ export const strings = {
     count,
     countText,
   }: {
-    key: 'down' | 'stalled' | 'pending' | 'unprovisioned' | 'dead';
+    key: AttentionKey;
     status: 'loading' | 'unavailable' | 'ready';
     count: number;
     countText: string;
   }): string => {
+    const lowerFirst = (text: string): string => text.charAt(0).toLowerCase() + text.slice(1);
     if (status === 'loading') {
-      return `, ${strings.attentionRowLoading(key).toLowerCase()} checking`;
+      return `, ${lowerFirst(strings.attentionRowLoading(key))} checking`;
     }
     if (status === 'unavailable') {
-      return `, ${strings.attentionRowUnavailable(key).toLowerCase()}`;
+      return `, ${lowerFirst(strings.attentionRowUnavailable(key))}`;
     }
-    return `, ${strings.attentionRowReady({ key, count, countText }).toLowerCase()}`;
+    return `, ${lowerFirst(strings.attentionRowReady({ key, count, countText }))}`;
   },
 
   // Routing tab: delivery-api status card.
