@@ -227,6 +227,16 @@ type ParkedSummary struct {
 	OldestWaitingAt *time.Time
 }
 
+// PendingHealthSummary is one pending (no URL) health destination with parked deliveries.
+type PendingHealthSummary struct {
+	DestinationID   int64
+	Name            string
+	OwnerAppID      *string
+	Enabled         bool
+	WaitingCount    int
+	OldestWaitingAt time.Time
+}
+
 // RouteView is the public representation of a route.
 type RouteView struct {
 	ID             int64     `json:"id"`

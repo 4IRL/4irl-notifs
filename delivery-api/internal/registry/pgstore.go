@@ -46,6 +46,13 @@ FROM routes r
 LEFT JOIN route_destinations rd ON rd.route_id = r.id
 LEFT JOIN destinations d ON d.id = rd.destination_id`
 	routeGroup = ` GROUP BY r.id ORDER BY r.id`
+
+	// parkedAggregateSelect and parkedAggregateGroup bracket an optional extra AND condition: one row per
+	// destination with its parked-delivery count and oldest parked_at. ParkedSummaries and
+	// PendingHealthSummaries share them so the two never disagree on what "waiting" means.
+	parkedAggregateSelect = `SELECT destination_id, count(*) AS waiting_count, min(parked_at) AS oldest_parked_at
+FROM message_deliveries WHERE state = 'parked'`
+	parkedAggregateGroup = `GROUP BY destination_id`
 )
 
 // PGStore is the Postgres-backed Store. It is covered by the integration
@@ -128,8 +135,7 @@ func (store *PGStore) ParkedSummaries(
 		return summaries, nil
 	}
 	rows, queryErr := store.pool.Query(ctx,
-		`SELECT destination_id, count(*), min(parked_at) FROM message_deliveries
-WHERE state = 'parked' AND destination_id = ANY($1) GROUP BY destination_id`, destinationIDs)
+		parkedAggregateSelect+` AND destination_id = ANY($1) `+parkedAggregateGroup, destinationIDs)
 	if queryErr != nil {
 		return nil, pgutil.WrapDBError("parked summaries", queryErr)
 	}
@@ -150,6 +156,43 @@ WHERE state = 'parked' AND destination_id = ANY($1) GROUP BY destination_id`, de
 		return nil, pgutil.WrapDBError("parked summaries", rowsErr)
 	}
 	return summaries, nil
+}
+
+// PendingHealthSummaries lists health destinations with no URL (sealed_secrets IS NULL) that have at least
+// one parked delivery, oldest-waiting first (ties by id), at most limit rows. more is the number of further
+// qualifying destinations. A limit below 1 is an error, never unbounded. Disabled rows are included.
+func (store *PGStore) PendingHealthSummaries(
+	ctx context.Context, limit int,
+) (summaries []PendingHealthSummary, more int, err error) {
+	if limit < 1 {
+		return nil, 0, fmt.Errorf("pending health summaries: limit %d must be at least 1", limit)
+	}
+	rows, queryErr := store.pool.Query(ctx,
+		`SELECT d.id, d.name, d.owner_app_id, d.enabled, parked.waiting_count, parked.oldest_parked_at,
+	count(*) OVER ()
+FROM destinations d
+JOIN (`+parkedAggregateSelect+` `+parkedAggregateGroup+`) parked ON parked.destination_id = d.id
+WHERE d.kind = 'health' AND d.sealed_secrets IS NULL
+ORDER BY parked.oldest_parked_at ASC, d.id ASC
+LIMIT $1`, limit)
+	if queryErr != nil {
+		return nil, 0, pgutil.WrapDBError("pending health summaries", queryErr)
+	}
+	defer rows.Close()
+	summaries = []PendingHealthSummary{}
+	total := 0
+	for rows.Next() {
+		var summary PendingHealthSummary
+		if scanErr := rows.Scan(&summary.DestinationID, &summary.Name, &summary.OwnerAppID, &summary.Enabled,
+			&summary.WaitingCount, &summary.OldestWaitingAt, &total); scanErr != nil {
+			return nil, 0, pgutil.WrapDBError("pending health summaries", scanErr)
+		}
+		summaries = append(summaries, summary)
+	}
+	if rowsErr := rows.Err(); rowsErr != nil {
+		return nil, 0, pgutil.WrapDBError("pending health summaries", rowsErr)
+	}
+	return summaries, total - len(summaries), nil
 }
 
 // GetDestinationsByID returns the destinations whose ids are in ids, ordered by
