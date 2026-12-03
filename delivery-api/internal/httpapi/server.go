@@ -110,6 +110,10 @@ type ServerConfig struct {
 	// omitted. Callers must leave this an untyped nil when no reporter exists,
 	// like HeartbeatChecker.
 	Held HeldReporter
+	// PendingHealth backs the pending_health field of GET /readyz. Optional:
+	// when nil the block is omitted. Callers must leave this an untyped nil
+	// when no reporter exists.
+	PendingHealth PendingHealthReporter
 	// Registry backs the /v1/admin endpoints. When nil, every admin route
 	// answers 503 (fail closed). Callers must leave this an untyped nil when no
 	// service exists: a typed-nil pointer stored here is a non-nil interface
@@ -234,7 +238,9 @@ type Server struct {
 	watchdogCheckMissingLog sync.Once
 	// held backs the held block of GET /readyz; nil omits the block.
 	held HeldReporter
-	mux  *http.ServeMux
+	// pendingHealth backs the pending_health block of GET /readyz; nil omits it.
+	pendingHealth PendingHealthReporter
+	mux           *http.ServeMux
 }
 
 // readinessResponseBody is the /readyz JSON body when the database answered.
@@ -246,6 +252,7 @@ type readinessResponseBody struct {
 	HeartbeatChecker      heartbeatCheckerBody  `json:"heartbeat_checker"`
 	HeartbeatProber       heartbeatCheckerBody  `json:"heartbeat_prober"`
 	Held                  *heldBody             `json:"held,omitempty"`
+	PendingHealth         *pendingHealthBody    `json:"pending_health,omitempty"`
 }
 
 // heartbeatCheckerBody is the JSON form of the heartbeat checker's or prober's
@@ -303,6 +310,7 @@ func NewServer(config ServerConfig) *Server {
 		now:                  config.Now,
 		parkedTTLDays:        config.ParkedTTLDays,
 		held:                 config.Held,
+		pendingHealth:        config.PendingHealth,
 		watchdogReports:      config.WatchdogReports,
 		mux:                  http.NewServeMux(),
 	}
@@ -525,9 +533,7 @@ func (server *Server) handleReadyz(responseWriter http.ResponseWriter, request *
 		HeartbeatChecker:      server.checkerStatus(),
 		HeartbeatProber:       server.proberStatus(),
 	}
-	if server.held != nil {
-		body.Held = server.heldStatus(request.Context())
-	}
+	server.fillReporterBlocks(request.Context(), &body)
 	if failure := readiness.LastMigrationFailure; failure != nil {
 		body.LastMigrationFailure = &migrationFailureBody{
 			Version:  failure.Version,
