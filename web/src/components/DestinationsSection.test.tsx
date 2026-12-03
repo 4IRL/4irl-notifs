@@ -2185,7 +2185,7 @@ describe('fill dialog (Set URL / Replace URL)', () => {
 
     expect(await screen.findByText(strings.fillModeNowFilled)).toBeVisible();
     expect(
-      screen.getByRole('dialog', { name: strings.replaceUrlTitle({ name: 'hook_one' }) }),
+      screen.getByRole('dialog', { name: strings.replaceUrlFor({ name: 'hook_one' }) }),
     ).toBeVisible();
   });
 

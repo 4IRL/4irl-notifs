@@ -331,8 +331,8 @@ export function FillUrlForm({
       <form
         aria-label={
           titleSetting
-            ? strings.setUrlTitle({ name: baseline.name })
-            : strings.replaceUrlTitle({ name: baseline.name })
+            ? strings.setUrlFor({ name: baseline.name })
+            : strings.replaceUrlFor({ name: baseline.name })
         }
         onSubmit={handleSubmit}
         noValidate

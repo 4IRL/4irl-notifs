@@ -741,8 +741,8 @@ export function DestinationsSection({
           fillSnapshot === null
             ? ''
             : fillSnapshot.pending
-              ? strings.setUrlTitle({ name: fillSnapshot.name })
-              : strings.replaceUrlTitle({ name: fillSnapshot.name })
+              ? strings.setUrlFor({ name: fillSnapshot.name })
+              : strings.replaceUrlFor({ name: fillSnapshot.name })
         }
         onClose={closeFill}
         dirty={fillDirty && !fillGone}

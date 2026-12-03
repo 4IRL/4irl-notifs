@@ -637,9 +637,6 @@ export const strings = {
   rowActionReplaceUrl: 'Replace URL',
   setUrlFor: ({ name }: { name: string }): string => `Set URL for ${name}`,
   replaceUrlFor: ({ name }: { name: string }): string => `Replace URL for ${name}`,
-  // The dialog titles intentionally track the row menu's accessible names (setUrlFor/replaceUrlFor).
-  setUrlTitle: ({ name }: { name: string }): string => `Set URL for ${name}`,
-  replaceUrlTitle: ({ name }: { name: string }): string => `Replace URL for ${name}`,
   fillMetaOwner: 'Owner',
   fillMetaKind: 'Kind',
   fillMetaWaiting: 'Waiting',

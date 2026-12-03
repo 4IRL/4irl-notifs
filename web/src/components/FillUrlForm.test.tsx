@@ -500,7 +500,7 @@ describe('FillUrlForm', () => {
       screen.getByLabelText(strings.fillOptionalLabel({ label: strings.destSigningSecretLabel })),
     ).toHaveValue('');
     expect(
-      screen.getByRole('form', { name: strings.replaceUrlTitle({ name: 'hook_one' }) }),
+      screen.getByRole('form', { name: strings.replaceUrlFor({ name: 'hook_one' }) }),
     ).toBeVisible();
   });
 });
