@@ -425,6 +425,37 @@ describe('Destinations table, narrow layout', () => {
   });
 });
 
+describe('Destinations pending target and history, narrow layout', () => {
+  beforeEach(() => {
+    setCompactViewport(true);
+  });
+
+  it('shows Waiting for a URL, the last-changed line and disabled-by in the compact table', async () => {
+    const client = buildClient({
+      listDestinations: vi.fn().mockResolvedValue([
+        buildDestination({
+          name: 'ops_discord',
+          type: 'discord',
+          secrets: {},
+          pending: true,
+          state: 'pending',
+          enabled: false,
+          disabledBy: 'system',
+          filledBy: 'app',
+          lastChangedBy: 'app',
+        }),
+      ]),
+    });
+    renderDestinations(client);
+    await screen.findByRole('button', { name: 'Actions for ops_discord' });
+
+    expect(screen.getByText(strings.destinationWaitingForUrl)).toBeInTheDocument();
+    expect(screen.getByText('Disabled by system')).toBeInTheDocument();
+    expect(screen.getByText(/Last changed by app/)).toBeInTheDocument();
+    expect(screen.getByText(new RegExp(`^${strings.destinationUrlSetByApp}`))).toBeInTheDocument();
+  });
+});
+
 describe('Destinations table, roomy layout', () => {
   it('keeps the inline buttons and has no kebab', async () => {
     renderDestinations(
@@ -1402,7 +1433,10 @@ function expectOwnerUnderValue({
   // A block line of its own, after the value, so it never shares a line with it.
   expect(badge.parentElement).toHaveClass('admin-table__owner-line');
   expect(badge.parentElement?.parentElement).toBe(first);
-  expect(first.textContent).toBe(`${value}${strings.ownerPrefix}${ownerCase.label}`);
+  // The history lines (last changed, disabled by) follow the owner line in the same cell.
+  expect(first.textContent?.startsWith(`${value}${strings.ownerPrefix}${ownerCase.label}`)).toBe(
+    true,
+  );
   if (ownerCase.kind !== 'operator') {
     expect(row.querySelector('.owner-badge--operator')).toBeNull();
   }

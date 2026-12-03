@@ -106,6 +106,12 @@
   border: 1px solid var(--danger-border);
 }
 
+.destinations__pill--warn {
+  color: var(--accent);
+  background: var(--accent-bg);
+  border: 1px solid var(--accent-border);
+}
+
 .destinations__pill--neutral {
   color: var(--text);
   background: var(--surface-hover);

@@ -189,6 +189,107 @@ describe('DestinationsSection states', () => {
   });
 });
 
+describe('pending target and change history', () => {
+  it('shows Waiting for a URL instead of a blank target and blocks Test', async () => {
+    const user = userEvent.setup();
+    const client = buildClient({
+      listDestinations: vi.fn().mockResolvedValue([
+        buildDestination({
+          name: 'ops_discord',
+          type: 'discord',
+          config: {},
+          secrets: {},
+          pending: true,
+          state: 'pending',
+          filledBy: null,
+        }),
+      ]),
+    });
+    renderSection(client);
+
+    expect(await screen.findByText(strings.destinationWaitingForUrl)).toBeInTheDocument();
+    const trigger = button('Send test to ops_discord');
+    expect(trigger).toHaveAttribute('aria-disabled', 'true');
+    expect(trigger).toHaveAccessibleDescription(strings.destinationWaitingForUrl);
+    await user.click(trigger);
+    expect(client.sendTest).not.toHaveBeenCalled();
+  });
+
+  it('shows who last changed the row, with an accessible absolute time', async () => {
+    const client = buildClient({
+      listDestinations: vi
+        .fn()
+        .mockResolvedValue([buildDestination({ name: 'ops', lastChangedBy: 'app' })]),
+    });
+    renderSection(client);
+
+    const time = await screen.findByText(/Last changed by app/);
+    expect(time.tagName).toBe('TIME');
+    expect(time.getAttribute('datetime')).toBe('2026-10-01T00:00:00Z');
+    expect(time.getAttribute('title')).toContain('2026');
+    expect(screen.queryByText(new RegExp(strings.destinationUrlSetByApp))).toBeNull();
+  });
+
+  it('marks a URL the app set', async () => {
+    const client = buildClient({
+      listDestinations: vi
+        .fn()
+        .mockResolvedValue([buildDestination({ name: 'ops', filledBy: 'app' })]),
+    });
+    renderSection(client);
+
+    expect(
+      await screen.findByText(new RegExp(`^${strings.destinationUrlSetByApp}`)),
+    ).toBeInTheDocument();
+  });
+
+  it.each([
+    ['app', 'Disabled by app'],
+    ['operator', 'Disabled by operator'],
+    ['system', 'Disabled by system'],
+    [null, 'Disabled by unknown'],
+  ] as const)('says who disabled the row: %s', async (disabledBy, expected) => {
+    const client = buildClient({
+      listDestinations: vi
+        .fn()
+        .mockResolvedValue([buildDestination({ name: 'ops', enabled: false, disabledBy })]),
+    });
+    renderSection(client);
+
+    expect(await screen.findByText(expected)).toBeInTheDocument();
+  });
+
+  it('reads unknown for an unrecognised last-changed actor', async () => {
+    const client = buildClient({
+      listDestinations: vi
+        .fn()
+        .mockResolvedValue([buildDestination({ name: 'ops', lastChangedBy: null })]),
+    });
+    renderSection(client);
+
+    expect(await screen.findByText(/Last changed by unknown/)).toBeInTheDocument();
+  });
+
+  it('shows Disabled by operator after a disable reload and removes it after enabling', async () => {
+    const user = userEvent.setup();
+    const listDestinations = vi
+      .fn()
+      .mockResolvedValueOnce([buildDestination({ name: 'ops' })])
+      .mockResolvedValueOnce([
+        buildDestination({ name: 'ops', enabled: false, disabledBy: 'operator' }),
+      ])
+      .mockResolvedValue([buildDestination({ name: 'ops' })]);
+    renderSection(buildClient({ listDestinations }));
+
+    await user.click(await screen.findByRole('button', { name: 'Disable ops' }));
+    await user.click(button('Confirm disable ops'));
+    expect(await screen.findByText('Disabled by operator')).toBeInTheDocument();
+
+    await user.click(button('Enable ops'));
+    await waitFor(() => expect(screen.queryByText('Disabled by operator')).toBeNull());
+  });
+});
+
 describe('send test', () => {
   it('shows the delivery state and HTTP status in a live region', async () => {
     const user = userEvent.setup();

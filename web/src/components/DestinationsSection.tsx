@@ -38,6 +38,7 @@ interface DestinationsSectionProps {
 const HEADING_KEY = 'heading';
 const ADD_KEY = 'add';
 const MAX_REFRESH_ATTEMPTS = 3;
+const NOW_TICK_MS = 30_000;
 // Stamped on the edit dialog so a focused element inside it resolves to its destination row.
 const ROW_ID_ATTRIBUTE = 'data-destination-name';
 
@@ -78,6 +79,8 @@ export function DestinationsSection({
   // True when the dialog that is closing must not restore focus (a live reveal takes it).
   const [skipReturnFocus, setSkipReturnFocus] = useState(false);
   const [adding, setAdding] = useState(false);
+  // Drives the relative "last changed" times; ticks every 30 s and stops on unmount.
+  const [now, setNow] = useState(() => Date.now());
   // Mirrors of state for async callbacks that outlive the render they started in.
   const editingNameRef = useRef<string | null>(null);
   const revealsRef = useRef<Record<string, SecretRevealState>>({});
@@ -124,6 +127,11 @@ export function DestinationsSection({
       flushPendingReveal();
     }
   }, [editingName, pendingReveal, flushPendingReveal]);
+
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), NOW_TICK_MS);
+    return () => clearInterval(timer);
+  }, []);
 
   function isBusy({ action, name }: { action: DestinationAction; name: string }): boolean {
     return isKeyBusy(`${action}:${name}`);
@@ -454,6 +462,7 @@ export function DestinationsSection({
           rowErrors={rowErrors}
           testResults={testResults}
           reveals={reveals}
+          now={now}
           registerControl={registerControl}
           onEdit={openEditor}
           onSendTest={handleSendTest}

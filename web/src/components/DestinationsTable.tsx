@@ -7,6 +7,7 @@ import { strings } from '../strings';
 import { ConfirmButton } from './ConfirmButton';
 import { hasUnreadableSecrets } from './destinationFields';
 import { formatDateTimeZone } from './formatLocalTime';
+import { formatRelativePast } from './formatRelative';
 import { OwnerBadge } from './OwnerBadge';
 import { ownerInlineNoteOf, ownerNoteOf } from './ownership';
 import { RowActionsMenu } from './RowActionsMenu';
@@ -41,6 +42,8 @@ interface DestinationsTableProps {
   rowErrors: Record<string, string>;
   testResults: Record<string, TestResult>;
   reveals: Record<string, SecretRevealState>;
+  /** Epoch ms the relative "last changed" times are measured against (ticks in the owner). */
+  now: number;
   /** Registers a focusable control under a key so the owner can move focus to it. */
   registerControl: (params: { key: string; element: HTMLElement | null }) => void;
   /** Opens the edit dialog for the destination. */
@@ -83,6 +86,49 @@ function stateLabel(state: string): { label: string; modifier: string } {
     default:
       return { label: state, modifier: 'neutral' };
   }
+}
+
+function actorLabel(actor: string | null): string {
+  return actor === 'app' || actor === 'operator' || actor === 'system'
+    ? actor
+    : strings.destinationActorUnknown;
+}
+
+/**
+ * Who changed the row and when, who disabled it, and whether the app set its URL. Always renders
+ * the last-changed line (an unknown actor reads "unknown"), so history never silently vanishes.
+ */
+function HistoryLines({
+  destination,
+  now,
+  className,
+}: {
+  destination: DestinationSummary;
+  now: number;
+  className: string;
+}): JSX.Element {
+  const changed = strings.destinationLastChanged({
+    by: actorLabel(destination.lastChangedBy),
+    when: formatRelativePast({ at: destination.lastChangedAt, now }),
+  });
+  return (
+    <>
+      {!destination.enabled && (
+        <span className={className}>
+          {strings.destinationDisabledBy({ by: actorLabel(destination.disabledBy) })}
+        </span>
+      )}
+      <span className={className}>
+        {destination.filledBy === 'app' && `${strings.destinationUrlSetByApp} `}
+        <time
+          dateTime={destination.lastChangedAt}
+          title={formatDateTimeZone({ timestamp: destination.lastChangedAt })}
+        >
+          {changed}
+        </time>
+      </span>
+    </>
+  );
 }
 
 /**
@@ -177,6 +223,7 @@ export function DestinationsTable({
   rowErrors,
   testResults,
   reveals,
+  now,
   registerControl,
   onEdit,
   onSendTest,
@@ -242,7 +289,15 @@ export function DestinationsTable({
             const reveal = reveals[name];
             const reasonId = `dest-reason-${name}`;
             const testBusy = isBusy({ action: 'test', name });
-            const testBlocked = !destination.enabled || testBusy;
+            const pendingId = `dest-pending-${name}`;
+            const testBlocked = !destination.enabled || destination.pending || testBusy;
+            const testDescribedBy =
+              [
+                !destination.enabled ? reasonId : null,
+                destination.pending && !unreadable ? pendingId : null,
+              ]
+                .filter((id) => id !== null)
+                .join(' ') || undefined;
             const toggleBusy = isBusy({ action: 'toggle', name });
             const deleteBusy = isBusy({ action: 'delete', name });
             const rowError = rowErrors[name];
@@ -327,6 +382,13 @@ export function DestinationsTable({
                       />
                     </span>
                   )}
+                  {compact && (
+                    <HistoryLines
+                      destination={destination}
+                      now={now}
+                      className="admin-table__sub"
+                    />
+                  )}
                 </td>
               ),
               owner: (
@@ -349,6 +411,10 @@ export function DestinationsTable({
                         {strings.destinationSecretsUnreadableHint}
                       </span>
                     </>
+                  ) : destination.pending ? (
+                    <span id={pendingId} className="destinations__pill destinations__pill--warn">
+                      {strings.destinationWaitingForUrl}
+                    </span>
                   ) : (
                     targetOf(destination)
                   )}
@@ -365,6 +431,13 @@ export function DestinationsTable({
                     <span id={reasonId} className="destinations__sub">
                       {destination.disabledReason ?? strings.destinationDisabledNoReason}
                     </span>
+                  )}
+                  {!compact && (
+                    <HistoryLines
+                      destination={destination}
+                      now={now}
+                      className="destinations__sub"
+                    />
                   )}
                   {/* The narrow layout has no room for the result under the buttons, so it
                       reads under the row's state. */}
@@ -397,7 +470,7 @@ export function DestinationsTable({
                           className="destinations__button"
                           aria-label={testBusy ? undefined : labels.test.accessible}
                           aria-disabled={testBlocked ? 'true' : undefined}
-                          aria-describedby={!destination.enabled ? reasonId : undefined}
+                          aria-describedby={testDescribedBy}
                           onClick={() => {
                             if (testBlocked) {
                               return;

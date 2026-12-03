@@ -547,6 +547,12 @@ export const strings = {
   destinationEnabled: 'Enabled',
   destinationDisabled: 'Disabled',
   destinationDisabledNoReason: 'Disabled by an operator.',
+  destinationWaitingForUrl: 'Waiting for a URL',
+  destinationLastChanged: ({ by, when }: { by: string; when: string }): string =>
+    `Last changed by ${by} · ${when}`,
+  destinationUrlSetByApp: 'URL set by app ·',
+  destinationDisabledBy: ({ by }: { by: string }): string => `Disabled by ${by}`,
+  destinationActorUnknown: 'unknown',
   destinationSecretsUnreadable: 'secrets unreadable',
   destinationSecretsUnreadableHint: 'Delete and recreate this destination to repair it.',
   sendTestTo: ({ name }: { name: string }): string => `Send test to ${name}`,

@@ -3490,10 +3490,22 @@ test.describe('admin UI task tabs', () => {
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto('/#routing');
     const destinationRow = page.locator('.destinations__table tbody tr').first();
-    await expectCenteredInRow({
-      badge: destinationRow.locator('.destinations__pill'),
-      row: destinationRow,
+    // The status cell stacks the pill over the last-changed line, so the whole stack (pill plus
+    // its history lines) is what sits at the row's vertical middle.
+    const statusCell = destinationRow.locator('td').nth(4);
+    await expect(statusCell.locator('.destinations__pill')).toBeVisible();
+    const stack = await statusCell.evaluate((cell) => {
+      const parts = [...cell.querySelectorAll('.destinations__pill, .destinations__sub')];
+      const rects = parts.map((part) => part.getBoundingClientRect());
+      const top = Math.min(...rects.map((rect) => rect.top));
+      const bottom = Math.max(...rects.map((rect) => rect.bottom));
+      const row = cell.closest('tr')?.getBoundingClientRect();
+      return { top, bottom, rowTop: row?.top ?? 0, rowBottom: row?.bottom ?? 0 };
     });
+    expect(stack.rowBottom - stack.rowTop).toBeGreaterThan(stack.bottom - stack.top + 8);
+    expect(
+      Math.abs((stack.top + stack.bottom) / 2 - (stack.rowTop + stack.rowBottom) / 2),
+    ).toBeLessThanOrEqual(2);
     const routeRow = page.locator('.routes__table tbody tr').first();
     await expectCenteredInRow({ badge: routeRow.locator('.routes__pill'), row: routeRow });
     expect(mock.unmocked).toEqual([]);
@@ -3729,7 +3741,13 @@ test.describe('admin UI task tabs', () => {
           let valueBottom = 0;
           const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
           for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
-            if ((node.textContent ?? '').trim() === '' || line.contains(node)) {
+            // The history lines (last changed, disabled by) follow the owner line; they are not
+            // the value.
+            if (
+              (node.textContent ?? '').trim() === '' ||
+              line.contains(node) ||
+              node.parentElement?.closest('.admin-table__sub') != null
+            ) {
               continue;
             }
             const range = document.createRange();
