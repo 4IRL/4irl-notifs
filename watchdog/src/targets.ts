@@ -1,5 +1,6 @@
 import { formatDuration } from './format';
 import { parseHeldBlock } from './held';
+import { parsePendingHealthBlock } from './pending-health';
 import type { HealthTokenSecret, ProbeVerdict, Target } from './types';
 
 const STATUS_OK = 200;
@@ -98,8 +99,19 @@ async function evaluateDeliveryApi({
   }
   const verdict = problems.length === 0 ? OK : down(problems.join('; '));
   const held = response.status === STATUS_OK && Object.hasOwn(body, 'held') ? parseHeldBlock(body.held) : null;
+  const pendingHealth =
+    response.status === STATUS_OK && Object.hasOwn(body, 'pending_health')
+      ? parsePendingHealthBlock(body.pending_health)
+      : null;
+  if (held === null && pendingHealth === null) {
+    return verdict;
+  }
   // Return a new object: the shared OK constant must never carry a snapshot.
-  return held === null ? verdict : { ...verdict, held };
+  return {
+    ...verdict,
+    ...(held === null ? {} : { held }),
+    ...(pendingHealth === null ? {} : { pendingHealth }),
+  };
 }
 
 /**

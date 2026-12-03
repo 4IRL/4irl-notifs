@@ -80,6 +80,54 @@ export function heldDelivery({
     );
 }
 
+/** A valid `available:true` pending_health block with one waiting destination; override any field. */
+export function pendingHealthBlock(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    available: true,
+    stale: false,
+    as_of: '2026-10-19T10:00:00Z',
+    destinations: [
+      {
+        id: 42,
+        name: 'minecrafting_backups_ops',
+        owner_app_id: 'minecrafting-backups',
+        enabled: true,
+        waiting_count: 3,
+        oldest_waiting_at: '2026-10-19T08:30:00Z',
+        oldest_age_seconds: 5400,
+      },
+    ],
+    destinations_more: 0,
+    ...overrides,
+  };
+}
+
+/** `healthyDelivery(now)` plus optional `held` and `pending_health` keys (any value, so malformed blocks can be tested). */
+export function pendingHealthDelivery({
+  now,
+  pendingHealth,
+  held,
+  status = 200,
+  bodyStatus = 'ok',
+}: {
+  now: number;
+  pendingHealth: unknown;
+  held?: unknown;
+  status?: number;
+  bodyStatus?: string;
+}): Route {
+  return () =>
+    Response.json(
+      {
+        status: bodyStatus,
+        heartbeat_checker: { last_tick_at: new Date(now - 10_000).toISOString(), stale: false },
+        ...(held === undefined ? {} : { held }),
+        pending_health: pendingHealth,
+      },
+      { status },
+    );
+}
+
 export function healthyRoutes(now: number): Routes {
   return {
     delivery: healthyDelivery(now),
