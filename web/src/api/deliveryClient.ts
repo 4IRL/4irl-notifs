@@ -638,6 +638,7 @@ export interface DeliveryApiClientConfig {
 export interface DeliveryApiClient {
   getReadiness(): Promise<ReadinessResult>;
   listDestinations(): Promise<DestinationSummary[]>;
+  getDestination(params: DestinationNameParam): Promise<DestinationSummary>;
   createDestination(params: CreateDestinationParams): Promise<DestinationSummary>;
   updateDestination(params: UpdateDestinationParams): Promise<DestinationSummary>;
   deleteDestination(param: DestinationNameParam): Promise<void>;
@@ -689,7 +690,7 @@ interface OwnerWire {
   owner_app_id?: string | null;
 }
 
-interface DestinationWire extends OwnerWire {
+export interface DestinationWire extends OwnerWire {
   id: number;
   state: string;
   pending: boolean;
@@ -1497,6 +1498,14 @@ export function createDeliveryApiClient({
         destinations: DestinationWire[] | null;
       };
       return (wire.destinations ?? []).map(mapDestination);
+    },
+
+    async getDestination({ name }: DestinationNameParam): Promise<DestinationSummary> {
+      const wire = (await request({
+        path: `/v1/admin/destinations/${encodeURIComponent(name)}`,
+        method: 'GET',
+      })) as { destination: DestinationWire };
+      return mapDestination(wire.destination);
     },
 
     async createDestination({
