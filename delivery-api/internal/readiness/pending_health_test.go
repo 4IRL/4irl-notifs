@@ -230,3 +230,26 @@ func TestPendingHealthRefreshTimeoutNotLongerThanHeld(testInstance *testing.T) {
 		testInstance.Fatalf("pending health timeout %v exceeds held %v", pendingHealthRefreshTimeout, heldRefreshTimeout)
 	}
 }
+
+func TestPendingHealthRefreshContextCarriesDeadline(testInstance *testing.T) {
+	harness := newPendingHarness()
+	var deadline time.Time
+	var hasDeadline bool
+	harness.counter.mutex.Lock()
+	harness.counter.onCall = func(ctx context.Context) error {
+		deadline, hasDeadline = ctx.Deadline()
+		return nil
+	}
+	harness.counter.mutex.Unlock()
+
+	before := time.Now()
+	harness.cache.PendingHealthSnapshot(context.Background())
+	after := time.Now()
+
+	if !hasDeadline {
+		testInstance.Fatal("refresh context has no deadline")
+	}
+	if deadline.Before(before.Add(pendingHealthRefreshTimeout)) || deadline.After(after.Add(pendingHealthRefreshTimeout)) {
+		testInstance.Fatalf("deadline %v not within %v of the call window [%v, %v]", deadline, pendingHealthRefreshTimeout, before, after)
+	}
+}
