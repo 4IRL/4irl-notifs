@@ -1,14 +1,16 @@
 import { DEFAULT_DELIVERIES_LIMIT } from './api/deliveryClient';
 import type {
   DeliverySummary,
+  DestinationSummary,
   HeartbeatCheck,
   IdentityRequest,
   ReadinessResult,
 } from './api/deliveryClient';
+import type { AttentionKey } from './attentionKey';
 import type { TabId } from './components/AppTabs';
 import { rowStateOf } from './components/heartbeatRowState';
 
-export type AttentionKey = 'down' | 'stalled' | 'pending' | 'unprovisioned' | 'dead';
+export type { AttentionKey };
 
 export type AttentionState =
   | { status: 'loading' }
@@ -31,6 +33,12 @@ export type AttentionTone = 'fail' | 'warn' | 'neutral';
 /** Requests an action is offered on: pending and of a recognised kind. */
 export function pendingIdentityCount(requests: readonly IdentityRequest[]): number {
   return requests.filter((request) => request.status === 'pending' && request.kind !== 'unknown')
+    .length;
+}
+
+/** Health destinations still waiting for a URL (business ones are filled by the app admin). */
+export function waitingHealthCount(destinations: readonly DestinationSummary[]): number {
+  return destinations.filter((destination) => destination.pending && destination.kind === 'health')
     .length;
 }
 
@@ -99,6 +107,7 @@ export function attentionTone(item: AttentionItem): AttentionTone {
       return 'fail';
     case 'pending':
     case 'unprovisioned':
+    case 'waitingUrl':
       return 'warn';
   }
 }
@@ -113,5 +122,7 @@ export function attentionTarget(key: AttentionKey): TabId {
       return 'apps';
     case 'dead':
       return 'activity';
+    case 'waitingUrl':
+      return 'routing';
   }
 }

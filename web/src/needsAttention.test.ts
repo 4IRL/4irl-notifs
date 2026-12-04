@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_DELIVERIES_LIMIT, createDeliveryApiClient } from './api/deliveryClient';
 import type {
   DeliverySummary,
+  DestinationSummary,
   HeartbeatCheck,
   IdentityRequest,
   ReadinessResult,
@@ -15,6 +16,7 @@ import {
   pendingIdentityCount,
   stalledState,
   summarizeAttention,
+  waitingHealthCount,
 } from './needsAttention';
 import type { AttentionItem, AttentionState } from './needsAttention';
 
@@ -232,5 +234,33 @@ describe('attentionTone and attentionTarget', () => {
     expect(attentionTarget('pending')).toBe('apps');
     expect(attentionTarget('unprovisioned')).toBe('apps');
     expect(attentionTarget('dead')).toBe('activity');
+    expect(attentionTarget('waitingUrl')).toBe('routing');
+  });
+
+  it('keeps waitingUrl a distinct warn key next to the identity-request pending key', () => {
+    expect(attentionTone(item('waitingUrl', ready(1)))).toBe('warn');
+    expect(attentionTone(item('waitingUrl', { status: 'unavailable' }))).toBe('warn');
+    expect(attentionTone(item('waitingUrl', { status: 'loading' }))).toBe('neutral');
+    expect(attentionTarget('waitingUrl')).not.toBe(attentionTarget('pending'));
+  });
+});
+
+function destination(overrides: Partial<DestinationSummary>): DestinationSummary {
+  return { pending: false, kind: 'health', ...overrides } as DestinationSummary;
+}
+
+describe('waitingHealthCount', () => {
+  it('counts only pending health rows, including a disabled one', () => {
+    const destinations = [
+      destination({ pending: true, kind: 'health' }),
+      destination({ pending: true, kind: 'health', state: 'disabled' }),
+      destination({ pending: true, kind: 'business' }),
+      destination({ pending: false, kind: 'health' }),
+    ];
+    expect(waitingHealthCount(destinations)).toBe(2);
+  });
+
+  it('is zero for an empty list', () => {
+    expect(waitingHealthCount([])).toBe(0);
   });
 });

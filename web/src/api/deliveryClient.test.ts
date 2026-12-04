@@ -143,6 +143,82 @@ describe('delivery api client', () => {
     expect(legacy.oldestWaitingAt).toBeNull();
   });
 
+  describe('getDestination', () => {
+    it('GETs one destination with the name path-encoded', async () => {
+      fetchMock.mockResolvedValue(jsonResponse({ body: { destination: destinationWire } }));
+
+      const destination = await makeClient().getDestination({ name: 'ops/web hook' });
+
+      const { url, init } = lastCall();
+      expect(url).toBe('https://admin.test/delivery/v1/admin/destinations/ops%2Fweb%20hook');
+      expect(init.method).toBe('GET');
+      expect(destination.name).toBe('ops_webhook');
+    });
+
+    it('maps a pending row with no secrets and waiting messages', async () => {
+      fetchMock.mockResolvedValue(
+        jsonResponse({
+          body: {
+            destination: {
+              ...destinationWire,
+              state: 'pending',
+              pending: true,
+              secrets: {},
+              filled_by: null,
+              waiting_count: 3,
+              oldest_waiting_at: '2026-11-20T01:02:03Z',
+            },
+          },
+        }),
+      );
+
+      const destination = await makeClient().getDestination({ name: 'ops_webhook' });
+
+      expect(destination.pending).toBe(true);
+      expect(destination.state).toBe('pending');
+      expect(destination.secrets).toEqual({});
+      expect(destination.filledBy).toBeNull();
+      expect(destination.waitingCount).toBe(3);
+      expect(destination.oldestWaitingAt).toBe('2026-11-20T01:02:03Z');
+    });
+
+    it('maps a disabled pending row as disabled and still pending', async () => {
+      fetchMock.mockResolvedValue(
+        jsonResponse({
+          body: {
+            destination: {
+              ...destinationWire,
+              state: 'disabled',
+              pending: true,
+              enabled: false,
+              secrets: {},
+              filled_by: null,
+            },
+          },
+        }),
+      );
+
+      const destination = await makeClient().getDestination({ name: 'ops_webhook' });
+
+      expect(destination.state).toBe('disabled');
+      expect(destination.pending).toBe(true);
+      expect(destination.enabled).toBe(false);
+    });
+
+    it('surfaces a 404 as ApiError with status 404', async () => {
+      fetchMock.mockResolvedValue(
+        jsonResponse({ status: 404, body: { error: 'destination does not exist' } }),
+      );
+
+      const failure = await makeClient()
+        .getDestination({ name: 'gone' })
+        .catch((error: unknown) => error);
+
+      expect(failure).toBeInstanceOf(ApiError);
+      expect((failure as ApiError).status).toBe(404);
+    });
+  });
+
   describe('destination state mapping', () => {
     async function mapped(overrides: Record<string, unknown>) {
       fetchMock.mockResolvedValueOnce(

@@ -367,7 +367,7 @@ test.describe('Tab row at 320px', () => {
     // the tab back (this guards the offsetLeft basis).
     async function selectWithoutScrolling(tab: Locator): Promise<void> {
       await tab.evaluate((element) => {
-        element.click();
+        (element as HTMLElement).click();
       });
     }
     async function scrollRowTo(position: 'start' | 'middle' | 'end'): Promise<void> {

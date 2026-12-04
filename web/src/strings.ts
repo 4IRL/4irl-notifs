@@ -2,6 +2,8 @@
 // user-facing string; every label, action, message, and heading lives here so
 // wording stays consistent and is changed in one place.
 
+import type { AttentionKey } from './attentionKey';
+
 /** Parameters for the token-reveal lead line. */
 interface TokenRevealParams {
   userId: string;
@@ -328,10 +330,12 @@ export const strings = {
   attentionPillPending: 'Pending',
   attentionPillUnprovisioned: 'Unprovisioned',
   attentionPillDead: 'Dead',
+  attentionPillWaiting: 'Waiting',
   attentionPillUnavailable: 'Unavailable',
   attentionPillChecking: 'Checking…',
   attentionUnprovisionedHintRefresh: 'Use Refresh, or reload the page.',
   attentionUnprovisionedHintReload: 'Reload the page.',
+  attentionWaitingUrlHint: 'See Waiting for a URL on Routing',
   attentionOpen: ({ tab }: { tab: string }): string => `Open ${tab}`,
   // Row text for one attention item. `countText` is the count, or '50+' when capped.
   attentionRowReady: ({
@@ -339,7 +343,7 @@ export const strings = {
     count,
     countText,
   }: {
-    key: 'down' | 'stalled' | 'pending' | 'unprovisioned' | 'dead';
+    key: AttentionKey;
     count: number;
     countText: string;
   }): string => {
@@ -355,11 +359,13 @@ export const strings = {
         return `${countText} unprovisioned ${one ? 'app' : 'apps'}`;
       case 'dead':
         return `${countText} dead ${one ? 'delivery' : 'deliveries'}`;
+      case 'waitingUrl':
+        return one
+          ? `${countText} health destination is waiting for a URL`
+          : `${countText} health destinations are waiting for a URL`;
     }
   },
-  attentionRowUnavailable: (
-    key: 'down' | 'stalled' | 'pending' | 'unprovisioned' | 'dead',
-  ): string => {
+  attentionRowUnavailable: (key: AttentionKey): string => {
     switch (key) {
       case 'down':
         return 'Down checks unavailable';
@@ -371,9 +377,11 @@ export const strings = {
         return 'Unprovisioned apps unavailable';
       case 'dead':
         return 'Dead deliveries unavailable';
+      case 'waitingUrl':
+        return 'Waiting destinations unavailable';
     }
   },
-  attentionRowLoading: (key: 'down' | 'stalled' | 'pending' | 'unprovisioned' | 'dead'): string => {
+  attentionRowLoading: (key: AttentionKey): string => {
     switch (key) {
       case 'down':
         return 'Down checks';
@@ -385,6 +393,8 @@ export const strings = {
         return 'Unprovisioned apps';
       case 'dead':
         return 'Dead deliveries';
+      case 'waitingUrl':
+        return 'Waiting destinations';
     }
   },
   // Hidden accessible-name suffix appended to the visible link text.
@@ -394,18 +404,19 @@ export const strings = {
     count,
     countText,
   }: {
-    key: 'down' | 'stalled' | 'pending' | 'unprovisioned' | 'dead';
+    key: AttentionKey;
     status: 'loading' | 'unavailable' | 'ready';
     count: number;
     countText: string;
   }): string => {
+    const lowerFirst = (text: string): string => text.charAt(0).toLowerCase() + text.slice(1);
     if (status === 'loading') {
-      return `, ${strings.attentionRowLoading(key).toLowerCase()} checking`;
+      return `, ${lowerFirst(strings.attentionRowLoading(key))} checking`;
     }
     if (status === 'unavailable') {
-      return `, ${strings.attentionRowUnavailable(key).toLowerCase()}`;
+      return `, ${lowerFirst(strings.attentionRowUnavailable(key))}`;
     }
-    return `, ${strings.attentionRowReady({ key, count, countText }).toLowerCase()}`;
+    return `, ${lowerFirst(strings.attentionRowReady({ key, count, countText }))}`;
   },
 
   // Routing tab: delivery-api status card.
@@ -547,6 +558,12 @@ export const strings = {
   destinationEnabled: 'Enabled',
   destinationDisabled: 'Disabled',
   destinationDisabledNoReason: 'Disabled by an operator.',
+  destinationWaitingForUrl: 'Waiting for a URL',
+  destinationLastChanged: ({ by, when }: { by: string; when: string }): string =>
+    `Last changed by ${by} · ${when}`,
+  destinationUrlSetByApp: 'URL set by app ·',
+  destinationDisabledBy: ({ by }: { by: string }): string => `Disabled by ${by}`,
+  destinationActorUnknown: 'unknown',
   destinationSecretsUnreadable: 'secrets unreadable',
   destinationSecretsUnreadableHint: 'Delete and recreate this destination to repair it.',
   sendTestTo: ({ name }: { name: string }): string => `Send test to ${name}`,
@@ -611,6 +628,75 @@ export const strings = {
   revealPreviousValidUntil: ({ when }: { when: string }): string =>
     `Previous secret valid until ${when}.`,
   revealDismiss: 'Done / I have saved it',
+  revealLeadFilled: ({ name }: { name: string }): string => `Signing secret for ${name}`,
+  revealFilledDisabledNote: ({ name }: { name: string }): string =>
+    `${name} stays disabled. Waiting messages are released once you enable it, and are kept only 7 days.`,
+
+  // Set URL / Replace URL (fill) dialog.
+  rowActionSetUrl: 'Set URL',
+  rowActionReplaceUrl: 'Replace URL',
+  setUrlFor: ({ name }: { name: string }): string => `Set URL for ${name}`,
+  replaceUrlFor: ({ name }: { name: string }): string => `Replace URL for ${name}`,
+  fillMetaOwner: 'Owner',
+  fillMetaKind: 'Kind',
+  fillMetaWaiting: 'Waiting',
+  fillMetaChanged: 'Last changed',
+  fillMetaState: 'State',
+  fillKindLabels: { business: 'Business', health: 'Health' },
+  fillWaitingCount: ({ count }: { count: number }): string => `${count} waiting`,
+  fillDisabledKept: 'Saving a URL keeps it disabled',
+  fillNoticeWaiting:
+    'Waiting messages are kept for 7 days, then marked failed. Saving a URL delivers them; failed ones can be replayed from Activity once a URL is set.',
+  fillNoticeDisabled:
+    'This destination is disabled. Waiting messages are released once you enable it; they are kept only 7 days from when they arrived.',
+  fillUrlRequired: 'Enter a URL.',
+  fillOptionalLabel: ({ label }: { label: string }): string => `${label} (optional)`,
+  fillWaitingCountSince: ({ count, when }: { count: number; when: string }): string =>
+    `${count} waiting · waiting since ${when}`,
+  fillSigningSecretHint:
+    'Leave blank to keep the current signing secret. A secret typed here replaces it immediately, with no overlap; the receiver must be updated at once. Use Rotate in Edit for an overlap window.',
+  fillSaveAction: 'Save URL',
+  fillWhoApp: ({ appId }: { appId: string }): string => `The app (${appId})`,
+  fillWhoOperator: 'An operator',
+  fillWhoSomeone: 'Someone',
+  fillStaleChanged: ({
+    who,
+    when,
+    relative,
+  }: {
+    who: string;
+    when: string;
+    relative: string;
+  }): string =>
+    `This destination changed while the dialog was open. ${who} changed it at ${when} (${relative}).`,
+  fillReloadAction: 'Reload (discard my URL)',
+  fillReplaceAnywayAction: 'Replace anyway',
+  fillModeNowFilled:
+    'The app has since set a URL; the signing secret is now optional and kept unless you enter one.',
+  fillModeNowPending:
+    'This destination is waiting for a URL again; a signing secret is now required.',
+  fillStatusActive: ({ name }: { name: string }): string => `${name} is now active.`,
+  fillStatusDisabled: ({ name }: { name: string }): string =>
+    `URL saved for ${name}; it stays disabled. Waiting messages are released once you enable it, and are kept only 7 days.`,
+  fillStatusRefreshFailed: ({ name }: { name: string }): string =>
+    `URL saved for ${name}, but the list could not be refreshed. Refresh to see its state.`,
+
+  // "Waiting for a URL" section and the delete confirmation's waiting-message count.
+  waitingHeading: 'Waiting for a URL',
+  waitingHint:
+    'These destinations were declared by an app but have no URL yet. Messages for them are kept for 7 days, then marked failed. You can replay them once a URL is set.',
+  waitingTableLabel: 'Destinations waiting for a URL',
+  waitingEmpty: 'No destinations are waiting for a URL.',
+  columnWaitingKind: 'Kind',
+  columnWaitingMessages: 'Waiting messages',
+  waitingNothing: 'nothing waiting',
+  waitingSince: ({ when }: { when: string }): string => `waiting since ${when}`,
+  waitingRowLabel: ({ name }: { name: string }): string => `${name} (waiting for a URL)`,
+  deleteWaitingNotice: ({ count }: { count: number }): string =>
+    `About ${count} waiting ${count === 1 ? 'message' : 'messages'} (as of the last refresh) will be discarded and cannot be replayed.`,
+  destinationDeleted: ({ name }: { name: string }): string => `Deleted ${name}.`,
+  destinationDeletedDiscarded: ({ name, count }: { name: string; count: number }): string =>
+    `Deleted ${name}; about ${count} waiting ${count === 1 ? 'message' : 'messages'} discarded (as of the last refresh).`,
 
   // Routes section.
   routesHeading: 'Routes',

@@ -410,6 +410,7 @@ function App({
     appIdentitiesEnabled,
     deliveryLogEnabled,
     appsSectionEnabled,
+    destinationsEnabled,
     readinessResult: readiness.result,
     unprovisioned: {
       failed: usersLoadFailed || appsError !== null || held?.status === 'unavailable',

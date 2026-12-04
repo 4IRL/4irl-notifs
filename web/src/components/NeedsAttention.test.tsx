@@ -71,6 +71,60 @@ describe('NeedsAttention rows', () => {
     );
   });
 
+  it('renders the waiting-for-a-URL row with a warn pill and the section hint', () => {
+    setup([item('waitingUrl', ready(2))]);
+    const row = screen.getByRole('listitem');
+    expect(within(row).getByText(strings.attentionPillWaiting)).toHaveClass(
+      'status-card__pill--warn',
+    );
+    expect(
+      within(row).getByText(
+        strings.attentionRowReady({ key: 'waitingUrl', count: 2, countText: '2' }),
+      ),
+    ).toBeVisible();
+    expect(within(row).getByText(strings.attentionWaitingUrlHint)).toBeInTheDocument();
+    expect(
+      screen.getByRole('link', {
+        name: 'Open Routing, 2 health destinations are waiting for a URL',
+      }),
+    ).toHaveAttribute('href', '#routing');
+  });
+
+  it('omits the waiting-for-a-URL hint while the row is unavailable or loading', () => {
+    setup([item('waitingUrl', UNAVAILABLE)]);
+    expect(screen.queryByText(strings.attentionWaitingUrlHint)).toBeNull();
+    cleanup();
+    setup([item('waitingUrl', LOADING)]);
+    expect(screen.queryByText(strings.attentionWaitingUrlHint)).toBeNull();
+  });
+
+  it('uses the singular copy for one waiting destination', () => {
+    setup([item('waitingUrl', ready(1))]);
+    expect(screen.getByText('1 health destination is waiting for a URL')).toBeInTheDocument();
+  });
+
+  it('renders a pending identity request and a waiting health destination as two rows', async () => {
+    const user = userEvent.setup();
+    const view = setup([item('pending', ready(1)), item('waitingUrl', ready(1))]);
+    expect(screen.getAllByRole('listitem')).toHaveLength(2);
+    expect(screen.getByText('1 pending identity request')).toBeInTheDocument();
+    expect(screen.getByText('1 health destination is waiting for a URL')).toBeInTheDocument();
+    await user.click(
+      screen.getByRole('link', { name: 'Open Routing, 1 health destination is waiting for a URL' }),
+    );
+    expect(view.onNavigate).toHaveBeenCalledWith('routing');
+  });
+
+  it('hides a zero waiting row', () => {
+    setup([item('waitingUrl', ready(0)), item('down', ready(1))]);
+    expect(screen.getAllByRole('listitem')).toHaveLength(1);
+  });
+
+  it('shows the unavailable state for waiting destinations, not a false zero', () => {
+    setup([item('waitingUrl', UNAVAILABLE)]);
+    expect(screen.getByText(strings.attentionRowUnavailable('waitingUrl'))).toBeInTheDocument();
+  });
+
   it('omits zero-count rows and renders nothing for empty items', () => {
     setup([item('down', ready(0)), item('dead', ready(2))]);
     expect(screen.getAllByRole('listitem')).toHaveLength(1);

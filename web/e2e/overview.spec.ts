@@ -6,6 +6,7 @@ import {
   TIMESTAMP,
   appWire,
   deliveryWire,
+  destinationWire,
   expectNoPageOverflow,
   expectTouchTarget,
   heartbeatWire,
@@ -126,6 +127,40 @@ test.describe('Overview on desktop', () => {
     await expect(tab).toHaveAttribute('aria-selected', 'true');
     await expect(tab).toBeFocused();
     expect(await page.evaluate(() => window.history.length)).toBe(historyBefore);
+    expect(mock.unmocked).toEqual([]);
+  });
+
+  test('a pending health destination shows a waiting-for-a-URL row linking to Routing', async ({
+    page,
+  }) => {
+    const mock = await setup({
+      page,
+      seed: {
+        destinations: [
+          destinationWire({
+            name: 'ops_discord',
+            type: 'discord',
+            kind: 'health',
+            pending: true,
+            waiting_count: 2,
+            ownerKind: 'app',
+            ownerAppId: 'urls4irl',
+          }),
+        ],
+      },
+    });
+
+    await page.goto('/#overview');
+    const waiting = row(page, '1 health destination is waiting for a URL');
+    await expect(waiting).toBeVisible();
+    await expect(summary(page)).toHaveText('1 item needs attention');
+
+    await waiting.getByRole('link', { name: /^Open Routing/ }).click();
+    await expect.poll(() => new URL(page.url()).hash).toBe('#routing');
+    await expect(page.getByRole('tab', { name: 'Routing', exact: true })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
     expect(mock.unmocked).toEqual([]);
   });
 

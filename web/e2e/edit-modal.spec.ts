@@ -175,10 +175,11 @@ const DESTINATION_CASE: FormCase = {
     await expect(page.locator('.destinations__table tbody tr')).toHaveCount(1);
     return mock;
   },
-  trigger: ({ page, compact }) =>
-    rowTrigger({ page, compact, row: 'family_ntfy', editName: 'Edit family_ntfy' }),
-  open: ({ page, compact }) =>
-    openFromRow({ page, compact, row: 'family_ntfy', editName: 'Edit family_ntfy' }),
+  // Destination rows keep their actions in the kebab menu at every width.
+  trigger: ({ page }) =>
+    rowTrigger({ page, compact: true, row: 'family_ntfy', editName: 'Edit family_ntfy' }),
+  open: ({ page }) =>
+    openFromRow({ page, compact: true, row: 'family_ntfy', editName: 'Edit family_ntfy' }),
   initialFocus: (dialog) => dialog.getByLabel('ntfy topic'),
   edit: async (dialog) => {
     await dialog.getByLabel('ntfy topic').fill('family-new');
@@ -442,7 +443,7 @@ for (const viewport of VIEWPORTS) {
         });
         await page.goto('/#routing');
         await expect(page.locator('.destinations__table tbody tr')).toHaveCount(1);
-        await openFromRow({ page, compact, row: 'hook1', editName: 'Edit hook1' });
+        await openFromRow({ page, compact: true, row: 'hook1', editName: 'Edit hook1' });
         const dialog = page.getByRole('dialog', { name: 'Edit destination hook1', exact: true });
         await expect(dialog).toBeVisible();
         return { fixture, dialog };
@@ -513,7 +514,7 @@ for (const viewport of VIEWPORTS) {
         // Reopen Edit while the reveal is still live in the row: the dialog takes focus and a
         // deferred focus move (the reveal's own effect, the dialog's open effect) must not
         // push it back behind the inert page or onto the body.
-        await openFromRow({ page, compact, row: 'hook1', editName: 'Edit hook1' });
+        await openFromRow({ page, compact: true, row: 'hook1', editName: 'Edit hook1' });
         const reopened = page.getByRole('dialog', { name: 'Edit destination hook1', exact: true });
         await expect(reopened).toBeVisible();
         await expect(reopened.locator(':focus')).toHaveCount(1);

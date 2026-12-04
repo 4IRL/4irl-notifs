@@ -17,6 +17,8 @@ describe('destinationActionLabels', () => {
     expect(Object.fromEntries(Object.entries(labels).map(([key, l]) => [key, l.visible]))).toEqual({
       test: 'Test',
       edit: 'Edit',
+      setUrl: 'Set URL',
+      replaceUrl: 'Replace URL',
       disable: 'Disable',
       confirmDisable: 'Confirm disable',
       cancelDisable: 'Cancel',
@@ -27,6 +29,8 @@ describe('destinationActionLabels', () => {
     });
     expect(labels.test.accessible).toBe('Send test to hook1');
     expect(labels.edit.accessible).toBe('Edit hook1');
+    expect(labels.setUrl.accessible).toBe('Set URL for hook1');
+    expect(labels.replaceUrl.accessible).toBe('Replace URL for hook1');
     expect(labels.confirmDelete.accessible).toBe('Confirm delete hook1');
     expect(labels.cancelDisable.accessible).toBe('Cancel Disable hook1');
   });

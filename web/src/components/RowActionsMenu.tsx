@@ -29,6 +29,8 @@ export interface RowMenuItem {
   /** Visible text; also the accessible name unless `ariaLabel` is given (it must contain it). */
   label: string;
   ariaLabel?: string;
+  /** Ids of elements that explain the item (e.g. why it is disabled), space separated. */
+  describedBy?: string;
   tone?: 'default' | 'primary' | 'danger';
   /** `aria-disabled`: the item stays in the menu and focusable, but activating it does nothing. */
   disabled?: boolean;
@@ -464,6 +466,7 @@ export function RowActionsMenu({
                 data-item-id={item.id}
                 className={`row-menu__item row-menu__item--${item.tone ?? 'default'}`}
                 aria-label={item.ariaLabel}
+                aria-describedby={item.describedBy}
                 aria-disabled={item.disabled === true ? 'true' : undefined}
                 aria-expanded={item.expanded}
                 onClick={() => choose(item)}

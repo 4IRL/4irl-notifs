@@ -1,6 +1,8 @@
 import { expect } from '@playwright/test';
 import type { Locator, Page, Route } from '@playwright/test';
 
+import type { DestinationType, DestinationWire } from '../../src/api/deliveryClient';
+
 // Shared fake-server and layout helpers for the admin browser tests. This is a plain module
 // (not a spec), so several spec files can import it without importing each other.
 
@@ -21,7 +23,7 @@ export interface RecordedRequest {
 
 export interface DeliveryMockSeed {
   readiness?: { status: number; body: Json };
-  destinations?: Json[];
+  destinations?: DestinationWire[];
   routes?: Json[];
   /** Deliveries by state, as the admin list returns them. */
   deliveries?: Record<string, Json[]>;
@@ -110,6 +112,15 @@ export interface DeliveryMock {
   unmocked: string[];
 }
 
+/** `DeliveryMock` plus the destination helper only `mockDelivery` offers. */
+export interface DestinationDeliveryMock extends DeliveryMock {
+  /**
+   * Changes a destination's last-changed fields as if another operator (`by`) had just edited
+   * it, so a dialog open on the old state is stale.
+   */
+  bumpDestination: (params: { name: string; by: string }) => void;
+}
+
 export const TIMESTAMP = '2026-10-17T08:12:44Z';
 /** The server derives a probe's grace; the exact value is irrelevant to the UI. */
 const PROBE_DERIVED_GRACE_SECONDS = 300;
@@ -133,43 +144,75 @@ export function ownerWire({ ownerKind = 'operator', ownerAppId = null }: OwnerWi
 
 let nextDestinationId = 0;
 
+/** The reason the hub records when an operator switches a destination off. */
+const OPERATOR_DISABLED_REASON = 'disabled by an operator';
+
+/**
+ * A destination as the admin API serves it. A pending seed (an app registered it, nobody has
+ * filled the URL yet) has no secrets, no `filled_by`, and state `pending` (`disabled` when it
+ * is also switched off).
+ */
 export function destinationWire({
   name,
   type,
   enabled = true,
   config = {},
-  secrets = {},
+  secrets,
   kind = 'business',
+  pending = false,
+  filled_by,
+  disabled_by,
+  disabled_reason,
+  last_changed_by = 'operator',
+  last_changed_at = TIMESTAMP,
+  waiting_count = 0,
+  oldest_waiting_at = null,
   ...owner
 }: {
   name: string;
-  type: string;
+  type: DestinationType;
   enabled?: boolean;
-  config?: Json;
-  secrets?: Json;
+  config?: Record<string, string>;
+  secrets?: Record<string, string>;
   kind?: string;
-} & OwnerWireSeed): Json {
+  pending?: boolean;
+  filled_by?: string | null;
+  disabled_by?: string | null;
+  disabled_reason?: string | null;
+  last_changed_by?: string;
+  last_changed_at?: string;
+  waiting_count?: number;
+  oldest_waiting_at?: string | null;
+} & OwnerWireSeed): DestinationWire {
   nextDestinationId += 1;
+  let state = 'active';
+  if (!enabled) {
+    state = 'disabled';
+  } else if (pending) {
+    state = 'pending';
+  }
   return {
     id: nextDestinationId,
-    state: enabled ? 'active' : 'disabled',
-    pending: false,
+    state,
+    pending,
     kind,
-    filled_by: 'operator',
-    disabled_by: enabled ? null : 'operator',
-    last_changed_by: 'operator',
-    last_changed_at: TIMESTAMP,
+    manifest_declared: false,
+    filled_by: filled_by === undefined ? (pending ? null : 'operator') : filled_by,
+    disabled_by: disabled_by === undefined ? (enabled ? null : 'operator') : disabled_by,
+    last_changed_by,
+    last_changed_at,
     name,
     type,
     enabled,
-    disabled_reason: enabled ? null : 'disabled by an operator',
+    disabled_reason:
+      disabled_reason === undefined ? (enabled ? null : OPERATOR_DISABLED_REASON) : disabled_reason,
     config,
-    secrets,
+    secrets: secrets ?? {},
     ...ownerWire(owner),
     created_at: TIMESTAMP,
     updated_at: TIMESTAMP,
-    waiting_count: 0,
-    oldest_waiting_at: null,
+    waiting_count,
+    oldest_waiting_at,
   };
 }
 
@@ -674,7 +717,7 @@ export async function expectCellsCenteredInRow({ row }: { row: Locator }): Promi
   }
 }
 
-/** The Actions kebab of the row named `row` (narrow layout only). */
+/** The Actions kebab of the row named `row` (rendered at every width). */
 export function rowKebab({ page, row }: { page: Page; row: string }): Locator {
   return page.getByRole('button', { name: `Actions for ${row}`, exact: true });
 }
@@ -942,9 +985,30 @@ export async function mockProvisioning(
   return mock;
 }
 
-export async function mockDelivery(page: Page, seed: DeliveryMockSeed = {}): Promise<DeliveryMock> {
-  const mock: DeliveryMock = { mutations: [], reads: [], unmocked: [] };
-  const destinations = [...(seed.destinations ?? [])];
+export async function mockDelivery(
+  page: Page,
+  seed: DeliveryMockSeed = {},
+): Promise<DestinationDeliveryMock> {
+  const destinations: DestinationWire[] = [...(seed.destinations ?? [])];
+  // Every write gets its own, later last-changed time, as the real hub's clock would give.
+  let changeTick = 0;
+  function nextChangeAt(): string {
+    changeTick += 1;
+    return new Date(Date.parse(TIMESTAMP) + changeTick * 60_000).toISOString();
+  }
+  const mock: DestinationDeliveryMock = {
+    mutations: [],
+    reads: [],
+    unmocked: [],
+    bumpDestination: ({ name, by }) => {
+      const target = destinations.find((candidate) => candidate.name === name);
+      if (target === undefined) {
+        throw new Error(`bumpDestination: no destination named ${name}`);
+      }
+      target.last_changed_by = by;
+      target.last_changed_at = nextChangeAt();
+    },
+  };
   const routes = [...(seed.routes ?? [])];
   const deliveries: Record<string, Json[]> = {
     dead: [],
@@ -1032,14 +1096,20 @@ export async function mockDelivery(page: Page, seed: DeliveryMockSeed = {}): Pro
         return;
       }
       if (method === 'POST') {
-        const body = recorded.body as Json;
+        const body = recorded.body as {
+          name: string;
+          type: DestinationType;
+          kind?: string;
+          config: Record<string, string>;
+          secrets: Record<string, string>;
+        };
         const created = destinationWire({
-          name: body.name as string,
-          type: body.type as string,
+          name: body.name,
+          type: body.type,
           kind: typeof body.kind === 'string' ? body.kind : undefined,
-          config: body.config as Json,
+          config: body.config,
           secrets: Object.fromEntries(
-            Object.keys(body.secrets as Json).map((key) => [
+            Object.keys(body.secrets).map((key) => [
               key,
               key === 'url' ? 'https://hooks.example.com/****' : '****',
             ]),
@@ -1058,27 +1128,58 @@ export async function mockDelivery(page: Page, seed: DeliveryMockSeed = {}): Pro
         await reply({ route, status: 404, body: { error: 'destination does not exist' } });
         return;
       }
+      if (method === 'GET' && destinationMatch[2] === undefined) {
+        await reply({ route, body: { destination: target } });
+        return;
+      }
       if (method === 'DELETE' && destinationMatch[2] === undefined) {
         destinations.splice(destinations.indexOf(target), 1);
-        await route.fulfill({ status: 204 });
+        await reply({ route, body: { name: target.name, deleted: true } });
         return;
       }
       if (method === 'PATCH' && destinationMatch[2] === undefined) {
-        const body = recorded.body as Json;
+        const body = recorded.body as {
+          enabled?: boolean;
+          config?: Record<string, string>;
+          secrets?: Record<string, string>;
+        };
+        const filling = body.secrets !== undefined && Object.keys(body.secrets).length > 0;
+        // The real hub needs the signing secret in the same PATCH that fills a pending webhook.
+        if (
+          filling &&
+          target.pending &&
+          target.type === 'webhook' &&
+          body.secrets?.signing_secret === undefined
+        ) {
+          await reply({ route, status: 400, body: { error: 'invalid secrets.signing_secret' } });
+          return;
+        }
         if (typeof body.enabled === 'boolean') {
           target.enabled = body.enabled;
-          target.disabled_reason = body.enabled ? null : 'disabled by an operator';
+          target.disabled_reason = body.enabled ? null : OPERATOR_DISABLED_REASON;
+          target.disabled_by = body.enabled ? null : 'operator';
         }
         // Config edits merge into the stored config; typed secrets stay masked on the wire.
         if (body.config !== undefined) {
-          target.config = { ...(target.config as Json), ...(body.config as Json) };
+          target.config = { ...target.config, ...body.config };
         }
         if (body.secrets !== undefined) {
           target.secrets = {
-            ...(target.secrets as Json),
-            ...Object.fromEntries(Object.keys(body.secrets as Json).map((key) => [key, '****'])),
+            ...target.secrets,
+            ...Object.fromEntries(Object.keys(body.secrets).map((key) => [key, '****'])),
           };
         }
+        if (filling) {
+          target.pending = false;
+          target.filled_by = 'operator';
+        }
+        if (!target.enabled) {
+          target.state = 'disabled';
+        } else {
+          target.state = target.pending ? 'pending' : 'active';
+        }
+        target.last_changed_by = 'operator';
+        target.last_changed_at = nextChangeAt();
         await reply({ route, body: { destination: target } });
         return;
       }

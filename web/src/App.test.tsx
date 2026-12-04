@@ -11,6 +11,7 @@ import type { DeliveryApiClient, DestinationSummary, HeldMessages } from './api/
 import type { PersonApiClient } from './api/personClient';
 import { TICK_MS } from './components/heartbeatRowState';
 import { strings } from './strings';
+import { chooseRowAction, openRowMenu } from './test-row-menu';
 
 // buildFakeClient returns an ApiClient test double with vi.fn() methods,
 // overridable per test.
@@ -81,6 +82,7 @@ function buildFakeDeliveryClient(overrides: Partial<DeliveryApiClient> = {}): De
       lastMigrationFailure: null,
     }),
     listDestinations: vi.fn().mockResolvedValue([]),
+    getDestination: vi.fn(),
     createDestination: vi.fn(),
     updateDestination: vi.fn(),
     deleteDestination: vi.fn().mockResolvedValue(undefined),
@@ -1375,18 +1377,19 @@ describe('App tabs', () => {
     expect(tab(landing)).toHaveAttribute('aria-selected', 'true');
   });
 
-  it('loads readiness once on the Overview landing and makes no listDestinations call until Routing or Heartbeats', async () => {
+  it('loads readiness once on the Overview landing; the Overview attention source lists destinations once and the Routing section adds its own load', async () => {
     const user = userEvent.setup();
     const deliveryClient = buildFakeDeliveryClient();
     render(<App client={buildFakeClient()} deliveryClient={deliveryClient} destinationsEnabled />);
 
     await waitFor(() => expect(deliveryClient.getReadiness).toHaveBeenCalledTimes(1));
     expect(await screen.findByText(strings.deliveryStatusReady)).toBeInTheDocument();
-    expect(deliveryClient.listDestinations).not.toHaveBeenCalled();
+    // Only the Needs attention waiting-URL source has listed destinations so far.
+    await waitFor(() => expect(deliveryClient.listDestinations).toHaveBeenCalledTimes(1));
 
     await user.click(tab(strings.tabRouting));
     expect(await screen.findByText(strings.destinationsEmpty)).toBeInTheDocument();
-    expect(deliveryClient.listDestinations).toHaveBeenCalledTimes(1);
+    expect(deliveryClient.listDestinations).toHaveBeenCalledTimes(2);
     expect(deliveryClient.getReadiness).toHaveBeenCalledTimes(1);
 
     // Returning to Overview runs one quiet refresh (the edge); re-opening Routing adds nothing.
@@ -1395,6 +1398,49 @@ describe('App tabs', () => {
     await user.click(tab(strings.tabRouting));
     await settle();
     expect(deliveryClient.getReadiness).toHaveBeenCalledTimes(2);
+  });
+
+  it('flags a waiting health destination in Needs attention and drops it when Overview is reactivated after a fill', async () => {
+    const user = userEvent.setup();
+    const waiting: DestinationSummary = {
+      name: 'ops_health',
+      type: 'discord',
+      enabled: true,
+      disabledReason: null,
+      config: {},
+      secrets: {},
+      ownerKind: 'app',
+      ownerAppId: 'app_1',
+      createdAt: '2026-10-01T00:00:00Z',
+      updatedAt: '2026-10-01T00:00:00Z',
+      id: 1,
+      state: 'active',
+      pending: true,
+      kind: 'health',
+      filledBy: null,
+      disabledBy: null,
+      lastChangedBy: 'app',
+      waitingCount: 0,
+      oldestWaitingAt: null,
+      lastChangedAt: '2026-10-01T00:00:00Z',
+    };
+    const deliveryClient = buildFakeDeliveryClient({
+      listDestinations: vi
+        .fn()
+        .mockResolvedValueOnce([waiting])
+        .mockResolvedValue([{ ...waiting, pending: false, filledBy: 'operator' }]),
+    });
+    render(<App client={buildFakeClient()} deliveryClient={deliveryClient} destinationsEnabled />);
+
+    expect(
+      await screen.findByText('1 health destination is waiting for a URL'),
+    ).toBeInTheDocument();
+
+    await user.click(tab(strings.tabRouting));
+    await user.click(tab(strings.tabOverview));
+    await waitFor(() =>
+      expect(screen.queryByText('1 health destination is waiting for a URL')).toBeNull(),
+    );
   });
 
   it('renders the watchdog card on the Overview landing with one status load, and not on Routing', async () => {
@@ -1496,10 +1542,11 @@ describe('App tabs', () => {
     await waitFor(() => expect(deliveryClient.listIdentityRequests).toHaveBeenCalledTimes(1));
     await user.click(tab(strings.tabApps));
     await waitFor(() => expect(deliveryClient.listIdentityRequests).toHaveBeenCalledTimes(2));
-    expect(deliveryClient.listDestinations).not.toHaveBeenCalled();
+    // Only the Overview attention source (waiting-URL count) has listed destinations.
+    await waitFor(() => expect(deliveryClient.listDestinations).toHaveBeenCalledTimes(1));
 
     await user.click(tab(strings.tabRouting));
-    await waitFor(() => expect(deliveryClient.listDestinations).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(deliveryClient.listDestinations).toHaveBeenCalledTimes(2));
     await settle();
     expect(deliveryClient.getReadiness).toHaveBeenCalledTimes(1);
     expect(deliveryClient.listIdentityRequests).toHaveBeenCalledTimes(2);
@@ -1521,7 +1568,8 @@ describe('App tabs', () => {
     expect(tab(strings.tabPeople)).toHaveAttribute('aria-selected', 'true');
     await waitFor(() => expect(deliveryClient.listPersonalDestinations).toHaveBeenCalledTimes(1));
     expect(deliveryClient.listIdentityRequests).not.toHaveBeenCalled();
-    expect(deliveryClient.listDestinations).not.toHaveBeenCalled();
+    // Only the Overview attention source (waiting-URL count) lists destinations; People adds none.
+    expect(deliveryClient.listDestinations).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(deliveryClient.getReadiness).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(deliveryClient.getHeldMessages).toHaveBeenCalledTimes(1));
   });
@@ -1608,17 +1656,19 @@ describe('App tabs', () => {
     expect(deliveryClient.getReadiness).not.toHaveBeenCalled();
   });
 
-  it('lists destinations only after the Routing tab is first shown', async () => {
+  it('lists destinations for the Routing section only after the Routing tab is first shown', async () => {
     const user = userEvent.setup();
     const deliveryClient = buildFakeDeliveryClient();
     render(<App client={buildFakeClient()} deliveryClient={deliveryClient} destinationsEnabled />);
 
     await screen.findByText(strings.deliveryStatusReady);
-    expect(deliveryClient.listDestinations).not.toHaveBeenCalled();
+    // The one call before Routing is the Overview attention source.
+    await waitFor(() => expect(deliveryClient.listDestinations).toHaveBeenCalledTimes(1));
+    expect(screen.queryByText(strings.destinationsEmpty)).not.toBeInTheDocument();
 
     await user.click(tab(strings.tabRouting));
     expect(await screen.findByText(strings.destinationsEmpty)).toBeInTheDocument();
-    expect(deliveryClient.listDestinations).toHaveBeenCalledTimes(1);
+    expect(deliveryClient.listDestinations).toHaveBeenCalledTimes(2);
   });
 
   it('lists destinations exactly once on a direct #routing load, and not again on re-opening', async () => {
@@ -2273,7 +2323,8 @@ describe('App tabs', () => {
 
       expect(await screen.findByText(strings.deliveryStatusReady)).toBeInTheDocument();
       expect(screen.queryByText(strings.deliveryStatusChecking)).toBeNull();
-      expect(deliveryClient.listDestinations).toHaveBeenCalledTimes(1);
+      // One shared load for Heartbeats and Routing, plus the Overview attention source's own.
+      expect(deliveryClient.listDestinations).toHaveBeenCalledTimes(2);
       expect(deliveryClient.getReadiness).toHaveBeenCalledTimes(1);
     });
 
@@ -2305,7 +2356,8 @@ describe('App tabs', () => {
       expect(
         await within(destinationsSection as HTMLElement).findByText(strings.destinationsLoadError),
       ).toBeInTheDocument();
-      expect(deliveryClient.listDestinations).toHaveBeenCalledTimes(1);
+      // One shared load for Heartbeats and Routing, plus the Overview attention source's own.
+      expect(deliveryClient.listDestinations).toHaveBeenCalledTimes(2);
     });
 
     it('with only deliveryLogEnabled, an Activity visit makes no listDestinations or getReadiness call', async () => {
@@ -2369,6 +2421,7 @@ describe('App tabs', () => {
       const deliveryClient = buildFakeDeliveryClient({
         listDestinations: vi
           .fn()
+          .mockResolvedValueOnce([])
           .mockResolvedValueOnce([destination('ops_discord')])
           .mockResolvedValue([destination('ops_discord', false)]),
         updateDestination: vi.fn().mockResolvedValue(destination('ops_discord', false)),
@@ -2382,19 +2435,26 @@ describe('App tabs', () => {
         />,
       );
 
+      // The Overview attention source consumes the leading [] before any tab is opened.
+      await waitFor(() => expect(deliveryClient.listDestinations).toHaveBeenCalledTimes(1));
       await user.click(tab(strings.tabHeartbeats));
       await screen.findByText(strings.heartbeatsEmpty);
       await user.click(tab(strings.tabRouting));
-      await user.click(await screen.findByRole('button', { name: 'Disable ops_discord' }));
-      // Mounting Destinations, Routes and Heartbeats together made exactly one fetch.
-      expect(deliveryClient.listDestinations).toHaveBeenCalledTimes(1);
+      await chooseRowAction({ user, row: 'ops_discord', name: 'Disable ops_discord' });
+      // Mounting Destinations, Routes and Heartbeats together made exactly one fetch (plus the
+      // Overview attention source's own).
+      expect(deliveryClient.listDestinations).toHaveBeenCalledTimes(2);
       await user.click(screen.getByRole('button', { name: 'Confirm disable ops_discord' }));
 
       // The disable swaps in Enable once the refreshed (disabled) list lands.
-      expect(await screen.findByRole('button', { name: 'Enable ops_discord' })).toBeInTheDocument();
+      await openRowMenu({ user, row: 'ops_discord' });
+      expect(
+        await screen.findByRole('menuitem', { name: 'Enable ops_discord' }),
+      ).toBeInTheDocument();
       expect(deliveryClient.updateDestination).toHaveBeenCalledTimes(1);
-      // One initial load plus the Destinations section's own refresh; Heartbeats adds none.
-      expect(deliveryClient.listDestinations).toHaveBeenCalledTimes(2);
+      // Overview source + one shared initial load + the Destinations section's own refresh;
+      // Heartbeats adds none.
+      expect(deliveryClient.listDestinations).toHaveBeenCalledTimes(3);
     });
 
     it('the open add form tracks a destination mutation: disabling marks its checkbox "(disabled)"', async () => {
@@ -2402,6 +2462,7 @@ describe('App tabs', () => {
       const deliveryClient = buildFakeDeliveryClient({
         listDestinations: vi
           .fn()
+          .mockResolvedValueOnce([])
           .mockResolvedValueOnce([destination('ops_discord')])
           .mockResolvedValue([destination('ops_discord', false)]),
         updateDestination: vi.fn().mockResolvedValue(destination('ops_discord', false)),
@@ -2415,6 +2476,7 @@ describe('App tabs', () => {
         />,
       );
 
+      await waitFor(() => expect(deliveryClient.listDestinations).toHaveBeenCalledTimes(1));
       await user.click(tab(strings.tabHeartbeats));
       await screen.findByText(strings.heartbeatsEmpty);
       const add = await screen.findByRole('button', { name: strings.addHeartbeatAction });
@@ -2426,10 +2488,11 @@ describe('App tabs', () => {
 
       // The mutation happens on the Routing tab, which hides the open add form.
       await user.click(tab(strings.tabRouting));
-      await user.click(await screen.findByRole('button', { name: 'Disable ops_discord' }));
+      await chooseRowAction({ user, row: 'ops_discord', name: 'Disable ops_discord' });
       await user.click(screen.getByRole('button', { name: 'Confirm disable ops_discord' }));
 
-      await screen.findByRole('button', { name: 'Enable ops_discord' });
+      await openRowMenu({ user, row: 'ops_discord' });
+      await screen.findByRole('menuitem', { name: 'Enable ops_discord' });
       await waitFor(() =>
         expect(
           within(form)
@@ -2444,6 +2507,7 @@ describe('App tabs', () => {
       const deliveryClient = buildFakeDeliveryClient({
         listDestinations: vi
           .fn()
+          .mockResolvedValueOnce([])
           .mockResolvedValueOnce([destination('ops_discord')])
           .mockResolvedValue([]),
       });
@@ -2456,17 +2520,18 @@ describe('App tabs', () => {
         />,
       );
 
+      await waitFor(() => expect(deliveryClient.listDestinations).toHaveBeenCalledTimes(1));
       await user.click(tab(strings.tabHeartbeats));
       await screen.findByText(strings.heartbeatsEmpty);
       const add = await screen.findByRole('button', { name: strings.addHeartbeatAction });
       await waitFor(() => expect(add).not.toHaveAttribute('aria-disabled'));
 
       await user.click(tab(strings.tabRouting));
-      await user.click(
-        await screen.findByRole('button', {
-          name: strings.deleteDestination({ name: 'ops_discord' }),
-        }),
-      );
+      await chooseRowAction({
+        user,
+        row: 'ops_discord',
+        name: strings.deleteDestination({ name: 'ops_discord' }),
+      });
       await user.click(
         screen.getByRole('button', {
           name: strings.confirmDeleteDestination({ name: 'ops_discord' }),
@@ -2474,11 +2539,7 @@ describe('App tabs', () => {
       );
 
       await waitFor(() =>
-        expect(
-          screen.queryByRole('button', {
-            name: strings.deleteDestination({ name: 'ops_discord' }),
-          }),
-        ).toBeNull(),
+        expect(screen.queryByRole('button', { name: 'Actions for ops_discord' })).toBeNull(),
       );
       await user.click(tab(strings.tabHeartbeats));
       const addAfter = screen.getByRole('button', { name: strings.addHeartbeatAction });
@@ -2577,13 +2638,13 @@ describe('App delivery refresh after Remove App and binding approval', () => {
         listApps: vi.fn().mockImplementation(() => Promise.resolve([{ ...urls4irlApp }])),
       }),
     });
-    expect(deliveryFetchCounts(deliveryClient)).toEqual([1, 1, 2, 2, 1]);
+    expect(deliveryFetchCounts(deliveryClient)).toEqual([2, 1, 2, 2, 1]);
 
     await removeUrls4irl(user);
 
-    await waitFor(() => expect(deliveryFetchCounts(deliveryClient)).toEqual([2, 2, 3, 3, 2]));
+    await waitFor(() => expect(deliveryFetchCounts(deliveryClient)).toEqual([3, 2, 3, 3, 2]));
     await settle();
-    expect(deliveryFetchCounts(deliveryClient)).toEqual([2, 2, 3, 3, 2]);
+    expect(deliveryFetchCounts(deliveryClient)).toEqual([3, 2, 3, 3, 2]);
   });
 
   it.each([400, 502])('re-requests none of the lists after a %i failure', async (status) => {
@@ -2607,7 +2668,7 @@ describe('App delivery refresh after Remove App and binding approval', () => {
       ),
     ).toBeInTheDocument();
     await settle();
-    expect(deliveryFetchCounts(deliveryClient)).toEqual([1, 1, 2, 2, 1]);
+    expect(deliveryFetchCounts(deliveryClient)).toEqual([2, 1, 2, 2, 1]);
   });
 
   it.each([409, 503])('re-requests all four lists after a %i failure', async (status) => {
@@ -2624,9 +2685,9 @@ describe('App delivery refresh after Remove App and binding approval', () => {
 
     await removeUrls4irl(user);
 
-    await waitFor(() => expect(deliveryFetchCounts(deliveryClient)).toEqual([2, 2, 3, 3, 2]));
+    await waitFor(() => expect(deliveryFetchCounts(deliveryClient)).toEqual([3, 2, 3, 3, 2]));
     await settle();
-    expect(deliveryFetchCounts(deliveryClient)).toEqual([2, 2, 3, 3, 2]);
+    expect(deliveryFetchCounts(deliveryClient)).toEqual([3, 2, 3, 3, 2]);
     expect(personClient.listApps).toHaveBeenCalledTimes(2);
     expect(client.listUsers).toHaveBeenCalledTimes(2);
   });

@@ -18,8 +18,19 @@ import { EditDestinationForm } from './EditDestinationForm';
 import type { EditDestinationSubmission } from './EditDestinationForm';
 import { EditModal } from './EditModal';
 import type { ConfirmStep } from './EditModal';
+import { FillUrlForm } from './FillUrlForm';
+import type { FillSavedOutcome } from './FillUrlForm';
 import type { DestinationsLoadState } from './RoutesSection';
 import { messageOf, withoutKey } from './rowState';
+import {
+  WAITING_DELETE_PREFIX,
+  WAITING_ERROR_PREFIX,
+  WAITING_HEADING_KEY,
+  WAITING_URL_PREFIX,
+  canSetUrlOf,
+  waitingDestinationsOf,
+} from './waitingDestinations';
+import { WaitingDestinations } from './WaitingDestinations';
 import './DestinationsTable.css';
 
 interface DestinationsSectionProps {
@@ -38,6 +49,7 @@ interface DestinationsSectionProps {
 const HEADING_KEY = 'heading';
 const ADD_KEY = 'add';
 const MAX_REFRESH_ATTEMPTS = 3;
+const NOW_TICK_MS = 30_000;
 // Stamped on the edit dialog so a focused element inside it resolves to its destination row.
 const ROW_ID_ATTRIBUTE = 'data-destination-name';
 
@@ -45,6 +57,13 @@ const ROW_ID_ATTRIBUTE = 'data-destination-name';
 interface PendingReveal {
   name: string;
   reveal: SecretRevealState;
+}
+
+/** The status and focus target a fill writes once its dialog has closed. */
+interface FillOutcome {
+  message: string;
+  /** Null when a queued secret reveal owns focus on mount. */
+  focusKey: string | null;
 }
 
 /**
@@ -78,6 +97,18 @@ export function DestinationsSection({
   // True when the dialog that is closing must not restore focus (a live reveal takes it).
   const [skipReturnFocus, setSkipReturnFocus] = useState(false);
   const [adding, setAdding] = useState(false);
+  // The Set URL / Replace URL dialog: a second EditModal with its own state, never shared with edit.
+  const [fillingName, setFillingName] = useState<string | null>(null);
+  // The row as captured at open (adopted forward only by Reload / Replace anyway).
+  const [fillSnapshot, setFillSnapshot] = useState<DestinationSummary | null>(null);
+  const [fillRowGone, setFillRowGone] = useState(false);
+  const [fillDirty, setFillDirty] = useState(false);
+  const [fillRestoreFocus, setFillRestoreFocus] = useState(true);
+  const [fillOutcome, setFillOutcome] = useState<FillOutcome | null>(null);
+  // The polite status; always rendered, written only after the fill dialog has unmounted.
+  const [status, setStatus] = useState('');
+  // Drives the relative "last changed" times; ticks every 30 s and stops on unmount.
+  const [now, setNow] = useState(() => Date.now());
   // Mirrors of state for async callbacks that outlive the render they started in.
   const editingNameRef = useRef<string | null>(null);
   const revealsRef = useRef<Record<string, SecretRevealState>>({});
@@ -88,6 +119,10 @@ export function DestinationsSection({
   const editReturnRef = useRef<HTMLElement | null>(null);
   const firstEditFieldRef = useRef<HTMLInputElement | null>(null);
   const headingRef = useRef<HTMLElement | null>(null);
+  // The fill dialog's focus targets: the opener control to return to and the URL input.
+  const fillReturnRef = useRef<HTMLElement | null>(null);
+  const fillOpenerKeyRef = useRef<string | null>(null);
+  const firstFillFieldRef = useRef<HTMLInputElement | null>(null);
 
   const { registerControl, requestFocus, getControl } = useFocusRegistry();
   const { isBusy: isKeyBusy, exclusive: exclusiveByKey } = useExclusive<string>();
@@ -120,10 +155,26 @@ export function DestinationsSection({
   // effect: the row's reveal mounts (and takes focus) only after Modal's cleanup has lifted
   // `inert` from `#root`.
   useEffect(() => {
-    if (editingName === null && pendingReveal !== null) {
+    if (editingName === null && fillingName === null && pendingReveal !== null) {
       flushPendingReveal();
     }
-  }, [editingName, pendingReveal, flushPendingReveal]);
+  }, [editingName, fillingName, pendingReveal, flushPendingReveal]);
+
+  // The fill's status and focus are written after the dialog has unmounted (Modal lifted `inert`).
+  useEffect(() => {
+    if (fillingName === null && editingName === null && fillOutcome !== null) {
+      setStatus(fillOutcome.message);
+      if (fillOutcome.focusKey !== null) {
+        requestFocus(fillOutcome.focusKey);
+      }
+      setFillOutcome(null);
+    }
+  }, [fillingName, editingName, fillOutcome, requestFocus]);
+
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), NOW_TICK_MS);
+    return () => clearInterval(timer);
+  }, []);
 
   function isBusy({ action, name }: { action: DestinationAction; name: string }): boolean {
     return isKeyBusy(`${action}:${name}`);
@@ -142,20 +193,27 @@ export function DestinationsSection({
     return exclusiveByKey({ key: `${action}:${name}`, work });
   }
 
+  /** Clears both the table's error and the Waiting list's (`waiting:<name>`) for the row. */
   function clearRowError(name: string) {
-    setRowErrors((current) => withoutKey({ record: current, key: name }));
+    setRowErrors((current) =>
+      withoutKey({
+        record: withoutKey({ record: current, key: name }),
+        key: `${WAITING_ERROR_PREFIX}${name}`,
+      }),
+    );
   }
 
   function forgetDestination(name: string) {
     updateReveals((current) => withoutKey({ record: current, key: name }));
     setTestResults((current) => withoutKey({ record: current, key: name }));
-    setRowErrors((current) => withoutKey({ record: current, key: name }));
+    clearRowError(name);
     if (editingNameRef.current === name) {
       setEditor(null);
     }
   }
 
   function handleSendTest(name: string) {
+    setStatus('');
     exclusive({
       action: 'test',
       name,
@@ -187,6 +245,7 @@ export function DestinationsSection({
   }
 
   function handleSetEnabled({ name, enabled }: { name: string; enabled: boolean }) {
+    setStatus('');
     clearRowError(name);
     exclusive({
       action: 'toggle',
@@ -208,10 +267,36 @@ export function DestinationsSection({
     }).catch(() => undefined);
   }
 
-  function handleDelete(name: string) {
+  /**
+   * Deletes a destination. `origin` says which surface's control was used: it keys the failure
+   * (`waiting:<name>` for the Waiting list, the bare name for the table) so a refusal shows once,
+   * and picks the focus target afterwards.
+   */
+  function handleDelete({ name, origin }: { name: string; origin: 'table' | 'waiting' }) {
+    setStatus('');
     clearRowError(name);
-    const index = destinations.findIndex((destination) => destination.name === name);
-    const neighbour = destinations[index + 1] ?? destinations[index - 1];
+    const deleted = destinations.find((destination) => destination.name === name);
+    const waitingCount = deleted?.waitingCount ?? 0;
+    let focusKey: string;
+    if (origin === 'waiting') {
+      // The neighbour comes from the Waiting order captured before the delete.
+      const waiting = waitingDestinationsOf(destinations);
+      const index = waiting.findIndex((destination) => destination.name === name);
+      const neighbour = waiting[index + 1] ?? waiting[index - 1];
+      if (neighbour !== undefined) {
+        // A row without a Set URL control never registers its url key; its delete key always exists.
+        focusKey = canSetUrlOf(neighbour)
+          ? `${WAITING_URL_PREFIX}${neighbour.name}`
+          : `${WAITING_DELETE_PREFIX}${neighbour.name}`;
+      } else {
+        focusKey = destinations.length > 1 ? WAITING_HEADING_KEY : HEADING_KEY;
+      }
+    } else {
+      const index = destinations.findIndex((destination) => destination.name === name);
+      const neighbour = destinations[index + 1] ?? destinations[index - 1];
+      focusKey = neighbour === undefined ? HEADING_KEY : `first:${neighbour.name}`;
+    }
+    const errorKey = origin === 'waiting' ? `${WAITING_ERROR_PREFIX}${name}` : name;
     exclusive({
       action: 'delete',
       name,
@@ -221,11 +306,16 @@ export function DestinationsSection({
           forgetDestination(name);
           await reload();
           onDestinationDeleted?.();
-          requestFocus(neighbour === undefined ? HEADING_KEY : `first:${neighbour.name}`);
+          setStatus(
+            waitingCount > 0
+              ? strings.destinationDeletedDiscarded({ name, count: waitingCount })
+              : strings.destinationDeleted({ name }),
+          );
+          requestFocus(focusKey);
         } catch (rejection: unknown) {
           setRowErrors((current) => ({
             ...current,
-            [name]: messageOf({ rejection, fallback: strings.genericError }),
+            [errorKey]: messageOf({ rejection, fallback: strings.genericError }),
           }));
         }
       },
@@ -233,6 +323,7 @@ export function DestinationsSection({
   }
 
   async function handleAdd({ params, generatedSecret }: AddDestinationSubmission): Promise<void> {
+    setStatus('');
     await client.createDestination(params);
     if (generatedSecret !== null) {
       updateReveals((current) => ({
@@ -336,11 +427,113 @@ export function DestinationsSection({
     if (destination === undefined || hasUnreadableSecrets(destination.secrets)) {
       return;
     }
-    // One editor at a time across add and edit.
+    // One editor at a time across add, edit and fill.
+    setStatus('');
     setAdding(false);
+    closeFill();
     editReturnRef.current = getControl(`edit:${name}`);
     setEditor(name);
     setEditSnapshot(destination);
+  }
+
+  /** Clears every per-dialog fill flag; the close of the fill dialog. */
+  function closeFill() {
+    fillOpenerKeyRef.current = null;
+    setFillingName(null);
+    setFillSnapshot(null);
+    setFillRowGone(false);
+    setFillDirty(false);
+  }
+
+  function openFill({ name, openerKey }: { name: string; openerKey: string }) {
+    const destination = destinations.find((candidate) => candidate.name === name);
+    if (destination === undefined || !canSetUrlOf(destination)) {
+      return;
+    }
+    // One dialog at a time: opening the fill dialog closes Add and Edit.
+    setAdding(false);
+    if (editingNameRef.current !== null) {
+      setEditor(null);
+    }
+    fillOpenerKeyRef.current = openerKey;
+    fillReturnRef.current = getControl(openerKey);
+    setStatus('');
+    setFillOutcome(null);
+    setFillRestoreFocus(true);
+    setFillRowGone(false);
+    setFillDirty(false);
+    setFillSnapshot(destination);
+    setFillingName(name);
+  }
+
+  /**
+   * Awaits one list read to learn whether the saved row is visible, then reloads the shared list
+   * so the table converges. `reload()` resolves true even when its read failed, so the outcome
+   * comes from this separate read.
+   */
+  async function refreshAfterFill({
+    name,
+  }: {
+    name: string;
+  }): Promise<{ refreshed: boolean; rowPresent: boolean }> {
+    let refreshed = true;
+    let rowPresent = false;
+    try {
+      const list = await client.listDestinations();
+      rowPresent = list.some((destination) => destination.name === name);
+    } catch {
+      refreshed = false;
+    }
+    try {
+      for (let attempt = 0; attempt < MAX_REFRESH_ATTEMPTS; attempt += 1) {
+        if (await reload()) {
+          break;
+        }
+      }
+    } catch {
+      refreshed = false;
+    }
+    return { refreshed, rowPresent };
+  }
+
+  async function handleFillSaved({
+    name,
+    outcome,
+  }: {
+    name: string;
+    outcome: FillSavedOutcome;
+  }): Promise<void> {
+    const { saved, secret } = outcome;
+    const { refreshed, rowPresent } = await refreshAfterFill({ name });
+    // Active or disabled comes from the PATCH response, never from the reloaded list.
+    const disabled = saved.state === 'disabled';
+    if (secret !== null) {
+      queueReveal({
+        name,
+        reveal: { secret, previousExpiresAt: null, source: 'fill', disabled },
+      });
+    }
+    const opener = fillOpenerKeyRef.current ?? '';
+    let next: FillOutcome | null = null;
+    if (!refreshed || !rowPresent) {
+      const fromWaiting =
+        opener.startsWith(WAITING_URL_PREFIX) && getControl(WAITING_HEADING_KEY) !== null;
+      next = {
+        message: strings.fillStatusRefreshFailed({ name }),
+        // A queued secret reveal takes focus itself when it mounts; do not fight it.
+        focusKey: secret !== null ? null : fromWaiting ? WAITING_HEADING_KEY : HEADING_KEY,
+      };
+    } else if (secret === null) {
+      next = {
+        message: disabled
+          ? strings.fillStatusDisabled({ name })
+          : strings.fillStatusActive({ name }),
+        focusKey: `first:${name}`,
+      };
+    }
+    setFillRestoreFocus(false);
+    closeFill();
+    setFillOutcome(next);
   }
 
   function handleRotated({ name, dirty }: { name: string; dirty: boolean }) {
@@ -392,6 +585,17 @@ export function DestinationsSection({
     editingName !== null &&
     liveEditing === undefined &&
     editSnapshot !== null;
+  const liveFilling = destinations.find((candidate) => candidate.name === fillingName);
+  const fillBusy = fillingName !== null && isBusy({ action: 'fill', name: fillingName });
+  const fillGone =
+    fillRowGone ||
+    // Not while the save's own reload runs: the row is only briefly absent from the list then.
+    (!fillBusy &&
+      !loading &&
+      error === null &&
+      fillingName !== null &&
+      liveFilling === undefined &&
+      fillSnapshot !== null);
   const editingReveal = editingName === null ? undefined : reveals[editingName];
   const editBusy =
     editingName !== null &&
@@ -421,6 +625,8 @@ export function DestinationsSection({
               setAdding(false);
               requestFocus(ADD_KEY);
             } else {
+              closeFill();
+              setStatus('');
               setAdding(true);
             }
           }}
@@ -437,6 +643,9 @@ export function DestinationsSection({
           }}
         />
       )}
+      <p role="status" aria-live="polite" className="destinations__status">
+        {status}
+      </p>
       {loading && <p className="destinations__status">{strings.destinationsLoading}</p>}
       {!loading && error !== null && (
         <p role="alert" className="destinations__status">
@@ -447,6 +656,17 @@ export function DestinationsSection({
         <p className="destinations__status">{strings.destinationsEmpty}</p>
       )}
       {!loading && destinations.length > 0 && (
+        <WaitingDestinations
+          destinations={destinations}
+          isBusy={isBusy}
+          rowErrors={rowErrors}
+          now={now}
+          registerControl={registerControl}
+          onFillUrl={openFill}
+          onDelete={(name) => handleDelete({ name, origin: 'waiting' })}
+        />
+      )}
+      {!loading && destinations.length > 0 && (
         <DestinationsTable
           destinations={destinations}
           editingName={editingName}
@@ -454,11 +674,13 @@ export function DestinationsSection({
           rowErrors={rowErrors}
           testResults={testResults}
           reveals={reveals}
+          now={now}
           registerControl={registerControl}
           onEdit={openEditor}
+          onFillUrl={openFill}
           onSendTest={handleSendTest}
           onSetEnabled={handleSetEnabled}
-          onDelete={handleDelete}
+          onDelete={(name) => handleDelete({ name, origin: 'table' })}
           onDismissReveal={dismissReveal}
         />
       )}
@@ -510,6 +732,54 @@ export function DestinationsSection({
                 firstFieldRef={firstEditFieldRef}
               />
             </>
+          )
+        }
+      </EditModal>
+      <EditModal
+        open={fillingName !== null}
+        title={
+          fillSnapshot === null
+            ? ''
+            : fillSnapshot.pending
+              ? strings.setUrlFor({ name: fillSnapshot.name })
+              : strings.replaceUrlFor({ name: fillSnapshot.name })
+        }
+        onClose={closeFill}
+        dirty={fillDirty && !fillGone}
+        busy={fillBusy}
+        returnFocusRef={fillReturnRef}
+        fallbackFocusRef={headingRef}
+        initialFocusRef={firstFillFieldRef}
+        rowGone={fillGone}
+        restoreFocus={fillRestoreFocus}
+        ownerRow={
+          fillingName === null ? undefined : { attribute: ROW_ID_ATTRIBUTE, id: fillingName }
+        }
+      >
+        {({ requestClose }) =>
+          fillSnapshot === null ? null : (
+            <FillUrlForm
+              key={fillSnapshot.name}
+              destination={fillSnapshot}
+              now={now}
+              busy={fillBusy}
+              gone={fillGone}
+              run={(work) => exclusive({ action: 'fill', name: fillSnapshot.name, work })}
+              fetchLatest={() => client.getDestination({ name: fillSnapshot.name })}
+              save={(secrets) => client.updateDestination({ name: fillSnapshot.name, secrets })}
+              onStale={() => {
+                reload().catch(() => undefined);
+              }}
+              onRowGone={() => {
+                setFillRowGone(true);
+                reload().catch(() => undefined);
+              }}
+              onAdopt={setFillSnapshot}
+              onSaved={(outcome) => handleFillSaved({ name: fillSnapshot.name, outcome })}
+              onClose={requestClose}
+              onDirtyChange={setFillDirty}
+              firstFieldRef={firstFillFieldRef}
+            />
           )
         }
       </EditModal>

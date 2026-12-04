@@ -6,7 +6,9 @@ import { ApiError } from '../api/client';
 import type { DeliveryApiClient, DestinationSummary } from '../api/deliveryClient';
 import { useDestinations } from '../hooks/useDestinations';
 import { strings } from '../strings';
+import { chooseRowAction, findRowKebab, openRowMenu } from '../test-row-menu';
 import { useTimeZone } from '../test-timezone';
+import { setCompactViewport } from '../test-viewport';
 import { DestinationsSection } from './DestinationsSection';
 
 afterEach(() => {
@@ -67,6 +69,7 @@ function buildClient(overrides: Partial<DeliveryApiClient> = {}): DeliveryApiCli
   return {
     getReadiness: vi.fn(),
     listDestinations: vi.fn().mockResolvedValue([]),
+    getDestination: vi.fn(),
     createDestination: vi.fn(),
     updateDestination: vi.fn().mockResolvedValue(undefined),
     deleteDestination: vi.fn().mockResolvedValue(undefined),
@@ -140,6 +143,10 @@ function renderSection(client: DeliveryApiClient) {
   return render(<SectionHost client={client} />);
 }
 
+function kebabOf(row: string) {
+  return screen.getByRole('button', { name: `Actions for ${row}` });
+}
+
 function button(name: string) {
   return screen.getByRole('button', { name });
 }
@@ -188,6 +195,111 @@ describe('DestinationsSection states', () => {
   });
 });
 
+describe('pending target and change history', () => {
+  it('shows Waiting for a URL instead of a blank target and blocks Test', async () => {
+    const user = userEvent.setup();
+    const client = buildClient({
+      listDestinations: vi.fn().mockResolvedValue([
+        buildDestination({
+          name: 'ops_discord',
+          type: 'discord',
+          config: {},
+          secrets: {},
+          pending: true,
+          state: 'pending',
+          filledBy: null,
+        }),
+      ]),
+    });
+    renderSection(client);
+
+    // The Waiting section's heading carries the same words: the pill is the span.
+    expect(
+      await screen.findByText(strings.destinationWaitingForUrl, { selector: 'span' }),
+    ).toBeInTheDocument();
+    await openRowMenu({ user, row: 'ops_discord' });
+    const trigger = screen.getByRole('menuitem', { name: 'Send test to ops_discord' });
+    expect(trigger).toHaveAttribute('aria-disabled', 'true');
+    expect(trigger).toHaveAccessibleDescription(strings.destinationWaitingForUrl);
+    await user.click(trigger);
+    expect(client.sendTest).not.toHaveBeenCalled();
+  });
+
+  it('shows who last changed the row, with an accessible absolute time', async () => {
+    const client = buildClient({
+      listDestinations: vi
+        .fn()
+        .mockResolvedValue([buildDestination({ name: 'ops', lastChangedBy: 'app' })]),
+    });
+    renderSection(client);
+
+    const time = await screen.findByText(/Last changed by app/);
+    expect(time.tagName).toBe('TIME');
+    expect(time.getAttribute('datetime')).toBe('2026-10-01T00:00:00Z');
+    expect(time.getAttribute('title')).toContain('2026');
+    expect(screen.queryByText(new RegExp(strings.destinationUrlSetByApp))).toBeNull();
+  });
+
+  it('marks a URL the app set', async () => {
+    const client = buildClient({
+      listDestinations: vi
+        .fn()
+        .mockResolvedValue([buildDestination({ name: 'ops', filledBy: 'app' })]),
+    });
+    renderSection(client);
+
+    expect(
+      await screen.findByText(new RegExp(`^${strings.destinationUrlSetByApp}`)),
+    ).toBeInTheDocument();
+  });
+
+  it.each([
+    ['app', 'Disabled by app'],
+    ['operator', 'Disabled by operator'],
+    ['system', 'Disabled by system'],
+    [null, 'Disabled by unknown'],
+  ] as const)('says who disabled the row: %s', async (disabledBy, expected) => {
+    const client = buildClient({
+      listDestinations: vi
+        .fn()
+        .mockResolvedValue([buildDestination({ name: 'ops', enabled: false, disabledBy })]),
+    });
+    renderSection(client);
+
+    expect(await screen.findByText(expected)).toBeInTheDocument();
+  });
+
+  it('reads unknown for an unrecognised last-changed actor', async () => {
+    const client = buildClient({
+      listDestinations: vi
+        .fn()
+        .mockResolvedValue([buildDestination({ name: 'ops', lastChangedBy: null })]),
+    });
+    renderSection(client);
+
+    expect(await screen.findByText(/Last changed by unknown/)).toBeInTheDocument();
+  });
+
+  it('shows Disabled by operator after a disable reload and removes it after enabling', async () => {
+    const user = userEvent.setup();
+    const listDestinations = vi
+      .fn()
+      .mockResolvedValueOnce([buildDestination({ name: 'ops' })])
+      .mockResolvedValueOnce([
+        buildDestination({ name: 'ops', enabled: false, disabledBy: 'operator' }),
+      ])
+      .mockResolvedValue([buildDestination({ name: 'ops' })]);
+    renderSection(buildClient({ listDestinations }));
+
+    await chooseRowAction({ user, row: 'ops', name: 'Disable ops' });
+    await user.click(button('Confirm disable ops'));
+    expect(await screen.findByText('Disabled by operator')).toBeInTheDocument();
+
+    await chooseRowAction({ user, row: 'ops', name: 'Enable ops' });
+    await waitFor(() => expect(screen.queryByText('Disabled by operator')).toBeNull());
+  });
+});
+
 describe('send test', () => {
   it('shows the delivery state and HTTP status in a live region', async () => {
     const user = userEvent.setup();
@@ -212,7 +324,7 @@ describe('send test', () => {
     });
     renderSection(client);
 
-    await user.click(await screen.findByRole('button', { name: 'Send test to ops' }));
+    await chooseRowAction({ user, row: 'ops', name: 'Send test to ops' });
 
     const status = await screen.findByText(strings.testStateDelivered);
     expect(status.closest('[role="status"]')).toHaveTextContent('HTTP 204');
@@ -242,7 +354,7 @@ describe('send test', () => {
     });
     renderSection(client);
 
-    await user.click(await screen.findByRole('button', { name: 'Send test to ops' }));
+    await chooseRowAction({ user, row: 'ops', name: 'Send test to ops' });
 
     const pill = await screen.findByText(strings.testStateDead);
     expect(pill.closest('[role="status"]')).toHaveTextContent('timeout');
@@ -257,8 +369,9 @@ describe('send test', () => {
     });
     renderSection(client);
 
-    await user.click(await screen.findByRole('button', { name: 'Send test to ops' }));
-    const busy = screen.getByRole('button', { name: strings.sendTestToSending });
+    await chooseRowAction({ user, row: 'ops', name: 'Send test to ops' });
+    await openRowMenu({ user, row: 'ops' });
+    const busy = screen.getByRole('menuitem', { name: strings.sendTestToSending });
     expect(busy).toHaveAttribute('aria-disabled', 'true');
     await user.click(busy);
 
@@ -274,7 +387,8 @@ describe('send test', () => {
     });
     renderSection(client);
 
-    const trigger = await screen.findByRole('button', { name: 'Send test to chores_hook' });
+    await openRowMenu({ user, row: 'chores_hook' });
+    const trigger = screen.getByRole('menuitem', { name: 'Send test to chores_hook' });
     expect(trigger).toHaveAttribute('aria-disabled', 'true');
     expect(trigger).not.toBeDisabled();
     expect(trigger).toHaveAccessibleDescription('gone: 410');
@@ -293,7 +407,7 @@ describe('send test', () => {
     });
     renderSection(client);
 
-    await user.click(await screen.findByRole('button', { name: 'Send test to ops' }));
+    await chooseRowAction({ user, row: 'ops', name: 'Send test to ops' });
 
     expect(await screen.findByRole('alert')).toHaveTextContent('destination disabled');
   });
@@ -316,19 +430,17 @@ describe('enable, disable and delete', () => {
       const client = buildClient({ listDestinations });
       renderSection(client);
 
-      await user.click(await screen.findByRole('button', { name: `${verb} ops` }));
+      await chooseRowAction({ user, row: 'ops', name: `${verb} ops` });
 
       const dialog = screen.getByRole('dialog', { name: title });
       expect(within(dialog).getByText(strings.dialogItemDestination)).toBeInTheDocument();
       expect(within(dialog).getByText('ops')).toBeInTheDocument();
-      // Cancel has initial focus and the row keeps all four buttons while the dialog is open.
+      // Cancel has initial focus and the row keeps its kebab while the dialog is open.
       const cancel = within(dialog).getByRole('button', {
         name: strings.cancelActionNamed({ subject: `${verb} ops` }),
       });
       expect(cancel).toHaveFocus();
-      for (const name of ['Send test to ops', 'Edit ops', 'Disable ops', 'Delete ops']) {
-        expect(screen.getByRole('button', { name, hidden: true }), name).toBeVisible();
-      }
+      expect(screen.getByRole('button', { name: 'Actions for ops', hidden: true })).toBeVisible();
 
       await user.click(
         within(dialog).getByRole('button', { name: `Confirm ${verb.toLowerCase()} ops` }),
@@ -346,11 +458,11 @@ describe('enable, disable and delete', () => {
     });
     renderSection(client);
 
-    await user.click(await screen.findByRole('button', { name: 'Delete ops' }));
+    await chooseRowAction({ user, row: 'ops', name: 'Delete ops' });
     await user.keyboard('{Escape}');
 
     expect(screen.queryByRole('dialog')).toBeNull();
-    expect(button('Delete ops')).toHaveFocus();
+    expect(await findRowKebab('ops')).toHaveFocus();
     expect(client.deleteDestination).not.toHaveBeenCalled();
   });
 
@@ -369,18 +481,23 @@ describe('enable, disable and delete', () => {
     });
     renderSection(client);
 
-    await user.click(await screen.findByRole('button', { name: 'Disable ops' }));
+    await chooseRowAction({ user, row: 'ops', name: 'Disable ops' });
     await user.click(button('Confirm disable ops'));
 
-    const busy = screen.getByRole('button', { name: strings.disablingDestination });
+    const kebab = await findRowKebab('ops');
+    expect(kebab).toHaveAttribute('aria-busy', 'true');
+    expect(kebab).toHaveFocus();
+    await openRowMenu({ user, row: 'ops' });
+    const busy = screen.getByRole('menuitem', { name: strings.disablingDestination });
     expect(busy).toHaveAttribute('aria-disabled', 'true');
-    expect(busy).toHaveFocus();
     await user.click(busy);
     expect(client.updateDestination).toHaveBeenCalledTimes(1);
     expect(client.updateDestination).toHaveBeenCalledWith({ name: 'ops', enabled: false });
 
     update.resolve(undefined);
-    await waitFor(() => expect(button('Enable ops')).toHaveFocus());
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Actions for ops' })).toHaveFocus(),
+    );
     // One initial load plus exactly one reload for the mutation.
     expect(listDestinations).toHaveBeenCalledTimes(2);
   });
@@ -394,7 +511,7 @@ describe('enable, disable and delete', () => {
     });
     renderSection(client);
 
-    await user.click(await screen.findByRole('button', { name: 'Enable ops' }));
+    await chooseRowAction({ user, row: 'ops', name: 'Enable ops' });
 
     expect(client.updateDestination).toHaveBeenCalledWith({ name: 'ops', enabled: true });
   });
@@ -412,11 +529,13 @@ describe('enable, disable and delete', () => {
     const client = buildClient({ listDestinations });
     renderSection(client);
 
-    await user.click(await screen.findByRole('button', { name: 'Delete a_one' }));
+    await chooseRowAction({ user, row: 'a_one', name: 'Delete a_one' });
     await user.click(button('Confirm delete a_one'));
-    await waitFor(() => expect(button('Send test to b_two')).toHaveFocus());
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Actions for b_two' })).toHaveFocus(),
+    );
 
-    await user.click(button('Delete b_two'));
+    await chooseRowAction({ user, row: 'b_two', name: 'Delete b_two' });
     await user.click(button('Confirm delete b_two'));
     await waitFor(() =>
       expect(screen.getByRole('heading', { name: strings.destinationsHeading })).toHaveFocus(),
@@ -434,12 +553,12 @@ describe('enable, disable and delete', () => {
     });
     renderSection(client);
 
-    await user.click(await screen.findByRole('button', { name: 'Delete ops' }));
+    await chooseRowAction({ user, row: 'ops', name: 'Delete ops' });
     await user.click(button('Confirm delete ops'));
 
     expect(await screen.findByRole('alert')).toHaveTextContent('destination is in use');
-    expect(button('Delete ops')).toBeInTheDocument();
-    expect(button('Delete ops')).toHaveFocus();
+    expect(await findRowKebab('ops')).toHaveAttribute('data-has-error', 'true');
+    expect(await findRowKebab('ops')).toHaveFocus();
   });
 });
 
@@ -498,16 +617,26 @@ describe('owner column', () => {
   });
 
   it('notes app-owned and unknown rows only, not operator rows', async () => {
+    const user = userEvent.setup();
     await renderOwned();
 
-    // The line under the buttons is the short form, never the long text, and has no `title`.
-    const managedLine = within(rowOf('chores4irl_hook')).getByText(managedInline);
+    // The note is the first line of the row's menu: the short form, never the long text, and
+    // with no `title`. It is not repeated in the row itself.
+    const managedMenu = await openRowMenu({ user, row: 'chores4irl_hook' });
+    const managedLine = within(managedMenu).getByText(managedInline);
     expect(managedLine).not.toHaveAttribute('title');
-    expect(within(rowOf('chores4irl_hook')).queryByText(managedNote)).toBeNull();
-    expect(within(rowOf('mystery')).getByText(strings.ownerUnknownInlineNote)).toBeInTheDocument();
-    expect(within(rowOf('mystery')).queryByText(strings.ownerUnknownNote)).toBeNull();
-    expect(within(rowOf('ops')).queryByText(managedInline)).toBeNull();
-    expect(within(rowOf('ops')).queryByText(strings.ownerUnknownInlineNote)).toBeNull();
+    expect(within(managedMenu).queryByText(managedNote)).toBeNull();
+    expect(within(rowOf('chores4irl_hook')).queryByText(managedInline)).toBeNull();
+    await user.keyboard('{Escape}');
+
+    const unknownMenu = await openRowMenu({ user, row: 'mystery' });
+    expect(within(unknownMenu).getByText(strings.ownerUnknownInlineNote)).toBeInTheDocument();
+    expect(within(unknownMenu).queryByText(strings.ownerUnknownNote)).toBeNull();
+    await user.keyboard('{Escape}');
+
+    const operatorMenu = await openRowMenu({ user, row: 'ops' });
+    expect(within(operatorMenu).queryByText(managedInline)).toBeNull();
+    expect(within(operatorMenu).queryByText(strings.ownerUnknownInlineNote)).toBeNull();
   });
 
   it('repeats the note as the Delete and Disable confirm notice on an app-owned row only', async () => {
@@ -515,22 +644,21 @@ describe('owner column', () => {
     await renderOwned();
 
     const cases = [
-      { trigger: 'Delete chores4irl_hook', note: managedNote },
-      { trigger: 'Disable chores4irl_hook', note: managedNote },
+      { row: 'chores4irl_hook', trigger: 'Delete chores4irl_hook', note: managedNote },
+      { row: 'chores4irl_hook', trigger: 'Disable chores4irl_hook', note: managedNote },
       // An unknown owner is never treated as safe: its confirms warn too.
-      { trigger: 'Delete mystery', note: strings.ownerUnknownNote },
-      { trigger: 'Disable mystery', note: strings.ownerUnknownNote },
+      { row: 'mystery', trigger: 'Delete mystery', note: strings.ownerUnknownNote },
+      { row: 'mystery', trigger: 'Disable mystery', note: strings.ownerUnknownNote },
     ];
-    for (const { trigger, note } of cases) {
-      await user.click(button(trigger));
+    for (const { row, trigger, note } of cases) {
+      await chooseRowAction({ user, row, name: trigger });
       expect(within(screen.getByRole('dialog')).getAllByText(note)).toHaveLength(1);
       await user.click(button(strings.cancelActionNamed({ subject: trigger })));
       expect(screen.queryByRole('dialog')).toBeNull();
     }
-    expect(within(rowOf('chores4irl_hook')).getAllByText(managedInline)).toHaveLength(1);
 
     // The operator's own row confirms with no notice at all.
-    await user.click(button('Delete ops'));
+    await chooseRowAction({ user, row: 'ops', name: 'Delete ops' });
     const dialog = screen.getByRole('dialog');
     expect(within(dialog).getByRole('button', { name: 'Confirm delete ops' })).toBeInTheDocument();
     expect(dialog.querySelector('.modal__notice')).toBeNull();
@@ -549,17 +677,19 @@ describe('owner column', () => {
 
 describe('unreadable secrets', () => {
   it('offers only send-test, disable/enable and delete', async () => {
+    const user = userEvent.setup();
     const client = buildClient({
       listDestinations: vi.fn().mockResolvedValue([buildWebhook({ secrets: { error: '****' } })]),
     });
     renderSection(client);
 
     expect(await screen.findByText(strings.destinationSecretsUnreadable)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /^Edit / })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /^Rotate / })).not.toBeInTheDocument();
-    expect(button('Send test to chores_hook')).toBeInTheDocument();
-    expect(button('Disable chores_hook')).toBeInTheDocument();
-    expect(button('Delete chores_hook')).toBeInTheDocument();
+    await openRowMenu({ user, row: 'chores_hook' });
+    expect(screen.getAllByRole('menuitem').map((item) => item.getAttribute('aria-label'))).toEqual([
+      'Send test to chores_hook',
+      'Disable chores_hook',
+      'Delete chores_hook',
+    ]);
   });
 });
 
@@ -729,9 +859,8 @@ describe('edit destination', () => {
     });
     renderSection(client);
 
-    const trigger = await screen.findByRole('button', { name: 'Edit a_one' });
-    expect(trigger).toHaveAttribute('aria-haspopup', 'dialog');
-    await user.click(trigger);
+    await openRowMenu({ user, row: 'a_one' });
+    await user.click(screen.getByRole('menuitem', { name: 'Edit a_one' }));
 
     const dialog = screen.getByRole('dialog', {
       name: strings.editDestinationNamed({ name: 'a_one' }),
@@ -753,7 +882,7 @@ describe('edit destination', () => {
     });
     renderSection(client);
 
-    await user.click(await screen.findByRole('button', { name: 'Edit ops' }));
+    await chooseRowAction({ user, row: 'ops', name: 'Edit ops' });
     // The dialog's X shares the form Close button's name; the form's is the second.
     await user.click(
       within(screen.getByRole('dialog')).getAllByRole('button', {
@@ -762,7 +891,7 @@ describe('edit destination', () => {
     );
 
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expect(button('Edit ops')).toHaveFocus();
+    expect(kebabOf('ops')).toHaveFocus();
   });
 
   it('asks before discarding typed edits, and treats a reverted edit as clean', async () => {
@@ -774,7 +903,7 @@ describe('edit destination', () => {
     });
     renderSection(client);
 
-    await user.click(await screen.findByRole('button', { name: 'Edit ops' }));
+    await chooseRowAction({ user, row: 'ops', name: 'Edit ops' });
     const topic = screen.getByLabelText(strings.destTopicLabel);
     await user.type(topic, 'x');
     await user.keyboard('{Escape}');
@@ -787,7 +916,7 @@ describe('edit destination', () => {
     await user.type(topic, '{Backspace}');
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expect(button('Edit ops')).toHaveFocus();
+    expect(kebabOf('ops')).toHaveFocus();
     expect(client.updateDestination).not.toHaveBeenCalled();
   });
 
@@ -798,14 +927,14 @@ describe('edit destination', () => {
     });
     renderSection(client);
 
-    await user.click(await screen.findByRole('button', { name: 'Edit ops' }));
+    await chooseRowAction({ user, row: 'ops', name: 'Edit ops' });
     await user.type(screen.getByLabelText(strings.destTopicLabel), '_x');
     await user.keyboard('{Escape}');
     await user.click(button(strings.discardChanges));
 
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(client.updateDestination).not.toHaveBeenCalled();
-    expect(button('Edit ops')).toHaveFocus();
+    expect(kebabOf('ops')).toHaveFocus();
   });
 
   it('shows a notice and disables the form when a refresh removes the edited row', async () => {
@@ -817,8 +946,8 @@ describe('edit destination', () => {
     const client = buildClient({ listDestinations });
     renderSection(client);
 
-    await user.click(await screen.findByRole('button', { name: 'Edit ops' }));
-    await user.click(button('Disable zz'));
+    await chooseRowAction({ user, row: 'ops', name: 'Edit ops' });
+    await chooseRowAction({ user, row: 'zz', name: 'Disable zz' });
     await user.click(button('Confirm disable zz'));
 
     expect(await screen.findByText(strings.editRowGone)).toBeInTheDocument();
@@ -834,12 +963,12 @@ describe('edit destination', () => {
     });
     renderSection(client);
 
-    await user.click(await screen.findByRole('button', { name: 'Edit ops' }));
+    await chooseRowAction({ user, row: 'ops', name: 'Edit ops' });
     await user.click(button('Save ops'));
 
     expect(client.updateDestination).not.toHaveBeenCalled();
     expect(screen.queryByLabelText(strings.destTopicLabel)).not.toBeInTheDocument();
-    await waitFor(() => expect(button('Edit ops')).toHaveFocus());
+    await waitFor(() => expect(kebabOf('ops')).toHaveFocus());
   });
 
   it('sends only the changed config keys and non-empty secrets', async () => {
@@ -855,7 +984,7 @@ describe('edit destination', () => {
     });
     renderSection(client);
 
-    await user.click(await screen.findByRole('button', { name: 'Edit ops' }));
+    await chooseRowAction({ user, row: 'ops', name: 'Edit ops' });
     const token = screen.getByLabelText(strings.destAccessTokenLabel);
     expect(token).toHaveAttribute('placeholder', `**** ${strings.destLeaveBlank}`);
     await user.clear(screen.getByLabelText(strings.destTopicLabel));
@@ -869,7 +998,7 @@ describe('edit destination', () => {
         secrets: undefined,
       }),
     );
-    await waitFor(() => expect(button('Edit ops')).toHaveFocus());
+    await waitFor(() => expect(kebabOf('ops')).toHaveFocus());
   });
 
   it('runs the same validators on edit, including the whitespace rule', async () => {
@@ -879,7 +1008,7 @@ describe('edit destination', () => {
     });
     renderSection(client);
 
-    await user.click(await screen.findByRole('button', { name: 'Edit ops' }));
+    await chooseRowAction({ user, row: 'ops', name: 'Edit ops' });
     await user.type(screen.getByLabelText(strings.destAccessTokenLabel), ' tk_abc');
     await user.click(button('Save ops'));
 
@@ -897,7 +1026,7 @@ describe('edit destination', () => {
     });
     renderSection(client);
 
-    await user.click(await screen.findByRole('button', { name: 'Edit ops' }));
+    await chooseRowAction({ user, row: 'ops', name: 'Edit ops' });
     await user.type(screen.getByLabelText(strings.destTopicLabel), '_x');
     await user.click(button('Save ops'));
 
@@ -920,11 +1049,13 @@ describe('edit destination', () => {
     const client = buildClient({ listDestinations });
     renderSection(client);
 
-    await user.click(await screen.findByRole('button', { name: 'Edit a_one' }));
+    await chooseRowAction({ user, row: 'a_one', name: 'Edit a_one' });
     await user.type(screen.getByLabelText(strings.destTopicLabel), '_typed');
-    await user.click(button('Disable b_two'));
+    await chooseRowAction({ user, row: 'b_two', name: 'Disable b_two' });
     await user.click(button('Confirm disable b_two'));
-    await screen.findByRole('button', { name: 'Enable b_two' });
+    await openRowMenu({ user, row: 'b_two' });
+    await screen.findByRole('menuitem', { name: 'Enable b_two' });
+    await user.keyboard('{Escape}');
 
     expect(screen.getByLabelText(strings.destTopicLabel)).toHaveValue('topic_one_typed');
   });
@@ -946,7 +1077,7 @@ describe('rotate signing secret in a non-UTC zone', () => {
     });
     renderSection(client);
 
-    await user.click(await screen.findByRole('button', { name: 'Edit chores_hook' }));
+    await chooseRowAction({ user, row: 'chores_hook', name: 'Edit chores_hook' });
     await user.click(button('Rotate chores_hook'));
     await user.click(button('Confirm rotate chores_hook'));
 
@@ -975,7 +1106,7 @@ describe('rotate signing secret', () => {
     });
     renderSection(client);
 
-    await user.click(await screen.findByRole('button', { name: 'Edit chores_hook' }));
+    await chooseRowAction({ user, row: 'chores_hook', name: 'Edit chores_hook' });
     await user.click(button('Rotate chores_hook'));
     expect(screen.queryByText(strings.rotateInvalidatesPrevious)).not.toBeInTheDocument();
     await user.click(button('Confirm rotate chores_hook'));
@@ -996,7 +1127,7 @@ describe('rotate signing secret', () => {
     });
     renderSection(client);
 
-    await user.click(await screen.findByRole('button', { name: 'Edit chores_hook' }));
+    await chooseRowAction({ user, row: 'chores_hook', name: 'Edit chores_hook' });
     const urlField = screen.getByLabelText(strings.destWebhookUrlLabel);
     await user.type(urlField, 'https://new.example/hook');
     const trigger = button('Rotate chores_hook');
@@ -1024,7 +1155,7 @@ describe('rotate signing secret', () => {
     });
     renderSection(client);
 
-    await user.click(await screen.findByRole('button', { name: 'Edit chores_hook' }));
+    await chooseRowAction({ user, row: 'chores_hook', name: 'Edit chores_hook' });
     await user.type(screen.getByLabelText(strings.destWebhookUrlLabel), 'https://new.example/hook');
     const trigger = button('Rotate chores_hook');
     await user.click(trigger);
@@ -1050,7 +1181,7 @@ describe('rotate signing secret', () => {
     });
     renderSection(client);
 
-    await user.click(await screen.findByRole('button', { name: 'Edit chores_hook' }));
+    await chooseRowAction({ user, row: 'chores_hook', name: 'Edit chores_hook' });
     await user.click(button('Rotate chores_hook'));
     await user.click(button('Confirm rotate chores_hook'));
     // In flight: the busy control keeps focus, and the dialog cannot be dismissed.
@@ -1073,7 +1204,7 @@ describe('rotate signing secret', () => {
     });
     renderSection(client);
 
-    await user.click(await screen.findByRole('button', { name: 'Edit chores_hook' }));
+    await chooseRowAction({ user, row: 'chores_hook', name: 'Edit chores_hook' });
     await user.selectOptions(screen.getByLabelText(strings.rotateOverlapLabel), '168');
     await user.click(button('Rotate chores_hook'));
     await user.click(button('Confirm rotate chores_hook'));
@@ -1088,7 +1219,7 @@ describe('rotate signing secret', () => {
     });
     renderSection(client);
 
-    await user.click(await screen.findByRole('button', { name: 'Edit chores_hook' }));
+    await chooseRowAction({ user, row: 'chores_hook', name: 'Edit chores_hook' });
     expect(screen.queryByText(strings.rotateInvalidatesPrevious)).not.toBeInTheDocument();
     await user.click(button('Rotate chores_hook'));
 
@@ -1110,7 +1241,7 @@ describe('rotate signing secret', () => {
     });
     renderSection(client);
 
-    await user.click(await screen.findByRole('button', { name: 'Edit chores_hook' }));
+    await chooseRowAction({ user, row: 'chores_hook', name: 'Edit chores_hook' });
     await user.click(button('Rotate chores_hook'));
 
     expect(screen.queryByText(strings.rotateInvalidatesPrevious)).not.toBeInTheDocument();
@@ -1126,7 +1257,7 @@ describe('rotate signing secret', () => {
     });
     renderSection(client);
 
-    await user.click(await screen.findByRole('button', { name: 'Edit chores_hook' }));
+    await chooseRowAction({ user, row: 'chores_hook', name: 'Edit chores_hook' });
     await user.type(screen.getByLabelText(strings.destWebhookUrlLabel), 'https://new.example/hook');
     await user.type(screen.getByLabelText(strings.destSigningSecretLabel), 'x'.repeat(40));
     await user.click(button('Rotate chores_hook'));
@@ -1163,15 +1294,17 @@ describe('rotate signing secret', () => {
     });
     renderSection(client);
 
-    await user.click(await screen.findByRole('button', { name: 'Edit chores_hook' }));
+    await chooseRowAction({ user, row: 'chores_hook', name: 'Edit chores_hook' });
     await user.click(button('Rotate chores_hook'));
     await user.click(button('Confirm rotate chores_hook'));
     await screen.findByText('NEW_SECRET_VALUE');
 
     // A refresh (triggered by disabling another row) leaves the reveal in place.
-    await user.click(button('Disable zz_other'));
+    await chooseRowAction({ user, row: 'zz_other', name: 'Disable zz_other' });
     await user.click(button('Confirm disable zz_other'));
-    await screen.findByRole('button', { name: 'Enable zz_other' });
+    await openRowMenu({ user, row: 'zz_other' });
+    await screen.findByRole('menuitem', { name: 'Enable zz_other' });
+    await user.keyboard('{Escape}');
     expect(screen.getByText('NEW_SECRET_VALUE')).toBeInTheDocument();
 
     // Only dismissing clears it; it does not come back from list data afterwards.
@@ -1194,11 +1327,11 @@ describe('rotate signing secret', () => {
     });
     renderSection(client);
 
-    await user.click(await screen.findByRole('button', { name: 'Edit chores_hook' }));
+    await chooseRowAction({ user, row: 'chores_hook', name: 'Edit chores_hook' });
     await user.click(button('Rotate chores_hook'));
     await user.click(button('Confirm rotate chores_hook'));
     await screen.findByText('NEW_SECRET_VALUE');
-    await user.click(button('Delete chores_hook'));
+    await chooseRowAction({ user, row: 'chores_hook', name: 'Delete chores_hook' });
     await user.click(button('Confirm delete chores_hook'));
 
     await screen.findByText(strings.destinationsEmpty);
@@ -1214,7 +1347,7 @@ describe('rotate signing secret', () => {
     });
     renderSection(client);
 
-    await user.click(await screen.findByRole('button', { name: 'Edit chores_hook' }));
+    await chooseRowAction({ user, row: 'chores_hook', name: 'Edit chores_hook' });
     await user.click(button('Rotate chores_hook'));
     await user.click(button('Confirm rotate chores_hook'));
 
@@ -1242,9 +1375,9 @@ describe('rotate signing secret', () => {
     });
     renderSection(client);
 
-    await user.click(await screen.findByRole('button', { name: 'Edit chores_hook' }));
+    await chooseRowAction({ user, row: 'chores_hook', name: 'Edit chores_hook' });
     // Starts a list refresh that stays in flight.
-    await user.click(button('Disable chores_hook'));
+    await chooseRowAction({ user, row: 'chores_hook', name: 'Disable chores_hook' });
     await user.click(button('Confirm disable chores_hook'));
     await waitFor(() => expect(listDestinations).toHaveBeenCalledTimes(2));
 
@@ -1257,7 +1390,7 @@ describe('rotate signing secret', () => {
     await staleList.promise;
 
     // The clean rotate closed the dialog; reopening and rotating again sees the refreshed config.
-    await user.click(button('Edit chores_hook'));
+    await chooseRowAction({ user, row: 'chores_hook', name: 'Edit chores_hook' });
     await user.click(button('Rotate chores_hook'));
     expect(
       screen.getByText(strings.rotateInvalidatesPrevious, { exact: false }),
@@ -1274,7 +1407,7 @@ describe('rotate signing secret', () => {
     });
     renderSection(client);
 
-    await user.click(await screen.findByRole('button', { name: 'Edit chores_hook' }));
+    await chooseRowAction({ user, row: 'chores_hook', name: 'Edit chores_hook' });
     await user.click(button('Rotate chores_hook'));
     await user.click(button('Confirm rotate chores_hook'));
 
@@ -1292,7 +1425,7 @@ describe('rotate signing secret', () => {
     // Dismissing with the dialog closed returns focus to the row's Edit button.
     await user.click(button(strings.revealDismiss));
     expect(screen.queryByText('NEW_SECRET_VALUE')).not.toBeInTheDocument();
-    await waitFor(() => expect(button('Edit chores_hook')).toHaveFocus());
+    await waitFor(() => expect(kebabOf('chores_hook')).toHaveFocus());
   });
 
   it('a dirty rotate keeps the dialog open with the typed values and the reveal inside it', async () => {
@@ -1305,7 +1438,7 @@ describe('rotate signing secret', () => {
     });
     renderSection(client);
 
-    await user.click(await screen.findByRole('button', { name: 'Edit chores_hook' }));
+    await chooseRowAction({ user, row: 'chores_hook', name: 'Edit chores_hook' });
     await user.type(screen.getByLabelText(strings.destWebhookUrlLabel), 'https://new.example/hook');
     await user.click(button('Rotate chores_hook'));
     await user.click(button('Confirm rotate chores_hook'));
@@ -1326,7 +1459,7 @@ describe('rotate signing secret', () => {
     await user.keyboard('{Escape}');
     await user.click(button(strings.discardChanges));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expect(button('Edit chores_hook')).toHaveFocus();
+    expect(kebabOf('chores_hook')).toHaveFocus();
   });
 
   it('a dirty rotate then Discard moves the undismissed reveal into the row, focused, and it survives', async () => {
@@ -1339,7 +1472,7 @@ describe('rotate signing secret', () => {
     });
     renderSection(client);
 
-    await user.click(await screen.findByRole('button', { name: 'Edit chores_hook' }));
+    await chooseRowAction({ user, row: 'chores_hook', name: 'Edit chores_hook' });
     await user.type(screen.getByLabelText(strings.destWebhookUrlLabel), 'https://new.example/hook');
     await user.click(button('Rotate chores_hook'));
     await user.click(button('Confirm rotate chores_hook'));
@@ -1364,7 +1497,7 @@ describe('rotate signing secret', () => {
     });
     renderSection(client);
 
-    await user.click(await screen.findByRole('button', { name: 'Edit chores_hook' }));
+    await chooseRowAction({ user, row: 'chores_hook', name: 'Edit chores_hook' });
     await user.type(screen.getByLabelText(strings.destWebhookUrlLabel), 'https://new.example/hook');
     await user.click(button('Rotate chores_hook'));
     await user.click(button('Confirm rotate chores_hook'));
@@ -1387,7 +1520,7 @@ describe('rotate signing secret', () => {
     });
     renderSection(client);
 
-    await user.click(await screen.findByRole('button', { name: 'Edit chores_hook' }));
+    await chooseRowAction({ user, row: 'chores_hook', name: 'Edit chores_hook' });
     await user.click(button('Rotate chores_hook'));
     await user.click(button('Confirm rotate chores_hook'));
     await user.type(screen.getByLabelText(strings.destWebhookUrlLabel), 'https://new.example/hook');
@@ -1410,7 +1543,7 @@ describe('rotate signing secret', () => {
     });
     renderSection(client);
 
-    await user.click(await screen.findByRole('button', { name: 'Edit chores_hook' }));
+    await chooseRowAction({ user, row: 'chores_hook', name: 'Edit chores_hook' });
     await user.type(screen.getByLabelText(strings.destWebhookUrlLabel), 'https://new.example/hook');
     await user.click(button('Rotate chores_hook'));
     await user.click(button('Confirm rotate chores_hook'));
@@ -1429,7 +1562,7 @@ describe('rotate signing secret', () => {
     });
     renderSection(client);
 
-    await user.click(await screen.findByRole('button', { name: 'Edit chores_hook' }));
+    await chooseRowAction({ user, row: 'chores_hook', name: 'Edit chores_hook' });
     await user.type(screen.getByLabelText(strings.destWebhookUrlLabel), 'https://new.example/hook');
     await user.click(button('Save chores_hook'));
     await user.click(button('Rotate chores_hook'));
@@ -1451,7 +1584,7 @@ describe('rotate signing secret', () => {
     });
     renderSection(client);
 
-    await user.click(await screen.findByRole('button', { name: 'Edit chores_hook' }));
+    await chooseRowAction({ user, row: 'chores_hook', name: 'Edit chores_hook' });
     await user.click(button('Rotate chores_hook'));
     await user.click(button('Confirm rotate chores_hook'));
 
@@ -1491,6 +1624,893 @@ describe('overlapping refreshes', () => {
 
     await waitFor(() => expect(screen.queryByText('stale_one')).not.toBeInTheDocument());
     expect(screen.getByText('fresh_one')).toBeInTheDocument();
+  });
+});
+
+const FILL_URL = 'https://discord.com/api/webhooks/1/abc';
+
+function buildPendingDiscord(overrides: Partial<DestinationSummary> = {}): DestinationSummary {
+  return buildDestination({
+    name: 'ops_discord',
+    type: 'discord',
+    config: {},
+    secrets: {},
+    pending: true,
+    state: 'pending',
+    filledBy: null,
+    ...overrides,
+  });
+}
+
+function buildPendingWebhook(overrides: Partial<DestinationSummary> = {}): DestinationSummary {
+  return buildWebhook(
+    { secrets: {}, pending: true, state: 'pending', filledBy: null, ...overrides },
+    'hook_one',
+  );
+}
+
+/** A client whose list is the mutable `rows`, with a PATCH that resolves to `saved`. */
+function buildFillClient({
+  rows,
+  saved,
+  overrides = {},
+}: {
+  rows: DestinationSummary[];
+  saved?: DestinationSummary;
+  overrides?: Partial<DeliveryApiClient>;
+}): DeliveryApiClient {
+  return buildClient({
+    listDestinations: vi.fn().mockImplementation(async () => rows),
+    getDestination: vi.fn().mockResolvedValue(rows[0]),
+    updateDestination: vi.fn().mockResolvedValue(saved ?? { ...rows[0], pending: false }),
+    ...overrides,
+  });
+}
+
+/** The role=status reveal box that carries the given destination's secret lead. */
+function revealOf(name: string): HTMLElement {
+  const lead = [
+    strings.revealLeadFilled({ name }),
+    strings.revealLeadAdded({ name }),
+    strings.revealLeadNew({ name }),
+  ];
+  const match = screen
+    .getAllByRole('status')
+    .find((region) => lead.some((text) => region.textContent?.includes(text)));
+  if (match === undefined) {
+    throw new Error(`no secret reveal for ${name}`);
+  }
+  return match;
+}
+
+function patchedSecrets(client: DeliveryApiClient): Record<string, string> {
+  const calls = vi.mocked(client.updateDestination).mock.calls;
+  const secrets = calls[0]?.[0].secrets;
+  return secrets ?? {};
+}
+
+describe('fill dialog (Set URL / Replace URL)', () => {
+  it('fills a pending Discord row with the trimmed URL and announces it active', async () => {
+    const user = userEvent.setup();
+    const row = buildPendingDiscord();
+    const saved = {
+      ...row,
+      pending: false,
+      state: 'active' as const,
+      filledBy: 'operator' as const,
+    };
+    const client = buildFillClient({ rows: [row], saved });
+    renderSection(client);
+
+    await chooseRowAction({ user, row: 'ops_discord', name: 'Set URL for ops_discord' });
+    expect(screen.getByText(strings.fillNoticeWaiting)).toBeVisible();
+    expect(screen.queryByText(strings.fillNoticeDisabled)).toBeNull();
+    const input = screen.getByLabelText(strings.destDiscordUrlLabel);
+    expect(input).toHaveAttribute('type', 'password');
+    expect(input).toHaveFocus();
+    await user.type(input, `  ${FILL_URL}  `);
+    await user.click(screen.getByRole('button', { name: strings.fillSaveAction }));
+
+    await waitFor(() => expect(client.updateDestination).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(client.updateDestination).mock.calls[0]?.[0]).toEqual({
+      name: 'ops_discord',
+      secrets: { webhook_url: FILL_URL },
+    });
+    expect(
+      await screen.findByText(strings.fillStatusActive({ name: 'ops_discord' })),
+    ).toBeVisible();
+    await waitFor(() => expect(kebabOf('ops_discord')).toHaveFocus());
+  });
+
+  it('blocks an empty or invalid URL before any request and focuses the input', async () => {
+    const user = userEvent.setup();
+    const client = buildFillClient({ rows: [buildPendingDiscord()] });
+    renderSection(client);
+
+    await chooseRowAction({ user, row: 'ops_discord', name: 'Set URL for ops_discord' });
+    const input = screen.getByLabelText(strings.destDiscordUrlLabel);
+    await user.type(input, '   ');
+    await user.click(screen.getByRole('button', { name: strings.fillSaveAction }));
+
+    const alert = screen.getByText(strings.fillUrlRequired);
+    expect(alert).toHaveAttribute('role', 'alert');
+    expect(input).toHaveFocus();
+    expect(input).toHaveAttribute('aria-invalid', 'true');
+    expect(input.getAttribute('aria-describedby')).toBe(alert.id);
+
+    await user.clear(input);
+    await user.type(input, 'http://insecure.example');
+    await user.click(screen.getByRole('button', { name: strings.fillSaveAction }));
+    expect(
+      screen.getByText(strings.invalidHttpsUrl({ label: strings.destDiscordUrlLabel })),
+    ).toBeVisible();
+    expect(client.getDestination).not.toHaveBeenCalled();
+    expect(client.updateDestination).not.toHaveBeenCalled();
+  });
+
+  it('sends a generated signing secret for a pending webhook and reveals it holding focus', async () => {
+    const user = userEvent.setup();
+    const row = buildPendingWebhook();
+    const client = buildFillClient({ rows: [row] });
+    renderSection(client);
+
+    await chooseRowAction({ user, row: 'hook_one', name: 'Set URL for hook_one' });
+    await user.type(screen.getByLabelText(strings.destWebhookUrlLabel), 'https://hook.example/x');
+    expect(screen.queryByText(strings.revealLeadFilled({ name: 'hook_one' }))).toBeNull();
+    await user.click(screen.getByRole('button', { name: strings.fillSaveAction }));
+
+    await screen.findByText(strings.revealLeadFilled({ name: 'hook_one' }));
+    await waitFor(() => expect(revealOf('hook_one')).toHaveFocus());
+    const secrets = patchedSecrets(client);
+    expect(Object.keys(secrets).sort()).toEqual(['signing_secret', 'url']);
+    expect(screen.queryByText(strings.fillStatusActive({ name: 'hook_one' }))).toBeNull();
+    expect(screen.queryByText(strings.revealLeadAdded({ name: 'hook_one' }))).toBeNull();
+  });
+
+  it('replaces a filled webhook URL without a signing secret and shows the no-overlap hint', async () => {
+    const user = userEvent.setup();
+    const client = buildFillClient({ rows: [buildWebhook()] });
+    renderSection(client);
+
+    await chooseRowAction({ user, row: 'chores_hook', name: 'Replace URL for chores_hook' });
+    expect(screen.getByText(strings.fillSigningSecretHint)).toBeVisible();
+    await user.type(screen.getByLabelText(strings.destWebhookUrlLabel), 'https://new.example/y');
+    await user.click(screen.getByRole('button', { name: strings.fillSaveAction }));
+
+    await waitFor(() => expect(client.updateDestination).toHaveBeenCalledTimes(1));
+    expect(Object.keys(patchedSecrets(client))).toEqual(['url']);
+  });
+
+  it('rejects a blank or short required signing secret on a pending webhook', async () => {
+    const user = userEvent.setup();
+    const client = buildFillClient({ rows: [buildPendingWebhook()] });
+    renderSection(client);
+
+    await chooseRowAction({ user, row: 'hook_one', name: 'Set URL for hook_one' });
+    await user.type(screen.getByLabelText(strings.destWebhookUrlLabel), 'https://hook.example/x');
+    const secret = screen.getByLabelText(strings.destSigningSecretLabel);
+    await user.clear(secret);
+    await user.click(screen.getByRole('button', { name: strings.fillSaveAction }));
+    expect(secret).toHaveFocus();
+    expect(secret).toHaveAttribute('aria-invalid', 'true');
+
+    await user.type(secret, 'short');
+    await user.click(screen.getByRole('button', { name: strings.fillSaveAction }));
+    expect(screen.getByText(strings.invalidSigningSecret)).toHaveAttribute('role', 'alert');
+    expect(client.getDestination).not.toHaveBeenCalled();
+  });
+
+  it('warns instead of overwriting a row that changed, then reloads or replaces', async () => {
+    const user = userEvent.setup();
+    const row = buildPendingDiscord();
+    const changed = {
+      ...row,
+      lastChangedAt: '2026-10-02T00:00:00Z',
+      lastChangedBy: 'operator' as const,
+    };
+    const client = buildFillClient({ rows: [row] });
+    vi.mocked(client.getDestination).mockResolvedValue(changed);
+    renderSection(client);
+
+    await chooseRowAction({ user, row: 'ops_discord', name: 'Set URL for ops_discord' });
+    await user.type(screen.getByLabelText(strings.destDiscordUrlLabel), FILL_URL);
+    await user.click(screen.getByRole('button', { name: strings.fillSaveAction }));
+
+    const warning = await screen.findByRole('alert');
+    expect(warning).toHaveTextContent(/This destination changed while the dialog was open/);
+    await waitFor(() => expect(warning).toHaveFocus());
+    expect(warning).toHaveTextContent('An operator changed it at');
+    expect(client.updateDestination).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: strings.fillSaveAction })).toBeNull();
+    expect(screen.getByLabelText(strings.destDiscordUrlLabel)).toHaveAttribute('readonly');
+    await waitFor(() => expect(client.listDestinations).toHaveBeenCalledTimes(2));
+
+    await user.click(screen.getByRole('button', { name: strings.fillReloadAction }));
+    const input = screen.getByLabelText(strings.destDiscordUrlLabel);
+    await waitFor(() => expect(input).toHaveFocus());
+    expect(input).toHaveValue('');
+    expect(screen.queryByText(/This destination changed/)).toBeNull();
+
+    // The adopted baseline: an unchanged row now saves without a warning.
+    await user.type(input, FILL_URL);
+    await user.click(screen.getByRole('button', { name: strings.fillSaveAction }));
+    await waitFor(() => expect(client.updateDestination).toHaveBeenCalledTimes(1));
+  });
+
+  it('Replace anyway sends the typed values once; a failure re-enables plain Save', async () => {
+    const user = userEvent.setup();
+    const row = buildPendingDiscord();
+    const changed = { ...row, lastChangedAt: '2026-10-02T00:00:00Z' };
+    const client = buildFillClient({ rows: [row] });
+    vi.mocked(client.getDestination).mockResolvedValue(changed);
+    vi.mocked(client.updateDestination)
+      .mockRejectedValueOnce(new ApiError({ status: 500, message: 'boom' }))
+      .mockResolvedValue({ ...changed, pending: false });
+    renderSection(client);
+
+    await chooseRowAction({ user, row: 'ops_discord', name: 'Set URL for ops_discord' });
+    await user.type(screen.getByLabelText(strings.destDiscordUrlLabel), FILL_URL);
+    await user.click(screen.getByRole('button', { name: strings.fillSaveAction }));
+    await user.click(await screen.findByRole('button', { name: strings.fillReplaceAnywayAction }));
+
+    expect(await screen.findByText('boom')).toHaveAttribute('role', 'alert');
+    expect(screen.queryByText(/This destination changed/)).toBeNull();
+    expect(screen.getByLabelText(strings.destDiscordUrlLabel)).toHaveValue(FILL_URL);
+    expect(client.updateDestination).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole('button', { name: strings.fillSaveAction }));
+    await waitFor(() => expect(client.updateDestination).toHaveBeenCalledTimes(2));
+    expect(screen.queryByText(/This destination changed/)).toBeNull();
+  });
+
+  it('shows the row-gone notice when the refetch answers 404', async () => {
+    const user = userEvent.setup();
+    const client = buildFillClient({ rows: [buildPendingDiscord()] });
+    vi.mocked(client.getDestination).mockRejectedValue(
+      new ApiError({ status: 404, message: 'missing' }),
+    );
+    renderSection(client);
+
+    await chooseRowAction({ user, row: 'ops_discord', name: 'Set URL for ops_discord' });
+    await user.type(screen.getByLabelText(strings.destDiscordUrlLabel), FILL_URL);
+    await user.click(screen.getByRole('button', { name: strings.fillSaveAction }));
+
+    const notice = await screen.findByText(strings.editRowGone);
+    await waitFor(() => expect(notice).toHaveFocus());
+    expect(screen.getByRole('button', { name: strings.closeAction })).toBeVisible();
+    expect(client.updateDestination).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: strings.fillSaveAction })).toBeNull();
+    expect(screen.queryByRole('button', { name: strings.fillReloadAction })).toBeNull();
+  });
+
+  it('Reload that answers 404 enters row-gone; a non-404 Reload failure keeps the warning', async () => {
+    const user = userEvent.setup();
+    const row = buildPendingDiscord();
+    const changed = { ...row, lastChangedAt: '2026-10-02T00:00:00Z' };
+    const client = buildFillClient({ rows: [row] });
+    vi.mocked(client.getDestination)
+      .mockResolvedValueOnce(changed)
+      .mockRejectedValueOnce(new ApiError({ status: 500, message: 'reload down' }))
+      .mockRejectedValueOnce(new ApiError({ status: 404, message: 'missing' }));
+    renderSection(client);
+
+    await chooseRowAction({ user, row: 'ops_discord', name: 'Set URL for ops_discord' });
+    await user.type(screen.getByLabelText(strings.destDiscordUrlLabel), FILL_URL);
+    await user.click(screen.getByRole('button', { name: strings.fillSaveAction }));
+    await user.click(await screen.findByRole('button', { name: strings.fillReloadAction }));
+
+    expect(await screen.findByText('reload down')).toHaveAttribute('role', 'alert');
+    expect(screen.getByText(/This destination changed/)).toBeVisible();
+    expect(screen.getByRole('button', { name: strings.fillReloadAction })).toHaveFocus();
+
+    await user.click(screen.getByRole('button', { name: strings.fillReloadAction }));
+    const notice = await screen.findByText(strings.editRowGone);
+    await waitFor(() => expect(notice).toHaveFocus());
+    expect(screen.getByRole('button', { name: strings.closeAction })).toBeVisible();
+    expect(screen.queryByRole('button', { name: strings.fillReloadAction })).toBeNull();
+    expect(screen.queryByRole('button', { name: strings.fillReplaceAnywayAction })).toBeNull();
+  });
+
+  it('shows the error status when the saved row is missing from the reloaded list', async () => {
+    const user = userEvent.setup();
+    const row = buildPendingDiscord();
+    const client = buildFillClient({ rows: [row] });
+    const { rerender } = renderSection(client);
+
+    await chooseRowAction({ user, row: 'ops_discord', name: 'Set URL for ops_discord' });
+    await user.type(screen.getByLabelText(strings.destDiscordUrlLabel), FILL_URL);
+    vi.mocked(client.listDestinations).mockResolvedValue([buildDestination({ name: 'other' })]);
+    await user.click(screen.getByRole('button', { name: strings.fillSaveAction }));
+
+    expect(
+      await screen.findByText(strings.fillStatusRefreshFailed({ name: 'ops_discord' })),
+    ).toBeVisible();
+    expect(screen.queryByText(strings.fillStatusActive({ name: 'ops_discord' }))).toBeNull();
+    const heading = screen.getByRole('heading', { name: strings.destinationsHeading });
+    await waitFor(() => expect(heading).toHaveFocus());
+
+    // The row coming back on a later reload mounts without stealing focus from the heading.
+    vi.mocked(client.listDestinations).mockResolvedValue([row]);
+    rerender(<SectionHost client={client} refreshSignal={1} />);
+    await screen.findByRole('button', { name: 'Actions for ops_discord' });
+    expect(kebabOf('ops_discord')).not.toHaveFocus();
+    expect(heading).toHaveFocus();
+  });
+
+  it('reveals the secret of a disabled webhook with the stays-disabled note and no status', async () => {
+    const user = userEvent.setup();
+    const row = buildPendingWebhook({ enabled: false, state: 'disabled' });
+    const saved = { ...row, pending: false, state: 'disabled' as const };
+    const client = buildFillClient({ rows: [row], saved });
+    renderSection(client);
+
+    await chooseRowAction({ user, row: 'hook_one', name: 'Set URL for hook_one' });
+    await user.type(screen.getByLabelText(strings.destWebhookUrlLabel), 'https://hook.example/x');
+    await user.click(screen.getByRole('button', { name: strings.fillSaveAction }));
+
+    expect(
+      await screen.findByText(strings.revealFilledDisabledNote({ name: 'hook_one' })),
+    ).toBeVisible();
+    expect(screen.queryByText(strings.fillStatusDisabled({ name: 'hook_one' }))).toBeNull();
+    expect(screen.queryByText(strings.fillStatusActive({ name: 'hook_one' }))).toBeNull();
+  });
+
+  it('keeps the generated secret when a stale webhook is still pending', async () => {
+    const user = userEvent.setup();
+    const row = buildPendingWebhook();
+    const changed = { ...row, lastChangedAt: '2026-10-02T00:00:00Z' };
+    const client = buildFillClient({ rows: [row] });
+    vi.mocked(client.getDestination).mockResolvedValue(changed);
+    renderSection(client);
+
+    await chooseRowAction({ user, row: 'hook_one', name: 'Set URL for hook_one' });
+    await user.type(screen.getByLabelText(strings.destWebhookUrlLabel), 'https://hook.example/x');
+    await user.click(screen.getByRole('button', { name: strings.fillSaveAction }));
+    await user.click(await screen.findByRole('button', { name: strings.fillReplaceAnywayAction }));
+
+    await waitFor(() => expect(client.updateDestination).toHaveBeenCalledTimes(1));
+    expect(Object.keys(patchedSecrets(client)).sort()).toEqual(['signing_secret', 'url']);
+  });
+
+  it('treats a PATCH 404 like a refetch 404', async () => {
+    const user = userEvent.setup();
+    const client = buildFillClient({ rows: [buildPendingDiscord()] });
+    vi.mocked(client.updateDestination).mockRejectedValue(
+      new ApiError({ status: 404, message: 'missing' }),
+    );
+    renderSection(client);
+
+    await chooseRowAction({ user, row: 'ops_discord', name: 'Set URL for ops_discord' });
+    await user.type(screen.getByLabelText(strings.destDiscordUrlLabel), FILL_URL);
+    await user.click(screen.getByRole('button', { name: strings.fillSaveAction }));
+
+    const notice = await screen.findByText(strings.editRowGone);
+    expect(notice).toHaveAttribute('role', 'alert');
+    await waitFor(() => expect(notice).toHaveFocus());
+    expect(client.updateDestination).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('button', { name: strings.closeAction })).toBeVisible();
+    expect(screen.queryByRole('button', { name: strings.fillSaveAction })).toBeNull();
+    expect(screen.queryByRole('button', { name: strings.fillReloadAction })).toBeNull();
+    expect(screen.queryByRole('button', { name: strings.fillReplaceAnywayAction })).toBeNull();
+    await waitFor(() => expect(client.listDestinations).toHaveBeenCalledTimes(2));
+  });
+
+  it('keeps the typed URL after a server error and focus on the submit button', async () => {
+    const user = userEvent.setup();
+    const client = buildFillClient({ rows: [buildPendingDiscord()] });
+    vi.mocked(client.updateDestination).mockRejectedValue(
+      new ApiError({ status: 400, message: 'bad url' }),
+    );
+    renderSection(client);
+
+    await chooseRowAction({ user, row: 'ops_discord', name: 'Set URL for ops_discord' });
+    await user.type(screen.getByLabelText(strings.destDiscordUrlLabel), FILL_URL);
+    await user.click(screen.getByRole('button', { name: strings.fillSaveAction }));
+
+    expect(await screen.findByText('bad url')).toHaveAttribute('role', 'alert');
+    expect(await screen.findAllByRole('alert')).toHaveLength(1);
+    expect(screen.getByLabelText(strings.destDiscordUrlLabel)).toHaveValue(FILL_URL);
+    expect(screen.getByRole('button', { name: strings.fillSaveAction })).toHaveFocus();
+  });
+
+  it('shows the generic error and sends no PATCH when the refetch fails', async () => {
+    const user = userEvent.setup();
+    const client = buildFillClient({ rows: [buildPendingDiscord()] });
+    vi.mocked(client.getDestination).mockRejectedValue(
+      new ApiError({ status: 500, message: 'down' }),
+    );
+    renderSection(client);
+
+    await chooseRowAction({ user, row: 'ops_discord', name: 'Set URL for ops_discord' });
+    await user.type(screen.getByLabelText(strings.destDiscordUrlLabel), FILL_URL);
+    await user.click(screen.getByRole('button', { name: strings.fillSaveAction }));
+
+    expect(await screen.findByText('down')).toHaveAttribute('role', 'alert');
+    expect(client.updateDestination).not.toHaveBeenCalled();
+  });
+
+  it('is busy while in flight: submit aria-disabled and Escape does not close', async () => {
+    const user = userEvent.setup();
+    const pendingFetch = deferred<DestinationSummary>();
+    const row = buildPendingDiscord();
+    const client = buildFillClient({ rows: [row] });
+    vi.mocked(client.getDestination).mockReturnValue(pendingFetch.promise);
+    renderSection(client);
+
+    await chooseRowAction({ user, row: 'ops_discord', name: 'Set URL for ops_discord' });
+    await user.type(screen.getByLabelText(strings.destDiscordUrlLabel), FILL_URL);
+    await user.click(screen.getByRole('button', { name: strings.fillSaveAction }));
+
+    const submit = await screen.findByRole('button', { name: strings.savingDestination });
+    expect(submit).toHaveAttribute('aria-disabled', 'true');
+    const backdrop = screen.getByRole('dialog').closest('.modal__backdrop');
+    expect(backdrop).not.toBeNull();
+    await user.keyboard('{Escape}');
+    await user.click(backdrop as HTMLElement);
+    await user.click(screen.getByRole('button', { name: strings.cancelAction }));
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(screen.queryByText(strings.discardChangesMessage)).toBeNull();
+    await user.click(submit);
+    expect(client.getDestination).toHaveBeenCalledTimes(1);
+
+    pendingFetch.resolve(row);
+    await waitFor(() => expect(client.updateDestination).toHaveBeenCalledTimes(1));
+  });
+
+  it('says a disabled row stays disabled, read from the PATCH response', async () => {
+    const user = userEvent.setup();
+    const row = buildPendingDiscord({ enabled: false, state: 'disabled' });
+    const saved = { ...row, pending: false, state: 'disabled' as const };
+    const client = buildFillClient({ rows: [row], saved });
+    renderSection(client);
+
+    await chooseRowAction({ user, row: 'ops_discord', name: 'Set URL for ops_discord' });
+    expect(screen.getByText(strings.fillNoticeDisabled)).toBeVisible();
+    expect(strings.fillNoticeDisabled).not.toMatch(/delivers them/);
+    expect(screen.queryByText(strings.fillNoticeWaiting)).toBeNull();
+    await user.type(screen.getByLabelText(strings.destDiscordUrlLabel), FILL_URL);
+    await user.click(screen.getByRole('button', { name: strings.fillSaveAction }));
+
+    const status = await screen.findByText(strings.fillStatusDisabled({ name: 'ops_discord' }));
+    expect(status).toBeVisible();
+    expect(screen.queryByText(strings.fillStatusActive({ name: 'ops_discord' }))).toBeNull();
+    expect(status.textContent).not.toMatch(/delivers them/);
+  });
+
+  it('shows an error status and focuses the heading when the post-save list read fails', async () => {
+    const user = userEvent.setup();
+    const row = buildPendingDiscord();
+    const client = buildFillClient({ rows: [row] });
+    renderSection(client);
+
+    await chooseRowAction({ user, row: 'ops_discord', name: 'Set URL for ops_discord' });
+    await user.type(screen.getByLabelText(strings.destDiscordUrlLabel), FILL_URL);
+    vi.mocked(client.listDestinations).mockRejectedValue(
+      new ApiError({ status: 502, message: 'bad gw' }),
+    );
+    await user.click(screen.getByRole('button', { name: strings.fillSaveAction }));
+
+    expect(
+      await screen.findByText(strings.fillStatusRefreshFailed({ name: 'ops_discord' })),
+    ).toBeVisible();
+    expect(screen.queryByText(strings.fillStatusActive({ name: 'ops_discord' }))).toBeNull();
+    await waitFor(() =>
+      expect(screen.getByRole('heading', { name: strings.destinationsHeading })).toHaveFocus(),
+    );
+    // The row stays mounted (the last list is kept) and never takes focus afterwards.
+    expect(kebabOf('ops_discord')).not.toHaveFocus();
+  });
+
+  it('returns focus to the opener on Cancel, Escape and after an error', async () => {
+    const user = userEvent.setup();
+    const client = buildFillClient({ rows: [buildPendingDiscord()] });
+    vi.mocked(client.updateDestination).mockRejectedValue(
+      new ApiError({ status: 400, message: 'bad url' }),
+    );
+    renderSection(client);
+
+    const open = () =>
+      chooseRowAction({ user, row: 'ops_discord', name: 'Set URL for ops_discord' });
+    await open();
+    await user.click(screen.getByRole('button', { name: strings.cancelAction }));
+    await waitFor(() => expect(kebabOf('ops_discord')).toHaveFocus());
+
+    await open();
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(kebabOf('ops_discord')).toHaveFocus());
+
+    await open();
+    await user.type(screen.getByLabelText(strings.destDiscordUrlLabel), FILL_URL);
+    await user.click(screen.getByRole('button', { name: strings.fillSaveAction }));
+    await screen.findByText('bad url');
+    await user.click(screen.getByRole('button', { name: strings.cancelAction }));
+    await user.click(screen.getByRole('button', { name: strings.discardChanges }));
+    await waitFor(() => expect(kebabOf('ops_discord')).toHaveFocus());
+  });
+
+  it('guards a typed URL but not an untouched pre-filled signing secret', async () => {
+    const user = userEvent.setup();
+    const client = buildFillClient({ rows: [buildPendingWebhook()] });
+    renderSection(client);
+
+    await chooseRowAction({ user, row: 'hook_one', name: 'Set URL for hook_one' });
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    await chooseRowAction({ user, row: 'hook_one', name: 'Set URL for hook_one' });
+    await user.type(screen.getByLabelText(strings.destWebhookUrlLabel), 'h');
+    await user.keyboard('{Escape}');
+    expect(screen.getByText(strings.discardChangesMessage)).toBeVisible();
+  });
+
+  it('re-derives a webhook that became filled: optional blank secret, announced, sent only if typed', async () => {
+    const user = userEvent.setup();
+    const row = buildPendingWebhook();
+    const filled = buildWebhook(
+      { lastChangedAt: '2026-10-02T00:00:00Z', lastChangedBy: 'app', ownerAppId: 'chores' },
+      'hook_one',
+    );
+    const client = buildFillClient({ rows: [row] });
+    vi.mocked(client.getDestination).mockResolvedValue(filled);
+    renderSection(client);
+
+    await chooseRowAction({ user, row: 'hook_one', name: 'Set URL for hook_one' });
+    await user.type(screen.getByLabelText(strings.destWebhookUrlLabel), 'https://hook.example/x');
+    await user.click(screen.getByRole('button', { name: strings.fillSaveAction }));
+    const warning = await screen.findByText(/This destination changed/);
+    expect(warning).toHaveTextContent('The app (chores)');
+    const optionalSecret = screen.getByLabelText(
+      strings.fillOptionalLabel({ label: strings.destSigningSecretLabel }),
+    );
+    expect(optionalSecret).toHaveValue('');
+    expect(optionalSecret).toHaveAttribute('readonly');
+
+    await user.click(screen.getByRole('button', { name: strings.fillReplaceAnywayAction }));
+    await waitFor(() => expect(client.updateDestination).toHaveBeenCalledTimes(1));
+    expect(Object.keys(patchedSecrets(client))).toEqual(['url']);
+  });
+
+  it('retitles and announces on Reload when the app has since set a URL', async () => {
+    const user = userEvent.setup();
+    const row = buildPendingWebhook();
+    const filled = buildWebhook({ lastChangedAt: '2026-10-02T00:00:00Z' }, 'hook_one');
+    const client = buildFillClient({ rows: [row] });
+    vi.mocked(client.getDestination).mockResolvedValue(filled);
+    renderSection(client);
+
+    await chooseRowAction({ user, row: 'hook_one', name: 'Set URL for hook_one' });
+    await user.type(screen.getByLabelText(strings.destWebhookUrlLabel), 'https://hook.example/x');
+    await user.click(screen.getByRole('button', { name: strings.fillSaveAction }));
+    await user.click(await screen.findByRole('button', { name: strings.fillReloadAction }));
+
+    expect(await screen.findByText(strings.fillModeNowFilled)).toBeVisible();
+    expect(
+      screen.getByRole('dialog', { name: strings.replaceUrlFor({ name: 'hook_one' }) }),
+    ).toBeVisible();
+  });
+
+  it('offers Set/Replace URL for Discord and webhook rows only, in the compact layout too', async () => {
+    const user = userEvent.setup();
+    const client = buildFillClient({
+      rows: [buildPendingDiscord(), buildWebhook(), buildDestination({ name: 'family_ntfy' })],
+    });
+    renderSection(client);
+
+    await openRowMenu({ user, row: 'ops_discord' });
+    expect(screen.getByRole('menuitem', { name: 'Set URL for ops_discord' })).toBeVisible();
+    await user.keyboard('{Escape}');
+    await openRowMenu({ user, row: 'chores_hook' });
+    expect(screen.getByRole('menuitem', { name: 'Replace URL for chores_hook' })).toBeVisible();
+    await user.keyboard('{Escape}');
+    await openRowMenu({ user, row: 'family_ntfy' });
+    expect(screen.queryByRole('menuitem', { name: /URL for/ })).toBeNull();
+    expect(screen.getAllByRole('menuitem').length).toBeGreaterThan(0);
+    await user.keyboard('{Escape}');
+
+    cleanup();
+    setCompactViewport(true);
+    renderSection(client);
+    const kebab = await screen.findByRole('button', { name: 'Actions for ops_discord' });
+    await user.click(kebab);
+    await user.click(screen.getByRole('menuitem', { name: 'Set URL for ops_discord' }));
+    await user.click(screen.getByRole('button', { name: strings.cancelAction }));
+    await waitFor(() => expect(kebab).toHaveFocus());
+    await user.click(screen.getByRole('button', { name: 'Actions for family_ntfy' }));
+    expect(screen.queryByRole('menuitem', { name: /URL for/ })).toBeNull();
+  });
+});
+
+describe('fill dialog: guards, isolation and cleanup', () => {
+  it('shows the Replace URL item for a filled row in the compact layout', async () => {
+    const user = userEvent.setup();
+    setCompactViewport(true);
+    const client = buildFillClient({ rows: [buildWebhook()] });
+    renderSection(client);
+
+    await openRowMenu({ user, row: 'chores_hook' });
+    expect(screen.getByRole('menuitem', { name: 'Replace URL for chores_hook' })).toBeVisible();
+    expect(screen.queryByRole('menuitem', { name: 'Set URL for chores_hook' })).toBeNull();
+  });
+
+  it('prompts on Escape after only the signing secret is edited', async () => {
+    const user = userEvent.setup();
+    const client = buildFillClient({ rows: [buildPendingWebhook()] });
+    renderSection(client);
+
+    await chooseRowAction({ user, row: 'hook_one', name: 'Set URL for hook_one' });
+    await user.type(screen.getByLabelText(strings.destSigningSecretLabel), 'x');
+    await user.keyboard('{Escape}');
+    expect(screen.getByText(strings.discardChangesMessage)).toBeVisible();
+  });
+
+  it('stays open on Escape, backdrop and Cancel while the PATCH is in flight', async () => {
+    const user = userEvent.setup();
+    const pendingPatch = deferred<DestinationSummary>();
+    const row = buildPendingDiscord();
+    const client = buildFillClient({ rows: [row] });
+    vi.mocked(client.updateDestination).mockReturnValue(pendingPatch.promise);
+    renderSection(client);
+
+    await chooseRowAction({ user, row: 'ops_discord', name: 'Set URL for ops_discord' });
+    await user.type(screen.getByLabelText(strings.destDiscordUrlLabel), FILL_URL);
+    await user.click(screen.getByRole('button', { name: strings.fillSaveAction }));
+    await waitFor(() => expect(client.updateDestination).toHaveBeenCalledTimes(1));
+
+    const backdrop = screen.getByRole('dialog').closest('.modal__backdrop');
+    expect(backdrop).not.toBeNull();
+    await user.keyboard('{Escape}');
+    await user.click(backdrop as HTMLElement);
+    await user.click(screen.getByRole('button', { name: strings.cancelAction }));
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(screen.queryByText(strings.discardChangesMessage)).toBeNull();
+
+    pendingPatch.resolve({ ...row, pending: false });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('keeps the edit and fill dialogs from leaking dirty, row-gone and focus state', async () => {
+    const user = userEvent.setup();
+    const pending = buildPendingDiscord();
+    const other = buildDestination({ name: 'family_ntfy' });
+    const client = buildFillClient({ rows: [pending, other] });
+    vi.mocked(client.getDestination).mockRejectedValue(
+      new ApiError({ status: 404, message: 'missing' }),
+    );
+    renderSection(client);
+
+    // A dirty fill dialog, discarded, leaves the edit dialog clean.
+    await chooseRowAction({ user, row: 'ops_discord', name: 'Set URL for ops_discord' });
+    await user.type(screen.getByLabelText(strings.destDiscordUrlLabel), 'h');
+    await user.keyboard('{Escape}');
+    await user.click(screen.getByRole('button', { name: strings.discardChanges }));
+    await waitFor(() => expect(kebabOf('ops_discord')).toHaveFocus());
+
+    await chooseRowAction({ user, row: 'family_ntfy', name: 'Edit family_ntfy' });
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByText(strings.discardChangesMessage)).toBeNull();
+    await waitFor(() => expect(kebabOf('family_ntfy')).toHaveFocus());
+
+    // A fill that hits row-gone does not mark the edit dialog of another row as gone.
+    await chooseRowAction({ user, row: 'ops_discord', name: 'Set URL for ops_discord' });
+    await user.type(screen.getByLabelText(strings.destDiscordUrlLabel), FILL_URL);
+    await user.click(screen.getByRole('button', { name: strings.fillSaveAction }));
+    await screen.findByText(strings.editRowGone);
+    // The row is gone, so Close is the only action and closes directly with no discard prompt.
+    await user.click(screen.getByRole('button', { name: strings.closeAction }));
+    expect(screen.queryByText(strings.discardChangesMessage)).toBeNull();
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    await chooseRowAction({ user, row: 'family_ntfy', name: 'Edit family_ntfy' });
+    expect(screen.queryByText(strings.editRowGone)).toBeNull();
+    expect(screen.getByRole('button', { name: /^Save/ })).not.toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(kebabOf('family_ntfy')).toHaveFocus());
+  });
+
+  it('does not re-warn after a stale warning, Cancel and a reopen', async () => {
+    const user = userEvent.setup();
+    const row = buildPendingDiscord();
+    const changed = { ...row, lastChangedAt: '2026-10-02T00:00:00Z' };
+    const rows = [row];
+    const client = buildFillClient({ rows });
+    vi.mocked(client.getDestination).mockResolvedValue(changed);
+    renderSection(client);
+
+    await chooseRowAction({ user, row: 'ops_discord', name: 'Set URL for ops_discord' });
+    await user.type(screen.getByLabelText(strings.destDiscordUrlLabel), FILL_URL);
+    rows[0] = changed;
+    await user.click(screen.getByRole('button', { name: strings.fillSaveAction }));
+    await screen.findByRole('alert');
+    await waitFor(() => expect(client.listDestinations).toHaveBeenCalledTimes(2));
+    // The table behind the open dialog shows the refetched row.
+    const refetchedTime = 'tr time[datetime="2026-10-02T00:00:00Z"]';
+    await waitFor(() => expect(document.querySelector(refetchedTime) !== null).toBe(true));
+
+    await user.click(screen.getByRole('button', { name: strings.cancelAction }));
+    await user.click(screen.getByRole('button', { name: strings.discardChanges }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    await chooseRowAction({ user, row: 'ops_discord', name: 'Set URL for ops_discord' });
+    await user.type(screen.getByLabelText(strings.destDiscordUrlLabel), FILL_URL);
+    await user.click(screen.getByRole('button', { name: strings.fillSaveAction }));
+    await waitFor(() => expect(client.updateDestination).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole('button', { name: strings.fillReloadAction })).toBeNull();
+  });
+
+  it('shows the secret reveal and an error status together when the post-save refresh fails', async () => {
+    const user = userEvent.setup();
+    const client = buildFillClient({ rows: [buildPendingWebhook()] });
+    renderSection(client);
+
+    await chooseRowAction({ user, row: 'hook_one', name: 'Set URL for hook_one' });
+    await user.type(screen.getByLabelText(strings.destWebhookUrlLabel), 'https://hook.example/x');
+    vi.mocked(client.listDestinations).mockRejectedValue(
+      new ApiError({ status: 502, message: 'bad gw' }),
+    );
+    await user.click(screen.getByRole('button', { name: strings.fillSaveAction }));
+
+    expect(
+      await screen.findByText(strings.fillStatusRefreshFailed({ name: 'hook_one' })),
+    ).toBeVisible();
+    expect(revealOf('hook_one')).toBeVisible();
+    expect(screen.queryByText(strings.fillStatusActive({ name: 'hook_one' }))).toBeNull();
+    // The reveal owns focus; the heading request from the failed refresh does not take it.
+    await waitFor(() => expect(revealOf('hook_one')).toHaveFocus());
+    expect(screen.getByRole('heading', { name: strings.destinationsHeading })).not.toHaveFocus();
+  });
+
+  it('keeps the section status empty beside an active webhook reveal', async () => {
+    const user = userEvent.setup();
+    const client = buildFillClient({ rows: [buildPendingWebhook()] });
+    renderSection(client);
+
+    await chooseRowAction({ user, row: 'hook_one', name: 'Set URL for hook_one' });
+    await user.type(screen.getByLabelText(strings.destWebhookUrlLabel), 'https://hook.example/x');
+    await user.click(screen.getByRole('button', { name: strings.fillSaveAction }));
+    await screen.findByText(strings.revealLeadFilled({ name: 'hook_one' }));
+
+    const reveal = revealOf('hook_one');
+    const sectionStatus = document.querySelector('p.destinations__status[role="status"]');
+    expect(sectionStatus).not.toBeNull();
+    expect(sectionStatus).not.toBe(reveal);
+    expect(sectionStatus?.textContent).toBe('');
+    expect(reveal).not.toHaveTextContent(strings.revealFilledDisabledNote({ name: 'hook_one' }));
+  });
+
+  it('clears a fill reveal when its destination is deleted', async () => {
+    const user = userEvent.setup();
+    const client = buildFillClient({ rows: [buildPendingWebhook()] });
+    renderSection(client);
+
+    await chooseRowAction({ user, row: 'hook_one', name: 'Set URL for hook_one' });
+    await user.type(screen.getByLabelText(strings.destWebhookUrlLabel), 'https://hook.example/x');
+    await user.click(screen.getByRole('button', { name: strings.fillSaveAction }));
+    await screen.findByText(strings.revealLeadFilled({ name: 'hook_one' }));
+
+    vi.mocked(client.listDestinations).mockResolvedValue([]);
+    await chooseRowAction({ user, row: 'hook_one', name: 'Delete hook_one' });
+    await user.click(button('Confirm delete hook_one'));
+
+    await screen.findByText(strings.destinationsEmpty);
+    expect(screen.queryByText(strings.revealLeadFilled({ name: 'hook_one' }))).toBeNull();
+  });
+
+  it('drops the URL set by app marker after an operator re-save', async () => {
+    const user = userEvent.setup();
+    const appFilled = buildWebhook({ filledBy: 'app' });
+    const rows = [appFilled];
+    const client = buildFillClient({ rows });
+    vi.mocked(client.updateDestination).mockImplementation(async () => {
+      const saved = { ...appFilled, filledBy: 'operator' as const };
+      rows[0] = saved;
+      return saved;
+    });
+    renderSection(client);
+
+    expect(
+      await screen.findByText(new RegExp(`^${strings.destinationUrlSetByApp}`)),
+    ).toBeInTheDocument();
+    await chooseRowAction({ user, row: 'chores_hook', name: 'Replace URL for chores_hook' });
+    await user.type(screen.getByLabelText(strings.destWebhookUrlLabel), 'https://new.example/y');
+    await user.click(screen.getByRole('button', { name: strings.fillSaveAction }));
+
+    await waitFor(() =>
+      expect(screen.queryByText(new RegExp(`^${strings.destinationUrlSetByApp}`))).toBeNull(),
+    );
+  });
+});
+
+describe('fill status line and the post-save refresh', () => {
+  it.each([
+    ['Disable family_ntfy', 'family_ntfy', 'Confirm disable family_ntfy'],
+    ['Send test to family_ntfy', 'family_ntfy', null],
+  ])('clears the "now active" status when "%s" starts', async (menuName, row, confirmName) => {
+    const user = userEvent.setup();
+    const pending = buildPendingDiscord();
+    const other = buildDestination({ name: 'family_ntfy' });
+    const client = buildFillClient({ rows: [pending, other] });
+    renderSection(client);
+
+    await chooseRowAction({ user, row: 'ops_discord', name: 'Set URL for ops_discord' });
+    await user.type(screen.getByLabelText(strings.destDiscordUrlLabel), FILL_URL);
+    await user.click(screen.getByRole('button', { name: strings.fillSaveAction }));
+    await screen.findByText(strings.fillStatusActive({ name: 'ops_discord' }));
+
+    await openRowMenu({ user, row });
+    await user.click(screen.getByRole('menuitem', { name: new RegExp(`^${menuName}`) }));
+    if (confirmName !== null) {
+      await user.click(button(confirmName));
+    }
+
+    await waitFor(() =>
+      expect(screen.queryByText(strings.fillStatusActive({ name: 'ops_discord' }))).toBeNull(),
+    );
+  });
+
+  it('clears the "now active" status when a delete is confirmed', async () => {
+    const user = userEvent.setup();
+    const client = buildFillClient({
+      rows: [buildPendingDiscord(), buildDestination({ name: 'family_ntfy' })],
+    });
+    renderSection(client);
+
+    await chooseRowAction({ user, row: 'ops_discord', name: 'Set URL for ops_discord' });
+    await user.type(screen.getByLabelText(strings.destDiscordUrlLabel), FILL_URL);
+    await user.click(screen.getByRole('button', { name: strings.fillSaveAction }));
+    await screen.findByText(strings.fillStatusActive({ name: 'ops_discord' }));
+
+    await chooseRowAction({ user, row: 'family_ntfy', name: 'Delete family_ntfy' });
+    await user.click(button('Confirm delete family_ntfy'));
+
+    await waitFor(() =>
+      expect(screen.queryByText(strings.fillStatusActive({ name: 'ops_discord' }))).toBeNull(),
+    );
+  });
+
+  it('clears the status when Add opens', async () => {
+    const user = userEvent.setup();
+    const client = buildFillClient({
+      rows: [buildPendingDiscord(), buildDestination({ name: 'family_ntfy' })],
+    });
+    renderSection(client);
+
+    await chooseRowAction({ user, row: 'ops_discord', name: 'Set URL for ops_discord' });
+    await user.type(screen.getByLabelText(strings.destDiscordUrlLabel), FILL_URL);
+    await user.click(screen.getByRole('button', { name: strings.fillSaveAction }));
+    await screen.findByText(strings.fillStatusActive({ name: 'ops_discord' }));
+
+    await user.click(screen.getByRole('button', { name: strings.addDestinationAction }));
+    expect(screen.queryByText(strings.fillStatusActive({ name: 'ops_discord' }))).toBeNull();
+  });
+
+  it('shows no row-gone notice while the post-save refresh is in flight', async () => {
+    const user = userEvent.setup();
+    const row = buildPendingDiscord();
+    const refresh = deferred<DestinationSummary[]>();
+    const client = buildFillClient({ rows: [row] });
+    vi.mocked(client.listDestinations)
+      .mockReset()
+      .mockResolvedValueOnce([row])
+      .mockReturnValueOnce(refresh.promise);
+    renderSection(client);
+
+    await chooseRowAction({ user, row: 'ops_discord', name: 'Set URL for ops_discord' });
+    await user.type(screen.getByLabelText(strings.destDiscordUrlLabel), FILL_URL);
+    await user.click(screen.getByRole('button', { name: strings.fillSaveAction }));
+    await waitFor(() => expect(client.updateDestination).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(client.listDestinations).toHaveBeenCalledTimes(2));
+
+    // The refresh is held: the dialog is still open and must not claim the row is gone.
+    expect(screen.queryByText(strings.editRowGone)).toBeNull();
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+
+    refresh.resolve([{ ...row, pending: false }]);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(screen.queryByText(strings.editRowGone)).toBeNull();
   });
 });
 

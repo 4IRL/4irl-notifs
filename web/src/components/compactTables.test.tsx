@@ -37,6 +37,7 @@ function buildClient(overrides: Partial<DeliveryApiClient> = {}): DeliveryApiCli
   return {
     getReadiness: vi.fn(),
     listDestinations: vi.fn().mockResolvedValue([]),
+    getDestination: vi.fn(),
     createDestination: vi.fn(),
     updateDestination: vi.fn().mockResolvedValue(undefined),
     deleteDestination: vi.fn().mockResolvedValue(undefined),
@@ -424,17 +425,53 @@ describe('Destinations table, narrow layout', () => {
   });
 });
 
+describe('Destinations pending target and history, narrow layout', () => {
+  beforeEach(() => {
+    setCompactViewport(true);
+  });
+
+  it('shows Waiting for a URL, the last-changed line and disabled-by in the compact table', async () => {
+    const client = buildClient({
+      listDestinations: vi.fn().mockResolvedValue([
+        buildDestination({
+          name: 'ops_discord',
+          type: 'discord',
+          secrets: {},
+          pending: true,
+          state: 'pending',
+          enabled: false,
+          disabledBy: 'system',
+          filledBy: 'app',
+          lastChangedBy: 'app',
+        }),
+      ]),
+    });
+    renderDestinations(client);
+    await screen.findByRole('button', { name: 'Actions for ops_discord' });
+
+    // The Waiting section's heading carries the same words: the pill is the span.
+    expect(
+      screen.getByText(strings.destinationWaitingForUrl, { selector: 'span' }),
+    ).toBeInTheDocument();
+    // Once in the Waiting list and once in the table.
+    expect(screen.getAllByText('Disabled by system')).toHaveLength(2);
+    expect(screen.getByText(/Last changed by app/)).toBeInTheDocument();
+    expect(screen.getByText(new RegExp(`^${strings.destinationUrlSetByApp}`))).toBeInTheDocument();
+  });
+});
+
 describe('Destinations table, roomy layout', () => {
-  it('keeps the inline buttons and has no kebab', async () => {
+  it('keeps its actions in one kebab per row and the Owner and Type columns', async () => {
     renderDestinations(
       buildClient({
         listDestinations: vi.fn().mockResolvedValue([buildDestination({ name: 'family_ntfy' })]),
       }),
     );
 
-    expect(await screen.findByRole('button', { name: 'Send test to family_ntfy' })).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Delete family_ntfy' })).toBeVisible();
-    expect(allKebabs()).toHaveLength(0);
+    expect(await screen.findByRole('button', { name: 'Actions for family_ntfy' })).toBeVisible();
+    expect(allKebabs()).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: 'Send test to family_ntfy' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Delete family_ntfy' })).toBeNull();
     expect(columnTitles().slice(0, 5)).toEqual([
       strings.columnDestName,
       strings.columnOwner,
@@ -444,7 +481,7 @@ describe('Destinations table, roomy layout', () => {
     ]);
   });
 
-  it('swaps layouts while mounted, never rendering both sets of controls', async () => {
+  it('swaps layouts while mounted, keeping exactly one kebab and no inline buttons', async () => {
     setCompactViewport(true);
     renderDestinations(
       buildClient({
@@ -452,11 +489,14 @@ describe('Destinations table, roomy layout', () => {
       }),
     );
     await screen.findByRole('button', { name: 'Actions for family_ntfy' });
-    expect(screen.queryByRole('button', { name: 'Delete family_ntfy' })).toBeNull();
+    expect(columnTitles()).not.toContain(strings.columnOwner);
+    expect(allKebabs()).toHaveLength(1);
 
     setCompactViewport(false);
-    expect(await screen.findByRole('button', { name: 'Delete family_ntfy' })).toBeInTheDocument();
-    expect(allKebabs()).toHaveLength(0);
+    await waitFor(() => expect(columnTitles()).toContain(strings.columnOwner));
+    expect(allKebabs()).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: 'Delete family_ntfy' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Send test to family_ntfy' })).toBeNull();
   });
 });
 
@@ -1163,7 +1203,7 @@ function rowOfButton(name: string): HTMLElement {
 }
 
 describe('Row action labels, roomy layout', () => {
-  it('Destinations: the row buttons read Test, Edit, Disable, Delete and keep the destination in their names', async () => {
+  it('Destinations: the row menu items read Test, Edit, Disable, Delete and keep the destination in their names', async () => {
     const user = userEvent.setup();
     renderDestinations(
       buildClient({
@@ -1175,34 +1215,48 @@ describe('Row action labels, roomy layout', () => {
           ]),
       }),
     );
-    await screen.findByRole('button', { name: 'Send test to family_ntfy' });
+    await screen.findByRole('button', { name: 'Actions for family_ntfy' });
 
-    const enabled = rowButtons(rowOfButton('Send test to family_ntfy'));
-    expect(enabled.visible).toEqual(['Test', 'Edit', 'Disable', 'Delete']);
-    expect(enabled.names).toEqual([
-      'Send test to family_ntfy',
-      'Edit family_ntfy',
-      'Disable family_ntfy',
-      'Delete family_ntfy',
-    ]);
-    const disabled = rowButtons(rowOfButton('Send test to chores_hook'));
-    expect(disabled.visible).toEqual(['Test', 'Edit', 'Enable', 'Delete']);
-    expect(disabled.names).toEqual([
-      'Send test to chores_hook',
-      'Edit chores_hook',
-      'Enable chores_hook',
-      'Delete chores_hook',
-    ]);
+    const items = async (row: string) => {
+      const menu = await openMenu({ user, row });
+      const found = within(menu).getAllByRole('menuitem');
+      const result = {
+        visible: found.map((item) => item.textContent),
+        names: found.map((item) => accessibleNameOf(item)),
+      };
+      await user.keyboard('{Escape}');
+      return result;
+    };
+    expect(await items('family_ntfy')).toEqual({
+      visible: ['Test', 'Edit', 'Disable', 'Delete'],
+      names: [
+        'Send test to family_ntfy',
+        'Edit family_ntfy',
+        'Disable family_ntfy',
+        'Delete family_ntfy',
+      ],
+    });
+    expect(await items('chores_hook')).toEqual({
+      visible: ['Test', 'Edit', 'Enable', 'Delete'],
+      names: [
+        'Send test to chores_hook',
+        'Edit chores_hook',
+        'Enable chores_hook',
+        'Delete chores_hook',
+      ],
+    });
     expect(labelInNameViolations(screen.getAllByRole('button'))).toEqual([]);
 
     // The open dialog leaves the row's Edit label alone; closing returns to the row.
-    await user.click(screen.getByRole('button', { name: 'Edit family_ntfy' }));
+    await openMenu({ user, row: 'family_ntfy' });
+    await chooseItem({ user, name: 'Edit family_ntfy' });
     expect(screen.getByRole('dialog')).toBeInTheDocument();
     await user.keyboard('{Escape}');
 
     // Each confirm dialog: the verb is still short and the name still carries the destination.
     for (const verb of ['Disable', 'Delete']) {
-      await user.click(screen.getByRole('button', { name: `${verb} family_ntfy` }));
+      await openMenu({ user, row: 'family_ntfy' });
+      await chooseItem({ user, name: `${verb} family_ntfy` });
       const dialog = screen.getByRole('dialog');
       const pairButtons = within(dialog)
         .getAllByRole('button')
@@ -1401,7 +1455,10 @@ function expectOwnerUnderValue({
   // A block line of its own, after the value, so it never shares a line with it.
   expect(badge.parentElement).toHaveClass('admin-table__owner-line');
   expect(badge.parentElement?.parentElement).toBe(first);
-  expect(first.textContent).toBe(`${value}${strings.ownerPrefix}${ownerCase.label}`);
+  // The history lines (last changed, disabled by) follow the owner line in the same cell.
+  expect(first.textContent?.startsWith(`${value}${strings.ownerPrefix}${ownerCase.label}`)).toBe(
+    true,
+  );
   if (ownerCase.kind !== 'operator') {
     expect(row.querySelector('.owner-badge--operator')).toBeNull();
   }
@@ -1610,7 +1667,9 @@ describe('Owner badge, roomy layout', () => {
         listDestinations: vi.fn().mockResolvedValue([buildDestination({ name: 'row_a' })]),
       }),
     );
-    await user.click(await screen.findByRole('button', { name: 'Edit row_a' }));
+    await screen.findByRole('button', { name: 'Actions for row_a' });
+    await openMenu({ user, row: 'row_a' });
+    await chooseItem({ user, name: 'Edit row_a' });
     expect(screen.getByRole('dialog', { name: 'Edit destination row_a' })).toBeInTheDocument();
     expect(document.querySelectorAll('tbody tr')).toHaveLength(1);
     expect(columnTitles()).toHaveLength(6);
