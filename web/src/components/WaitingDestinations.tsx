@@ -103,6 +103,11 @@ export function WaitingDestinations({
 }: WaitingDestinationsProps): JSX.Element {
   const compact = useCompactTable();
   const waiting = waitingDestinationsOf(destinations);
+  // The kebab column is a fixed 3rem: only the compact menu fits it. The wide layout's two
+  // buttons need a normal actions column so they sit side by side.
+  const actionsCellClass = compact
+    ? 'admin-table__actions admin-table__kebab'
+    : 'admin-table__actions';
 
   return (
     <section className="waiting" aria-labelledby={WAITING_HEADING_ID}>
@@ -137,7 +142,7 @@ export function WaitingDestinations({
                 {!compact && <th scope="col">{strings.columnDestStatus}</th>}
                 <th
                   scope="col"
-                  className="admin-table__actions admin-table__kebab"
+                  className={actionsCellClass}
                   aria-label={strings.columnDestActions}
                 />
               </tr>
@@ -227,7 +232,7 @@ export function WaitingDestinations({
                         <StatusCell destination={destination} />
                       </td>
                     )}
-                    <td className="admin-table__actions admin-table__kebab">
+                    <td className={actionsCellClass}>
                       {compact ? (
                         <RowActionsMenu
                           rowLabel={strings.waitingRowLabel({ name })}

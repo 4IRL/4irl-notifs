@@ -325,6 +325,24 @@ describe('Waiting list rows', () => {
     expect(screen.queryByRole('menuitem', { name: /^Edit / })).toBeNull();
     expect(screen.queryByRole('menuitem', { name: /^Enable / })).toBeNull();
   });
+
+  it('uses the narrow kebab column only in the compact layout', async () => {
+    const client = buildClient({
+      listDestinations: vi.fn().mockResolvedValue([buildPending('ops_discord')]),
+    });
+    await renderSection(client);
+    await findWaitingRegion();
+    const wideCell = waitingButton({ name: 'Set URL for ops_discord' }).closest('td');
+    expect(wideCell?.classList.contains('admin-table__actions')).toBe(true);
+    expect(wideCell?.classList.contains('admin-table__kebab')).toBe(false);
+    cleanup();
+
+    setCompactViewport(true);
+    await renderSection(client);
+    await findWaitingRegion();
+    const compactCell = (await findRowKebab(waitingKebabName('ops_discord'))).closest('td');
+    expect(compactCell?.classList.contains('admin-table__kebab')).toBe(true);
+  });
 });
 
 describe('Waiting list empty states', () => {

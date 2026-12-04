@@ -85,6 +85,26 @@ function methodRequests({
 test.describe('operator fill on desktop', () => {
   test.use({ viewport: { width: 1280, height: 900 } });
 
+  test('Set URL and Delete sit side by side on one line, inside the table', async ({ page }) => {
+    await setup(page);
+    const waiting = waitingSection(page);
+    const setUrl = await waiting
+      .getByRole('button', { name: `Set URL for ${DISCORD}`, exact: true })
+      .boundingBox();
+    const remove = await waiting
+      .getByRole('button', { name: `Delete ${DISCORD}`, exact: true })
+      .boundingBox();
+    const scroller = await page
+      .getByRole('group', { name: 'Destinations waiting for a URL', exact: true })
+      .boundingBox();
+    if (setUrl === null || remove === null || scroller === null) {
+      throw new Error('a Waiting action or the table is not rendered');
+    }
+    expect(Math.abs(setUrl.y - remove.y)).toBeLessThan(1);
+    expect(remove.x).toBeGreaterThan(setUrl.x + setUrl.width);
+    expect(remove.x + remove.width).toBeLessThanOrEqual(scroller.x + scroller.width);
+  });
+
   test('Set URL fills a waiting destination and the row becomes active', async ({ page }) => {
     const mock = await setup(page);
     const waiting = waitingSection(page);
