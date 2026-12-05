@@ -53,6 +53,8 @@ type Heartbeats interface {
 	Ping(ctx context.Context, appID string, name string) (heartbeat.StoredCheck, error)
 	// Fail records a /fail ping for the check named by app_id and name.
 	Fail(ctx context.Context, appID string, name string) (heartbeat.StoredCheck, error)
+	// ListExternalProbes returns the unpaused probe checks opted in to outside probing.
+	ListExternalProbes(ctx context.Context) ([]heartbeat.ExternalProbe, error)
 }
 
 // createCheckRequestBody is the POST /v1/admin/heartbeats body.
@@ -79,6 +81,7 @@ type createProbeBody struct {
 	TimeoutSeconds   int                    `json:"timeout_seconds"`
 	IntervalSeconds  int                    `json:"interval_seconds"`
 	AccessToken      *createAccessTokenBody `json:"access_token"`
+	External         *bool                  `json:"external"`
 }
 
 // createAccessTokenBody is the nested `probe.access_token` object.
@@ -125,6 +128,7 @@ func decodeCreateProbe(raw json.RawMessage) (*heartbeat.ProbeConfig, *heartbeat.
 		BodyMatch:        body.BodyMatch,
 		TimeoutSeconds:   body.TimeoutSeconds,
 		IntervalSeconds:  body.IntervalSeconds,
+		External:         body.External != nil && *body.External,
 	}
 	if body.AccessToken == nil {
 		return config, nil, true
@@ -173,6 +177,8 @@ type patchProbeBody struct {
 	TimeoutSeconds   *int            `json:"timeout_seconds"`
 	IntervalSeconds  *int            `json:"interval_seconds"`
 	AccessToken      json.RawMessage `json:"access_token"`
+	// External is raw so that an explicit null is a 400 rather than "absent".
+	External json.RawMessage `json:"external"`
 }
 
 // decodePatchProbe strictly decodes the raw PATCH `probe` object (the caller has
@@ -200,6 +206,14 @@ func decodePatchProbe(raw json.RawMessage) (*heartbeat.ProbePatch, heartbeat.Acc
 			return nil, heartbeat.AccessTokenPatch{}, false
 		}
 		patch.BodyMatch = &bodyMatch
+	}
+
+	if len(body.External) > 0 {
+		var external bool
+		if string(body.External) == jsonNull || !decodeStrictRaw(body.External, &external) {
+			return nil, heartbeat.AccessTokenPatch{}, false
+		}
+		patch.External = &external
 	}
 
 	var tokenPatch heartbeat.AccessTokenPatch
@@ -271,6 +285,7 @@ type checkProbeView struct {
 	ConsecutiveFailures int                       `json:"consecutive_failures"`
 	FailureThreshold    int                       `json:"failure_threshold"`
 	HasAccessToken      bool                      `json:"has_access_token"`
+	External            bool                      `json:"external"`
 	LastResult          *checkProbeLastResultView `json:"last_result"`
 }
 
@@ -568,6 +583,7 @@ func newCheckProbeView(probe *heartbeat.ProbeState) *checkProbeView {
 		ConsecutiveFailures: probe.ConsecutiveFailures,
 		FailureThreshold:    heartbeat.ProbeFailureThreshold,
 		HasAccessToken:      probe.HasAccessToken,
+		External:            probe.Config.External,
 		LastResult:          lastResult,
 	}
 }

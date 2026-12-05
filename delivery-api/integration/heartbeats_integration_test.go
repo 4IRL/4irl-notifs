@@ -74,6 +74,7 @@ type checkProbeJSON struct {
 	ConsecutiveFailures int                   `json:"consecutive_failures"`
 	FailureThreshold    int                   `json:"failure_threshold"`
 	HasAccessToken      bool                  `json:"has_access_token"`
+	External            bool                  `json:"external"`
 	LastResult          *checkProbeResultJSON `json:"last_result"`
 }
 
@@ -752,6 +753,65 @@ func TestHeartbeatProbeCheckAdminLifecycle(testInstance *testing.T) {
 	sealedQuery := fmt.Sprintf("select sealed_access_headers is not null from heartbeat_check_probes where check_id = %d", probeCheck.ID)
 	if sealed := psql(testInstance, sealedQuery); sealed != "f" {
 		testInstance.Fatalf("sealed column set after a clear = %q, want f", sealed)
+	}
+
+	// Outside probing: every external case uses a .invalid URL so the opt-in's test GET fails fast on
+	// DNS and still saves. The check holds no token now, so it may opt in.
+	if probeCheck.Probe.External {
+		testInstance.Fatalf("created probe external = true, want the default false")
+	}
+	externalURL := "https://probe.invalid/health?token=" + suffix
+	opted := recorder.expectPatch("PATCH external on", probeCheck.ID,
+		map[string]any{"probe": map[string]any{"external": true, "url": externalURL}}, http.StatusOK, "")
+	if opted.Probe == nil || !opted.Probe.External || opted.Probe.URL != externalURL {
+		testInstance.Fatalf("probe after opting in = %+v, want external true on %s", opted.Probe, externalURL)
+	}
+	if fetchedExternal := recorder.getCheck(probeCheck.ID); fetchedExternal.Probe == nil || !fetchedExternal.Probe.External {
+		testInstance.Fatalf("GET after opting in = %+v, want external true", fetchedExternal.Probe)
+	}
+	recorder.requireRejectedPatchChangesNothing("PATCH token on an external check", probeCheck.ID, map[string]any{"probe": map[string]any{
+		"access_token": map[string]string{"client_id": replacedID, "client_secret": replacedSecret},
+	}}, "probe.external cannot be combined with access_token")
+	recorder.requireRejectedPatchChangesNothing("PATCH external null", probeCheck.ID,
+		map[string]any{"probe": map[string]any{"external": nil}}, "invalid JSON body")
+	externalOff := recorder.expectPatch("PATCH external off", probeCheck.ID,
+		map[string]any{"probe": map[string]any{"external": false, "url": probeURL}}, http.StatusOK, "")
+	if externalOff.Probe == nil || externalOff.Probe.External || externalOff.Probe.URL != probeURL {
+		testInstance.Fatalf("probe after opting out = %+v, want external false on %s", externalOff.Probe, probeURL)
+	}
+	// The other direction: a stored token blocks opting in.
+	recorder.expectPatch("PATCH token on a non-external check", probeCheck.ID, map[string]any{"probe": map[string]any{
+		"access_token": map[string]string{"client_id": replacedID, "client_secret": replacedSecret},
+	}}, http.StatusOK, "")
+	recorder.requireRejectedPatchChangesNothing("PATCH external on a check with a token", probeCheck.ID,
+		map[string]any{"probe": map[string]any{"external": true}}, "probe.external cannot be combined with access_token")
+	recorder.expectPatch("PATCH token clear again", probeCheck.ID,
+		map[string]any{"probe": map[string]any{"access_token": nil}}, http.StatusOK, "")
+	tokenExternalStatus, tokenExternalBody := recorder.admin(http.MethodPost, heartbeatsAdminPath, map[string]any{
+		"app_id": appID, "name": "externalwithtoken", "destinations": []string{destinationName},
+		"probe": map[string]any{
+			"url": externalURL, "expected_statuses": []int{200}, "timeout_seconds": 5, "interval_seconds": 300,
+			"external":     true,
+			"access_token": map[string]string{"client_id": replacedID, "client_secret": replacedSecret},
+		},
+	})
+	requireStatus(testInstance, "POST external probe with a token", tokenExternalStatus, http.StatusBadRequest, tokenExternalBody)
+	requireErrorMessage(testInstance, "POST external probe with a token", tokenExternalBody, "probe.external cannot be combined with access_token")
+	externalStatus, externalBody := recorder.admin(http.MethodPost, heartbeatsAdminPath, map[string]any{
+		"app_id": appID, "name": "externalprobe", "destinations": []string{destinationName},
+		"probe": map[string]any{
+			"url": externalURL, "expected_statuses": []int{200}, "timeout_seconds": 5, "interval_seconds": 300,
+			"external": true,
+		},
+	})
+	var externalCreated checkEnvelope
+	if externalStatus == http.StatusCreated {
+		decodeBody(testInstance, "created external probe check", externalBody, &externalCreated)
+		cleanupHeartbeatCheck(testInstance, externalCreated.Check.ID)
+	}
+	requireStatus(testInstance, "POST external probe check", externalStatus, http.StatusCreated, externalBody)
+	if externalCreated.Check.Probe == nil || !externalCreated.Check.Probe.External {
+		testInstance.Fatalf("created external probe = %+v, want external true", externalCreated.Check.Probe)
 	}
 
 	// Seeded result: shown, kept by an unchanged resubmission, reset by an effective edit.

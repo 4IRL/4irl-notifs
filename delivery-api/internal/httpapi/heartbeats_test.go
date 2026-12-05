@@ -35,8 +35,18 @@ const sampleProbeCheckJSON = `{"id":9,"app_id":"_probe","name":"site_home","peri
 	`"deadline_at":"2026-10-16T12:25:00Z","destinations":[{"name":"ops_discord","type":"discord","enabled":true}],` +
 	`"owner_kind":"operator","owner_app_id":null,"created_at":"2026-10-14T12:00:00Z","updated_at":"2026-10-16T12:00:00Z",` +
 	`"probe":{"url":"https://host.example/path?q=1","expected_statuses":[200,204],"body_match":"ok","timeout_seconds":5,` +
-	`"interval_seconds":300,"consecutive_failures":1,"failure_threshold":3,"has_access_token":true,` +
+	`"interval_seconds":300,"consecutive_failures":1,"failure_threshold":3,"has_access_token":true,"external":false,` +
 	`"last_result":{"at":"2026-10-16T12:00:00Z","status":503,"reason":"http_status"}}}`
+
+// sampleTokenlessProbeCheck is sampleProbeCheck with no stored token and the given external opt-in,
+// the only shape an external check can have.
+func sampleTokenlessProbeCheck(external bool) heartbeat.StoredCheck {
+	check := sampleProbeCheck()
+	check.Probe.HasAccessToken = false
+	check.Probe.SealedAccessToken = nil
+	check.Probe.Config.External = external
+	return check
+}
 
 const (
 	probeDetailSentinel      = "DETAIL-SENTINEL-xyz"
@@ -110,6 +120,10 @@ type fakeHeartbeats struct {
 	resumeResult heartbeat.StoredCheck
 	pingResult   heartbeat.StoredCheck
 	failResult   heartbeat.StoredCheck
+	// externalResult is returned by ListExternalProbes.
+	externalResult []heartbeat.ExternalProbe
+	// externalDeadlines records, per ListExternalProbes call, whether its context carried a deadline.
+	externalDeadlines []bool
 
 	createCalls []heartbeat.NewCheck
 	getCalls    []int64
@@ -192,6 +206,12 @@ func (fake *fakeHeartbeats) Fail(_ context.Context, appID string, name string) (
 		return heartbeat.StoredCheck{}, validateErr
 	}
 	return fake.failResult, fake.err
+}
+
+func (fake *fakeHeartbeats) ListExternalProbes(ctx context.Context) ([]heartbeat.ExternalProbe, error) {
+	_, hasDeadline := ctx.Deadline()
+	fake.externalDeadlines = append(fake.externalDeadlines, hasDeadline)
+	return fake.externalResult, fake.err
 }
 
 // validatePingNames runs the validators the real service runs before a ping.
@@ -527,6 +547,14 @@ func TestProbeCheckViewMatchesTheContract(testInstance *testing.T) {
 	assertResponse(testInstance, recorder, http.StatusOK, `{"check":`+sampleProbeCheckJSON+`}`+"\n")
 }
 
+func TestProbeCheckViewShowsTheExternalOptIn(testInstance *testing.T) {
+	recorder := serveHeartbeats(&fakeHeartbeats{getResult: sampleTokenlessProbeCheck(true)}, nil, http.MethodGet, "/v1/admin/heartbeats/9", "")
+
+	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), `"external":true`) {
+		testInstance.Fatalf("status = %d, body = %s, want an external:true probe view", recorder.Code, recorder.Body.String())
+	}
+}
+
 func TestProbeCheckViewVariants(testInstance *testing.T) {
 	testCases := []struct {
 		name   string
@@ -825,6 +853,14 @@ func TestPatchPassesOnlyTheNamedFieldsToTheService(testInstance *testing.T) {
 				Probe:       &heartbeat.ProbePatch{},
 				AccessToken: heartbeat.AccessTokenPatch{Action: heartbeat.AccessTokenReplace, Token: probeToken},
 			},
+		},
+		{
+			name: "probe external only", body: `{"probe":{"external":true}}`, stored: sampleTokenlessProbeCheck(false),
+			want: heartbeat.CheckPatch{Probe: &heartbeat.ProbePatch{External: boolPointer(true)}},
+		},
+		{
+			name: "probe external false", body: `{"probe":{"external":false}}`, stored: sampleTokenlessProbeCheck(true),
+			want: heartbeat.CheckPatch{Probe: &heartbeat.ProbePatch{External: boolPointer(false)}},
 		},
 		{
 			name: "probe empty object is a non-nil empty patch", body: `{"probe":{}}`, stored: sampleProbeCheck(),
