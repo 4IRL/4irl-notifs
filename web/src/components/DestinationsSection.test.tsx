@@ -1849,6 +1849,28 @@ describe('change destination kind', () => {
     await waitFor(() => expect(kindStatus()).toHaveTextContent(healthLabel));
   });
 
+  it('disables the Enable menu item while the kind PATCH is in flight', async () => {
+    const user = userEvent.setup();
+    const pending = deferred<DestinationSummary>();
+    const client = buildClient({
+      listDestinations: vi.fn().mockResolvedValue([buildWebhook({ enabled: false })]),
+      updateDestination: vi.fn().mockReturnValue(pending.promise),
+    });
+    renderSection(client);
+    await chooseRowAction({ user, row: 'chores_hook', name: 'Edit chores_hook' });
+
+    await pickAndConfirm({ user, kind: 'health' });
+
+    await openRowMenu({ user, row: 'chores_hook' });
+    expect(screen.getByRole('menuitem', { name: 'Enable chores_hook' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
+
+    pending.resolve(buildWebhook({ kind: 'health', enabled: false }));
+    await waitFor(() => expect(kindStatus()).toHaveTextContent(healthLabel));
+  });
+
   it('Change kind is inert while a Save is in flight', async () => {
     const user = userEvent.setup();
     const pending = deferred<never>();
