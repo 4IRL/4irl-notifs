@@ -17,7 +17,7 @@ import (
 // them. The sealed bytes are never selected: the loaded state carries only whether a token exists.
 const probeColumns = `p.check_id, p.url, p.expected_statuses, p.body_match, p.timeout_seconds, p.interval_seconds,
 	p.consecutive_failures, p.next_probe_at, p.config_version, p.last_result_at, p.last_result_status,
-	p.last_result_reason, p.last_result_detail, p.down_detail, p.sealed_access_headers IS NOT NULL`
+	p.last_result_reason, p.last_result_detail, p.down_detail, p.sealed_access_headers IS NOT NULL, p.external`
 
 // probeRow scans probeColumns. Every column is a pointer or slice so the all-NULL row of a LEFT JOIN
 // (a push check) scans cleanly; checkID nil means there is no probe row.
@@ -37,6 +37,7 @@ type probeRow struct {
 	lastResultDetail    *string
 	downDetail          *string
 	hasAccessToken      *bool
+	external            *bool
 }
 
 func (row *probeRow) targets() []any {
@@ -44,7 +45,7 @@ func (row *probeRow) targets() []any {
 		&row.checkID, &row.url, &row.expectedStatuses, &row.bodyMatch, &row.timeoutSeconds,
 		&row.intervalSeconds, &row.consecutiveFailures, &row.nextProbeAt, &row.configVersion,
 		&row.lastResultAt, &row.lastResultStatus, &row.lastResultReason, &row.lastResultDetail,
-		&row.downDetail, &row.hasAccessToken,
+		&row.downDetail, &row.hasAccessToken, &row.external,
 	}
 }
 
@@ -60,6 +61,7 @@ func (row *probeRow) state() *ProbeState {
 			BodyMatch:        row.bodyMatch,
 			TimeoutSeconds:   *row.timeoutSeconds,
 			IntervalSeconds:  *row.intervalSeconds,
+			External:         row.external != nil && *row.external,
 		},
 		HasAccessToken:      row.hasAccessToken != nil && *row.hasAccessToken,
 		ConsecutiveFailures: *row.consecutiveFailures,
@@ -135,12 +137,14 @@ func writeProbeRow(
 	consecutive_failures = $7, config_version = $8, last_result_at = $9, last_result_status = $10,
 	last_result_reason = $11, last_result_detail = $12, down_detail = $13,
 	next_probe_at = CASE WHEN $14::boolean THEN $15::timestamptz ELSE next_probe_at END,
-	sealed_access_headers = CASE WHEN $16::boolean THEN $17::bytea ELSE sealed_access_headers END
+	sealed_access_headers = CASE WHEN $16::boolean THEN $17::bytea ELSE sealed_access_headers END,
+	external = $18
 WHERE check_id = $1`,
 		check.ID, probe.Config.URL, NormalizeStatuses(probe.Config.ExpectedStatuses), probe.Config.BodyMatch,
 		probe.Config.TimeoutSeconds, probe.Config.IntervalSeconds, probe.ConsecutiveFailures, probe.ConfigVersion,
 		lastAt, lastStatus, lastReason, lastDetail, probe.DownDetail,
-		writeNextProbeAt, storeTime(probe.NextProbeAt), access.Changed, access.Sealed); execErr != nil {
+		writeNextProbeAt, storeTime(probe.NextProbeAt), access.Changed, access.Sealed,
+		probe.Config.External); execErr != nil {
 		return probeWriteError("save heartbeat probe", execErr)
 	}
 	return nil
@@ -163,11 +167,32 @@ func insertProbeRow(
 	nextProbeAt := now.Add(time.Duration(probe.IntervalSeconds) * time.Second)
 	if _, execErr := tx.Exec(ctx,
 		`INSERT INTO heartbeat_check_probes
-	(check_id, url, expected_statuses, body_match, timeout_seconds, interval_seconds, next_probe_at, config_version, sealed_access_headers)
-VALUES ($1, $2, $3, $4, $5, $6, $7, 1, $8)`,
+	(check_id, url, expected_statuses, body_match, timeout_seconds, interval_seconds, next_probe_at, config_version, sealed_access_headers, external)
+VALUES ($1, $2, $3, $4, $5, $6, $7, 1, $8, $9)`,
 		checkID, probe.URL, NormalizeStatuses(probe.ExpectedStatuses), probe.BodyMatch, probe.TimeoutSeconds,
-		probe.IntervalSeconds, nextProbeAt, sealed); execErr != nil {
+		probe.IntervalSeconds, nextProbeAt, sealed, probe.External); execErr != nil {
 		return probeWriteError("insert heartbeat probe", execErr)
+	}
+	return nil
+}
+
+// externalProbeLockKey is the fixed pg_advisory_xact_lock key that serialises external opt-ins, so
+// two concurrent opt-ins at count 11 cannot both pass the cap.
+const externalProbeLockKey int64 = 0x4e4f54_4558_5401
+
+// enforceExternalProbeLimit takes the opt-in lock and refuses the opt-in of checkID when
+// MaxExternalProbes other checks are already external. The lock is held until the transaction ends.
+func enforceExternalProbeLimit(ctx context.Context, tx pgx.Tx, checkID int64) error {
+	if _, lockErr := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, externalProbeLockKey); lockErr != nil {
+		return pgutil.WrapDBError("lock external probe opt-in", lockErr)
+	}
+	var count int
+	if scanErr := tx.QueryRow(ctx,
+		`SELECT count(*) FROM heartbeat_check_probes WHERE external AND check_id <> $1`, checkID).Scan(&count); scanErr != nil {
+		return pgutil.WrapDBError("count external probes", scanErr)
+	}
+	if count >= MaxExternalProbes {
+		return &ValidationError{Message: MessageExternalProbeLimit}
 	}
 	return nil
 }
@@ -235,6 +260,52 @@ func (store *PGStore) ClaimDueProbes(ctx context.Context, now time.Time, limit i
 		return nil, pgutil.WrapDBError("claim due heartbeat probes", rowsErr)
 	}
 	return claims, nil
+}
+
+// ExternalProbe is one opted-in, unpaused probe check the outside watchdog should probe. It never carries
+// the sealed access token or any has-credentials flag.
+type ExternalProbe struct {
+	CheckID          int64
+	AppID            string
+	Name             string
+	URL              string
+	ExpectedStatuses []int
+	BodyMatch        *string
+	TimeoutSeconds   int
+}
+
+// listExternalProbesSQL never selects sealed_access_headers.
+const listExternalProbesSQL = `SELECT p.check_id, c.app_id, c.name, p.url, p.expected_statuses, p.body_match,
+	p.timeout_seconds
+FROM heartbeat_check_probes p
+JOIN heartbeat_checks c ON c.id = p.check_id
+WHERE p.external AND NOT c.paused
+ORDER BY c.id
+LIMIT $1::int`
+
+// ListExternalProbes implements Store: the unpaused external probes ordered by check id, at most
+// MaxExternalProbes, never nil.
+func (store *PGStore) ListExternalProbes(ctx context.Context) ([]ExternalProbe, error) {
+	rows, queryErr := store.pool.Query(ctx, listExternalProbesSQL, MaxExternalProbes)
+	if queryErr != nil {
+		return nil, pgutil.WrapDBError("list external heartbeat probes", queryErr)
+	}
+	defer rows.Close()
+
+	probes := []ExternalProbe{}
+	for rows.Next() {
+		var probe ExternalProbe
+		if scanErr := rows.Scan(
+			&probe.CheckID, &probe.AppID, &probe.Name, &probe.URL, &probe.ExpectedStatuses, &probe.BodyMatch,
+			&probe.TimeoutSeconds); scanErr != nil {
+			return nil, pgutil.WrapDBError("list external heartbeat probes", scanErr)
+		}
+		probes = append(probes, probe)
+	}
+	if rowsErr := rows.Err(); rowsErr != nil {
+		return nil, pgutil.WrapDBError("list external heartbeat probes", rowsErr)
+	}
+	return probes, nil
 }
 
 // RecordProbeResult implements Store. The check is locked by id, so concurrent results serialise.

@@ -66,6 +66,9 @@ type Store interface {
 	// row's next_probe_at to now plus its interval in the same statement, so a row is
 	// claimed once per interval. A limit below 1 is a *ValidationError.
 	ClaimDueProbes(ctx context.Context, now time.Time, limit int) ([]ProbeClaim, error)
+	// ListExternalProbes returns the unpaused probe checks opted in to outside probing, ordered by
+	// check id, at most MaxExternalProbes, never nil. It never reads sealed credentials.
+	ListExternalProbes(ctx context.Context) ([]ExternalProbe, error)
 
 	// The *OwnedBy methods below confine a write to the checks the app appID owns
 	// (owner_kind 'app', owner_app_id appID): the owner is part of the row lock

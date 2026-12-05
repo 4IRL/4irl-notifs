@@ -138,6 +138,9 @@ func ValidateNewCheck(check NewCheck) error {
 		if err := ValidateAccessToken(*check.AccessToken); err != nil {
 			return err
 		}
+		if check.Probe.External {
+			return &ValidationError{Message: MessageExternalWithAccessToken}
+		}
 	}
 	period, grace := DerivedSchedule(check.Probe.IntervalSeconds)
 	return ValidateSchedule(period, grace, check.DestinationNames)

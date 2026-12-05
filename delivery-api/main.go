@@ -271,7 +271,7 @@ func buildSinks(guardedClient *http.Client, ntfyURL string, logger *slog.Logger)
 // service also receives, so the unassigned-alert count and the deliverable rule agree with submit.
 func buildHeartbeat(
 	pool *pgxpool.Pool, sealer *seal.Sealer, supportedTypes map[string]bool,
-	messages heartbeat.Messages, logger *slog.Logger,
+	messages heartbeat.Messages, probeClient *http.Client, logger *slog.Logger,
 ) (*heartbeat.PGStore, *heartbeat.Service) {
 	store := heartbeat.NewPGStore(pool, sealer, supportedTypes)
 	service := heartbeat.NewService(heartbeat.ServiceConfig{
@@ -279,6 +279,8 @@ func buildHeartbeat(
 		Messages:       messages,
 		Logger:         logger,
 		SupportedTypes: supportedTypes,
+		// ProbeClient is the SSRF-guarded client for the outside-probe opt-in's Access test request.
+		ProbeClient: probeClient,
 	})
 	return store, service
 }
@@ -511,7 +513,7 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 	}))
 	// The checker reads the message service as its alert sender, and its freshness tracker backs /readyz.
 	heartbeatFreshness := heartbeat.NewFreshness(time.Now)
-	heartbeatStore, heartbeatService := buildHeartbeat(pool, sealer, supportedTypes, messageService, logger)
+	heartbeatStore, heartbeatService := buildHeartbeat(pool, sealer, supportedTypes, messageService, guardedClient, logger)
 	prober := newProberWiring(heartbeatStore, heartbeatService.HoldOffUntil, guardedClient, sealer, logger)
 	// See ServerConfig.Messages and ServerConfig.Publishers for why they are set only here.
 	handler := httpapi.NewServer(httpapi.ServerConfig{
