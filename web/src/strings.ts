@@ -621,6 +621,31 @@ export const strings = {
     'Rotating generates a new signing secret. The old one keeps verifying for the overlap window, so update the receiver before it ends.',
   rotateInvalidatesPrevious:
     'The previous secret is still valid. Rotating now makes it invalid immediately.',
+  changeKindLabel: 'Change to',
+  changeKindAction: 'Change kind',
+  changingKind: 'Changing kind…',
+  confirmChangeKind: ({ kind }: { kind: string }): string => `Confirm change kind to ${kind}`,
+  currentKindHint: ({ kind }: { kind: string }): string =>
+    `Current kind: ${kind}. Health destinations count toward the pending-health alert and apps cannot edit or delete their URL; business destinations are the reverse.`,
+  confirmChangeKindMessage: ({
+    name,
+    from,
+    to,
+    consequence,
+  }: {
+    name: string;
+    from: string;
+    to: string;
+    consequence: string;
+  }): string => `Change ${name} from ${from} to ${to}? Its id and URL are kept. ${consequence}`,
+  changeKindConsequence: {
+    health:
+      'As a health destination it counts toward the pending-health alert and apps cannot edit or delete its URL.',
+    business:
+      'As a business destination it no longer counts toward the pending-health alert and apps can edit and delete its URL.',
+  },
+  kindChanged: ({ name, kind }: { name: string; kind: string }): string =>
+    `${name} is now ${kind}.`,
   revealLeadNew: ({ name }: { name: string }): string =>
     `New signing secret for ${name} (copy now — shown once):`,
   revealLeadAdded: ({ name }: { name: string }): string =>

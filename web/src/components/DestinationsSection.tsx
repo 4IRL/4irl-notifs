@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { JSX } from 'react';
 
+import { ApiError } from '../api/client';
 import type {
   DeliveryApiClient,
+  DestinationKind,
   DestinationSummary,
   RotateSecretResult,
 } from '../api/deliveryClient';
@@ -15,7 +17,7 @@ import { hasUnreadableSecrets } from './destinationFields';
 import { DestinationsTable, RevealBox } from './DestinationsTable';
 import type { DestinationAction, SecretRevealState, TestResult } from './DestinationsTable';
 import { EditDestinationForm } from './EditDestinationForm';
-import type { EditDestinationSubmission } from './EditDestinationForm';
+import type { ChangeKindOutcome, EditDestinationSubmission } from './EditDestinationForm';
 import { EditModal } from './EditModal';
 import type { ConfirmStep } from './EditModal';
 import { FillUrlForm } from './FillUrlForm';
@@ -368,6 +370,42 @@ export function DestinationsSection({
     }
   }
 
+  function handleChangeKind({
+    name,
+    kind,
+  }: {
+    name: string;
+    kind: DestinationKind;
+  }): Promise<ChangeKindOutcome> {
+    return exclusive({
+      action: 'kind',
+      name,
+      work: async (): Promise<ChangeKindOutcome> => {
+        let destination: DestinationSummary;
+        try {
+          destination = await client.updateDestination({ name, kind });
+        } catch (rejection) {
+          if (rejection instanceof ApiError && rejection.status === 404) {
+            // The row is gone: refresh once so the dialog's row-gone notice shows; the form stays silent.
+            await reload();
+            return { rowGone: true };
+          }
+          throw rejection;
+        }
+        // A superseded refresh never updates the latest list; re-read (a few times at most) so
+        // the presence check below judges the newest list, not a stale one.
+        for (let attempt = 0; attempt < MAX_REFRESH_ATTEMPTS; attempt += 1) {
+          if (await reload()) {
+            break;
+          }
+        }
+        return latestDestinations().some((candidate) => candidate.name === name)
+          ? { rowGone: false, destination }
+          : { rowGone: true };
+      },
+    });
+  }
+
   function handleRotate({
     name,
     overlapHours,
@@ -600,7 +638,8 @@ export function DestinationsSection({
   const editBusy =
     editingName !== null &&
     (isBusy({ action: 'save', name: editingName }) ||
-      isBusy({ action: 'rotate', name: editingName }));
+      isBusy({ action: 'rotate', name: editingName }) ||
+      isBusy({ action: 'kind', name: editingName }));
 
   return (
     <section className="destinations" aria-labelledby="destinations-heading">
@@ -719,6 +758,9 @@ export function DestinationsSection({
                 destination={editingDestination}
                 saving={isBusy({ action: 'save', name: editingDestination.name })}
                 rotating={isBusy({ action: 'rotate', name: editingDestination.name })}
+                changingKind={isBusy({ action: 'kind', name: editingDestination.name })}
+                rowGone={rowGone}
+                onChangeKind={handleChangeKind}
                 onSave={(submission) =>
                   handleSave({ name: editingDestination.name, ...submission })
                 }

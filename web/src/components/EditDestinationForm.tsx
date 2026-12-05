@@ -1,8 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import type { FormEvent, JSX, RefObject } from 'react';
+import type { ChangeEvent, FormEvent, JSX, RefObject } from 'react';
 
 import { ApiError } from '../api/client';
-import type { DestinationSummary, RotateSecretResult } from '../api/deliveryClient';
+import type {
+  DestinationKind,
+  DestinationSummary,
+  RotateSecretResult,
+} from '../api/deliveryClient';
 import { strings } from '../strings';
 import { fieldsFor, validateField } from './destinationFields';
 import type { ConfirmStep } from './EditModal';
@@ -12,6 +16,14 @@ const OVERLAP_HOURS = [1, 24, 168] as const;
 const DEFAULT_OVERLAP_HOURS = 24;
 const PREVIOUS_EXPIRES_KEY = 'previous_secret_expires_at';
 const SIGNING_SECRET_KEY = 'signing_secret';
+const KIND_OPTIONS: readonly DestinationKind[] = ['business', 'health'];
+
+/**
+ * How a kind change settled. `rowGone` means the row no longer exists (a 404, or the refreshed
+ * list does not list it), so the form must stay silent: the dialog shows its row-gone notice.
+ */
+export type ChangeKindOutcome =
+  { rowGone: false; destination: DestinationSummary } | { rowGone: true };
 
 /** The changed fields an edit sends; empty/omitted sections are not sent. */
 export interface EditDestinationSubmission {
@@ -23,8 +35,14 @@ interface EditDestinationFormProps {
   destination: DestinationSummary;
   saving: boolean;
   rotating: boolean;
+  /** A kind PATCH is in flight for this destination. */
+  changingKind: boolean;
+  /** The edited row no longer exists (backstop for the `rowGone` outcome of a kind change). */
+  rowGone: boolean;
   onSave: (submission: EditDestinationSubmission) => Promise<void>;
   onRotate: (overlapHours: number) => Promise<RotateSecretResult>;
+  /** Changes only the kind; rejects on a real failure, resolves `{rowGone: true}` when the row is gone. */
+  onChangeKind: (params: { name: string; kind: DestinationKind }) => Promise<ChangeKindOutcome>;
   /** Close the editor (Close button or an untouched Save); the dialog's guarded close. */
   onClose: () => void;
   /** Asks the dialog to show its in-dialog confirm step (Rotate). */
@@ -84,8 +102,11 @@ export function EditDestinationForm({
   destination,
   saving,
   rotating,
+  changingKind,
+  rowGone,
   onSave,
   onRotate,
+  onChangeKind,
   onClose,
   onRequestConfirm,
   onDirtyChange,
@@ -102,6 +123,11 @@ export function EditDestinationForm({
   const [secretValues, setSecretValues] = useState<Record<string, string>>({});
   const [overlapHours, setOverlapHours] = useState<number>(DEFAULT_OVERLAP_HOURS);
   const [error, setError] = useState<string | null>(null);
+  const [baselineKind, setBaselineKind] = useState<DestinationKind>(destination.kind);
+  const [pickedKind, setPickedKind] = useState<DestinationKind>(destination.kind);
+  const [kindStatus, setKindStatus] = useState('');
+  const busy = saving || rotating || changingKind;
+  const rowGoneRef = useRef(rowGone);
   const touchedConfig = useRef(new Set<string>());
   const localFirstFieldRef = useRef<HTMLInputElement | null>(null);
   const firstFieldRef = firstFieldRefProp ?? localFirstFieldRef;
@@ -112,6 +138,7 @@ export function EditDestinationForm({
   useEffect(() => {
     configValuesRef.current = configValues;
     secretValuesRef.current = secretValues;
+    rowGoneRef.current = rowGone;
   });
 
   const dirty = hasUnsavedEdits({ fields, baseline: baselineConfig, configValues, secretValues });
@@ -132,9 +159,10 @@ export function EditDestinationForm({
   function handleSave(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     // A save and a rotate never overlap: the save would close the dialog under the rotate.
-    if (saving || rotating) {
+    if (busy) {
       return;
     }
+    setKindStatus('');
 
     const changedConfig: Record<string, string> = {};
     const changedSecrets: Record<string, string> = {};
@@ -181,6 +209,7 @@ export function EditDestinationForm({
 
   function handleRotate() {
     setError(null);
+    setKindStatus('');
     onRotate(overlapHours)
       .then((result) => {
         const nextConfig = result.destination.config;
@@ -222,8 +251,66 @@ export function EditDestinationForm({
   const isWebhook = destination.type === 'webhook';
   const invalidatesPrevious = previousSecretStillValid(baselineConfig[PREVIOUS_EXPIRES_KEY]);
 
+  const kindHeadingId = `edit-dest-kind-heading-${destination.name}`;
+  const kindSelectId = `edit-dest-kind-${destination.name}`;
+  const kindHintId = `edit-dest-kind-hint-${destination.name}`;
+
+  function handleKindPick(event: ChangeEvent<HTMLSelectElement>) {
+    // aria-disabled does not stop a native select changing; a pick during a flight is dropped.
+    const picked = KIND_OPTIONS.find((kind) => kind === event.target.value);
+    if (busy || picked === undefined) {
+      return;
+    }
+    setPickedKind(picked);
+    setError(null);
+    setKindStatus('');
+  }
+
+  function handleChangeKind(kind: DestinationKind) {
+    setError(null);
+    setKindStatus('');
+    onChangeKind({ name: destination.name, kind })
+      .then((outcome) => {
+        if (outcome.rowGone || rowGoneRef.current) {
+          return;
+        }
+        const settledKind = outcome.destination.kind;
+        setBaselineKind(settledKind);
+        setPickedKind(settledKind);
+        setKindStatus(
+          strings.kindChanged({
+            name: destination.name,
+            kind: strings.fillKindLabels[settledKind],
+          }),
+        );
+      })
+      .catch((rejection: unknown) => {
+        setError(rejection instanceof ApiError ? rejection.message : strings.genericError);
+      });
+  }
+
+  function requestChangeKind() {
+    if (busy || pickedKind === baselineKind) {
+      return;
+    }
+    const kind = pickedKind;
+    const confirmLabel = strings.confirmChangeKind({ kind: strings.fillKindLabels[kind] });
+    onRequestConfirm({
+      message: strings.confirmChangeKindMessage({
+        name: destination.name,
+        from: strings.fillKindLabels[baselineKind],
+        to: strings.fillKindLabels[kind],
+        consequence: strings.changeKindConsequence[kind],
+      }),
+      confirmLabel,
+      cancelLabel: strings.cancelAction,
+      onConfirm: () => handleChangeKind(kind),
+      onCancel: () => undefined,
+    });
+  }
+
   function requestRotate() {
-    if (rotating || saving) {
+    if (busy) {
       return;
     }
     const confirmLabel = strings.confirmRotateDestination({ name: destination.name });
@@ -286,7 +373,7 @@ export function EditDestinationForm({
           <button
             type="submit"
             className="destination-form__button destination-form__button--primary"
-            aria-disabled={saving || rotating ? 'true' : undefined}
+            aria-disabled={busy ? 'true' : undefined}
           >
             {saving
               ? strings.savingDestination
@@ -315,7 +402,7 @@ export function EditDestinationForm({
               <button
                 type="button"
                 className="destination-form__button destination-form__button--danger"
-                aria-disabled={rotating || saving ? 'true' : undefined}
+                aria-disabled={busy ? 'true' : undefined}
                 onClick={requestRotate}
               >
                 {rotating
@@ -327,7 +414,7 @@ export function EditDestinationForm({
           <button
             type="button"
             className="destination-form__button destination-form__button--ghost"
-            aria-disabled={rotating || saving ? 'true' : undefined}
+            aria-disabled={busy ? 'true' : undefined}
             onClick={onClose}
           >
             {strings.closeEditAction}
@@ -335,11 +422,51 @@ export function EditDestinationForm({
         </div>
         {isWebhook && <p className="destination-form__hint">{strings.rotateHint}</p>}
 
-        {error !== null && (
-          <p role="alert" className="destination-form__error">
-            {error}
+        <div role="group" aria-labelledby={kindHeadingId} className="destination-form__field">
+          <h3 id={kindHeadingId}>{strings.fillMetaKind}</h3>
+          <div className="destination-form__actions">
+            <label htmlFor={kindSelectId} className="destination-form__inline-label">
+              {strings.changeKindLabel}
+            </label>
+            <select
+              id={kindSelectId}
+              className="destination-form__select"
+              value={pickedKind}
+              aria-describedby={kindHintId}
+              aria-disabled={busy ? 'true' : undefined}
+              onChange={handleKindPick}
+            >
+              {KIND_OPTIONS.map((kind) => (
+                <option key={kind} value={kind}>
+                  {strings.fillKindLabels[kind]}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              className="destination-form__button destination-form__button--danger"
+              aria-disabled={busy || pickedKind === baselineKind ? 'true' : undefined}
+              onClick={requestChangeKind}
+            >
+              {changingKind ? strings.changingKind : strings.changeKindAction}
+            </button>
+          </div>
+          <p id={kindHintId} className="destination-form__hint">
+            {strings.currentKindHint({ kind: strings.fillKindLabels[baselineKind] })}
           </p>
-        )}
+          <p
+            role="status"
+            aria-live="polite"
+            className="destination-form__hint destination-form__hint--status"
+          >
+            {kindStatus}
+          </p>
+          {error !== null && (
+            <p role="alert" className="destination-form__error">
+              {error}
+            </p>
+          )}
+        </div>
       </form>
     </div>
   );
