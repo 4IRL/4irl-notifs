@@ -105,6 +105,17 @@ test.describe('operator fill on desktop', () => {
     expect(remove.x + remove.width).toBeLessThanOrEqual(scroller.x + scroller.width);
   });
 
+  test('Send test to an app-owned destination sends as its owning app', async ({ page }) => {
+    const mock = await setup(page);
+    const menu = await openRowMenu({ page, row: FILLED });
+    await menu.getByRole('menuitem', { name: `Send test to ${FILLED}`, exact: true }).click();
+    await expect(page.locator('.destinations__table').getByText('HTTP 200')).toBeVisible();
+    const [sendTest] = methodRequests({ mock, method: 'POST' }).filter(
+      (request) => request.pathname === '/delivery/v1/admin/messages',
+    );
+    expect(sendTest?.body).toMatchObject({ app_id: 'urls4irl', to: { destination: FILLED } });
+  });
+
   test('Set URL fills a waiting destination and the row becomes active', async ({ page }) => {
     const mock = await setup(page);
     const waiting = waitingSection(page);

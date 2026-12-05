@@ -328,7 +328,29 @@ describe('send test', () => {
 
     const status = await screen.findByText(strings.testStateDelivered);
     expect(status.closest('[role="status"]')).toHaveTextContent('HTTP 204');
-    expect(client.sendTest).toHaveBeenCalledWith({ destination: 'ops' });
+    expect(client.sendTest).toHaveBeenCalledWith({ destination: 'ops', ownerAppId: null });
+  });
+
+  it('sends an app-owned destination its test as the owning app', async () => {
+    const user = userEvent.setup();
+    const client = buildClient({
+      listDestinations: vi
+        .fn()
+        .mockResolvedValue([
+          buildDestination({ name: 'urls4irl_ops', ownerKind: 'app', ownerAppId: 'urls4irl' }),
+        ]),
+      sendTest: vi.fn().mockResolvedValue({ messageId: 'm1', status: 'delivered', deliveries: [] }),
+    });
+    renderSection(client);
+
+    await chooseRowAction({ user, row: 'urls4irl_ops', name: 'Send test to urls4irl_ops' });
+
+    await waitFor(() =>
+      expect(client.sendTest).toHaveBeenCalledWith({
+        destination: 'urls4irl_ops',
+        ownerAppId: 'urls4irl',
+      }),
+    );
   });
 
   it('shows the dead reason when there is no status code', async () => {

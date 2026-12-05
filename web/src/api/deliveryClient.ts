@@ -183,6 +183,8 @@ export interface RotateSecretResult {
 
 export interface SendTestParams {
   destination: string;
+  /** The destination's owning app: the hub lets only that app send to an app-owned row. */
+  ownerAppId: string | null;
 }
 
 export interface CreateRouteParams {
@@ -1575,12 +1577,13 @@ export function createDeliveryApiClient({
       };
     },
 
-    async sendTest({ destination }: SendTestParams): Promise<MessageSummary> {
+    async sendTest({ destination, ownerAppId }: SendTestParams): Promise<MessageSummary> {
       const wire = (await request({
         path: `/v1/admin/messages?wait=${SEND_TEST_WAIT_SECONDS}`,
         method: 'POST',
         body: {
-          app_id: SEND_TEST_APP_ID,
+          // An app-owned destination reads as unknown to any other app id, admin_test included.
+          app_id: ownerAppId ?? SEND_TEST_APP_ID,
           to: { destination },
           channel: SEND_TEST_CHANNEL,
           idempotency_key: crypto.randomUUID(),

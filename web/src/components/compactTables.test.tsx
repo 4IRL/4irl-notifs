@@ -264,7 +264,7 @@ describe('Destinations table, narrow layout', () => {
     await openMenu({ user, row: 'family_ntfy' });
     await chooseItem({ user, name: 'Send test to family_ntfy' });
 
-    expect(sendTest).toHaveBeenCalledWith({ destination: 'family_ntfy' });
+    expect(sendTest).toHaveBeenCalledWith({ destination: 'family_ntfy', ownerAppId: null });
     expect(screen.queryByRole('menu')).toBeNull();
     const row = kebab('family_ntfy').closest('tr') as HTMLElement;
     expect(await within(row).findByText(strings.testStateDelivered)).toBeInTheDocument();

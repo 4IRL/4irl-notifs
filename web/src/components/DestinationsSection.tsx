@@ -221,7 +221,10 @@ export function DestinationsSection({
       name,
       work: async () => {
         try {
-          const message = await client.sendTest({ destination: name });
+          const ownerAppId =
+            latestDestinations().find((destination) => destination.name === name)?.ownerAppId ??
+            null;
+          const message = await client.sendTest({ destination: name, ownerAppId });
           const first = message.deliveries[0];
           const result: TestResult =
             first === undefined
