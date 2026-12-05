@@ -1594,6 +1594,494 @@ describe('rotate signing secret', () => {
   });
 });
 
+describe('change destination kind', () => {
+  const businessLabel = strings.fillKindLabels.business;
+  const healthLabel = strings.fillKindLabels.health;
+  const maskedUrl = 'https://chores.4irl.app/****';
+
+  function kindSelect() {
+    return screen.getByLabelText(strings.changeKindLabel);
+  }
+
+  function changeKindButton() {
+    return button(strings.changeKindAction);
+  }
+
+  function kindStatus() {
+    return within(screen.getByRole('dialog')).getByRole('status');
+  }
+
+  function kindChangedText(kind: string) {
+    return strings.kindChanged({ name: 'chores_hook', kind });
+  }
+
+  async function openEditor({
+    user,
+    client,
+  }: {
+    user: ReturnType<typeof userEvent.setup>;
+    client: DeliveryApiClient;
+  }) {
+    renderSection(client);
+    await chooseRowAction({ user, row: 'chores_hook', name: 'Edit chores_hook' });
+  }
+
+  async function pickAndConfirm({
+    user,
+    kind,
+  }: {
+    user: ReturnType<typeof userEvent.setup>;
+    kind: 'business' | 'health';
+  }) {
+    await user.selectOptions(kindSelect(), kind);
+    await user.click(changeKindButton());
+    await user.click(button(strings.confirmChangeKind({ kind: strings.fillKindLabels[kind] })));
+  }
+
+  function clientWith(overrides: Partial<DeliveryApiClient> = {}) {
+    return buildClient({
+      listDestinations: vi.fn().mockResolvedValue([buildWebhook()]),
+      ...overrides,
+    });
+  }
+
+  function expectOnlyRowGoneAlerts() {
+    for (const alert of screen.queryAllByRole('alert')) {
+      expect(alert.textContent).toContain(strings.editRowGone);
+    }
+  }
+
+  it('shows the current kind with the accessibility wiring', async () => {
+    const user = userEvent.setup();
+    await openEditor({ user, client: clientWith() });
+
+    expect(kindSelect()).toHaveValue('business');
+    expect(screen.getByRole('group', { name: strings.fillMetaKind })).toBeInTheDocument();
+    expect(kindSelect()).toHaveAccessibleDescription(
+      strings.currentKindHint({ kind: businessLabel }),
+    );
+  });
+
+  it('does nothing while the picked kind equals the current kind', async () => {
+    const user = userEvent.setup();
+    const client = clientWith();
+    await openEditor({ user, client });
+
+    expect(changeKindButton()).toHaveAttribute('aria-disabled', 'true');
+    await user.click(changeKindButton());
+
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(client.updateDestination).not.toHaveBeenCalled();
+  });
+
+  it('opens the confirm bar naming both kinds without sending a request', async () => {
+    const user = userEvent.setup();
+    const client = clientWith();
+    await openEditor({ user, client });
+
+    await user.selectOptions(kindSelect(), 'health');
+    await user.click(changeKindButton());
+
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      strings.confirmChangeKindMessage({
+        name: 'chores_hook',
+        from: businessLabel,
+        to: healthLabel,
+        consequence: strings.changeKindConsequence.health,
+      }),
+    );
+    expect(client.updateDestination).not.toHaveBeenCalled();
+  });
+
+  it('Cancel and Escape send nothing and return focus to Change kind', async () => {
+    const user = userEvent.setup();
+    const client = clientWith();
+    await openEditor({ user, client });
+
+    await user.selectOptions(kindSelect(), 'health');
+    await user.click(changeKindButton());
+    await user.click(
+      within(screen.getByRole('dialog')).getByRole('button', { name: strings.cancelAction }),
+    );
+    expect(changeKindButton()).toHaveFocus();
+
+    await user.click(changeKindButton());
+    await user.keyboard('{Escape}');
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+    expect(changeKindButton()).toHaveFocus();
+    expect(client.updateDestination).not.toHaveBeenCalled();
+  });
+
+  it('confirms with exactly {name, kind}, reloads and announces the change', async () => {
+    const user = userEvent.setup();
+    const client = clientWith({
+      updateDestination: vi.fn().mockResolvedValue(buildWebhook({ kind: 'health' })),
+    });
+    await openEditor({ user, client });
+    const listCallsBefore = vi.mocked(client.listDestinations).mock.calls.length;
+    const maskedBefore = screen.queryAllByText(maskedUrl).length;
+    expect(maskedBefore).toBeGreaterThan(0);
+
+    await pickAndConfirm({ user, kind: 'health' });
+
+    await waitFor(() => expect(kindStatus()).toHaveTextContent(kindChangedText(healthLabel)));
+    expect(client.updateDestination).toHaveBeenCalledTimes(1);
+    expect(client.updateDestination).toHaveBeenCalledWith({ name: 'chores_hook', kind: 'health' });
+    expect(vi.mocked(client.listDestinations).mock.calls.length).toBeGreaterThan(listCallsBefore);
+    expect(kindSelect()).toHaveValue('health');
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(screen.queryAllByText(maskedUrl).length).toBe(maskedBefore);
+  });
+
+  it('keeps the new kind and the next confirm "from" when the reload still lists the old kind', async () => {
+    const user = userEvent.setup();
+    const client = clientWith({
+      updateDestination: vi.fn().mockResolvedValue(buildWebhook({ kind: 'health' })),
+    });
+    await openEditor({ user, client });
+
+    await pickAndConfirm({ user, kind: 'health' });
+    await waitFor(() => expect(kindStatus()).toHaveTextContent(healthLabel));
+    expect(kindSelect()).toHaveValue('health');
+    await user.selectOptions(kindSelect(), 'business');
+    await user.click(changeKindButton());
+
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      strings.confirmChangeKindMessage({
+        name: 'chores_hook',
+        from: healthLabel,
+        to: businessLabel,
+        consequence: strings.changeKindConsequence.business,
+      }),
+    );
+  });
+
+  it('shows a rejected reload as a failed change and stays usable', async () => {
+    const user = userEvent.setup();
+    const client = clientWith({
+      updateDestination: vi.fn().mockResolvedValue(buildWebhook({ kind: 'health' })),
+    });
+    function RejectingHost() {
+      const destinations = useDestinations({
+        client,
+        enabled: true,
+        started: true,
+        refreshSignal: 0,
+      });
+      return (
+        <DestinationsSection
+          client={client}
+          state={destinations.state}
+          errorMessage={destinations.errorMessage}
+          reload={() => Promise.reject(new Error('reload exploded'))}
+          latestDestinations={destinations.latestDestinations}
+        />
+      );
+    }
+    render(<RejectingHost />);
+    await chooseRowAction({ user, row: 'chores_hook', name: 'Edit chores_hook' });
+
+    await pickAndConfirm({ user, kind: 'health' });
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(strings.genericError);
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(button('Save chores_hook')).not.toHaveAttribute('aria-disabled');
+  });
+
+  it('shows a rejected change inline, keeps the dialog open and re-enables every control', async () => {
+    const user = userEvent.setup();
+    const client = clientWith({
+      updateDestination: vi
+        .fn()
+        .mockRejectedValue(new ApiError({ status: 400, message: 'invalid kind' })),
+    });
+    await openEditor({ user, client });
+
+    await pickAndConfirm({ user, kind: 'health' });
+
+    const dialog = screen.getByRole('dialog');
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('invalid kind');
+    expect(kindStatus()).toHaveTextContent('');
+    expect(changeKindButton()).toHaveFocus();
+    expect(button('Save chores_hook')).not.toHaveAttribute('aria-disabled');
+    expect(button('Rotate chores_hook')).not.toHaveAttribute('aria-disabled');
+    expect(changeKindButton()).not.toHaveAttribute('aria-disabled');
+    expect(kindSelect()).not.toHaveAttribute('aria-disabled');
+  });
+
+  it('is inert while the kind PATCH is in flight and ignores select changes', async () => {
+    const user = userEvent.setup();
+    const pending = deferred<DestinationSummary>();
+    const client = buildClient({
+      listDestinations: vi.fn().mockResolvedValue([buildWebhook()]),
+      updateDestination: vi.fn().mockReturnValue(pending.promise),
+    });
+    renderSection(client);
+    await chooseRowAction({ user, row: 'chores_hook', name: 'Edit chores_hook' });
+
+    await pickAndConfirm({ user, kind: 'health' });
+
+    expect(button(strings.changingKind)).toHaveAttribute('aria-disabled', 'true');
+    expect(button('Save chores_hook')).toHaveAttribute('aria-disabled', 'true');
+    expect(button('Rotate chores_hook')).toHaveAttribute('aria-disabled', 'true');
+    const closeButton = within(screen.getByRole('dialog'))
+      .getAllByRole('button', { name: strings.closeEditAction })
+      .at(-1);
+    expect(closeButton).toBeDefined();
+    expect(closeButton).toHaveAttribute('aria-disabled', 'true');
+    await user.click(button('Save chores_hook'));
+    await user.click(button('Rotate chores_hook'));
+    await user.click(closeButton as HTMLElement);
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Confirm rotate chores_hook' })).toBeNull();
+    expect(client.updateDestination).toHaveBeenCalledTimes(1);
+
+    await user.selectOptions(kindSelect(), 'business');
+    expect(kindSelect()).toHaveValue('health');
+
+    await openRowMenu({ user, row: 'chores_hook' });
+    for (const name of ['Delete chores_hook', 'Disable chores_hook', 'Send test to chores_hook']) {
+      expect(screen.getByRole('menuitem', { name })).toHaveAttribute('aria-disabled', 'true');
+    }
+
+    pending.resolve(buildWebhook({ kind: 'health' }));
+    await waitFor(() => expect(kindStatus()).toHaveTextContent(healthLabel));
+  });
+
+  it('disables the Enable menu item while the kind PATCH is in flight', async () => {
+    const user = userEvent.setup();
+    const pending = deferred<DestinationSummary>();
+    const client = buildClient({
+      listDestinations: vi.fn().mockResolvedValue([buildWebhook({ enabled: false })]),
+      updateDestination: vi.fn().mockReturnValue(pending.promise),
+    });
+    renderSection(client);
+    await chooseRowAction({ user, row: 'chores_hook', name: 'Edit chores_hook' });
+
+    await pickAndConfirm({ user, kind: 'health' });
+
+    await openRowMenu({ user, row: 'chores_hook' });
+    expect(screen.getByRole('menuitem', { name: 'Enable chores_hook' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
+
+    pending.resolve(buildWebhook({ kind: 'health', enabled: false }));
+    await waitFor(() => expect(kindStatus()).toHaveTextContent(healthLabel));
+  });
+
+  it('Change kind is inert while a Save is in flight', async () => {
+    const user = userEvent.setup();
+    const pending = deferred<never>();
+    const client = clientWith({ updateDestination: vi.fn().mockReturnValue(pending.promise) });
+    await openEditor({ user, client });
+
+    await user.selectOptions(kindSelect(), 'health');
+    await user.type(screen.getByLabelText(strings.destWebhookUrlLabel), 'https://new.example/hook');
+    await user.click(button('Save chores_hook'));
+    expect(changeKindButton()).toHaveAttribute('aria-disabled', 'true');
+    await user.click(changeKindButton());
+
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(client.updateDestination).toHaveBeenCalledTimes(1);
+  });
+
+  it('Change kind is inert while a Rotate is in flight', async () => {
+    const user = userEvent.setup();
+    const pending = deferred<never>();
+    const client = clientWith({ rotateSecret: vi.fn().mockReturnValue(pending.promise) });
+    await openEditor({ user, client });
+
+    await user.selectOptions(kindSelect(), 'health');
+    await user.click(button('Rotate chores_hook'));
+    await user.click(button('Confirm rotate chores_hook'));
+    expect(changeKindButton()).toHaveAttribute('aria-disabled', 'true');
+    await user.click(changeKindButton());
+
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(client.updateDestination).not.toHaveBeenCalled();
+  });
+
+  it('keeps typed config edits and the discard guard across a kind change', async () => {
+    const user = userEvent.setup();
+    const client = clientWith({
+      updateDestination: vi.fn().mockResolvedValue(buildWebhook({ kind: 'health' })),
+    });
+    await openEditor({ user, client });
+    await user.type(screen.getByLabelText(strings.destWebhookUrlLabel), 'https://new.example/hook');
+
+    await pickAndConfirm({ user, kind: 'health' });
+    await waitFor(() => expect(kindStatus()).toHaveTextContent(healthLabel));
+
+    expect(screen.getByLabelText(strings.destWebhookUrlLabel)).toHaveValue(
+      'https://new.example/hook',
+    );
+    await user.keyboard('{Escape}');
+    expect(screen.getByText(strings.discardChangesMessage)).toBeInTheDocument();
+  });
+
+  it('clears the status and the error on select change, confirm, and Save start', async () => {
+    const user = userEvent.setup();
+    const pendingSave = deferred<never>();
+    const updateDestination = vi
+      .fn()
+      .mockResolvedValueOnce(buildWebhook({ kind: 'health' }))
+      .mockRejectedValueOnce(new ApiError({ status: 400, message: 'invalid kind' }))
+      .mockResolvedValueOnce(buildWebhook({ kind: 'business' }))
+      .mockReturnValueOnce(pendingSave.promise);
+    const client = clientWith({ updateDestination });
+    await openEditor({ user, client });
+    const dialog = () => screen.getByRole('dialog');
+
+    // Status cleared by a select change.
+    await pickAndConfirm({ user, kind: 'health' });
+    await waitFor(() => expect(kindStatus()).toHaveTextContent(healthLabel));
+    await user.selectOptions(kindSelect(), 'business');
+    expect(kindStatus()).toHaveTextContent('');
+
+    // A failed change shows only the error; a select change then clears it.
+    await user.click(changeKindButton());
+    await user.click(button(strings.confirmChangeKind({ kind: businessLabel })));
+    expect(await within(dialog()).findByRole('alert')).toHaveTextContent('invalid kind');
+    expect(kindStatus()).toHaveTextContent('');
+    await user.selectOptions(kindSelect(), 'health');
+    expect(within(dialog()).queryByRole('alert')).toBeNull();
+
+    // A new success sets the status again; Save start clears it.
+    await user.selectOptions(kindSelect(), 'business');
+    await user.click(changeKindButton());
+    await user.click(button(strings.confirmChangeKind({ kind: businessLabel })));
+    await waitFor(() => expect(kindStatus()).toHaveTextContent(businessLabel));
+    await user.type(screen.getByLabelText(strings.destWebhookUrlLabel), 'https://new.example/hook');
+    await user.click(button('Save chores_hook'));
+    expect(kindStatus()).toHaveTextContent('');
+  });
+
+  it('clears the status when Rotate starts', async () => {
+    const user = userEvent.setup();
+    const pending = deferred<never>();
+    const client = clientWith({
+      updateDestination: vi.fn().mockResolvedValue(buildWebhook({ kind: 'health' })),
+      rotateSecret: vi.fn().mockReturnValue(pending.promise),
+    });
+    await openEditor({ user, client });
+
+    await pickAndConfirm({ user, kind: 'health' });
+    await waitFor(() => expect(kindStatus()).toHaveTextContent(healthLabel));
+    await user.click(button('Rotate chores_hook'));
+    await user.click(button('Confirm rotate chores_hook'));
+
+    expect(kindStatus()).toHaveTextContent('');
+  });
+
+  it('a 404 reloads once and shows only the row-gone notice', async () => {
+    const user = userEvent.setup();
+    const client = buildClient({
+      listDestinations: vi
+        .fn()
+        .mockResolvedValueOnce([buildWebhook(), buildDestination({ name: 'zz' })])
+        .mockResolvedValue([buildDestination({ name: 'zz' })]),
+      updateDestination: vi
+        .fn()
+        .mockRejectedValue(new ApiError({ status: 404, message: 'destination does not exist' })),
+    });
+    renderSection(client);
+    await chooseRowAction({ user, row: 'chores_hook', name: 'Edit chores_hook' });
+
+    await pickAndConfirm({ user, kind: 'health' });
+
+    expect(await screen.findByText(strings.editRowGone)).toBeInTheDocument();
+    expect(client.listDestinations).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText('destination does not exist')).toBeNull();
+    expect(screen.queryByText(kindChangedText(healthLabel))).toBeNull();
+    expectOnlyRowGoneAlerts();
+  });
+
+  it('announces no success when the PATCH succeeds but the reload no longer lists the row', async () => {
+    const user = userEvent.setup();
+    const pending = deferred<DestinationSummary>();
+    const client = buildClient({
+      listDestinations: vi
+        .fn()
+        .mockResolvedValueOnce([buildWebhook(), buildDestination({ name: 'zz' })])
+        .mockResolvedValue([buildDestination({ name: 'zz' })]),
+      updateDestination: vi.fn().mockReturnValue(pending.promise),
+    });
+    renderSection(client);
+    await chooseRowAction({ user, row: 'chores_hook', name: 'Edit chores_hook' });
+    await pickAndConfirm({ user, kind: 'health' });
+
+    pending.resolve(buildWebhook({ kind: 'health' }));
+
+    expect(await screen.findByText(strings.editRowGone)).toBeInTheDocument();
+    expect(screen.queryByText(kindChangedText(healthLabel))).toBeNull();
+    expectOnlyRowGoneAlerts();
+  });
+
+  it('announces no success when the row vanished by refresh before the PATCH settles', async () => {
+    const user = userEvent.setup();
+    const pending = deferred<DestinationSummary>();
+    const client = buildClient({
+      listDestinations: vi
+        .fn()
+        .mockResolvedValueOnce([buildWebhook(), buildDestination({ name: 'zz' })])
+        .mockResolvedValue([buildDestination({ name: 'zz' })]),
+      updateDestination: vi.fn().mockReturnValue(pending.promise),
+    });
+    const { rerender } = renderSection(client);
+    await chooseRowAction({ user, row: 'chores_hook', name: 'Edit chores_hook' });
+    await pickAndConfirm({ user, kind: 'health' });
+    rerender(<SectionHost client={client} refreshSignal={1} />);
+    expect(await screen.findByText(strings.editRowGone)).toBeInTheDocument();
+
+    pending.resolve(buildWebhook({ kind: 'health' }));
+
+    await waitFor(() => expect(client.listDestinations).toHaveBeenCalledTimes(3));
+    expect(screen.queryByText(kindChangedText(healthLabel))).toBeNull();
+    expectOnlyRowGoneAlerts();
+  });
+
+  it('backstop: announces no success when the rowGone prop was already true at settle time', async () => {
+    const user = userEvent.setup();
+    const pending = deferred<DestinationSummary>();
+    const both = [buildWebhook(), buildDestination({ name: 'zz' })];
+    const client = buildClient({
+      listDestinations: vi
+        .fn()
+        .mockResolvedValueOnce(both)
+        .mockResolvedValueOnce([buildDestination({ name: 'zz' })])
+        .mockResolvedValue(both),
+      updateDestination: vi.fn().mockReturnValue(pending.promise),
+    });
+    const { rerender } = renderSection(client);
+    await chooseRowAction({ user, row: 'chores_hook', name: 'Edit chores_hook' });
+    await pickAndConfirm({ user, kind: 'health' });
+    rerender(<SectionHost client={client} refreshSignal={1} />);
+    expect(await screen.findByText(strings.editRowGone)).toBeInTheDocument();
+
+    // The reload lists the row again, so the outcome says present; only the prop says gone.
+    pending.resolve(buildWebhook({ kind: 'health' }));
+
+    await waitFor(() => expect(client.listDestinations).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(screen.queryByText(strings.editRowGone)).toBeNull());
+    expect(screen.queryByText(kindChangedText(healthLabel))).toBeNull();
+  });
+
+  it('returns focus to Change kind after a successful Confirm', async () => {
+    const user = userEvent.setup();
+    const client = clientWith({
+      updateDestination: vi.fn().mockResolvedValue(buildWebhook({ kind: 'health' })),
+    });
+    await openEditor({ user, client });
+
+    await pickAndConfirm({ user, kind: 'health' });
+    await waitFor(() => expect(kindStatus()).toHaveTextContent(healthLabel));
+
+    expect(changeKindButton()).toHaveFocus();
+  });
+});
+
 describe('overlapping refreshes', () => {
   it('never renders a superseded destinations response', async () => {
     const user = userEvent.setup();

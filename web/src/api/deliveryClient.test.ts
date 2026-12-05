@@ -455,6 +455,28 @@ describe('delivery api client', () => {
     expect(body).not.toHaveProperty('type');
   });
 
+  it('updateDestination with only kind sends exactly {"kind":"health"} and returns the response kind', async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse({ body: { destination: { ...destinationWire, kind: 'health' } } }),
+    );
+
+    const updated = await makeClient().updateDestination({ name: 'ops_webhook', kind: 'health' });
+
+    const { url, init } = lastCall();
+    expect(url).toBe('https://admin.test/delivery/v1/admin/destinations/ops_webhook');
+    expect(init.method).toBe('PATCH');
+    expect(init.body).toBe('{"kind":"health"}');
+    expect(updated.kind).toBe('health');
+  });
+
+  it('updateDestination without kind never puts the kind key in the body', async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ body: { destination: destinationWire } }));
+
+    await makeClient().updateDestination({ name: 'ops_webhook', enabled: true });
+
+    expect(JSON.parse(lastCall().init.body as string)).not.toHaveProperty('kind');
+  });
+
   it('deleteDestination DELETEs without a body or Content-Type', async () => {
     fetchMock.mockResolvedValue(jsonResponse({ body: { name: 'ops_webhook', deleted: true } }));
 

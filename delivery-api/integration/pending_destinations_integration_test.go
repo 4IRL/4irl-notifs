@@ -108,8 +108,21 @@ func TestOperatorPendingCreateThenFirstURLPatchAndResave(testInstance *testing.T
 	assertSecretsSealedAtRest(testInstance, name, pendingFillSigningSecret)
 
 	// An operator PATCH may change the kind and records itself as the last changer.
+	filledView := view
 	status, body = adminRequest(testInstance, http.MethodPatch, "/destinations/"+name, map[string]string{"kind": registry.KindHealth})
 	requireStatus(testInstance, "PATCH kind", status, http.StatusOK, body)
+	changedView := decodeDestination(testInstance, "PATCH kind", body)
+	if changedView.ID != filledView.ID || changedView.Kind != registry.KindHealth || changedView.LastChangedBy != registry.ActorOperator {
+		testInstance.Fatalf("kind patch view = %+v, want id %d, kind health, last changed by operator", changedView, filledView.ID)
+	}
+	if len(changedView.Secrets) == 0 || len(changedView.Secrets) != len(filledView.Secrets) {
+		testInstance.Fatalf("kind patch secrets = %v, want the masked secrets %v", changedView.Secrets, filledView.Secrets)
+	}
+	for key, masked := range filledView.Secrets {
+		if changedView.Secrets[key] != masked {
+			testInstance.Fatalf("kind patch changed masked secret %q: %q, want %q", key, changedView.Secrets[key], masked)
+		}
+	}
 	if stored = readStoredRow(testInstance, name); stored.kind != registry.KindHealth || stored.lastChangedBy != registry.ActorOperator {
 		testInstance.Fatalf("stored row after the kind patch = %+v", stored)
 	}

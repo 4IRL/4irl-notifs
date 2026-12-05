@@ -437,6 +437,32 @@ func TestAdminRequestsReachRegistryWithDecodedFields(testInstance *testing.T) {
 		}
 	})
 
+	testInstance.Run("patch destination kind", func(subTest *testing.T) {
+		fake := &fakeRegistry{}
+		business := "business"
+
+		serveAdmin(fake, nil, http.MethodPatch, "/v1/admin/destinations/ops_ntfy", `{"kind":"business"}`)
+
+		want := []updateDestinationCall{{
+			name:  "ops_ntfy",
+			patch: registry.DestinationPatch{Kind: &business},
+		}}
+		if !reflect.DeepEqual(fake.updateDestinationCalls, want) {
+			subTest.Fatalf("calls = %+v, want %+v", fake.updateDestinationCalls, want)
+		}
+	})
+
+	testInstance.Run("patch destination kind with an unknown field is refused", func(subTest *testing.T) {
+		fake := &fakeRegistry{}
+
+		recorder := serveAdmin(fake, nil, http.MethodPatch, "/v1/admin/destinations/ops_ntfy", `{"kind":"business","name":"x"}`)
+
+		assertResponse(subTest, recorder, http.StatusBadRequest, `{"error":"invalid JSON body"}`+"\n")
+		if len(fake.updateDestinationCalls) != 0 {
+			subTest.Fatalf("registry update calls = %+v, want none", fake.updateDestinationCalls)
+		}
+	})
+
 	testInstance.Run("create route", func(subTest *testing.T) {
 		fake := &fakeRegistry{}
 		body := `{"app_pattern":"u4i","channel_pattern":"orders","destinations":["a","b"],"enabled":false}`

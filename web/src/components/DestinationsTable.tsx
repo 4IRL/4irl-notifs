@@ -19,7 +19,7 @@ import './adminTable.css';
 import './DestinationsTable.css';
 
 /** Mutating actions that carry a per-row busy flag. */
-export type DestinationAction = 'test' | 'toggle' | 'delete' | 'save' | 'rotate' | 'fill';
+export type DestinationAction = 'test' | 'toggle' | 'delete' | 'save' | 'rotate' | 'fill' | 'kind';
 
 /** Outcome of a send-test, shown under the row actions. */
 export type TestResult =
@@ -284,7 +284,9 @@ export function DestinationsTable({
             const reasonId = `dest-reason-${name}`;
             const testBusy = isBusy({ action: 'test', name });
             const pendingId = `dest-pending-${name}`;
-            const testBlocked = !destination.enabled || destination.pending || testBusy;
+            // A kind PATCH on this row (from its edit dialog) blocks the other row actions.
+            const kindBusy = isBusy({ action: 'kind', name });
+            const testBlocked = !destination.enabled || destination.pending || testBusy || kindBusy;
             const toggleBusy = isBusy({ action: 'toggle', name });
             const deleteBusy = isBusy({ action: 'delete', name });
             const rowError = rowErrors[name];
@@ -334,7 +336,7 @@ export function DestinationsTable({
                 label: toggleBusy ? strings.disablingDestination : labels.disable.visible,
                 ariaLabel: toggleBusy ? undefined : labels.disable.accessible,
                 tone: 'danger',
-                disabled: toggleBusy,
+                disabled: toggleBusy || kindBusy,
                 confirm: {
                   confirmLabel: labels.confirmDisable.visible,
                   confirmAriaLabel: labels.confirmDisable.accessible,
@@ -351,7 +353,7 @@ export function DestinationsTable({
                 id: 'enable',
                 label: toggleBusy ? strings.enablingDestination : labels.enable.visible,
                 ariaLabel: toggleBusy ? undefined : labels.enable.accessible,
-                disabled: toggleBusy,
+                disabled: toggleBusy || kindBusy,
                 onSelect: () => onSetEnabled({ name, enabled: true }),
               });
             }
@@ -360,7 +362,7 @@ export function DestinationsTable({
               label: deleteBusy ? strings.deletingDestination : labels.delete.visible,
               ariaLabel: deleteBusy ? undefined : labels.delete.accessible,
               tone: 'danger',
-              disabled: deleteBusy,
+              disabled: deleteBusy || kindBusy,
               confirm: {
                 confirmLabel: labels.confirmDelete.visible,
                 confirmAriaLabel: labels.confirmDelete.accessible,

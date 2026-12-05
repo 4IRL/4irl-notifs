@@ -77,6 +77,12 @@
   flex: 0 0 auto;
 }
 
+/* Mirrors the button dimming of `button[aria-disabled='true']` for a select that is busy. */
+.destination-form select[aria-disabled='true'] {
+  cursor: not-allowed;
+  opacity: 0.7;
+}
+
 .destination-form__actions {
   display: flex;
   flex-wrap: wrap;
