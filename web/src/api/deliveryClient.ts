@@ -164,6 +164,7 @@ export interface UpdateDestinationParams {
   enabled?: boolean;
   config?: Record<string, string>;
   secrets?: Record<string, string>;
+  kind?: DestinationKind;
 }
 
 export interface DestinationNameParam {
@@ -1532,8 +1533,12 @@ export function createDeliveryApiClient({
       enabled,
       config,
       secrets,
+      kind,
     }: UpdateDestinationParams): Promise<DestinationSummary> {
       const body: Record<string, unknown> = {};
+      if (kind !== undefined) {
+        body.kind = kind;
+      }
       if (enabled !== undefined) {
         body.enabled = enabled;
       }
