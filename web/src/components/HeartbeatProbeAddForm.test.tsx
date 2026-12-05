@@ -566,3 +566,137 @@ describe('add form: server errors and in-flight lock', () => {
     await waitFor(() => expect(screen.queryByRole('form')).toBeNull());
   });
 });
+
+function externalToggle(form: HTMLElement): HTMLInputElement {
+  return within(form).getByRole('checkbox', {
+    name: strings.heartbeatExternalToggle,
+  }) as HTMLInputElement;
+}
+
+function describedTexts(element: HTMLElement): string[] {
+  return (element.getAttribute('aria-describedby') ?? '')
+    .split(' ')
+    .filter((id) => id !== '')
+    .map((id) => document.getElementById(id)?.textContent ?? '');
+}
+
+describe('add form: outside probing toggle', () => {
+  async function probeForm(client: DeliveryApiClient) {
+    const opened = await openAddForm(client);
+    await chooseProbe(opened);
+    await fillCommon(opened);
+    await fillProbe(opened);
+    return opened;
+  }
+
+  it('is absent on push and starts unticked on probe', async () => {
+    const { user, form } = await openAddForm(buildClient());
+    expect(within(form).queryByRole('checkbox', { name: strings.heartbeatExternalToggle })).toBe(
+      null,
+    );
+    await chooseProbe({ user, form });
+    expect(externalToggle(form)).not.toBeChecked();
+  });
+
+  it('sends external true when ticked and no key when unticked', async () => {
+    const client = buildClient();
+    const { user, form } = await probeForm(client);
+    await user.click(externalToggle(form));
+    await user.click(submit(form));
+    await waitFor(() => expect(client.createHeartbeat).toHaveBeenCalledTimes(1));
+    expect(lastCreate(client)).toMatchObject({ kind: 'probe', probe: { external: true } });
+
+    cleanup();
+    const plain = buildClient();
+    const second = await probeForm(plain);
+    await second.user.click(submit(second.form));
+    await waitFor(() => expect(plain.createHeartbeat).toHaveBeenCalledTimes(1));
+    const sent = lastCreate(plain);
+    expect(sent.kind === 'probe' && 'external' in sent.probe).toBe(false);
+  });
+
+  it('resets when switching to push and back', async () => {
+    const { user, form } = await openAddForm(buildClient());
+    await chooseProbe({ user, form });
+    await user.click(externalToggle(form));
+    expect(externalToggle(form)).toBeChecked();
+    await user.click(radio(form, strings.heartbeatKindPush));
+    await chooseProbe({ user, form });
+    expect(externalToggle(form)).not.toBeChecked();
+  });
+
+  it('becomes unavailable once a credential is typed, with the reason described', async () => {
+    const { user, form } = await openAddForm(buildClient());
+    await chooseProbe({ user, form });
+    await user.type(field(form, strings.heartbeatCredentialsClientIdLabel), 'id1');
+    const toggle = externalToggle(form);
+    expect(toggle).toHaveAttribute('aria-disabled', 'true');
+    expect(describedTexts(toggle)[0]).toBe(strings.heartbeatExternalUnavailable);
+    await user.click(toggle);
+    expect(toggle).not.toBeChecked();
+  });
+
+  it('locks the credentials while ticked', async () => {
+    const { user, form } = await openAddForm(buildClient());
+    await chooseProbe({ user, form });
+    await user.click(externalToggle(form));
+    const clientId = field(form, strings.heartbeatCredentialsClientIdLabel);
+    expect(clientId).toHaveAttribute('readonly');
+    expect(clientId).toHaveAttribute('aria-disabled', 'true');
+    expect(describedTexts(clientId)).toContain(strings.probeCredentialsLockedByExternal);
+    await user.type(clientId, 'abc');
+    expect(clientId.value).toBe('');
+    await user.click(externalToggle(form));
+    expect(clientId).not.toHaveAttribute('readonly');
+  });
+
+  it('is described by the hint and the Access note, reason first when shown', async () => {
+    const { user, form } = await openAddForm(buildClient());
+    await chooseProbe({ user, form });
+    expect(describedTexts(externalToggle(form))).toEqual([
+      strings.heartbeatExternalHint,
+      strings.heartbeatExternalAccessNote,
+    ]);
+    await user.type(field(form, strings.heartbeatCredentialsClientSecretLabel), 's');
+    expect(describedTexts(externalToggle(form))).toEqual([
+      strings.heartbeatExternalUnavailable,
+      strings.heartbeatExternalHint,
+      strings.heartbeatExternalAccessNote,
+    ]);
+  });
+
+  it('is reachable by Tab and toggled by Space', async () => {
+    const { user, form } = await openAddForm(buildClient());
+    await chooseProbe({ user, form });
+    externalToggle(form).focus();
+    expect(externalToggle(form)).toHaveFocus();
+    await user.keyboard(' ');
+    expect(externalToggle(form)).toBeChecked();
+    await user.keyboard(' ');
+    expect(externalToggle(form)).not.toBeChecked();
+    field(form, strings.heartbeatProbeTimeoutLabel).focus();
+    await user.tab();
+    expect(externalToggle(form)).toHaveFocus();
+  });
+
+  it('ignores clicks while the save is in flight and sends one request', async () => {
+    let release: (value: HeartbeatCheck) => void = () => undefined;
+    const createHeartbeat = vi.fn().mockReturnValue(
+      new Promise<HeartbeatCheck>((resolve) => {
+        release = resolve;
+      }),
+    );
+    const { user, form } = await probeForm(buildClient({ createHeartbeat }));
+    await user.click(externalToggle(form));
+    await user.click(submit(form));
+    await waitFor(() => expect(createHeartbeat).toHaveBeenCalledTimes(1));
+    const pending = within(form).getByRole('button', { name: strings.addingHeartbeat });
+    await user.click(externalToggle(form));
+    expect(externalToggle(form)).toBeChecked();
+    await user.click(pending);
+    await user.type(field(form, strings.heartbeatProbeUrlLabel), '{Enter}');
+    expect(createHeartbeat).toHaveBeenCalledTimes(1);
+    release(CREATED);
+    await waitFor(() => expect(screen.queryByRole('form')).toBeNull());
+  });
+});

@@ -17,6 +17,8 @@ const heartbeatsSource = readRepoFile('delivery-api/internal/httpapi/heartbeats.
 const architectureDoc = readRepoFile('ARCHITECTURE.md');
 const guideDoc = readRepoFile('docs/app-integration-guide.md');
 
+const WATCHDOG_LIST_FIELDS = ['targets', 'label'];
+
 const PROBE_JSON_TAGS = [
   'url',
   'expected_statuses',
@@ -29,12 +31,13 @@ const PROBE_JSON_TAGS = [
   'consecutive_failures',
   'failure_threshold',
   'has_access_token',
+  'external',
   'last_result',
   'down_reason',
 ];
 
 const VPS_CAVEAT =
-  'Probe checks run from the VPS, so they cannot see a VPS or Cloudflare Tunnel outage; the watchdog covers that, and external-vantage probing is follow-up #101.';
+  'Probe checks run from the VPS, so they cannot see a VPS or Cloudflare Tunnel outage; mark a probe check "Also probe from outside" to have the watchdog probe it too (up to 12, no Access credentials).';
 
 const GATING_HEADING = '#### Gating a health endpoint for probes';
 
@@ -103,8 +106,15 @@ test('documented probe field names exist as json tags in heartbeats.go', () => {
   for (const tag of PROBE_JSON_TAGS) {
     assert.ok(knownTags.has(tag), `heartbeats.go no longer has json tag ${tag}`);
   }
-  assert.deepEqual(unknownDocumentedFields(architectureDoc, knownTags), [], 'ARCHITECTURE.md');
-  assert.deepEqual(unknownDocumentedFields(guideDoc, knownTags), [], 'app-integration-guide.md');
+  // The doc's `GET /v1/watchdog/targets` body shape mentions "url" too; its own envelope fields are
+  // served by httpapi/watchdog_targets.go, not by heartbeats.go.
+  const documentedTags = new Set([...knownTags, ...WATCHDOG_LIST_FIELDS]);
+  assert.deepEqual(unknownDocumentedFields(architectureDoc, documentedTags), [], 'ARCHITECTURE.md');
+  assert.deepEqual(
+    unknownDocumentedFields(guideDoc, documentedTags),
+    [],
+    'app-integration-guide.md',
+  );
 });
 
 test('every probe json tag appears in the integration guide', () => {

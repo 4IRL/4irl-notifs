@@ -991,6 +991,23 @@ export const strings = {
     '403 with Access credentials set: the Cloudflare token may have expired or been revoked. Edit the check and use Replace.',
   probeAccessHintTokenMissing:
     '403: the endpoint may be behind Cloudflare Access. Edit the check and add credentials.',
+  heartbeatExternalToggle: 'Also probe from outside (watchdog)',
+  heartbeatExternalHint:
+    'The Cloudflare watchdog also requests this URL every 5 minutes from outside the VPS, so a VPS or tunnel outage is still caught. It alerts in Discord and cannot send Access credentials. Up to 12 checks.',
+  heartbeatExternalAccessNote:
+    "Outside probes can't sign in. A URL behind Cloudflare Access is refused when you save.",
+  heartbeatExternalUnavailable: 'Unavailable while Access credentials are set. Clear them first.',
+  probeCredentialsLockedByExternal:
+    'Locked while "Also probe from outside" is ticked: outside probes cannot send Access credentials.',
+  probeCredentialsUndoBlockedByExternal:
+    'Untick Also probe from outside first to keep the stored credentials.',
+  probeAccessHintExternalBlocked:
+    'Outside probes can\'t sign in, so pages behind Cloudflare Access can\'t be probed from outside. Untick "Also probe from outside" or point this check at a public health path.',
+  heartbeatExternalPill: 'Outside',
+  heartbeatExternalLabel: ({ targetId }: { targetId: string }): string =>
+    `Probed from outside by the watchdog as ${targetId}`,
+  heartbeatExternalLabelPaused: ({ targetId }: { targetId: string }): string =>
+    `Set to be probed from outside as ${targetId} (paused)`,
   resumeHeartbeat: 'Resume',
   resumeHeartbeatNamed: ({ check }: { check: string }): string => `Resume ${check}`,
   resumingHeartbeat: 'Resuming…',

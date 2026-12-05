@@ -35,3 +35,8 @@ export function displayProbeUrl(url: string): string {
     return strings.noValue;
   }
 }
+
+/** The watchdog target id for an externally probed check (mirrors the Go `probe-<id>` format). */
+export function probeTargetId(checkId: string): string {
+  return `probe-${checkId}`;
+}
