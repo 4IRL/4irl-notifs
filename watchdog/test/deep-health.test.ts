@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEEP_HEALTH_COMPONENTS_SHOWN, TARGETS, deepHealthTarget } from '../src/targets';
+import { DEEP_HEALTH_COMPONENTS_SHOWN, HARDCODED_TARGETS, deepHealthTarget } from '../src/targets';
 
 const NOW = Date.UTC(2026, 10, 27, 10, 0, 0);
 
@@ -98,8 +98,8 @@ describe('deepHealthTarget', () => {
   });
 
   it('gives each token-protected target its own secret', () => {
-    const secrets = TARGETS.flatMap((target) => (target.tokenSecret === undefined ? [] : [target.tokenSecret]));
+    const secrets = HARDCODED_TARGETS.flatMap((target) => (target.tokenSecret === undefined ? [] : [target.tokenSecret]));
     expect(new Set(secrets).size).toBe(secrets.length);
-    expect(TARGETS.find((target) => target.id === 'urls4irl-site')?.tokenSecret).toBe('HEALTH_TOKEN_URLS4IRL');
+    expect(HARDCODED_TARGETS.find((target) => target.id === 'urls4irl-site')?.tokenSecret).toBe('HEALTH_TOKEN_URLS4IRL');
   });
 });

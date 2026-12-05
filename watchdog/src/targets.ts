@@ -1,9 +1,9 @@
 import { formatDuration } from './format';
 import { parseHeldBlock } from './held';
 import { parsePendingHealthBlock } from './pending-health';
-import type { HealthTokenSecret, ProbeVerdict, Target } from './types';
+import { PROBE_TIMEOUT_MS, STATUS_OK, STATUS_REDIRECT_MAX, STATUS_REDIRECT_MIN, discardBody } from './probe';
+import type { ExternalProbeSpec, HealthTokenSecret, ProbeVerdict, Target } from './types';
 
-const STATUS_OK = 200;
 const MAX_ECHOED_VALUE_LENGTH = 40;
 
 const OK: ProbeVerdict = { ok: true, detail: null };
@@ -267,15 +267,87 @@ export function deepHealthTarget({
   };
 }
 
+const MAX_EXTERNAL_BODY_BYTES = 64 * 1024;
+
+/** Reads at most `MAX_EXTERNAL_BODY_BYTES` of the body as text, then releases the rest. Never throws. */
+async function readBoundedText(response: Response): Promise<string> {
+  const reader = response.body?.getReader();
+  if (reader === undefined) {
+    return '';
+  }
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (total < MAX_EXTERNAL_BODY_BYTES) {
+      const { done, value } = await reader.read();
+      if (done) {
+        break;
+      }
+      const room = MAX_EXTERNAL_BODY_BYTES - total;
+      const part = value.length > room ? value.subarray(0, room) : value;
+      chunks.push(part);
+      total += part.length;
+    }
+  } catch {
+    // A failed or aborted read ends the search with what was read so far.
+  }
+  try {
+    await reader.cancel();
+  } catch {
+    // Nothing to do: the body is only being released.
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.length;
+  }
+  return new TextDecoder().decode(bytes);
+}
+
+/**
+ * A target built from one operator-chosen probe check: unauthenticated (no Access headers, no health
+ * token), its own timeout capped at `PROBE_TIMEOUT_MS`, and judged by `expected_statuses` and `body_match`.
+ */
+export function externalTarget(spec: ExternalProbeSpec): Target {
+  const { expected_statuses: expected, body_match: bodyMatch } = spec;
+  return {
+    id: spec.id,
+    label: spec.label,
+    url: spec.url,
+    access: false,
+    timeoutMs: Math.min(spec.timeout_seconds * 1000, PROBE_TIMEOUT_MS),
+    allowedRedirects: expected.filter((status) => status >= STATUS_REDIRECT_MIN && status <= STATUS_REDIRECT_MAX),
+    evaluate: async ({ response }) => {
+      if (!expected.includes(response.status)) {
+        await discardBody(response);
+        return down(`unexpected status (HTTP ${response.status})`);
+      }
+      if (bodyMatch === null) {
+        await discardBody(response);
+        return OK;
+      }
+      const text = await readBoundedText(response);
+      return text.includes(bodyMatch) ? OK : down('expected text not found');
+    },
+  };
+}
+
 /** Where the Worker pushes each run's summary (delivery-api; bearer token plus the Access service token). */
 export const REPORT_URL = 'https://notifs-delivery.4irl.app/v1/watchdog/report';
 
+/** Where the Worker fetches the operator-chosen external probe list (same bearer + Access model as the report). */
+export const TARGETS_URL = 'https://notifs-delivery.4irl.app/v1/watchdog/targets';
+
+/** The report ingest accepts at most this many targets per run. Mirrors `MaxTargets` in delivery-api/internal/watchdogreport/watchdogreport.go; keep both in sync. */
+const MAX_REPORT_TARGETS = 16;
+
 /**
- * The probe list; the run logic is target-agnostic. An app sharing the hub's VPS joins with one
+ * The hardcoded probe list; the run logic is target-agnostic. An app sharing the hub's VPS joins with one
  * `deepHealthTarget` entry plus its `HEALTH_TOKEN_<APP>` field in `Env` and Worker secret
- * (`docs/app-integration-guide.md`). Keep `delivery-api` first (`held.test.ts` reads `TARGETS[0]`).
+ * (`docs/app-integration-guide.md`). Keep `delivery-api` first (`held.test.ts` reads `HARDCODED_TARGETS[0]`).
  */
-export const TARGETS: readonly Target[] = [
+export const HARDCODED_TARGETS: readonly Target[] = [
   {
     id: 'delivery-api',
     url: 'https://notifs-delivery.4irl.app/readyz',
@@ -303,3 +375,6 @@ export const TARGETS: readonly Target[] = [
     requiredComponents: ['postgres', 'session_redis', 'metrics_redis'],
   }),
 ];
+
+/** How many external targets fit in one report beside the hardcoded ones. */
+export const MAX_EXTERNAL_TARGETS = MAX_REPORT_TARGETS - HARDCODED_TARGETS.length;

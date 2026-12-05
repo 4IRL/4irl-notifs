@@ -2,6 +2,9 @@ import { env } from 'cloudflare:test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MockInstance } from 'vitest';
 import { DISCORD_CONTENT_LIMIT, formatDuration, truncateContent } from '../src/format';
+import { buildReport } from '../src/report';
+import { externalTarget } from '../src/targets';
+import type { ProbeResult } from '../src/types';
 import {
   ACCESS_ID,
   ACCESS_SECRET,
@@ -15,6 +18,7 @@ import {
   URLS4IRL_URL,
   WEBHOOK_URL,
   buildEnv,
+  externalTarget as externalSpec,
   healthyDelivery,
   healthyRoutes,
   heldBlock,
@@ -33,6 +37,7 @@ let logSpy: MockInstance<typeof console.log>;
 // Storage isolation is per test FILE, so clear the state key before every test.
 beforeEach(async () => {
   await env.WATCHDOG_STATE.delete('state');
+  await env.WATCHDOG_STATE.delete('external_targets');
   errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
   warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
   logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
@@ -86,7 +91,7 @@ describe('quiet runs', () => {
     const first = await run({ at: MORNING, routes: healthyRoutes(MORNING) });
     expect(first.stub.discordPosts()).toHaveLength(0);
     expect(first.stub.callsTo(REPORT_URL)).toHaveLength(1);
-    expect(first.kv.get).toHaveBeenCalledTimes(1);
+    expect(first.kv.get).toHaveBeenCalledTimes(2);
     expect(first.kv.put).toHaveBeenCalledTimes(1);
     const stored = await readStoredState();
     expect(Object.keys(stored?.targets ?? {})).toEqual(['delivery-api', 'provisioning-api', 'ntfy', 'urls4irl-site']);
@@ -94,7 +99,7 @@ describe('quiet runs', () => {
 
     const second = await run({ at: MORNING + 5 * MINUTE, routes: healthyRoutes(MORNING + 5 * MINUTE) });
     expect(second.stub.discordPosts()).toHaveLength(0);
-    expect(second.kv.get).toHaveBeenCalledTimes(1);
+    expect(second.kv.get).toHaveBeenCalledTimes(2);
     expect(second.kv.put).not.toHaveBeenCalled();
   });
 });
@@ -564,6 +569,7 @@ describe('Access headers and secrets', () => {
       urls4irl: downDelivery(500),
       discord: () => new Response('denied', { status: 500 }),
       report: () => new Response('denied', { status: 500 }),
+      targets: () => Response.json({ targets: [] }),
     };
     const { stub } = await run({ at: MORNING, routes, kvOptions: { getThrows: true } });
     const everything = JSON.stringify(stub.discordPosts()) + consoleOutput();
@@ -610,7 +616,7 @@ describe('failure handling', () => {
       '⚠️ Previous state unavailable, reporting all failing targets.\n' +
         '🔴 **DOWN** `delivery-api`: HTTP 500\n🔴 **DOWN** `ntfy`: HTTP 500',
     ]);
-    expect(kv.get).toHaveBeenCalledTimes(1);
+    expect(kv.get).toHaveBeenCalledTimes(2);
     expect(kv.put).toHaveBeenCalledTimes(1);
   });
 
@@ -618,7 +624,7 @@ describe('failure handling', () => {
     await env.WATCHDOG_STATE.put('state', JSON.stringify({ version: 1, targets: {}, last_summary_date: '2026-10-19' }));
     const { stub, kv } = await run({ at: MORNING, routes: healthyRoutes(MORNING), kvOptions: { getThrows: true } });
     expect(stub.discordPosts()).toHaveLength(0);
-    expect(kv.get).toHaveBeenCalledTimes(1);
+    expect(kv.get).toHaveBeenCalledTimes(2);
     expect(kv.put).not.toHaveBeenCalled();
   });
 
@@ -862,7 +868,7 @@ describe('probe and run logging', () => {
     await run({ at: MORNING, routes: healthyRoutes(MORNING) });
     expect(logLines()).toContainEqual(
       expect.stringMatching(
-        /^watchdog: run state=loaded up=4 down=0 transitions=0 discord=none kv_write=written duration_ms=\d+ held=absent held_alert=closed pending_health=absent pending_alerts=0 report=pushed$/,
+        /^watchdog: run state=loaded up=4 down=0 transitions=0 discord=none kv_write=written duration_ms=\d+ held=absent held_alert=closed pending_health=absent pending_alerts=0 report=pushed external=\d+ external_source=\w+$/,
       ),
     );
     logSpy.mockClear();
@@ -882,7 +888,7 @@ describe('probe and run logging', () => {
     await run({ at: MORNING, routes });
     expect(logLines()).toContainEqual(
       expect.stringMatching(
-        /^watchdog: run state=loaded up=3 down=1 transitions=1 discord=failed kv_write=skipped duration_ms=\d+ held=absent held_alert=closed pending_health=absent pending_alerts=0 report=pushed$/,
+        /^watchdog: run state=loaded up=3 down=1 transitions=1 discord=failed kv_write=skipped duration_ms=\d+ held=absent held_alert=closed pending_health=absent pending_alerts=0 report=pushed external=\d+ external_source=\w+$/,
       ),
     );
   });
@@ -1253,7 +1259,7 @@ describe('held messages', () => {
     ];
     for (const { at, held } of sequence) {
       const { kv } = await run({ at, routes: withHeld(at, held) });
-      expect(kv.get).toHaveBeenCalledTimes(1);
+      expect(kv.get).toHaveBeenCalledTimes(2);
       expect(kv.put.mock.calls.length).toBeLessThanOrEqual(1);
     }
     expect((await readStoredState())?.held).toBeUndefined();
@@ -1263,13 +1269,13 @@ describe('held messages', () => {
     await run({ at: day(9), routes: healthyRoutes(day(9)) });
     logSpy.mockClear();
     await run({ at: day(10), routes: withHeld(day(10), heldBlock()) });
-    expect(logLines()).toContainEqual(expect.stringMatching(/^watchdog: run .* held=ok held_alert=open pending_health=absent pending_alerts=0 report=pushed$/));
+    expect(logLines()).toContainEqual(expect.stringMatching(/^watchdog: run .* held=ok held_alert=open pending_health=absent pending_alerts=0 report=pushed external=\d+ external_source=\w+$/));
     logSpy.mockClear();
     await run({ at: day(10, 5), routes: withHeld(day(10, 5), heldBlock({ stale: true })) });
-    expect(logLines()).toContainEqual(expect.stringMatching(/^watchdog: run .* held=stale held_alert=open pending_health=absent pending_alerts=0 report=pushed$/));
+    expect(logLines()).toContainEqual(expect.stringMatching(/^watchdog: run .* held=stale held_alert=open pending_health=absent pending_alerts=0 report=pushed external=\d+ external_source=\w+$/));
     logSpy.mockClear();
     await run({ at: day(10, 10), routes: withHeld(day(10, 10), heldBlock()), kvOptions: { getThrows: true } });
-    expect(logLines()).toContainEqual(expect.stringMatching(/^watchdog: run .* held=none held_alert=closed pending_health=none pending_alerts=0 report=pushed$/));
+    expect(logLines()).toContainEqual(expect.stringMatching(/^watchdog: run .* held=none held_alert=closed pending_health=none pending_alerts=0 report=pushed external=\d+ external_source=\w+$/));
   });
 
   it('never puts the webhook URL or Access secrets in held lines', async () => {
@@ -1292,11 +1298,422 @@ describe('write budget', () => {
       // Worst case: ntfy flaps every run, so every run changes state and posts.
       const flapping = runIndex % 2 === 0 ? () => new Response('x', { status: 500 }) : () => Response.json({ healthy: true });
       const { kv } = await run({ at, routes: { ...healthyRoutes(at), ntfy: flapping } });
-      expect(kv.get.mock.calls.length).toBe(1);
+      expect(kv.get.mock.calls.length).toBe(2);
       expect(kv.put.mock.calls.length).toBeLessThanOrEqual(1);
       totalPuts += kv.put.mock.calls.length;
     }
     expect(totalPuts).toBeLessThanOrEqual(288);
+  });
+});
+
+describe('external targets', () => {
+  const EXT_URL = 'https://api.example.com/health';
+  const SUMMARY_AT = Date.UTC(2026, 9, 19, 16, 0, 0);
+
+  function listOf(...specs: ReturnType<typeof externalSpec>[]): Routes['targets'] {
+    return () => Response.json({ targets: specs });
+  }
+
+  function externalRoutes({
+    at,
+    specs,
+    routes,
+  }: {
+    at: number;
+    specs: ReturnType<typeof externalSpec>[];
+    routes: Record<string, Routes['ntfy']>;
+  }): Routes {
+    return { ...healthyRoutes(at), targets: listOf(...specs), external: routes };
+  }
+
+  const okRoute: Routes['ntfy'] = () => new Response('ok');
+  const boomRoute: Routes['ntfy'] = () => new Response('boom', { status: 500 });
+
+  function hang(): Routes['ntfy'] {
+    return ({ init }) =>
+      new Promise<Response>((_resolve, reject) => {
+        init.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+      });
+  }
+
+  it('alerts DOWN with the label, then RECOVERED with the label', async () => {
+    const specs = [externalSpec()];
+    const down = await run({ at: MORNING, routes: externalRoutes({ at: MORNING, specs, routes: { [EXT_URL]: boomRoute } }) });
+    expect(down.stub.discordPosts().map((post) => post.content)).toEqual([
+      '🔴 **DOWN** `probe-1` urls4irl/site: unexpected status (HTTP 500)',
+    ]);
+    const later = MORNING + 5 * MINUTE;
+    const up = await run({ at: later, routes: externalRoutes({ at: later, specs, routes: { [EXT_URL]: okRoute } }) });
+    expect(up.stub.discordPosts().map((post) => post.content)).toEqual([
+      '🟢 **RECOVERED** `probe-1` urls4irl/site after 5 min',
+    ]);
+  });
+
+  it('still probes the cached list and alerts when delivery-api and the list route are both down', async () => {
+    const specs = [externalSpec()];
+    await run({ at: MORNING, routes: externalRoutes({ at: MORNING, specs, routes: { [EXT_URL]: okRoute } }) });
+    const later = MORNING + 5 * MINUTE;
+    const outage: Routes = {
+      ...externalRoutes({ at: later, specs, routes: { [EXT_URL]: boomRoute } }),
+      delivery: downDelivery(502),
+      targets: () => new Response('bad gateway', { status: 502 }),
+    };
+    const { stub } = await run({ at: later, routes: outage });
+    const content = stub.discordPosts().map((post) => post.content).join('\n');
+    expect(content).toContain('🔴 **DOWN** `delivery-api`');
+    expect(content).toContain('🔴 **DOWN** `probe-1` urls4irl/site: unexpected status (HTTP 500)');
+  });
+
+  it('probes hardcoded targets only, without throwing, when the list fails and there is no cache', async () => {
+    const routes: Routes = { ...healthyRoutes(MORNING), targets: () => new Response('no', { status: 500 }) };
+    const { stub } = await run({ at: MORNING, routes });
+    expect(stub.callsTo(EXT_URL)).toHaveLength(0);
+    expect(stub.reportPosts()[0]!.targets).toHaveLength(4);
+    expect(logLines()).toContainEqual(expect.stringContaining('external=0 external_source=none'));
+  });
+
+  it('counts a listed 301 as up, an unlisted one as down, and keeps a hardcoded 3xx down', async () => {
+    const redirect: Routes['ntfy'] = () => new Response(null, { status: 301, headers: { Location: 'https://x.test/' } });
+    const listed = await run({
+      at: MORNING,
+      routes: externalRoutes({
+        at: MORNING,
+        specs: [externalSpec({ expected_statuses: [200, 301] })],
+        routes: { [EXT_URL]: redirect },
+      }),
+    });
+    expect(listed.stub.discordPosts()).toHaveLength(0);
+    expect(listed.stub.callsTo(EXT_URL)).toHaveLength(1);
+    expect((await readStoredState())?.targets['probe-1']?.status).toBe('up');
+    await env.WATCHDOG_STATE.delete('state');
+    const unlisted = await run({
+      at: MORNING,
+      routes: externalRoutes({ at: MORNING, specs: [externalSpec()], routes: { [EXT_URL]: redirect } }),
+    });
+    expect(unlisted.stub.discordPosts().map((post) => post.content)).toEqual([
+      '🔴 **DOWN** `probe-1` urls4irl/site: unexpected redirect (HTTP 301)',
+    ]);
+    await env.WATCHDOG_STATE.delete('state');
+    const hardcoded = await run({
+      at: MORNING,
+      routes: { ...externalRoutes({ at: MORNING, specs: [], routes: {} }), ntfy: redirect },
+    });
+    expect(hardcoded.stub.discordPosts().map((post) => post.content)).toEqual([
+      '🔴 **DOWN** `ntfy`: unexpected redirect (HTTP 301)',
+    ]);
+  });
+
+  it('judges body_match on a hit and a miss', async () => {
+    const specs = [externalSpec({ body_match: 'all systems go' })];
+    const hit = await run({
+      at: MORNING,
+      routes: externalRoutes({ at: MORNING, specs, routes: { [EXT_URL]: () => new Response('status: all systems go') } }),
+    });
+    expect(hit.stub.discordPosts()).toHaveLength(0);
+    await env.WATCHDOG_STATE.delete('state');
+    const miss = await run({
+      at: MORNING,
+      routes: externalRoutes({ at: MORNING, specs, routes: { [EXT_URL]: () => new Response('nope') } }),
+    });
+    expect(miss.stub.discordPosts().map((post) => post.content)).toEqual([
+      '🔴 **DOWN** `probe-1` urls4irl/site: expected text not found',
+    ]);
+  });
+
+  it('reads at most 64 KiB when matching a body', async () => {
+    const specs = [externalSpec({ body_match: 'NEEDLE' })];
+    const late = await run({
+      at: MORNING,
+      routes: externalRoutes({
+        at: MORNING,
+        specs,
+        routes: { [EXT_URL]: () => new Response('a'.repeat(64 * 1024) + 'NEEDLE') },
+      }),
+    });
+    expect(late.stub.discordPosts().map((post) => post.content)).toEqual([
+      '🔴 **DOWN** `probe-1` urls4irl/site: expected text not found',
+    ]);
+    await env.WATCHDOG_STATE.delete('state');
+    const early = await run({
+      at: MORNING,
+      routes: externalRoutes({
+        at: MORNING,
+        specs,
+        routes: { [EXT_URL]: () => new Response('a'.repeat(60 * 1024) + 'NEEDLE') },
+      }),
+    });
+    expect(early.stub.discordPosts()).toHaveLength(0);
+  });
+
+  it('honors the per-target timeout and names it (hardcoded targets keep "10 s" in the tests above)', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    let aborted = false;
+    const hung = hang();
+    const stub = stubFetch(
+      externalRoutes({
+        at: MORNING,
+        specs: [externalSpec({ timeout_seconds: 5 })],
+        routes: {
+          [EXT_URL]: (call) => {
+            call.init.signal?.addEventListener('abort', () => {
+              aborted = true;
+            });
+            return hung(call);
+          },
+        },
+      }),
+    );
+    const kv = spyKv();
+    const pending = runScheduled({ at: MORNING, workerEnv: buildEnv({ kv: kv.kv }) });
+    await vi.advanceTimersByTimeAsync(4_999);
+    expect(aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(aborted).toBe(true);
+    await vi.advanceTimersByTimeAsync(5_100);
+    await pending;
+    expect(stub.discordPosts().map((post) => post.content)).toEqual([
+      '🔴 **DOWN** `probe-1` urls4irl/site: timeout after 5 s',
+    ]);
+  });
+
+  it('bounds a multi-chunk body read at 64 KiB, including a needle straddling the edge', async () => {
+    const chunked = (...parts: string[]): Response =>
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            for (const part of parts) controller.enqueue(new TextEncoder().encode(part));
+            controller.close();
+          },
+        }),
+      );
+    const target = externalTarget(externalSpec({ body_match: 'NEEDLE' }));
+    const verdictOf = async (response: Response) => (await target.evaluate({ response, now: MORNING })).ok;
+    expect(await verdictOf(chunked('a'.repeat(60 * 1024), 'b'.repeat(10 * 1024) + 'NEEDLE'))).toBe(false);
+    expect(await verdictOf(chunked('a'.repeat(64 * 1024 - 3) + 'NEEDLE'))).toBe(false);
+    expect(await verdictOf(chunked('a'.repeat(60 * 1024), 'NEEDLE'))).toBe(true);
+  });
+
+  it('releases the body on every path that does not read it all', async () => {
+    let cancels = 0;
+    const tracked = (status: number): Response =>
+      new Response(
+        new ReadableStream({
+          pull(controller) {
+            controller.enqueue(new TextEncoder().encode('x'.repeat(1024)));
+          },
+          cancel() {
+            cancels += 1;
+          },
+        }),
+        { status },
+      );
+    const mismatch = externalTarget(externalSpec());
+    await mismatch.evaluate({ response: tracked(500), now: MORNING });
+    await mismatch.evaluate({ response: tracked(200), now: MORNING });
+    await externalTarget(externalSpec({ body_match: 'never' })).evaluate({ response: tracked(200), now: MORNING });
+    expect(cancels).toBe(3);
+  });
+
+  it('caps an external timeout at 10 s', () => {
+    expect(externalTarget(externalSpec({ timeout_seconds: 30 })).timeoutMs).toBe(10_000);
+    expect(externalTarget(externalSpec({ timeout_seconds: 5 })).timeoutMs).toBe(5_000);
+  });
+
+  it('probes at most 4 external targets at once and arms each timeout at dispatch', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const specs = Array.from({ length: 12 }, (_unused, index) =>
+      externalSpec({ id: `probe-${index + 1}`, url: `https://api${index + 1}.example.com/health`, timeout_seconds: 1 }),
+    );
+    let inFlight = 0;
+    let peak = 0;
+    const tracked = (inner: Routes['ntfy']): Routes['ntfy'] => async (call) => {
+      inFlight += 1;
+      peak = Math.max(peak, inFlight);
+      try {
+        return await inner(call);
+      } finally {
+        inFlight -= 1;
+      }
+    };
+    const routes: Record<string, Routes['ntfy']> = {};
+    specs.forEach((spec, index) => {
+      routes[spec.url] = tracked(index < 4 ? hang() : okRoute);
+    });
+    stubFetch(externalRoutes({ at: MORNING, specs, routes }));
+    const kv = spyKv();
+    const pending = runScheduled({ at: MORNING, workerEnv: buildEnv({ kv: kv.kv }) });
+    await vi.advanceTimersByTimeAsync(10_000);
+    await pending;
+    expect(peak).toBe(4);
+    const state = await readStoredState();
+    expect(state?.targets['probe-1']?.status).toBe('down');
+    expect(state?.targets['probe-12']?.status).toBe('up');
+    expect(state?.targets['probe-5']?.status).toBe('up');
+  });
+
+  it('keeps the daily summary id-only and logs the external tokens', async () => {
+    const { stub } = await run({
+      at: SUMMARY_AT,
+      routes: externalRoutes({ at: SUMMARY_AT, specs: [externalSpec()], routes: { [EXT_URL]: okRoute } }),
+    });
+    const summary = stub.discordPosts().map((post) => post.content).join('\n');
+    expect(summary).toContain('`probe-1` up since');
+    expect(summary).not.toContain('urls4irl/site');
+    expect(summary).not.toContain('External probe list is stale');
+    expect(logLines()).toContainEqual(expect.stringMatching(/^watchdog: run .* external=1 external_source=fresh$/));
+  });
+
+  it('adds the stale-list line to the summary for a cached list after a 401', async () => {
+    const specs = [externalSpec()];
+    await run({ at: MORNING, routes: externalRoutes({ at: MORNING, specs, routes: { [EXT_URL]: okRoute } }) });
+    const { stub } = await run({
+      at: SUMMARY_AT,
+      routes: {
+        ...externalRoutes({ at: SUMMARY_AT, specs, routes: { [EXT_URL]: okRoute } }),
+        targets: () => new Response('no', { status: 401 }),
+      },
+    });
+    expect(stub.discordPosts().map((post) => post.content).join('\n')).toContain(
+      '⚠️ External probe list is stale: using the cached list (fetch failed with HTTP 401)',
+    );
+  });
+
+  it('adds the stale-list line with no list and no response, and for an invalid list', async () => {
+    const none = await run({
+      at: SUMMARY_AT,
+      routes: {
+        ...healthyRoutes(SUMMARY_AT),
+        targets: () => {
+          throw new TypeError('network');
+        },
+      },
+    });
+    expect(none.stub.discordPosts().map((post) => post.content).join('\n')).toContain(
+      '⚠️ External probe list is stale: using no list (fetch got no response)',
+    );
+    await env.WATCHDOG_STATE.delete('state');
+    const invalid = await run({
+      at: SUMMARY_AT,
+      routes: { ...healthyRoutes(SUMMARY_AT), targets: () => Response.json({ nope: true }) },
+    });
+    expect(invalid.stub.discordPosts().map((post) => post.content).join('\n')).toContain(
+      'using no list (fetch returned an invalid list)',
+    );
+  });
+
+  it('retries a failing external target once before reporting it down', async () => {
+    const { stub } = await run({
+      at: MORNING,
+      routes: externalRoutes({
+        at: MORNING,
+        specs: [externalSpec()],
+        routes: { [EXT_URL]: failThenRecover({ status: 500, after: okRoute }) },
+      }),
+    });
+    expect(stub.callsTo(EXT_URL)).toHaveLength(2);
+    expect(stub.discordPosts()).toHaveLength(0);
+  });
+
+  it('sends no Access, Authorization or health-token header to an external target', async () => {
+    const { stub } = await run({
+      at: MORNING,
+      routes: externalRoutes({ at: MORNING, specs: [externalSpec()], routes: { [EXT_URL]: okRoute } }),
+    });
+    expect(stub.callsTo(EXT_URL)[0]!.init.redirect).toBe('manual');
+    const headers = new Headers(stub.callsTo(EXT_URL)[0]!.init.headers);
+    expect(headers.get('CF-Access-Client-Id')).toBeNull();
+    expect(headers.get('CF-Access-Client-Secret')).toBeNull();
+    expect(headers.get('Authorization')).toBeNull();
+    expect(headers.get('X-Health-Token')).toBeNull();
+  });
+
+  it('drops a target removed from the list silently', async () => {
+    await run({
+      at: MORNING,
+      routes: externalRoutes({ at: MORNING, specs: [externalSpec()], routes: { [EXT_URL]: boomRoute } }),
+    });
+    expect((await readStoredState())?.targets['probe-1']?.status).toBe('down');
+    const later = MORNING + 5 * MINUTE;
+    const { stub } = await run({ at: later, routes: externalRoutes({ at: later, specs: [], routes: {} }) });
+    expect(stub.discordPosts()).toHaveLength(0);
+    expect((await readStoredState())?.targets['probe-1']).toBeUndefined();
+  });
+
+  it('loses an open external DOWN state, with no RECOVERED line, when there is no list and no cache', async () => {
+    await run({
+      at: MORNING,
+      routes: externalRoutes({ at: MORNING, specs: [externalSpec()], routes: { [EXT_URL]: boomRoute } }),
+    });
+    await env.WATCHDOG_STATE.delete('external_targets');
+    const later = MORNING + 5 * MINUTE;
+    const { stub } = await run({
+      at: later,
+      routes: { ...healthyRoutes(later), targets: () => new Response('no', { status: 500 }) },
+    });
+    expect(stub.discordPosts()).toHaveLength(0);
+    expect((await readStoredState())?.targets['probe-1']).toBeUndefined();
+  });
+
+  it('starts the hardcoded probes before the list fetch resolves', async () => {
+    let release: (() => void) | undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const stub = stubFetch({
+      ...externalRoutes({ at: MORNING, specs: [externalSpec()], routes: { [EXT_URL]: okRoute } }),
+      targets: async () => {
+        await gate;
+        return Response.json({ targets: [externalSpec()] });
+      },
+    });
+    const kv = spyKv();
+    const pending = runScheduled({ at: MORNING, workerEnv: buildEnv({ kv: kv.kv }) });
+    await vi.waitFor(() => {
+      for (const url of [DELIVERY_URL, PROVISIONING_URL, NTFY_URL, URLS4IRL_URL]) {
+        expect(stub.callsTo(url)).toHaveLength(1);
+      }
+    });
+    expect(stub.callsTo(EXT_URL)).toHaveLength(0);
+    release?.();
+    await pending;
+    expect(stub.callsTo(EXT_URL)).toHaveLength(1);
+  });
+
+  it('writes the external list to KV only when it changes', async () => {
+    const routes = externalRoutes({ at: MORNING, specs: [externalSpec()], routes: { [EXT_URL]: okRoute } });
+    const first = await run({ at: MORNING, routes });
+    expect(first.kv.put.mock.calls.filter(([key]) => key === 'external_targets')).toHaveLength(1);
+    const second = await run({ at: MORNING + 5 * MINUTE, routes });
+    expect(second.kv.put.mock.calls.filter(([key]) => key === 'external_targets')).toHaveLength(0);
+    expect(second.kv.get.mock.calls.map(([key]) => key).sort()).toEqual(['external_targets', 'state']);
+  });
+
+  it('builds a valid report for 4 hardcoded and 12 external targets under 16 KiB', () => {
+    const awkward = '"\\'.repeat(250);
+    const hardcodedIds = ['delivery-api', 'provisioning-api', 'ntfy', 'urls4irl-site'];
+    const results: ProbeResult[] = [
+      ...hardcodedIds.map((id) => ({
+        id,
+        verdict: { ok: false, detail: awkward },
+        httpStatus: 599,
+        durationMs: 2_147_483_647,
+      })),
+      ...Array.from({ length: 12 }, (_unused, index) => ({
+        id: `probe-${'9'.repeat(17)}${String(index).padStart(2, '0')}`,
+        label: 'a'.repeat(63) + '/' + 'b'.repeat(63),
+        verdict: { ok: false, detail: 'unexpected status (HTTP 599)' },
+        httpStatus: 599,
+        durationMs: 2_147_483_647,
+      })),
+    ];
+    const report = buildReport({ results, now: MORNING });
+    const body = JSON.stringify(report);
+    expect(report.targets).toHaveLength(16);
+    for (const target of report.targets) {
+      expect(target.id).toMatch(/^[a-z0-9][a-z0-9-]{0,62}$/);
+    }
+    expect(new TextEncoder().encode(body).length).toBeLessThan(16 * 1024);
+    expect(body).not.toContain('a'.repeat(63) + '/');
   });
 });
 

@@ -2,7 +2,7 @@ import { env } from 'cloudflare:test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseHeldBlock } from '../src/held';
 import { probeTarget } from '../src/probe';
-import { TARGETS } from '../src/targets';
+import { HARDCODED_TARGETS } from '../src/targets';
 import {
   DELIVERY_URL,
   MINUTE,
@@ -118,7 +118,7 @@ describe('held block probe', () => {
     vi.restoreAllMocks();
   });
 
-  const deliveryTarget = TARGETS[0]!;
+  const deliveryTarget = HARDCODED_TARGETS[0]!;
 
   const mismatch = () =>
     Response.json(
