@@ -196,7 +196,9 @@ the VPS; person-service + admin UI are Cloudflare-native.
   `DELETE` forms below) needs an app key: the key's app is the caller, and an asserted `app_id` (body or
   `?app_id=`) that is present and differs is `403 app_id does not match app key`, so one app can no longer
   submit as, read, cancel or replace another app's messages. `POST /v1/admin/messages` takes the same body
-  and `wait` with the operator proxy token and any `app_id` (admin send-test uses it). A future `deliver_at` holds the
+  and `wait` with the operator proxy token and any `app_id` (admin send-test uses it: it sends as the
+  destination's owner app id for an app-owned destination, since the hub lets only the owner use it, so
+  the test message appears under that app in the delivery logs, and as `admin_test` otherwise). A future `deliver_at` holds the
   message (status `scheduled`) until a release poller (1s interval, batches of 100) moves it into the
   queue; the app cancels or replaces it until then with `DELETE /v1/messages/{id}?app_id=` and
   `DELETE /v1/messages?app_id=&idempotency_key=` (idempotent 200; replace is a re-post of the same
