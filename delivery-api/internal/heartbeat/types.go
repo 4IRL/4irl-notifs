@@ -7,6 +7,7 @@ package heartbeat
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"time"
 )
@@ -124,7 +125,23 @@ const (
 	MaxAccessCredentialBytes = 256
 	// MaxProbeDetailBytes bounds a stored probe detail.
 	MaxProbeDetailBytes = 256
+	// MaxExternalProbes bounds how many probe checks can be probed from outside (the watchdog
+	// Worker's report ingest fits 16 targets and 4 are hardcoded).
+	MaxExternalProbes = 12
 )
+
+// Messages for the external (outside-vantage) probe opt-in.
+const (
+	// MessageExternalWithAccessToken refuses external on a check holding an Access token.
+	MessageExternalWithAccessToken = "probe.external cannot be combined with access_token"
+	// MessageExternalAccessGated refuses an opt-in whose URL needs Cloudflare Access sign-in.
+	MessageExternalAccessGated = "probe.external is unavailable: this URL needs Cloudflare Access sign-in, so it cannot be probed from outside"
+	// MessageExternalProbeUnavailable refuses an opt-in when no probe client is configured.
+	MessageExternalProbeUnavailable = "probe.external is unavailable: the outside-probe check is not configured"
+)
+
+// MessageExternalProbeLimit refuses the opt-in over MaxExternalProbes.
+var MessageExternalProbeLimit = fmt.Sprintf("at most %d probe checks can be probed from outside", MaxExternalProbes)
 
 // Outbox alert kinds held in StoredCheck.PendingAlert.
 const (
@@ -214,6 +231,8 @@ type ProbeConfig struct {
 	BodyMatch        *string
 	TimeoutSeconds   int
 	IntervalSeconds  int
+	// External opts the check in to probing from outside the VPS by the watchdog Worker.
+	External bool
 }
 
 // AccessToken is a Cloudflare Access service token pair a probe presents.
@@ -286,6 +305,7 @@ type ProbePatch struct {
 	ClearBodyMatch   bool
 	TimeoutSeconds   *int
 	IntervalSeconds  *int
+	External         *bool // nil = unchanged
 }
 
 // AccessTokenAction says what a patch does to the stored Access token.
@@ -384,6 +404,9 @@ func mergeProbeConfig(current ProbeConfig, patch *ProbePatch) ProbeConfig {
 	if patch.IntervalSeconds != nil {
 		merged.IntervalSeconds = *patch.IntervalSeconds
 	}
+	if patch.External != nil {
+		merged.External = *patch.External
+	}
 	return merged
 }
 
@@ -400,7 +423,9 @@ func NormalizeStatuses(statuses []int) []int {
 
 // ProbeConfigChanged reports whether merged differs from current (statuses
 // compared after normalisation, body match by value) or the token action is
-// Replace or Clear.
+// Replace or Clear. External is deliberately ignored: toggling the outside-probe opt-in does not
+// change what the VPS probe does, so it must not reset the schedule, bump config_version or clear
+// the failure streak.
 func ProbeConfigChanged(current ProbeConfig, merged ProbeConfig, token AccessTokenPatch) bool {
 	if token.Action == AccessTokenReplace || token.Action == AccessTokenClear {
 		return true

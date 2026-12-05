@@ -113,6 +113,11 @@ VALUES ($1, $2, $3, $4, $5, $5, $5, $6, $7) RETURNING id`,
 			return linkErr
 		}
 		if check.Probe != nil {
+			if check.Probe.External {
+				if limitErr := enforceExternalProbeLimit(ctx, tx, checkID); limitErr != nil {
+					return limitErr
+				}
+			}
 			if probeErr := insertProbeRow(ctx, tx, store.sealer, checkID, check, now); probeErr != nil {
 				return probeErr
 			}
@@ -191,6 +196,11 @@ func (store *PGStore) patch(
 		next := current
 		var access sealedAccessChange
 		if current.Probe != nil && update.Probe != nil {
+			if update.Probe.External {
+				if externalErr := checkExternalPatch(ctx, tx, id, current, update); externalErr != nil {
+					return externalErr
+				}
+			}
 			next.Probe = cloneProbe(current.Probe)
 			next.Probe.Config = *update.Probe
 			next.PeriodSeconds, next.GraceSeconds = update.PeriodSeconds, update.GraceSeconds
@@ -224,6 +234,19 @@ func (store *PGStore) patch(
 		return StoredCheck{}, txErr
 	}
 	return patched, nil
+}
+
+// checkExternalPatch enforces the external rules on a patch whose merged config is external: no
+// Access token may remain (stored and not cleared, or replaced), and a check that was not external
+// before must fit under the cap. A re-save of an already-external check never trips the cap.
+func checkExternalPatch(ctx context.Context, tx pgx.Tx, id int64, current StoredCheck, update CheckUpdate) error {
+	if holdsAccessTokenAfter(current.Probe.HasAccessToken, update.AccessToken.Action) {
+		return &ValidationError{Message: MessageExternalWithAccessToken}
+	}
+	if !current.Probe.Config.External {
+		return enforceExternalProbeLimit(ctx, tx, id)
+	}
+	return nil
 }
 
 // sealedAccessChangeFor turns the patch's token action into the probe-row write: a Replace re-seals

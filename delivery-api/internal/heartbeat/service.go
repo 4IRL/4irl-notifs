@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"strconv"
 	"time"
 
@@ -65,6 +66,10 @@ type ServiceConfig struct {
 	// SupportedTypes is the same set as message.ServiceConfig.SupportedTypes.
 	// Nil or empty means nothing is deliverable.
 	SupportedTypes map[string]bool
+	// ProbeClient is the SSRF-guarded, https-only, non-redirecting client for the Access test
+	// request made when an outside-probe opt-in is saved. Nil is allowed: an opt-in that needs the
+	// request is then refused (fail closed), and everything else is unaffected.
+	ProbeClient *http.Client
 }
 
 // Service is the heartbeat use-case layer: check CRUD, pause and resume, pings,
@@ -81,6 +86,8 @@ type Service struct {
 	supportedTypes map[string]bool
 	// logThrottle limits the per-tick waiting and skip logs of a pending alert.
 	logThrottle *logthrottle.Throttle
+	// probeClient makes the Access test request of an outside-probe opt-in; nil refuses the opt-in.
+	probeClient *http.Client
 }
 
 // Deliverable reports whether destination can deliver under this service's
@@ -106,6 +113,7 @@ func NewService(config ServiceConfig) *Service {
 		logger:         config.Logger,
 		supportedTypes: make(map[string]bool, len(config.SupportedTypes)),
 		logThrottle:    logthrottle.New(heldAlertWarnInterval),
+		probeClient:    config.ProbeClient,
 	}
 	for destinationType, supported := range config.SupportedTypes {
 		service.supportedTypes[destinationType] = supported
@@ -132,6 +140,12 @@ func (service *Service) Create(ctx context.Context, check NewCheck) (StoredCheck
 	if validateErr := ValidateNewCheck(check); validateErr != nil {
 		return StoredCheck{}, validateErr
 	}
+	if check.Probe != nil && check.Probe.External {
+		if refuseErr := service.refuseAccessGatedURL(
+			ctx, check.Probe.URL, check.Probe.TimeoutSeconds, "app_id", check.AppID); refuseErr != nil {
+			return StoredCheck{}, refuseErr
+		}
+	}
 	return service.store.Create(ctx, check, service.now())
 }
 
@@ -153,6 +167,9 @@ func (service *Service) Patch(ctx context.Context, id int64, patch CheckPatch) (
 	if patch.IsEmpty() {
 		return service.store.Get(ctx, id)
 	}
+	if optInErr := service.checkExternalOptIn(ctx, id, patch); optInErr != nil {
+		return StoredCheck{}, optInErr
+	}
 	return service.store.Patch(ctx, id, patch, service.now())
 }
 
@@ -169,6 +186,11 @@ func (service *Service) Pause(ctx context.Context, id int64) (StoredCheck, error
 // Resume resumes a paused check and restarts its deadline clock.
 func (service *Service) Resume(ctx context.Context, id int64) (StoredCheck, error) {
 	return service.store.Resume(ctx, id, service.now())
+}
+
+// ListExternalProbes returns the opted-in, unpaused probe checks for the outside watchdog.
+func (service *Service) ListExternalProbes(ctx context.Context) ([]ExternalProbe, error) {
+	return service.store.ListExternalProbes(ctx)
 }
 
 // Ping records a success ping for the check named by app_id and name.

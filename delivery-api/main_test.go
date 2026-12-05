@@ -508,7 +508,7 @@ func (stubHeartbeatMessages) Submit(context.Context, message.Envelope) (message.
 
 func TestBuildHeartbeatWiresSupportedTypesIntoStoreAndService(testInstance *testing.T) {
 	_, supportedTypes := buildSinks(http.DefaultClient, "", newTestLogger())
-	store, service := buildHeartbeat(nil, nil, supportedTypes, stubHeartbeatMessages{}, newTestLogger())
+	store, service := buildHeartbeat(nil, nil, supportedTypes, stubHeartbeatMessages{}, http.DefaultClient, newTestLogger())
 
 	if want := []string{"discord", "webhook"}; !slices.Equal(store.SupportedTypes(), want) {
 		testInstance.Fatalf("store supported types = %v, want %v", store.SupportedTypes(), want)
@@ -520,6 +520,54 @@ func TestBuildHeartbeatWiresSupportedTypesIntoStoreAndService(testInstance *test
 	}
 	if service.Deliverable(heartbeat.DestinationRef{Type: "ntfy", Enabled: true}) {
 		testInstance.Error("service treats ntfy as deliverable although the sink is unconfigured")
+	}
+}
+
+// hostRewriteTransport sends every request to target (host:port) through next.
+type hostRewriteTransport struct {
+	next   http.RoundTripper
+	target string
+}
+
+func (transport hostRewriteTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	rewritten := request.Clone(request.Context())
+	rewritten.URL.Host = transport.target
+	return transport.next.RoundTrip(rewritten)
+}
+
+func TestBuildHeartbeatWiresTheProbeClient(testInstance *testing.T) {
+	_, supportedTypes := buildSinks(http.DefaultClient, "", newTestLogger())
+	// An Access-style 403 makes a wired service refuse the opt-in before it touches the store (the
+	// store here has no pool); a nil client must refuse with the unavailable message instead.
+	server := httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		writer.WriteHeader(http.StatusForbidden)
+	}))
+	testInstance.Cleanup(server.Close)
+	probeClient := &http.Client{Transport: hostRewriteTransport{
+		next: server.Client().Transport, target: server.Listener.Addr().String(),
+	}}
+	newExternalCheck := func() heartbeat.NewCheck {
+		return heartbeat.NewCheck{
+			AppID: "ops", Name: "site",
+			Probe: &heartbeat.ProbeConfig{
+				URL: "https://probe.example.com", ExpectedStatuses: []int{200},
+				TimeoutSeconds: 5, IntervalSeconds: 60, External: true,
+			},
+		}
+	}
+
+	_, wired := buildHeartbeat(nil, nil, supportedTypes, stubHeartbeatMessages{}, probeClient, newTestLogger())
+	_, wiredErr := wired.Create(context.Background(), newExternalCheck())
+	var wiredValidation *heartbeat.ValidationError
+	if !errors.As(wiredErr, &wiredValidation) || wiredValidation.Message != heartbeat.MessageExternalAccessGated {
+		testInstance.Errorf("wired create error = %v, want validation %q", wiredErr, heartbeat.MessageExternalAccessGated)
+	}
+
+	_, unwired := buildHeartbeat(nil, nil, supportedTypes, stubHeartbeatMessages{}, nil, newTestLogger())
+	_, unwiredErr := unwired.Create(context.Background(), newExternalCheck())
+	var unwiredValidation *heartbeat.ValidationError
+	if !errors.As(unwiredErr, &unwiredValidation) || unwiredValidation.Message != heartbeat.MessageExternalProbeUnavailable {
+		testInstance.Errorf("unwired create error = %v, want validation %q", unwiredErr, heartbeat.MessageExternalProbeUnavailable)
 	}
 }
 
