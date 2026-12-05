@@ -1,15 +1,15 @@
 import type { Env, ProbeResult, ProbeVerdict, Target } from './types';
 
 export const PROBE_TIMEOUT_MS = 10_000;
-const PROBE_TIMEOUT_SECONDS = PROBE_TIMEOUT_MS / 1000;
 
-const STATUS_REDIRECT_MIN = 300;
-const STATUS_REDIRECT_MAX = 399;
+export const STATUS_OK = 200;
+export const STATUS_REDIRECT_MIN = 300;
+export const STATUS_REDIRECT_MAX = 399;
 const STATUS_UNAUTHORIZED = 401;
 const STATUS_FORBIDDEN = 403;
 
-function timeoutVerdict(): ProbeVerdict {
-  return { ok: false, detail: `timeout after ${PROBE_TIMEOUT_SECONDS} s` };
+function timeoutVerdict(timeoutMs: number): ProbeVerdict {
+  return { ok: false, detail: `timeout after ${timeoutMs / 1000} s` };
 }
 
 /** Sets the Cloudflare Access service-token headers on `headers` when both credentials are configured. */
@@ -44,6 +44,9 @@ function buildHeaders({ target, env }: { target: Target; env: Env }): Headers {
  */
 function classifyStatus({ target, status }: { target: Target; status: number }): ProbeVerdict | null {
   if (status >= STATUS_REDIRECT_MIN && status <= STATUS_REDIRECT_MAX) {
+    if (target.allowedRedirects?.includes(status)) {
+      return null;
+    }
     const label = target.access ? 'access denied' : 'unexpected redirect';
     return { ok: false, detail: `${label} (HTTP ${status})` };
   }
@@ -78,13 +81,15 @@ export async function probeTarget({
 }): Promise<ProbeResult> {
   const startedAt = Date.now();
   const abort = new AbortController();
-  const timer = setTimeout(() => abort.abort(), PROBE_TIMEOUT_MS);
+  const timeoutMs = target.timeoutMs ?? PROBE_TIMEOUT_MS;
+  const timer = setTimeout(() => abort.abort(), timeoutMs);
   let httpStatus: number | null = null;
   const finish = (verdict: ProbeVerdict): ProbeResult => ({
     id: target.id,
     verdict,
     httpStatus,
     durationMs: Date.now() - startedAt,
+    ...(target.label === undefined ? {} : { label: target.label }),
   });
   try {
     const response = await fetch(target.url, {
@@ -103,7 +108,7 @@ export async function probeTarget({
     // A body read that was cut off by the timeout is swallowed by the evaluators' JSON parsing, so
     // the abort flag, not the verdict text, decides whether this was a timeout.
     if (abort.signal.aborted) {
-      return finish(timeoutVerdict());
+      return finish(timeoutVerdict(timeoutMs));
     }
     const result = finish(verdict);
     return {
@@ -113,7 +118,7 @@ export async function probeTarget({
     };
   } catch (error) {
     if (abort.signal.aborted) {
-      return finish(timeoutVerdict());
+      return finish(timeoutVerdict(timeoutMs));
     }
     const name = error instanceof Error ? error.name : 'Error';
     return finish({ ok: false, detail: `request failed (${name})` });

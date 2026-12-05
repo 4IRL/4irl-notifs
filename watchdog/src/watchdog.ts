@@ -1,12 +1,16 @@
+import { resolveExternalTargets } from './external';
 import { formatDuration, formatSince, truncateContent } from './format';
 import { decideHeld } from './held';
 import { decidePendingHealth, dropUnpostedAlerts, type OpenedAlert } from './pending-health';
-import { PROBE_TIMEOUT_MS, discardBody, probeWithRetry } from './probe';
+import { PROBE_TIMEOUT_MS, STATUS_OK, discardBody, probeWithRetry } from './probe';
 import { buildReport, pushReport } from './report';
 import { readState, writeState } from './state';
 import type { StateRead } from './state';
-import { TARGETS } from './targets';
-import type { Env, ProbeResult, ReportOutcome, TargetState, WatchdogState } from './types';
+import { HARDCODED_TARGETS, externalTarget } from './targets';
+import type { Env, ExternalTargetsOutcome, ProbeResult, ReportOutcome, TargetState, WatchdogState } from './types';
+
+/** How many external targets are probed at once. */
+export const EXTERNAL_PROBE_CONCURRENCY = 4;
 
 /** The first run at or after this UTC hour on a new UTC date also posts the daily summary. */
 export const SUMMARY_HOUR_UTC = 16;
@@ -36,8 +40,9 @@ function reconcile({
 }): Reconciled {
   const targets: Record<string, TargetState> = {};
   const changeLines: string[] = [];
-  for (const { id, verdict } of results) {
+  for (const { id, verdict, label } of results) {
     const prior = previous?.targets[id];
+    const named = label === undefined ? `\`${id}\`` : `\`${id}\` ${label}`;
     if (!verdict.ok) {
       if (prior?.status === 'down') {
         targets[id] = prior;
@@ -45,7 +50,7 @@ function reconcile({
       }
       const detail = verdict.detail ?? 'unknown failure';
       targets[id] = { status: 'down', since: nowIso, detail };
-      changeLines.push(`🔴 **DOWN** \`${id}\`: ${detail}`);
+      changeLines.push(`🔴 **DOWN** ${named}: ${detail}`);
       continue;
     }
     if (prior?.status === 'up') {
@@ -55,7 +60,7 @@ function reconcile({
     targets[id] = { status: 'up', since: nowIso, detail: null };
     if (prior?.status === 'down') {
       const elapsed = formatDuration(nowMs - Date.parse(prior.since));
-      changeLines.push(`🟢 **RECOVERED** \`${id}\` after ${elapsed}`);
+      changeLines.push(`🟢 **RECOVERED** ${named} after ${elapsed}`);
     }
   }
   return {
@@ -64,7 +69,28 @@ function reconcile({
   };
 }
 
-function summaryBlock(targets: Record<string, TargetState>): string {
+/** The summary's stale-list line: only when this run used the cache or no list; names the fetch failure. */
+function staleListLine({ source, httpStatus }: { source: ExternalTargetsOutcome['source']; httpStatus: number | null }): string | null {
+  if (source === 'fresh') {
+    return null;
+  }
+  const list = source === 'cache' ? 'the cached list' : 'no list';
+  let reason = 'got no response';
+  if (httpStatus === STATUS_OK) {
+    reason = 'returned an invalid list';
+  } else if (httpStatus !== null) {
+    reason = `failed with HTTP ${httpStatus}`;
+  }
+  return `⚠️ External probe list is stale: using ${list} (fetch ${reason})`;
+}
+
+function summaryBlock({
+  targets,
+  external,
+}: {
+  targets: Record<string, TargetState>;
+  external: { source: ExternalTargetsOutcome['source']; httpStatus: number | null };
+}): string {
   const entries = Object.entries(targets);
   const upCount = entries.filter(([, state]) => state.status === 'up').length;
   const lines = [`📋 Daily watchdog summary: ${upCount}/${entries.length} up`];
@@ -76,7 +102,34 @@ function summaryBlock(targets: Record<string, TargetState>): string {
         : `🔴 \`${id}\` down since ${since}: ${state.detail ?? 'unknown failure'}`,
     );
   }
+  const stale = staleListLine(external);
+  if (stale !== null) {
+    lines.push(stale);
+  }
   return lines.join('\n');
+}
+
+/** Runs `task` over `items` with at most `limit` in flight; results keep the item order. */
+async function runPool<Item, Result>({
+  items,
+  limit,
+  task,
+}: {
+  items: readonly Item[];
+  limit: number;
+  task: (item: Item) => Promise<Result>;
+}): Promise<Result[]> {
+  const results: Result[] = new Array(items.length);
+  let nextIndex = 0;
+  const worker = async (): Promise<void> => {
+    while (nextIndex < items.length) {
+      const index = nextIndex;
+      nextIndex += 1;
+      results[index] = await task(items[index] as Item);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return results;
 }
 
 /** One message per run. Returns false on a non-2xx answer or a throw; the webhook URL is never logged. */
@@ -151,17 +204,27 @@ export async function runWatchdog({ env, now }: { env: Env; now: number }): Prom
   if (!env.WATCHDOG_REPORT_TOKEN) {
     console.warn('watchdog: WATCHDOG_REPORT_TOKEN is not configured; run reports will not be pushed');
   }
-  for (const target of TARGETS) {
+  for (const target of HARDCODED_TARGETS) {
     if (target.tokenSecret !== undefined && !env[target.tokenSecret]) {
       console.warn(`watchdog: ${target.tokenSecret} is not configured; target ${target.id} will fail`);
     }
   }
 
   const startedAt = Date.now();
-  const [stateRead, results] = await Promise.all([
-    readState(env.WATCHDOG_STATE),
-    Promise.all(TARGETS.map((target) => probeWithRetry({ target, env, now }))),
-  ]);
+  // The hardcoded probes are dispatched first and never wait on the list or the pool; the external
+  // targets are probed once the list resolves (fetch or cache).
+  const hardcodedPromise = Promise.all(HARDCODED_TARGETS.map((target) => probeWithRetry({ target, env, now })));
+  const statePromise = readState(env.WATCHDOG_STATE);
+  const externalPromise = resolveExternalTargets({ env, kv: env.WATCHDOG_STATE }).then(async (outcome) => ({
+    outcome,
+    results: await runPool({
+      items: outcome.targets.map(externalTarget),
+      limit: EXTERNAL_PROBE_CONCURRENCY,
+      task: (target) => probeWithRetry({ target, env, now }),
+    }),
+  }));
+  const [stateRead, hardcodedResults, external] = await Promise.all([statePromise, hardcodedPromise, externalPromise]);
+  const results = [...hardcodedResults, ...external.results];
 
   const previous = stateRead.kind === 'loaded' ? stateRead.state : null;
   const nowIso = new Date(now).toISOString();
@@ -238,7 +301,12 @@ export async function runWatchdog({ env, now }: { env: Env; now: number }): Prom
       changeLines,
       heldLines,
       pendingHealthLines,
-      summary: summaryDue ? summaryBlock(next.targets) : null,
+      summary: summaryDue
+        ? summaryBlock({
+            targets: next.targets,
+            external: { source: external.outcome.source, httpStatus: external.outcome.httpStatus },
+          })
+        : null,
     });
     // Cut here (postToDiscord's own cut is then a no-op) so a pending-health entry opened this run is
     // only stored when its alert line is in the posted text; a cut line is re-alerted on the next run.
@@ -285,7 +353,7 @@ export async function runWatchdog({ env, now }: { env: Env; now: number }): Prom
         `discord=${discord} kv_write=${kvWrite} duration_ms=${Date.now() - startedAt} ` +
         `held=${heldStatus} held_alert=${next.held === undefined ? 'closed' : 'open'} ` +
         `pending_health=${pendingHealthStatus} pending_alerts=${Object.keys(next.pending_health ?? {}).length} ` +
-        `report=${report}`,
+        `report=${report} external=${external.results.length} external_source=${external.outcome.source}`,
     );
   }
 }

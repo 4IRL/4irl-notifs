@@ -136,6 +136,12 @@ export interface Target {
   access: boolean;
   /** The secret sent to this target as `X-Health-Token`; absent means no token is sent. */
   tokenSecret?: HealthTokenSecret;
+  /** `<app_id>/<name>` of an external target, shown in DOWN/RECOVERED lines; absent for hardcoded targets. */
+  label?: string;
+  /** Per-target timeout in ms; absent means `PROBE_TIMEOUT_MS`. */
+  timeoutMs?: number;
+  /** 3xx codes that reach `evaluate` instead of failing as an unexpected redirect. */
+  allowedRedirects?: number[];
   evaluate: ({ response, now }: { response: Response; now: number }) => Promise<ProbeVerdict>;
 }
 
@@ -145,8 +151,40 @@ export interface ProbeResult {
   /** HTTP status of the response, or null when none arrived (network error, or a timeout before the headers). */
   httpStatus: number | null;
   durationMs: number;
+  /** The target's label (external targets only). */
+  label?: string;
   /** Copied from the verdict only for a non-aborted probe. */
   held?: HeldSnapshot;
   /** Copied from the verdict only for a non-aborted probe. */
   pendingHealth?: PendingHealthSnapshot;
 }
+
+/** One operator-chosen probe check served by delivery-api `GET /v1/watchdog/targets`, validated. */
+export interface ExternalProbeSpec {
+  /** `probe-<check id>`. */
+  id: string;
+  /** `<app_id>/<name>` of the check. */
+  label: string;
+  url: string;
+  expected_statuses: number[];
+  body_match: string | null;
+  timeout_seconds: number;
+}
+
+/** The KV document stored under `external_targets`: the last good list. */
+export interface ExternalTargetsCache {
+  version: 1;
+  targets: ExternalProbeSpec[];
+}
+
+/** Where this run's external list came from, plus the fetch facts the summary status line needs. */
+export interface ExternalTargetsOutcome {
+  source: 'fresh' | 'cache' | 'none';
+  targets: ExternalProbeSpec[];
+  dropped: number;
+  /** Status of this run's list fetch; null for a network error, timeout or missing token. */
+  httpStatus: number | null;
+  durationMs: number;
+}
+
+export type ParsedExternalTargets = { valid: false } | { valid: true; targets: ExternalProbeSpec[]; dropped: number };

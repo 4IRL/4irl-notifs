@@ -6,7 +6,7 @@ import { DISCORD_CONTENT_LIMIT } from '../src/format';
 import { parseHeldBlock } from '../src/held';
 import { dropUnpostedAlerts, parsePendingHealthBlock } from '../src/pending-health';
 import { probeTarget } from '../src/probe';
-import { TARGETS } from '../src/targets';
+import { HARDCODED_TARGETS } from '../src/targets';
 import { parseState } from '../src/state';
 import {
   MINUTE,
@@ -469,7 +469,7 @@ describe('delivery-api probe with pending_health', () => {
     vi.restoreAllMocks();
   });
 
-  const deliveryTarget = TARGETS[0]!;
+  const deliveryTarget = HARDCODED_TARGETS[0]!;
 
   async function probe(delivery: Route) {
     stubFetch({ ...healthyRoutes(MORNING), delivery });

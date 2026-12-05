@@ -1,10 +1,10 @@
 import { createScheduledController, env } from 'cloudflare:test';
 import { vi } from 'vitest';
 import worker from '../src/index';
-import { REPORT_URL } from '../src/targets';
-import type { Env } from '../src/types';
+import { REPORT_URL, TARGETS_URL } from '../src/targets';
+import type { Env, ExternalProbeSpec } from '../src/types';
 
-export { REPORT_URL };
+export { REPORT_URL, TARGETS_URL };
 export const REPORT_TOKEN = 'fake-report-token-0123456789abcdef0123456789abcdef';
 
 export const WEBHOOK_URL = 'https://discord.test/api/webhooks/123456/webhook-token-abc';
@@ -35,6 +35,23 @@ export interface Routes {
   urls4irl: Route;
   discord: Route;
   report: Route;
+  /** The external probe list (`GET /v1/watchdog/targets`). */
+  targets: Route;
+  /** Exact-URL routes for external probe targets; a route may throw to simulate a network error. */
+  external?: Record<string, Route>;
+}
+
+/** A valid external probe spec; override any field. */
+export function externalTarget(overrides: Partial<ExternalProbeSpec> = {}): ExternalProbeSpec {
+  return {
+    id: 'probe-1',
+    label: 'urls4irl/site',
+    url: 'https://api.example.com/health',
+    expected_statuses: [200],
+    body_match: null,
+    timeout_seconds: 5,
+    ...overrides,
+  };
 }
 
 export function healthyDelivery(now: number): Route {
@@ -140,6 +157,7 @@ export function healthyRoutes(now: number): Routes {
       }),
     discord: () => new Response(null, { status: 204 }),
     report: () => Response.json({ stored: true }),
+    targets: () => Response.json({ targets: [] }),
   };
 }
 
@@ -162,6 +180,9 @@ export function stubFetch(routes: Routes): FetchStub {
     if (url === URLS4IRL_URL) return routes.urls4irl;
     if (url === WEBHOOK_URL) return routes.discord;
     if (url === REPORT_URL) return routes.report;
+    if (url === TARGETS_URL) return routes.targets;
+    const externalRoute = routes.external?.[url];
+    if (externalRoute !== undefined) return externalRoute;
     throw new Error(`unexpected outbound fetch to ${url}`);
   };
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init: RequestInit = {}) => {
