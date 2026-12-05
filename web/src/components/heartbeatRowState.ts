@@ -145,7 +145,9 @@ const HTTP_FORBIDDEN = 403;
  * revoked token, or no token at all). The stored-credential `config` reason is a different
  * failure and never triggers this.
  */
-export function probeAccessHintOf(check: HeartbeatCheck): 'tokenRejected' | 'tokenMissing' | null {
+export function probeAccessHintOf(
+  check: HeartbeatCheck,
+): 'tokenRejected' | 'tokenMissing' | 'externalBlocked' | null {
   const { probe } = check;
   if (check.paused || probe === null || probe.lastResult === null) {
     return null;
@@ -153,6 +155,10 @@ export function probeAccessHintOf(check: HeartbeatCheck): 'tokenRejected' | 'tok
   const { reason, status } = probe.lastResult;
   if (reason !== 'http_status' || status !== HTTP_FORBIDDEN) {
     return null;
+  }
+  // An outside-probed check can never hold credentials, so credentials advice would mislead.
+  if (probe.external) {
+    return 'externalBlocked';
   }
   return probe.hasAccessToken ? 'tokenRejected' : 'tokenMissing';
 }

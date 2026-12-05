@@ -89,6 +89,7 @@ function probeCheck({
       consecutiveFailures: 0,
       failureThreshold: 3,
       hasAccessToken: false,
+      external: false,
       lastResult: result(),
       ...probe,
     },
@@ -232,8 +233,14 @@ describe('probe edit form: layout', () => {
     expect(field(push.form, strings.heartbeatPeriodLabel)).toHaveFocus();
   });
 
-  it('shows the restart note on a probe edit only', async () => {
+  it('shows the restart note on a probe edit only once a restarting field changed', async () => {
     const probe = await openEditor();
+    expect(probe.form).not.toHaveTextContent(strings.heartbeatProbeEditRestartNote);
+    await replaceText({
+      user: probe.user,
+      input: field(probe.form, strings.heartbeatProbeTimeoutLabel),
+      text: '4',
+    });
     expect(probe.form).toHaveTextContent(strings.heartbeatProbeEditRestartNote);
     cleanup();
     const push = await openEditor({ check: pushCheck() });
@@ -811,6 +818,21 @@ describe('probe edit form: credentials hint', () => {
   ])('shows no hint for %s', async (_name, lastResult) => {
     expect(await hintsShown({ hasAccessToken: true, lastResult })).toEqual([]);
   });
+
+  it('shows no credentials suggestion for an external check whose last result is 403', async () => {
+    const { form } = await openEditor({
+      check: probeCheck({
+        probe: {
+          hasAccessToken: false,
+          external: true,
+          lastResult: result({ status: 403, reason: 'http_status' }),
+        },
+      }),
+    });
+    const text = form.textContent ?? '';
+    cleanup();
+    expect(ALL.filter((hint) => text.includes(hint))).toEqual([]);
+  });
 });
 
 describe('probe edit form: quiet reload', () => {
@@ -853,5 +875,190 @@ describe('probe edit form: quiet reload', () => {
     expect(credentialStatus(same)).toHaveTextContent(strings.heartbeatCredentialsReplacing);
     expect(same).toHaveTextContent(strings.heartbeatCredentialsHintConfigStored);
     expect(same).not.toHaveTextContent(strings.heartbeatCredentialsHintConfigMissing);
+  });
+});
+
+function externalToggle(form: HTMLElement): HTMLInputElement {
+  return within(form).getByRole('checkbox', {
+    name: strings.heartbeatExternalToggle,
+  }) as HTMLInputElement;
+}
+
+function describedTexts(element: HTMLElement): string[] {
+  return (element.getAttribute('aria-describedby') ?? '')
+    .split(' ')
+    .filter((id) => id !== '')
+    .map((id) => document.getElementById(id)?.textContent ?? '');
+}
+
+describe('probe edit form: outside probing toggle', () => {
+  const stored = () => probeCheck({ probe: { hasAccessToken: true } });
+
+  it('starts from the saved value and is described by the hint and Access note', async () => {
+    const { form } = await openEditor({ check: probeCheck({ probe: { external: true } }) });
+    expect(externalToggle(form)).toBeChecked();
+    expect(describedTexts(externalToggle(form))).toEqual([
+      strings.heartbeatExternalHint,
+      strings.heartbeatExternalAccessNote,
+    ]);
+  });
+
+  it('a toggle-only edit sends only probe.external and shows no restart note', async () => {
+    const { user, form, api } = await openEditor();
+    await user.click(externalToggle(form));
+    expect(form).not.toHaveTextContent(strings.heartbeatProbeEditRestartNote);
+    await save(user, form);
+    await waitFor(() => expect(api.updateHeartbeat).toHaveBeenCalledTimes(1));
+    expect(lastUpdate(api)).toEqual({ id: 7, probe: { external: true } });
+  });
+
+  it('a toggle-off edit sends external false', async () => {
+    const { user, form, api } = await openEditor({
+      check: probeCheck({ probe: { external: true } }),
+    });
+    await user.click(externalToggle(form));
+    await save(user, form);
+    await waitFor(() => expect(api.updateHeartbeat).toHaveBeenCalledTimes(1));
+    expect(lastUpdate(api)).toEqual({ id: 7, probe: { external: false } });
+  });
+
+  it('a mixed edit shows the restart note and sends both fields in one PATCH', async () => {
+    const { user, form, api } = await openEditor();
+    await user.click(externalToggle(form));
+    await replaceText({
+      user,
+      input: field(form, strings.heartbeatProbeUrlLabel),
+      text: 'https://changed.example.com/x',
+    });
+    expect(form).toHaveTextContent(strings.heartbeatProbeEditRestartNote);
+    await save(user, form);
+    await waitFor(() => expect(api.updateHeartbeat).toHaveBeenCalledTimes(1));
+    expect(lastUpdate(api)).toEqual({
+      id: 7,
+      probe: { url: 'https://changed.example.com/x', external: true },
+    });
+  });
+
+  it('flipping the toggle and back leaves the dialog clean', async () => {
+    const { user, form } = await openEditor();
+    await user.click(externalToggle(form));
+    await user.click(externalToggle(form));
+    await user.keyboard('{Escape}');
+    expect(screen.queryByText(strings.discardChangesMessage)).toBeNull();
+    expect(screen.queryByRole('dialog', { name: `Edit ${LABEL}` })).toBeNull();
+  });
+
+  it('a flipped toggle shows the discard guard on Escape', async () => {
+    const { user, form } = await openEditor();
+    await user.click(externalToggle(form));
+    await user.keyboard('{Escape}');
+    expect(screen.getByText(strings.discardChangesMessage)).toBeInTheDocument();
+  });
+
+  it('is unavailable with a stored token, with the reason described first', async () => {
+    const { user, form } = await openEditor({ check: stored() });
+    const toggle = externalToggle(form);
+    expect(toggle).toHaveAttribute('aria-disabled', 'true');
+    expect(describedTexts(toggle)).toEqual([
+      strings.heartbeatExternalUnavailable,
+      strings.heartbeatExternalHint,
+      strings.heartbeatExternalAccessNote,
+    ]);
+    await user.click(toggle);
+    expect(toggle).not.toBeChecked();
+  });
+
+  it('stays unavailable with the reason while a stored token is being replaced', async () => {
+    const { user, form } = await openEditor({ check: stored() });
+    await user.click(control(form, strings.heartbeatCredentialsReplace));
+    const toggle = externalToggle(form);
+    expect(toggle).toHaveAttribute('aria-disabled', 'true');
+    expect(describedTexts(toggle)[0]).toBe(strings.heartbeatExternalUnavailable);
+  });
+
+  it('Clear makes it available and Save sends access_token null with external true', async () => {
+    const { user, form, api } = await openEditor({ check: stored() });
+    await user.click(control(form, strings.heartbeatCredentialsClear));
+    await user.click(externalToggle(form));
+    expect(externalToggle(form)).toBeChecked();
+    await save(user, form);
+    await waitFor(() => expect(api.updateHeartbeat).toHaveBeenCalledTimes(1));
+    expect(lastUpdate(api)).toEqual({ id: 7, accessToken: null, probe: { external: true } });
+  });
+
+  it('while ticked after Clear, Undo is inert with its hint, and works after unticking', async () => {
+    const { user, form, api } = await openEditor({ check: stored() });
+    await user.click(control(form, strings.heartbeatCredentialsClear));
+    await user.click(externalToggle(form));
+    const undo = control(form, strings.heartbeatCredentialsUndo);
+    expect(undo).toHaveAttribute('aria-disabled', 'true');
+    expect(describedTexts(undo)).toEqual([strings.probeCredentialsUndoBlockedByExternal]);
+    await user.click(undo);
+    expect(credentialStatus(form)).toHaveTextContent(strings.heartbeatCredentialsClearing);
+
+    await user.click(externalToggle(form));
+    const enabled = control(form, strings.heartbeatCredentialsUndo);
+    expect(enabled).not.toHaveAttribute('aria-disabled');
+    await user.click(enabled);
+    expect(credentialStatus(form)).toHaveTextContent(strings.heartbeatCredentialsStored);
+    expect(api.updateHeartbeat).not.toHaveBeenCalled();
+  });
+
+  it('while ticked after Clear, Replace cannot be reached: the status still reads clearing and no inputs appear', async () => {
+    const { user, form } = await openEditor({ check: stored() });
+    await user.click(control(form, strings.heartbeatCredentialsClear));
+    await user.click(externalToggle(form));
+    // Replace is only offered while nothing is staged, so a staged Clear leaves no way to click it.
+    expect(
+      within(form).queryByRole('button', { name: strings.heartbeatCredentialsReplace }),
+    ).toBeNull();
+    expect(credentialStatus(form)).toHaveTextContent(strings.heartbeatCredentialsClearing);
+    expect(
+      within(form).queryAllByLabelText(strings.heartbeatCredentialsClientIdLabel),
+    ).toHaveLength(0);
+  });
+
+  it('shows a server 400 (cap and Access refusal) in the alert and keeps the dialog and values', async () => {
+    const messages = [
+      'at most 12 probe checks can be probed from outside',
+      'probe.external is unavailable: this URL needs Cloudflare Access sign-in, so it cannot be probed from outside',
+    ];
+    for (const message of messages) {
+      const updateHeartbeat = vi.fn().mockRejectedValue(new ApiError({ status: 400, message }));
+      const { user, form } = await openEditor({ client: { updateHeartbeat } });
+      await user.click(externalToggle(form));
+      await replaceText({
+        user,
+        input: field(form, strings.heartbeatProbeBodyMatchLabel),
+        text: 'kept',
+      });
+      await save(user, form);
+      expect(await within(form).findByRole('alert')).toHaveTextContent(message);
+      expect(externalToggle(form)).toBeChecked();
+      expect(field(form, strings.heartbeatProbeBodyMatchLabel).value).toBe('kept');
+      expect(screen.getByRole('dialog', { name: `Edit ${LABEL}` })).toBeInTheDocument();
+      cleanup();
+    }
+  });
+
+  it('sends one request for a slow opt-in save and shows the pending label', async () => {
+    let release: (value: HeartbeatCheck) => void = () => undefined;
+    const updateHeartbeat = vi.fn().mockReturnValue(
+      new Promise<HeartbeatCheck>((resolve) => {
+        release = resolve;
+      }),
+    );
+    const { user, form } = await openEditor({ client: { updateHeartbeat } });
+    await user.click(externalToggle(form));
+    await save(user, form);
+    await waitFor(() => expect(updateHeartbeat).toHaveBeenCalledTimes(1));
+    expect(control(form, strings.savingHeartbeat)).toBeInTheDocument();
+    await user.click(externalToggle(form));
+    expect(externalToggle(form)).toBeChecked();
+    await user.click(control(form, strings.savingHeartbeat));
+    await user.type(field(form, strings.heartbeatProbeUrlLabel), '{Enter}');
+    expect(updateHeartbeat).toHaveBeenCalledTimes(1);
+    release(probeCheck({ probe: { external: true } }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: `Edit ${LABEL}` })).toBeNull());
   });
 });

@@ -122,7 +122,7 @@ Components:
   bounded concurrency) and the retention
   sweeper in-process.
 - **watchdog** — Cloudflare cron Worker that probes delivery-api, provisioning-api (through delivery-api's
-  `/healthz/provisioning`), ntfy and the urls4irl website (`/health/deep`, covering its Postgres and both Redis servers) from outside the VPS and posts state changes, held-message alerts, pending-health alerts (a health destination with no webhook URL whose oldest parked delivery is over an hour old, from `/readyz`'s `pending_health` block; deduped per destination in an optional `pending_health` KV key, with a neutral cleared line) and a daily summary to Discord.
+  `/healthz/provisioning`), ntfy, the urls4irl website (`/health/deep`, covering its Postgres and both Redis servers) and up to 12 opted-in probe checks from outside the VPS and posts state changes, held-message alerts, pending-health alerts (a health destination with no webhook URL whose oldest parked delivery is over an hour old, from `/readyz`'s `pending_health` block; deduped per destination in an optional `pending_health` KV key, with a neutral cleared line) and a daily summary to Discord.
 - **web** — React/Vite admin UI, deployed to Cloudflare Pages behind Cloudflare Access
   (Google/GitHub OAuth).
 - **setup-web** — public static ntfy setup page (React/Vite, `qrcode.react`) deployed to its own

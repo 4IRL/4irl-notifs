@@ -164,6 +164,9 @@ function credentialsHintOf(check: HeartbeatCheck): string | null {
     return null;
   }
   const access = probeAccessHintOf(check);
+  if (access === 'externalBlocked') {
+    return null;
+  }
   if (access === 'tokenRejected') {
     return strings.heartbeatCredentialsHintTokenRejected;
   }
@@ -215,6 +218,7 @@ export function HeartbeatForm({
     destinations: check?.destinations.map((destination) => destination.name) ?? [],
     probe: check?.probe ?? null,
     hasAccessToken: check?.probe?.hasAccessToken === true,
+    external: check?.probe?.external === true,
     credentialsHint: check === undefined ? null : credentialsHintOf(check),
   }));
   const baselineProbe = baseline.probe;
@@ -248,6 +252,7 @@ export function HeartbeatForm({
   );
   const [clientId, setClientId] = useState('');
   const [clientSecret, setClientSecret] = useState('');
+  const [external, setExternal] = useState(baseline.external);
   const [selected, setSelected] = useState<string[]>(baseline.destinations);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors<FormField>>({});
   const [error, setError] = useState<string | null>(null);
@@ -275,6 +280,14 @@ export function HeartbeatForm({
   const isProbeAdd = !isEdit && kind === 'probe';
   const isProbeEdit = baselineProbe !== null;
   const isProbe = isProbeAdd || isProbeEdit;
+  const credentialsTypedOrStaged = staged === 'replacing' || clientId !== '' || clientSecret !== '';
+  const externalUnavailable =
+    (baseline.hasAccessToken && staged !== 'clearing') || credentialsTypedOrStaged;
+  const externalFieldId = `heartbeat-${idSuffix}-external`;
+  const externalHintId = `${externalFieldId}-hint`;
+  const externalAccessId = `${externalFieldId}-access`;
+  const externalReasonId = `${externalFieldId}-unavailable`;
+  const externalBlocked = !external && externalUnavailable;
 
   useEffect(() => {
     // Add focuses App ID on mount. An edit's dialog focuses its target (Period for a push edit,
@@ -289,12 +302,14 @@ export function HeartbeatForm({
   // Dirty (edit only): the same comparisons the submit makes, so a field edited and reverted
   // to its baseline is clean again.
   let dirty = false;
+  // A VPS-affecting probe field or the credentials changed (restarts failure counting).
+  let restartsCounting = false;
   if (isEdit) {
     const parsedStatuses = parseExpectedStatuses(probe.statuses);
     if (baselineProbe !== null) {
       const timeoutText = probe.timeout.trim();
       const timeoutSeconds = timeoutText === '' ? Number.NaN : Number(timeoutText);
-      dirty =
+      restartsCounting =
         probe.url.trim() !== baselineProbe.url ||
         (parsedStatuses.ok
           ? !sameNumberSet({ left: parsedStatuses.statuses, right: baselineProbe.expectedStatuses })
@@ -305,6 +320,7 @@ export function HeartbeatForm({
         staged !== 'untouched' ||
         clientId !== '' ||
         clientSecret !== '';
+      dirty = restartsCounting || external !== baseline.external;
     } else {
       dirty =
         toSeconds(period) !== baseline.periodSeconds || toSeconds(grace) !== baseline.graceSeconds;
@@ -387,10 +403,19 @@ export function HeartbeatForm({
       // A hidden secret must not linger: only the credential pair is dropped.
       setClientId('');
       setClientSecret('');
+      setExternal(false);
       clearFieldErrors(PROBE_FIELDS);
     } else {
       clearFieldErrors(PUSH_FIELDS);
     }
+  }
+
+  function changeExternal(next: boolean) {
+    // Fail closed: never turn the opt-in on beside credentials; untick always works.
+    if (submitting || saving || (next && externalUnavailable)) {
+      return;
+    }
+    setExternal(next);
   }
 
   function changeStaged(next: CredentialsStaged) {
@@ -595,6 +620,12 @@ export function HeartbeatForm({
       return;
     }
 
+    // Defense in depth (fail closed): the opt-in never goes out beside a typed or staged credential.
+    if (isProbe && external && credentialsTypedOrStaged) {
+      setError(strings.heartbeatExternalUnavailable);
+      return;
+    }
+
     // Selected names in the display order, so the sent set is stable.
     const orderedSelected = options
       .map((option) => option.name)
@@ -618,6 +649,7 @@ export function HeartbeatForm({
           bodyMatch: probe.bodyMatch === '' ? null : probe.bodyMatch,
           timeoutSeconds,
           intervalSeconds,
+          ...(external ? { external: true } : {}),
         },
         ...(clientId !== '' ? { accessToken: { clientId, clientSecret } } : {}),
       });
@@ -655,6 +687,9 @@ export function HeartbeatForm({
       }
       if (intervalSeconds !== null && intervalSeconds !== baselineProbe.intervalSeconds) {
         probeChanges.intervalSeconds = intervalSeconds;
+      }
+      if (external !== baseline.external) {
+        probeChanges.external = external;
       }
       if (Object.keys(probeChanges).length > 0) {
         changes.probe = probeChanges;
@@ -868,6 +903,38 @@ export function HeartbeatForm({
             normaliseUrl={normaliseProbeUrl}
             intervalHint={intervalHint}
           />
+          <div className="heartbeat-form__external">
+            <div className="route-form__checks">
+              <label htmlFor={externalFieldId}>
+                <input
+                  id={externalFieldId}
+                  type="checkbox"
+                  checked={external}
+                  aria-disabled={inFlight || externalBlocked ? 'true' : undefined}
+                  aria-describedby={[
+                    externalBlocked ? externalReasonId : null,
+                    externalHintId,
+                    externalAccessId,
+                  ]
+                    .filter((id) => id !== null)
+                    .join(' ')}
+                  onChange={(event) => changeExternal(event.target.checked)}
+                />
+                {strings.heartbeatExternalToggle}
+              </label>
+            </div>
+            {externalBlocked && (
+              <span id={externalReasonId} className="destination-form__hint">
+                {strings.heartbeatExternalUnavailable}
+              </span>
+            )}
+            <span id={externalHintId} className="destination-form__hint">
+              {strings.heartbeatExternalHint}
+            </span>
+            <span id={externalAccessId} className="destination-form__hint">
+              {strings.heartbeatExternalAccessNote}
+            </span>
+          </div>
           <ProbeCredentialsField
             idSuffix={idSuffix}
             clientId={clientId}
@@ -890,6 +957,7 @@ export function HeartbeatForm({
             staged={staged}
             onStagedChange={changeStaged}
             stateHint={baseline.credentialsHint}
+            locked={external}
           />
         </>
       )}
@@ -948,7 +1016,7 @@ export function HeartbeatForm({
       >
         {warningVisible ? strings.heartbeatDestinationsNoEnabledWarning : ''}
       </p>
-      {isProbeEdit && (
+      {isProbeEdit && restartsCounting && (
         <p className="destination-form__hint">{strings.heartbeatProbeEditRestartNote}</p>
       )}
       <div className="destination-form__actions">

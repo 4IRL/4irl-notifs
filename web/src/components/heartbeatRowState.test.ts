@@ -66,6 +66,7 @@ function probeCheck({
       consecutiveFailures: 0,
       failureThreshold: 3,
       hasAccessToken: false,
+      external: false,
       lastResult: result,
       ...probe,
     },
@@ -281,6 +282,41 @@ describe('probeAccessHintOf', () => {
 
   it('gives no hint for a push check', () => {
     expect(probeAccessHintOf(pushCheck())).toBeNull();
+  });
+
+  describe('for an outside-probed check', () => {
+    const forbidden = { at, status: 403, reason: 'http_status' };
+    function externalWith({
+      result,
+      paused = false,
+    }: {
+      result: HeartbeatProbeResult;
+      paused?: boolean;
+    }): HeartbeatCheck {
+      return probeCheck({
+        check: { paused },
+        probe: { lastResult: result, hasAccessToken: false, external: true },
+      });
+    }
+
+    it('says externalBlocked for a 403, never the credentials advice', () => {
+      expect(probeAccessHintOf(externalWith({ result: forbidden }))).toBe('externalBlocked');
+    });
+
+    it('keeps tokenMissing / tokenRejected for the same check with external off', () => {
+      expect(probeAccessHintOf(withResult({ result: forbidden, hasAccessToken: false }))).toBe(
+        'tokenMissing',
+      );
+      expect(probeAccessHintOf(withResult({ result: forbidden, hasAccessToken: true }))).toBe(
+        'tokenRejected',
+      );
+    });
+
+    it('gives no hint when paused or when the result is not a 403', () => {
+      expect(probeAccessHintOf(externalWith({ result: forbidden, paused: true }))).toBeNull();
+      const ok = { at, status: 200, reason: null };
+      expect(probeAccessHintOf(externalWith({ result: ok }))).toBeNull();
+    });
   });
 });
 

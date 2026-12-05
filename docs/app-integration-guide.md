@@ -49,7 +49,7 @@ You do not have to build any of this yourself, and every app that joins makes th
 - **Per-person delivery.** `to.recipient` takes an email, and the same email is the same person across
   every 4IRL app, so you never invent or store a notification identity of your own.
 - **An independent watcher on the platform itself.** The watchdog Worker runs on Cloudflare, outside the
-  VPS, and probes delivery-api, provisioning-api, ntfy and the urls4irl website (including its Postgres and both Redis servers) every 5 minutes, posting to its own Discord
+  VPS, and probes delivery-api, provisioning-api, ntfy, the urls4irl website (including its Postgres and both Redis servers) and up to 12 opted-in probe checks every 5 minutes, posting to its own Discord
   channel. You do not need to build monitoring for the notification path, and an outage of it does not
   go quietly.
 - **Nothing extra to host.** Your app needs no inbound endpoint to be monitored: jobs push a ping and
@@ -464,17 +464,21 @@ Suggested naming (not enforced beyond the regexes in this guide): short purpose 
 
 - **Your recurring jobs:** heartbeats. The job pushes a ping; silence past `period + grace` alerts.
 - **The notification platform itself:** the watchdog, a Cloudflare Worker that probes delivery-api,
-  provisioning-api, ntfy and the urls4irl website every 5 minutes from outside the VPS and posts changes
-  to its own Discord channel.
+  provisioning-api, ntfy, the urls4irl website and up to 12 opted-in probe checks every 5 minutes from
+  outside the VPS and posts changes to its own Discord channel.
 - **Your app's own website or API:** a website probe check (Heartbeats, kind "Website probe") runs from
-  the VPS. An app that shares the hub's VPS can also join the watchdog through the deep-health contract
+  the VPS, so it cannot see a VPS or tunnel outage. Ticking "Also probe from outside" on the check makes
+  the watchdog probe it too from Cloudflare's network, unauthenticated (the URL must be publicly
+  reachable, not behind Cloudflare Access), up to 12 checks. An app that shares the hub's VPS can also join the watchdog through the deep-health contract
   below, which sees a whole-VPS or tunnel outage too; urls4irl does this today, covering its Postgres and
   both Redis servers.
 
 ### Outside-the-VPS deep health (watchdog)
 
 The watchdog probes any app that implements this contract. Join only if the app runs on the hub's VPS;
-for an app on another host, a website probe check from the VPS is already an outside view.
+for an app on another host, a website probe check from the VPS is already an outside view. For a plain
+public health URL, a website probe check with "Also probe from outside" is the simpler route: no watchdog
+change, but no token either (outside probes send no credentials).
 
 - **Request:** `GET https://<app host>/health/deep` (any fixed path works) with header
   `X-Health-Token: <token>`. No cookie, no CSRF token and no Access application in front of it; the app
@@ -937,10 +941,10 @@ The HTTP status stays `200` even when `heartbeat_checker.stale` or `heartbeat_pr
 | `POST /v1/admin/routes`                              | `{"app_pattern","channel_pattern","destinations":["<name>",…],"enabled"?}`                    | `201 {"route":{…}}`                              | 400 validation or `unknown destination`, 409 `route already exists`          |
 | `GET /v1/admin/routes`; `GET`, `PATCH`, `DELETE /v1/admin/routes/{id}` | `PATCH`: any of the four fields; `destinations` replaces the whole set       | `200` (`DELETE`: `{"id","deleted"}`)             | 404 `route does not exist`; `PATCH` of an app-owned route's `app_pattern` away from its owner is 400 `request violates a data constraint` |
 | `POST /v1/admin/heartbeats`                          | `{"app_id","name","period_seconds","grace_seconds","destinations":["<name>",…]?}` (`destinations` may be omitted, `null` or `[]`) | `201 {"check":{…}}`                              | 400 validation or `unknown destination`, 409 `check already exists`          |
-| `POST /v1/admin/heartbeats` (probe check)            | `{"app_id","name","destinations":[…]?,"probe":{"url","expected_statuses","body_match"?,"timeout_seconds","interval_seconds","access_token"?:{"client_id","client_secret"}}}` (no `period_seconds`/`grace_seconds`; `destinations` may be omitted, `null` or `[]`) | `201 {"check":{…}}` with a `probe` block | 400 validation (`invalid probe.<field>` for `url`, `expected_statuses`, `body_match`, `interval_seconds`, `timeout_seconds` or `access_token`), 400 `period_seconds and grace_seconds are derived for probe checks` if either is present at all, 409 `check already exists` |
+| `POST /v1/admin/heartbeats` (probe check)            | `{"app_id","name","destinations":[…]?,"probe":{"url","expected_statuses","body_match"?,"timeout_seconds","interval_seconds","access_token"?:{"client_id","client_secret"},"external"?}}` (no `period_seconds`/`grace_seconds`; `destinations` may be omitted, `null` or `[]`) | `201 {"check":{…}}` with a `probe` block | 400 validation (`invalid probe.<field>` for `url`, `expected_statuses`, `body_match`, `interval_seconds`, `timeout_seconds` or `access_token`), 400 `period_seconds and grace_seconds are derived for probe checks` if either is present at all, 409 `check already exists` |
 | `GET /v1/admin/heartbeats`                           | none                                                                                          | `200 {"checks":[…]}`                             |                                                                              |
 | `GET`, `PATCH`, `DELETE /v1/admin/heartbeats/{id}`   | `PATCH`: any of `period_seconds`, `grace_seconds`, `destinations` (`[]` clears, `null` or omitted leaves unchanged) | `200 {"check":{…}}` (`DELETE`: `{"id","deleted"}`, idempotent) | 400 `app_id and name are immutable`, 404 `check not found`         |
-| `PATCH /v1/admin/heartbeats/{id}` (probe check)      | `destinations` and/or `probe` with any of `url`, `expected_statuses`, `body_match` (`null` clears), `timeout_seconds`, `interval_seconds`, `access_token` (omitted keeps, `null` clears, a `{client_id,client_secret}` pair replaces) | `200 {"check":{…}}` | 400 validation (`invalid probe.<field>`), 400 `check kind is immutable` (`probe: null`), 400 `period_seconds and grace_seconds are derived for probe checks`, 400 `probe config is not allowed on a push check` (probe or `access_token` on a push check), 404 |
+| `PATCH /v1/admin/heartbeats/{id}` (probe check)      | `destinations` and/or `probe` with any of `url`, `expected_statuses`, `body_match` (`null` clears), `timeout_seconds`, `interval_seconds`, `access_token` (omitted keeps, `null` clears, a `{client_id,client_secret}` pair replaces), `external` (boolean; omitted keeps, `null` is 400) | `200 {"check":{…}}` | 400 validation (`invalid probe.<field>`), 400 `check kind is immutable` (`probe: null`), 400 `period_seconds and grace_seconds are derived for probe checks`, 400 `probe config is not allowed on a push check` (probe or `access_token` on a push check), 404 |
 | `POST /v1/admin/heartbeats/{id}/pause` and `/resume` | none                                                                                          | `200 {"check":{…}}` (idempotent)                 | 404                                                                          |
 | `POST /v1/admin/apps/{app_id}/ntfy-publisher`        | optional `{"rotate"?:bool}` (strict JSON; absent means `false`)                               | `200 {"publisher":{"app_id","publisher_user_id","topic_pattern","created_at","updated_at"}}` (never the token) | 404 `app has no approved binding`, 409 `publisher mint already in progress`, 502 mint failed, 503 not configured or 2 mints already in flight (operator mints are not rate limited) |
 | `POST /v1/admin/provision`, `/reset-password`        | `{"app_id","email"}` (strict JSON; any other field, `user_id` included, is 400 `invalid JSON body`) | provisioning-api's answer, as-is                 | 400 `invalid JSON body` / `invalid app_id` / `email required`, 404 `app has no approved binding` and 503 `binding check unavailable` (provision only), 502 upstream failed, 503 not configured |
@@ -1006,8 +1010,12 @@ body`. Limits: `url` at most 2048 bytes, lowercase `https://` prefix, no `#`, no
 `timeout_seconds` 1 to 8 and strictly below the interval; each `access_token` half (`client_id`,
 `client_secret`) 1 to 256 bytes of characters 0x21 to 0x7E. `access_token` is write-only: omitted on a
 patch keeps the stored pair, `null` clears it, a pair replaces it, and a view returns only
-`has_access_token`. A probe check's view adds a `probe` block
-`{"url","expected_statuses","body_match","timeout_seconds","interval_seconds","consecutive_failures","failure_threshold","has_access_token","last_result":{"at","status","reason"}|null}`
+`has_access_token`. `external` (optional boolean, default false) also probes the check from outside the
+VPS through the watchdog Worker: it is refused with an `access_token` (400 `probe.external cannot be combined
+with access_token`), capped at 12 checks (400 `at most 12 probe checks can be probed from outside`), and
+refused for a URL behind Cloudflare Access sign-in (400 `probe.external is unavailable: this URL needs
+Cloudflare Access sign-in, so it cannot be probed from outside`). A probe check's view adds a `probe` block
+`{"url","expected_statuses","body_match","timeout_seconds","interval_seconds","consecutive_failures","failure_threshold","has_access_token","external","last_result":{"at","status","reason"}|null}`
 (push checks have no `probe` key). `failure_threshold` is the number of consecutive failed probes that
 takes the check down; read it from the view. `last_result.reason` is one of `http_status`, `timeout`,
 `body_mismatch`, `blocked`, `tls`, `scheme`, `network` or `config` (and a down check's `down_reason` can

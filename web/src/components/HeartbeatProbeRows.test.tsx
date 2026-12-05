@@ -46,6 +46,7 @@ function buildProbe(overrides: Partial<HeartbeatProbe> = {}): HeartbeatProbe {
     consecutiveFailures: 0,
     failureThreshold: 3,
     hasAccessToken: false,
+    external: false,
     lastResult: result(),
     ...overrides,
   };
@@ -502,6 +503,77 @@ describe('Heartbeats probe rows: Cloudflare Access hint', () => {
     for (const text of [HINT_REJECTED, HINT_MISSING]) {
       expect(text).not.toMatch(/token=|secret|\?/i);
     }
+  });
+});
+
+describe('Heartbeats probe rows: outside marker', () => {
+  const PILL = strings.heartbeatExternalPill;
+
+  function checkCellOf(): HTMLElement {
+    return cellOf({ row: rowOf(1), index: 0 });
+  }
+
+  it('shows the pill and probe-<id> with the accessible label in the wide layout', async () => {
+    await renderAt([buildProbeCheck({ probe: { external: true } })]);
+    const line = checkCellOf().querySelector('.heartbeats__external');
+    expect(line?.textContent).toBe(`${PILL}probe-1`);
+    expect(checkCellOf().querySelector('.heartbeats__pill--external')?.textContent).toBe(PILL);
+    expect(
+      within(checkCellOf()).getAllByLabelText(
+        strings.heartbeatExternalLabel({ targetId: 'probe-1' }),
+      ).length,
+    ).toBe(1);
+    expect(rowOf(1).querySelectorAll('td')).toHaveLength(WIDE_COLUMNS);
+  });
+
+  it('shows the same marker in the compact layout without changing the column count', async () => {
+    setCompactViewport(true);
+    await renderAt([buildProbeCheck({ probe: { external: true } })]);
+    expect(checkCellOf().querySelector('.heartbeats__external')?.textContent).toBe(
+      `${PILL}probe-1`,
+    );
+    expect(rowOf(1).querySelectorAll('td')).toHaveLength(COMPACT_COLUMNS);
+  });
+
+  it('shows nothing for a non-external probe row', async () => {
+    await renderAt([buildProbeCheck()]);
+    expect(rowOf(1).querySelectorAll('.heartbeats__external')).toHaveLength(0);
+  });
+
+  it('keeps the pill with the paused accessible label on a paused external row', async () => {
+    await renderAt([buildProbeCheck({ check: { paused: true }, probe: { external: true } })]);
+    expect(checkCellOf().querySelector('.heartbeats__pill--external')?.textContent).toBe(PILL);
+    expect(
+      within(checkCellOf()).getAllByLabelText(
+        strings.heartbeatExternalLabelPaused({ targetId: 'probe-1' }),
+      ).length,
+    ).toBe(1);
+    expect(
+      within(checkCellOf()).queryAllByLabelText(
+        strings.heartbeatExternalLabel({ targetId: 'probe-1' }),
+      ).length,
+    ).toBe(0);
+  });
+
+  it('shows the externalBlocked hint, not the credentials advice, for an external 403', async () => {
+    await renderAt([
+      buildProbeCheck({
+        probe: { external: true, lastResult: result({ status: 403, reason: 'http_status' }) },
+      }),
+    ]);
+    const last = within(cellOf({ row: rowOf(1), index: LAST }));
+    expect(last.getAllByText(strings.probeAccessHintExternalBlocked).length).toBe(1);
+    expect(last.queryAllByText(strings.probeAccessHintTokenMissing).length).toBe(0);
+    expect(last.queryAllByText(strings.probeAccessHintTokenRejected).length).toBe(0);
+  });
+
+  it('still shows the credentials advice for a non-external 403', async () => {
+    await renderAt([
+      buildProbeCheck({ probe: { lastResult: result({ status: 403, reason: 'http_status' }) } }),
+    ]);
+    const last = within(cellOf({ row: rowOf(1), index: LAST }));
+    expect(last.getAllByText(strings.probeAccessHintTokenMissing).length).toBe(1);
+    expect(last.queryAllByText(strings.probeAccessHintExternalBlocked).length).toBe(0);
   });
 });
 

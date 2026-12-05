@@ -38,6 +38,8 @@ export interface DeliveryMockSeed {
   heartbeats?: Json[];
   /** When set, creating a heartbeat check fails with this status and message. */
   heartbeatCreateError?: { status: number; message: string };
+  /** Forces every heartbeat PATCH to fail with this error (e.g. the external-probe 400s). */
+  heartbeatPatchError?: { status: number; message: string };
   /** App identity requests, as the operator list returns them. */
   identityRequests?: Json[];
   /** Approved app identities with their keys, as the operator list returns them. */
@@ -362,6 +364,8 @@ export interface ProbeWireSeed {
   consecutiveFailures?: number;
   failureThreshold?: number;
   hasAccessToken?: boolean;
+  /** Also probed from outside by the watchdog (default false). */
+  external?: boolean;
   lastResult?: { at: string; status?: number | null; reason?: string | null } | null;
 }
 
@@ -375,6 +379,7 @@ export function probeWire({
   consecutiveFailures = 0,
   failureThreshold = 3,
   hasAccessToken = false,
+  external = false,
   lastResult = null,
 }: ProbeWireSeed): Json {
   return {
@@ -386,6 +391,7 @@ export function probeWire({
     consecutive_failures: consecutiveFailures,
     failure_threshold: failureThreshold,
     has_access_token: hasAccessToken,
+    external,
     last_result:
       lastResult === null
         ? null
@@ -1363,6 +1369,7 @@ export async function mockDelivery(
           timeout_seconds: number;
           interval_seconds: number;
           access_token?: { client_id: string; client_secret: string };
+          external?: boolean;
         };
       };
       if (seed.heartbeatCreateError !== undefined) {
@@ -1420,6 +1427,7 @@ export async function mockDelivery(
                 timeoutSeconds: body.probe.timeout_seconds,
                 intervalSeconds: body.probe.interval_seconds,
                 hasAccessToken: body.probe.access_token !== undefined,
+                external: body.probe.external === true,
               },
             }),
       });
@@ -1459,6 +1467,14 @@ export async function mockDelivery(
           await reply({ route, status: 404, body: { error: 'check not found' } });
           return;
         }
+        if (seed.heartbeatPatchError !== undefined) {
+          await reply({
+            route,
+            status: seed.heartbeatPatchError.status,
+            body: { error: seed.heartbeatPatchError.message },
+          });
+          return;
+        }
         // Probe settings merge into the stored probe; a push row has none to merge into.
         let mergedProbe: Json | undefined;
         if (body.probe !== undefined) {
@@ -1478,6 +1494,11 @@ export async function mockDelivery(
               // Tri-state: absent keeps, null clears, an object replaces.
               mergedProbe.has_access_token = value !== null;
               effectiveChange = true;
+              continue;
+            }
+            if (key === 'external') {
+              // Not a VPS probe config change: no failure-streak or last-result reset.
+              mergedProbe.external = value === true;
               continue;
             }
             if (JSON.stringify(mergedProbe[key]) !== JSON.stringify(value)) {

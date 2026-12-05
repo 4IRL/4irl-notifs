@@ -78,6 +78,7 @@ function probeCheck(): HeartbeatCheck {
     consecutiveFailures: 0,
     failureThreshold: 3,
     hasAccessToken: false,
+    external: false,
     lastResult: null,
   } as HeartbeatProbe);
 }

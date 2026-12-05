@@ -96,8 +96,20 @@ describe('delivery api client: website probe checks', () => {
         consecutiveFailures: 2,
         failureThreshold: 3,
         hasAccessToken: true,
+        external: false,
         lastResult: { at: '2026-10-18T18:01:00Z', status: 503, reason: 'status' },
       });
+    });
+
+    it.each([
+      ['true', true, true],
+      ['false', false, false],
+      ['absent', undefined, false],
+      ['string true', 'true', false],
+      ['one', 1, false],
+    ])('maps a %s external wire value fail closed', async (_label, value, expected) => {
+      const probe = await listProbe({ external: value });
+      expect(probe.external).toBe(expected);
     });
 
     it('maps a null last_result, null probe and null expected_statuses', async () => {
@@ -240,6 +252,59 @@ describe('delivery api client: website probe checks', () => {
         body_match: 'ok',
         access_token: { client_id: 'id', client_secret: 'secret' },
       });
+    });
+  });
+
+  describe('external flag bodies', () => {
+    const baseProbe = {
+      url: 'https://example.com/',
+      expectedStatuses: [200],
+      bodyMatch: null,
+      timeoutSeconds: 5,
+      intervalSeconds: 60,
+    };
+
+    it('sends external: true on create only when true', async () => {
+      // A fresh Response per call: a body can be read only once.
+      fetchMock.mockImplementation(() =>
+        Promise.resolve(jsonResponse({ status: 201, body: { check: baseWire } })),
+      );
+      const params = {
+        kind: 'probe' as const,
+        appId: 'minecrafting',
+        name: 'site',
+        destinations: [],
+      };
+      await makeClient().createHeartbeat({ ...params, probe: { ...baseProbe, external: true } });
+      expect((lastBody().probe as Record<string, unknown>).external).toBe(true);
+      await makeClient().createHeartbeat({ ...params, probe: { ...baseProbe, external: false } });
+      expect(lastBody().probe).not.toHaveProperty('external');
+      await makeClient().createHeartbeat({ ...params, probe: baseProbe });
+      expect(lastBody().probe).not.toHaveProperty('external');
+    });
+
+    it('never sends external on a push create', async () => {
+      fetchMock.mockResolvedValue(jsonResponse({ status: 201, body: { check: baseWire } }));
+      await makeClient().createHeartbeat({
+        kind: 'push',
+        appId: 'minecrafting',
+        name: 'daily',
+        destinations: [],
+        periodSeconds: 86400,
+        graceSeconds: 7200,
+      });
+      expect(lastBody()).not.toHaveProperty('external');
+      expect(lastBody()).not.toHaveProperty('probe');
+    });
+
+    it('passes external: false on update and omits it when not given', async () => {
+      fetchMock.mockImplementation(() =>
+        Promise.resolve(jsonResponse({ body: { check: baseWire } })),
+      );
+      await makeClient().updateHeartbeat({ id: 12, probe: { external: false } });
+      expect(lastBody()).toEqual({ probe: { external: false } });
+      await makeClient().updateHeartbeat({ id: 12, probe: { timeoutSeconds: 4 } });
+      expect(lastBody().probe).not.toHaveProperty('external');
     });
   });
 

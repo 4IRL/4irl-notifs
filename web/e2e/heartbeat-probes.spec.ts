@@ -18,6 +18,7 @@ import type { DeliveryMockSeed } from './support/adminMocks';
 
 const PROBE_URL = 'https://status.example.com/health';
 const MOBILE = { width: 390, height: 844 };
+const EXTERNAL_TOGGLE = 'Also probe from outside (watchdog)';
 
 /** A probe result stamped "now", so the row is never stale and the list is not reloaded. */
 function resultNow({
@@ -415,6 +416,161 @@ test.describe('website probe checks', () => {
     expect(mock.mutations).toEqual([]);
     expect(mock.unmocked).toEqual([]);
   });
+
+  test('add with the outside toggle sends external:true and the row shows the Outside pill', async ({
+    page,
+  }) => {
+    const { mock, section } = await openHeartbeats({ page, seed: {} });
+
+    const form = await openProbeAddForm(section);
+    await form.getByLabel('App ID').fill('minecrafting');
+    await form.getByLabel('Check name').fill('site_up');
+    await form.getByLabel('URL').fill(PROBE_URL);
+    await form.getByRole('checkbox', { name: /^hook1/ }).check();
+    await form.getByRole('checkbox', { name: EXTERNAL_TOGGLE }).check();
+    await form.getByRole('button', { name: 'Add check', exact: true }).click();
+
+    await expect(section.getByText('Added minecrafting/site_up.')).toBeVisible();
+    const creates = mock.mutations.filter((request) => request.method === 'POST');
+    expect(creates).toHaveLength(1);
+    expect(creates[0].body).toEqual({
+      app_id: 'minecrafting',
+      name: 'site_up',
+      destinations: ['hook1'],
+      probe: {
+        url: PROBE_URL,
+        expected_statuses: [200],
+        timeout_seconds: 5,
+        interval_seconds: 300,
+        external: true,
+      },
+    });
+    const createdRow = section.getByRole('row', { name: /minecrafting\s*\/\s*site_up/ });
+    await expect(createdRow.getByText('Outside', { exact: true })).toBeVisible();
+    expect(mock.unmocked).toEqual([]);
+  });
+
+  test('edit: toggling only the outside option sends the exact PATCH body and keeps the result', async ({
+    page,
+  }) => {
+    const { mock, section } = await openHeartbeats({
+      page,
+      seed: {
+        heartbeats: [
+          heartbeatWire({
+            id: 1,
+            name: 'plain',
+            lastPingAt: null,
+            lastPingKind: null,
+            probe: { lastResult: OK_RESULT() },
+          }),
+        ],
+      },
+    });
+    const row = rowOf({ section, name: 'plain' });
+    await expect(row.getByText('Outside', { exact: true })).toHaveCount(0);
+
+    await section.getByRole('button', { name: 'Edit urls4irl/plain', exact: true }).click();
+    const form = page.getByRole('dialog', { name: 'Edit urls4irl/plain', exact: true });
+    await form.getByRole('checkbox', { name: EXTERNAL_TOGGLE }).check();
+    await form.getByRole('button', { name: 'Save', exact: true }).click();
+
+    await expect(section.getByText('Saved urls4irl/plain.')).toBeVisible();
+    const patches = mock.mutations.filter((request) => request.method === 'PATCH');
+    expect(patches).toHaveLength(1);
+    expect(patches[0].body).toEqual({ probe: { external: true } });
+    await expect(row.getByText('Outside', { exact: true })).toBeVisible();
+    // Toggling it is not a probe config change: the last result is not reset.
+    await expect(row.getByText(/^OK · HTTP 200 · probed /)).toBeVisible();
+    expect(mock.unmocked).toEqual([]);
+  });
+
+  test('a check with stored credentials shows the toggle aria-disabled with the reason', async ({
+    page,
+  }) => {
+    const { mock, section } = await openHeartbeats({
+      page,
+      seed: {
+        heartbeats: [
+          heartbeatWire({
+            id: 1,
+            name: 'guarded',
+            lastPingAt: null,
+            lastPingKind: null,
+            probe: { hasAccessToken: true, lastResult: OK_RESULT() },
+          }),
+        ],
+      },
+    });
+
+    await section.getByRole('button', { name: 'Edit urls4irl/guarded', exact: true }).click();
+    const form = page.getByRole('dialog', { name: 'Edit urls4irl/guarded', exact: true });
+    const toggle = form.getByRole('checkbox', { name: EXTERNAL_TOGGLE });
+    await expect(toggle).toHaveAttribute('aria-disabled', 'true');
+    await expect(toggle).not.toBeChecked();
+    await expect(
+      form.getByText('Unavailable while Access credentials are set. Clear them first.'),
+    ).toBeVisible();
+    // An aria-disabled toggle ignores the keyboard, and Save sends nothing.
+    await toggle.focus();
+    await page.keyboard.press('Space');
+    await expect(toggle).not.toBeChecked();
+    await form.getByRole('button', { name: 'Save', exact: true }).click();
+    expect(mock.mutations).toEqual([]);
+    expect(mock.unmocked).toEqual([]);
+  });
+
+  for (const refusal of [
+    'at most 12 probe checks can be probed from outside',
+    'probe.external is unavailable: this URL needs Cloudflare Access sign-in, so it cannot be probed from outside',
+  ]) {
+    test(`a create 400 "${refusal.slice(0, 30)}..." shows in the form alert`, async ({ page }) => {
+      const { mock, section } = await openHeartbeats({
+        page,
+        seed: { heartbeatCreateError: { status: 400, message: refusal } },
+      });
+
+      const form = await openProbeAddForm(section);
+      await form.getByLabel('App ID').fill('minecrafting');
+      await form.getByLabel('Check name').fill('site_up');
+      await form.getByLabel('URL').fill(PROBE_URL);
+      await form.getByRole('checkbox', { name: /^hook1/ }).check();
+      await form.getByRole('checkbox', { name: EXTERNAL_TOGGLE }).check();
+      await form.getByRole('button', { name: 'Add check', exact: true }).click();
+
+      await expect(form.getByRole('alert')).toHaveText(refusal);
+      await expect(form.getByRole('checkbox', { name: EXTERNAL_TOGGLE })).toBeChecked();
+      expect(mock.unmocked).toEqual([]);
+    });
+  }
+
+  test('a patch 400 for the exclusivity rule shows in the edit alert', async ({ page }) => {
+    const message = 'probe.external cannot be combined with access_token';
+    const { mock, section } = await openHeartbeats({
+      page,
+      seed: {
+        heartbeatPatchError: { status: 400, message },
+        heartbeats: [
+          heartbeatWire({
+            id: 1,
+            name: 'plain',
+            lastPingAt: null,
+            lastPingKind: null,
+            probe: { lastResult: OK_RESULT() },
+          }),
+        ],
+      },
+    });
+
+    await section.getByRole('button', { name: 'Edit urls4irl/plain', exact: true }).click();
+    const form = page.getByRole('dialog', { name: 'Edit urls4irl/plain', exact: true });
+    await form.getByRole('checkbox', { name: EXTERNAL_TOGGLE }).check();
+    await form.getByRole('button', { name: 'Save', exact: true }).click();
+
+    await expect(form.getByRole('alert')).toHaveText(message);
+    await expect(form).toBeVisible();
+    expect(mock.unmocked).toEqual([]);
+  });
 });
 
 test.describe('website probe checks at 390px', () => {
@@ -577,6 +733,13 @@ test.describe('website probe checks at 390px', () => {
             lastPingKind: null,
             probe: { hasAccessToken: true, lastResult: OK_RESULT() },
           }),
+          heartbeatWire({
+            id: 4,
+            name: 'outside_row',
+            lastPingAt: null,
+            lastPingKind: null,
+            probe: { external: true, lastResult: OK_RESULT() },
+          }),
         ],
       },
     });
@@ -607,6 +770,23 @@ test.describe('website probe checks at 390px', () => {
     expect(await maxRenderedLines({ root: longRow })).toBe(1);
     // The last result stays readable in the row.
     await expect(longRow.getByText(/^OK · HTTP 200 · probed /)).toBeVisible();
+    await expectNoPageOverflow(page);
+
+    // An outside-probed row carries the pill on its own line, inside the viewport.
+    const outsideRow = rowOf({ section, name: 'outside_row' });
+    const outsideLine = outsideRow.locator('.heartbeats__external');
+    await expect(outsideLine).toContainText('Outside');
+    await expect(outsideLine).toContainText('probe-4');
+    expect(await maxRenderedLines({ root: outsideLine })).toBe(1);
+    const lineBox = await outsideLine.boundingBox();
+    const nameBox = await outsideRow.getByText('outside_row', { exact: true }).boundingBox();
+    if (lineBox === null || nameBox === null) {
+      throw new Error('the outside line and the check name must both be rendered');
+    }
+    // The pill line sits below the name and inside the viewport.
+    expect(lineBox.y).toBeGreaterThanOrEqual(nameBox.y + nameBox.height - 1);
+    expect(lineBox.x).toBeGreaterThanOrEqual(0);
+    expect(lineBox.x + lineBox.width).toBeLessThanOrEqual(MOBILE.width);
     await expectNoPageOverflow(page);
 
     // The add form's kind radios and probe fields are touch sized and inside the viewport.

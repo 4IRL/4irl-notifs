@@ -34,7 +34,7 @@ import type { RowState } from './heartbeatRowState';
 import { ROW_ID_ATTRIBUTE, rowIdOf } from './heartbeatRowId';
 import { OwnerBadge } from './OwnerBadge';
 import { ownerInlineNoteOf, ownerNoteOf } from './ownership';
-import { displayProbeUrl } from './probeUrl';
+import { displayProbeUrl, probeTargetId } from './probeUrl';
 import { RefreshButton } from './RefreshButton';
 import { RowActionsMenu } from './RowActionsMenu';
 import type { RowMenuItem } from './RowActionsMenu';
@@ -154,6 +154,12 @@ function renderProbeStateCell({
   );
 }
 
+const PROBE_ACCESS_HINT_TEXT: Record<NonNullable<ReturnType<typeof probeAccessHintOf>>, string> = {
+  externalBlocked: strings.probeAccessHintExternalBlocked,
+  tokenRejected: strings.probeAccessHintTokenRejected,
+  tokenMissing: strings.probeAccessHintTokenMissing,
+};
+
 /** A probe row's Last ping / probe cell: the latest result, how long ago, and an Access hint. */
 function renderProbeResultCell({
   check,
@@ -182,9 +188,7 @@ function renderProbeResultCell({
       </span>
       {hint !== null && (
         <span className="heartbeats__sub heartbeats__sub--wrap">
-          {hint === 'tokenRejected'
-            ? strings.probeAccessHintTokenRejected
-            : strings.probeAccessHintTokenMissing}
+          {PROBE_ACCESS_HINT_TEXT[hint]}
         </span>
       )}
     </>
@@ -934,6 +938,7 @@ export function Heartbeats({
                 const toggleKind: ToggleKind = toggling[id] ?? 'pause';
                 const ownerNote = ownerNoteOf(check);
                 const ownerInlineNote = ownerInlineNoteOf(check);
+                const targetId = probeTargetId(String(id));
                 return (
                   <tr key={id} data-check-id={id}>
                     <td
@@ -950,6 +955,22 @@ export function Heartbeats({
                       {check.probe !== null && (
                         <span className="heartbeats__sub heartbeats__url">
                           {displayProbeUrl(check.probe.url)}
+                        </span>
+                      )}
+                      {check.probe?.external === true && (
+                        <span
+                          className="heartbeats__external"
+                          role="group"
+                          aria-label={(check.paused
+                            ? strings.heartbeatExternalLabelPaused
+                            : strings.heartbeatExternalLabel)({
+                            targetId,
+                          })}
+                        >
+                          <span className="heartbeats__pill heartbeats__pill--external">
+                            {strings.heartbeatExternalPill}
+                          </span>
+                          <span className="heartbeats__mono">{targetId}</span>
                         </span>
                       )}
                       {compact && (

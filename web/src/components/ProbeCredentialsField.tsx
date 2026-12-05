@@ -29,6 +29,11 @@ interface ProbeCredentialsFieldProps {
   onStagedChange?: (next: CredentialsStaged) => void;
   /** A one-off suggestion chosen by the form at mount (for example "Use Replace"). */
   stateHint?: string | null;
+  /**
+   * True while "Also probe from outside" is ticked: the inputs are read-only, Replace and the
+   * Undo of a staged Clear are inert (so a stored token can never return beside the opt-in).
+   */
+  locked?: boolean;
 }
 
 /**
@@ -53,6 +58,7 @@ export function ProbeCredentialsField({
   staged = 'untouched',
   onStagedChange,
   stateHint = null,
+  locked = false,
 }: ProbeCredentialsFieldProps): JSX.Element {
   const captionId = `heartbeat-credentials-caption-${idSuffix}`;
   const statusId = `heartbeat-credentials-status-${idSuffix}`;
@@ -60,6 +66,7 @@ export function ProbeCredentialsField({
   const clientSecretFieldId = `heartbeat-credentials-client-secret-${idSuffix}`;
   const hintId = `heartbeat-credentials-hint-${idSuffix}`;
   const stateHintId = `heartbeat-credentials-state-hint-${idSuffix}`;
+  const lockedHintId = `heartbeat-credentials-locked-hint-${idSuffix}`;
   const replaceRef = useRef<HTMLButtonElement | null>(null);
   const clearRef = useRef<HTMLButtonElement | null>(null);
   const undoRef = useRef<HTMLButtonElement | null>(null);
@@ -87,13 +94,23 @@ export function ProbeCredentialsField({
     if (inFlight) {
       return;
     }
+    // Fail closed: while the opt-in is on, neither Replace nor Undo may bring a token back.
+    if (locked && next !== 'clearing' && staged !== 'replacing') {
+      return;
+    }
     onStagedChange?.(next);
   }
 
   const showInputs = !hasStoredCredentials || staged === 'replacing';
   const showStateHint = stateHint !== null && staged !== 'clearing';
-  const describedIds = [!hasStoredCredentials ? hintId : null, showStateHint ? stateHintId : null];
+  const showLockedHint = locked && (showInputs || staged === 'clearing');
+  const describedIds = [
+    !hasStoredCredentials ? hintId : null,
+    showStateHint ? stateHintId : null,
+    locked && showInputs ? lockedHintId : null,
+  ];
   const disabledAttr = inFlight ? 'true' : undefined;
+  const lockedAttr = inFlight || locked ? 'true' : undefined;
 
   let statusText: string = strings.heartbeatCredentialsStored;
   if (staged === 'replacing') {
@@ -128,7 +145,7 @@ export function ProbeCredentialsField({
                   ref={replaceRef}
                   type="button"
                   className="destination-form__button"
-                  aria-disabled={disabledAttr}
+                  aria-disabled={lockedAttr}
                   onClick={() => stage('replacing')}
                 >
                   {strings.heartbeatCredentialsReplace}
@@ -159,7 +176,8 @@ export function ProbeCredentialsField({
                 ref={undoRef}
                 type="button"
                 className="destination-form__button destination-form__button--ghost"
-                aria-disabled={disabledAttr}
+                aria-disabled={lockedAttr}
+                aria-describedby={locked ? lockedHintId : undefined}
                 onClick={() => stage('untouched')}
               >
                 {strings.heartbeatCredentialsUndo}
@@ -181,7 +199,8 @@ export function ProbeCredentialsField({
               id={clientIdFieldId}
               type="text"
               autoComplete="off"
-              readOnly={inFlight}
+              readOnly={inFlight || locked}
+              aria-disabled={locked ? 'true' : undefined}
               value={clientId}
               aria-invalid={clientIdError ? 'true' : undefined}
               aria-describedby={describedBy({
@@ -210,7 +229,8 @@ export function ProbeCredentialsField({
               id={clientSecretFieldId}
               type="password"
               autoComplete="new-password"
-              readOnly={inFlight}
+              readOnly={inFlight || locked}
+              aria-disabled={locked ? 'true' : undefined}
               value={clientSecret}
               aria-invalid={clientSecretError ? 'true' : undefined}
               aria-describedby={describedBy({
@@ -235,6 +255,13 @@ export function ProbeCredentialsField({
       {!hasStoredCredentials && (
         <span id={hintId} className="destination-form__hint">
           {hint}
+        </span>
+      )}
+      {showLockedHint && (
+        <span id={lockedHintId} className="destination-form__hint">
+          {staged === 'clearing'
+            ? strings.probeCredentialsUndoBlockedByExternal
+            : strings.probeCredentialsLockedByExternal}
         </span>
       )}
       {showStateHint && (

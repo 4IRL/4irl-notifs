@@ -414,6 +414,8 @@ export interface HeartbeatProbe {
   /** Null when the server sent anything but a positive integer: show no progress. */
   failureThreshold: number | null;
   hasAccessToken: boolean;
+  /** True when the watchdog Worker also probes this check from outside the VPS. */
+  external: boolean;
   lastResult: HeartbeatProbeResult | null;
 }
 
@@ -423,6 +425,7 @@ export interface ProbeConfigInput {
   bodyMatch: string | null;
   timeoutSeconds: number;
   intervalSeconds: number;
+  external?: boolean;
 }
 
 export interface AccessTokenInput {
@@ -817,6 +820,7 @@ interface HeartbeatProbeWire {
   consecutive_failures: number;
   failure_threshold?: unknown;
   has_access_token?: unknown;
+  external?: unknown;
   last_result?: { at: string; status?: unknown; reason?: unknown } | null;
 }
 
@@ -929,6 +933,7 @@ function mapHeartbeatProbe(wire: HeartbeatProbeWire): HeartbeatProbe {
         ? threshold
         : null,
     hasAccessToken: wire.has_access_token === true,
+    external: wire.external === true,
     lastResult:
       lastResult === null
         ? null
@@ -1763,6 +1768,9 @@ export function createDeliveryApiClient({
         if (params.probe.bodyMatch !== null) {
           probeBody.body_match = params.probe.bodyMatch;
         }
+        if (params.probe.external === true) {
+          probeBody.external = true;
+        }
         if (params.accessToken !== undefined) {
           probeBody.access_token = {
             client_id: params.accessToken.clientId,
@@ -1808,6 +1816,9 @@ export function createDeliveryApiClient({
       }
       if (probe?.intervalSeconds !== undefined) {
         probeBody.interval_seconds = probe.intervalSeconds;
+      }
+      if (probe?.external !== undefined) {
+        probeBody.external = probe.external;
       }
       if (accessToken !== undefined) {
         probeBody.access_token =
