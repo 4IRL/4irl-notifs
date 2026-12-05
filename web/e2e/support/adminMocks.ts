@@ -1796,6 +1796,16 @@ export async function mockDelivery(
       return;
     }
     if (method === 'POST' && pathname === '/delivery/v1/admin/messages') {
+      // Like the hub: an app-owned destination is usable only by its owning app; any other app
+      // id reads as unknown.
+      const envelope = recorded.body as { app_id: string; to: { destination: string } };
+      const named = destinations.find(
+        (destination) => destination.name === envelope.to.destination,
+      );
+      if (named?.owner_kind === 'app' && named.owner_app_id !== envelope.app_id) {
+        await reply({ route, status: 400, body: { error: 'unknown destination' } });
+        return;
+      }
       await reply({
         route,
         status: 201,

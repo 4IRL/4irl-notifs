@@ -532,9 +532,9 @@ describe('delivery api client', () => {
     );
     const client = makeClient();
 
-    const summary = await client.sendTest({ destination: 'ops_webhook' });
+    const summary = await client.sendTest({ destination: 'ops_webhook', ownerAppId: null });
     const first = lastCall();
-    await client.sendTest({ destination: 'ops_webhook' });
+    await client.sendTest({ destination: 'ops_webhook', ownerAppId: null });
     const second = lastCall();
 
     expect(first.url).toBe('https://admin.test/delivery/v1/admin/messages?wait=10');
@@ -568,6 +568,23 @@ describe('delivery api client', () => {
           deliveredAt: '2026-10-17T12:00:00Z',
         },
       ],
+    });
+  });
+
+  it('sendTest sends as the owning app for an app-owned destination', async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse({
+        status: 201,
+        body: { message: { message_id: 'msg-10', status: 'delivered', deliveries: [] } },
+      }),
+    );
+
+    await makeClient().sendTest({ destination: 'urls4irl_ops', ownerAppId: 'urls4irl' });
+
+    expect(JSON.parse(lastCall().init.body as string)).toMatchObject({
+      app_id: 'urls4irl',
+      to: { destination: 'urls4irl_ops' },
+      channel: 'test',
     });
   });
 
