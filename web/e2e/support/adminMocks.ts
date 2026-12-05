@@ -32,6 +32,8 @@ export interface DeliveryMockSeed {
   scheduled?: Json[];
   /** When set, DELETE of a scheduled message fails with this status and message. */
   cancelError?: { status: number; message: string };
+  /** When set, PATCH of any destination fails with this status, message and optional code. */
+  destinationPatchError?: { status: number; message: string; code?: string };
   /** Heartbeat checks, as the admin list returns them. */
   heartbeats?: Json[];
   /** When set, creating a heartbeat check fails with this status and message. */
@@ -1140,9 +1142,26 @@ export async function mockDelivery(
       if (method === 'PATCH' && destinationMatch[2] === undefined) {
         const body = recorded.body as {
           enabled?: boolean;
+          kind?: string;
           config?: Record<string, string>;
           secrets?: Record<string, string>;
         };
+        if (seed.destinationPatchError !== undefined) {
+          const { status, message, code } = seed.destinationPatchError;
+          await reply({
+            route,
+            status,
+            body: code === undefined ? { error: message } : { error: message, code },
+          });
+          return;
+        }
+        if (body.kind !== undefined && body.kind !== 'business' && body.kind !== 'health') {
+          await reply({ route, status: 400, body: { error: 'invalid kind' } });
+          return;
+        }
+        if (body.kind !== undefined) {
+          target.kind = body.kind;
+        }
         const filling = body.secrets !== undefined && Object.keys(body.secrets).length > 0;
         // The real hub needs the signing secret in the same PATCH that fills a pending webhook.
         if (

@@ -549,6 +549,95 @@ for (const viewport of VIEWPORTS) {
       });
     });
 
+    test.describe('destination kind', () => {
+      async function openHealth(
+        page: Page,
+        seed: Parameters<typeof mockDelivery>[1] = {},
+      ): Promise<{ fixture: Fixture; dialog: Locator }> {
+        await mockProvisioning(page);
+        const fixture = await mockDelivery(page, {
+          ...seed,
+          destinations: [
+            destinationWire({
+              name: 'hook1',
+              type: 'webhook',
+              kind: 'health',
+              secrets: { url: 'https://hooks.example.com/****', signing_secret: '****' },
+            }),
+          ],
+        });
+        await page.goto('/#routing');
+        await expect(page.locator('.destinations__table tbody tr')).toHaveCount(1);
+        // The destinations table keeps its actions in the row menu at both widths, as in Rotate.
+        await openFromRow({ page, compact: true, row: 'hook1', editName: 'Edit hook1' });
+        const dialog = page.getByRole('dialog', { name: 'Edit destination hook1', exact: true });
+        await expect(dialog).toBeVisible();
+        return { fixture, dialog };
+      }
+
+      test('Cancel sends nothing; Confirm sends exactly {kind} and the dialog and row show the result', async ({
+        page,
+      }) => {
+        const { fixture, dialog } = await openHealth(page);
+        const row = page.locator('.destinations__table tbody tr');
+        const rowTextBefore = await row.innerText();
+        expect(rowTextBefore).toContain('https://hooks.example.com/****');
+        const select = dialog.getByLabel('Change to');
+        const change = dialog.getByRole('button', { name: 'Change kind', exact: true });
+        const confirm = dialog.getByRole('button', {
+          name: 'Confirm change kind to Business',
+          exact: true,
+        });
+        const cancel = dialog.getByRole('button', { name: 'Cancel', exact: true });
+
+        await select.selectOption('business');
+        await change.click();
+        await expect(confirm).toBeVisible();
+        await expect(page.getByRole('dialog')).toHaveCount(1);
+        if (viewport.compact) {
+          await dialog.locator('.modal__body').evaluate((element) => {
+            element.scrollTop = element.scrollHeight;
+          });
+          await expectWithinViewport({ page, locator: dialog.getByRole('alert') });
+          await expectWithinViewport({ page, locator: confirm });
+          await expectWithinViewport({ page, locator: cancel });
+        }
+        await cancel.click();
+        await expect(confirm).toBeHidden();
+        await expect(change).toBeFocused();
+        expect(fixture.mutations).toEqual([]);
+
+        await change.click();
+        await confirm.click();
+        await expect(dialog.getByText('hook1 is now Business.')).toBeVisible();
+        await expect(select).toHaveValue('business');
+        const patches = fixture.mutations.filter((request) => request.method === 'PATCH');
+        expect(patches).toHaveLength(1);
+        expect(patches[0].pathname.endsWith('/destinations/hook1')).toBe(true);
+        expect(patches[0].body).toEqual({ kind: 'business' });
+        // UI rendering only: the masked URL text on the table row is unchanged.
+        expect(await row.innerText()).toContain('https://hooks.example.com/****');
+        expect(fixture.unmocked).toEqual([]);
+      });
+
+      test('a refused change shows the server message and keeps the dialog open', async ({
+        page,
+      }) => {
+        const { fixture, dialog } = await openHealth(page, {
+          destinationPatchError: { status: 400, message: 'invalid kind' },
+        });
+        await dialog.getByLabel('Change to').selectOption('business');
+        await dialog.getByRole('button', { name: 'Change kind', exact: true }).click();
+        await dialog
+          .getByRole('button', { name: 'Confirm change kind to Business', exact: true })
+          .click();
+        await expect(dialog.getByText('invalid kind')).toBeVisible();
+        await expect(dialog).toBeVisible();
+        expect(fixture.mutations.filter((request) => request.method === 'PATCH')).toHaveLength(1);
+        expect(fixture.unmocked).toEqual([]);
+      });
+    });
+
     test.describe('app token', () => {
       async function openApp(page: Page): Promise<{ fixture: Fixture; dialog: Locator }> {
         const fixture = await setupApp(page);
