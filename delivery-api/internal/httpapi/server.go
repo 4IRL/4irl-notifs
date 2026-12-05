@@ -419,9 +419,11 @@ func (server *Server) routes() {
 	server.mux.HandleFunc("POST /v1/admin/heartbeats/{id}/pause", server.requireHeartbeats(server.handlePauseCheck))
 	server.mux.HandleFunc("POST /v1/admin/heartbeats/{id}/resume", server.requireHeartbeats(server.handleResumeCheck))
 
-	// The watchdog Worker's report route sits outside /v1/admin (the admin proxy never exposes it) and takes
-	// a dedicated bearer secret on top of the whole-host Access app; the admin read route needs no secret.
+	// The watchdog Worker's report and targets routes sit outside /v1/admin (the admin proxy never
+	// exposes them) and take a dedicated bearer secret on top of the whole-host Access app; the admin
+	// read route needs no secret.
 	server.mux.HandleFunc("POST /v1/watchdog/report", server.requireWatchdogReports(server.requireWatchdogToken(server.handleWatchdogReport)))
+	server.mux.HandleFunc("GET /v1/watchdog/targets", server.requireHeartbeats(server.requireWatchdogToken(server.handleWatchdogTargets)))
 	server.mux.HandleFunc("GET /v1/admin/watchdog", server.requireWatchdogReports(server.handleWatchdogStatus))
 
 	// The exchange is app-facing but takes no app key: its GitHub OIDC token is the credential.

@@ -251,6 +251,71 @@ func TestCreatePassesAProbeBodyToTheService(testInstance *testing.T) {
 	}
 }
 
+func TestProbeCreateExternalFlag(testInstance *testing.T) {
+	externalJSON := func(value string) string {
+		return strings.Replace(validProbeJSON, "{", `{"external":`+value+",", 1)
+	}
+	passTests := []struct {
+		name     string
+		body     string
+		external bool
+	}{
+		{name: "true", body: probeCreateBody(externalJSON("true"), ""), external: true},
+		{name: "false", body: probeCreateBody(externalJSON("false"), ""), external: false},
+		{name: "absent defaults to false", body: probeCreateBody(validProbeJSON, ""), external: false},
+	}
+	for _, testCase := range passTests {
+		testInstance.Run("passes "+testCase.name, func(subTest *testing.T) {
+			fake := &fakeHeartbeats{createResult: sampleProbeCheck()}
+
+			recorder := serveHeartbeats(fake, nil, http.MethodPost, createChecksPath, testCase.body)
+
+			if recorder.Code != http.StatusCreated {
+				subTest.Fatalf("status = %d, body %s", recorder.Code, recorder.Body.String())
+			}
+			if len(fake.createCalls) != 1 || fake.createCalls[0].Probe.External != testCase.external {
+				subTest.Fatalf("create calls = %+v, want External=%v", fake.createCalls, testCase.external)
+			}
+		})
+	}
+
+	tokenJSON := `{"external":true,"url":"https://example.com","expected_statuses":[200],"timeout_seconds":5,"interval_seconds":300,` +
+		`"access_token":{"client_id":"id","client_secret":"s"}}`
+	serviceErrors := []struct {
+		name string
+		body string
+		err  error
+		want string
+	}{
+		{name: "external with access_token", body: probeCreateBody(tokenJSON, ""), want: heartbeat.MessageExternalWithAccessToken},
+		{name: "over the cap", body: probeCreateBody(externalJSON("true"), ""), err: &heartbeat.ValidationError{Message: heartbeat.MessageExternalProbeLimit}, want: "at most 12 probe checks can be probed from outside"},
+		{name: "access gated", body: probeCreateBody(externalJSON("true"), ""), err: &heartbeat.ValidationError{Message: heartbeat.MessageExternalAccessGated}, want: "probe.external is unavailable: this URL needs Cloudflare Access sign-in, so it cannot be probed from outside"},
+		{name: "no probe client", body: probeCreateBody(externalJSON("true"), ""), err: &heartbeat.ValidationError{Message: heartbeat.MessageExternalProbeUnavailable}, want: heartbeat.MessageExternalProbeUnavailable},
+	}
+	for _, testCase := range serviceErrors {
+		testInstance.Run(testCase.name, func(subTest *testing.T) {
+			fake := &fakeHeartbeats{createResult: sampleProbeCheck(), err: testCase.err}
+
+			recorder := serveHeartbeats(fake, nil, http.MethodPost, createChecksPath, testCase.body)
+
+			assertResponse(subTest, recorder, http.StatusBadRequest, `{"error":"`+testCase.want+`"}`+"\n")
+		})
+	}
+
+	for _, value := range []string{`"yes"`, `1`} {
+		testInstance.Run("external "+value+" is a 400", func(subTest *testing.T) {
+			fake := &fakeHeartbeats{createResult: sampleProbeCheck()}
+
+			recorder := serveHeartbeats(fake, nil, http.MethodPost, createChecksPath, probeCreateBody(externalJSON(value), ""))
+
+			assertResponse(subTest, recorder, http.StatusBadRequest, errBodyInvalidJSON)
+			if fake.totalCalls() != 0 {
+				subTest.Fatalf("the service was called: %+v", fake.createCalls)
+			}
+		})
+	}
+}
+
 func TestProbeCreateRespondsWithTheProbeView(testInstance *testing.T) {
 	recorder := serveHeartbeats(allResults(sampleProbeCheck()), nil, http.MethodPost, createChecksPath,
 		probeCreateBody(validProbeJSON, ""))
