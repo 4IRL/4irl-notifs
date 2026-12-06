@@ -159,6 +159,29 @@ describe('DestinationsSection states', () => {
     expect(await screen.findByText(strings.destinationsEmpty)).toBeInTheDocument();
   });
 
+  it('labels the main table with an All destinations heading only once destinations exist', async () => {
+    const client = buildClient({
+      listDestinations: vi.fn().mockResolvedValue([buildDestination({ name: 'ops' })]),
+    });
+    renderSection(client);
+
+    expect(screen.queryByRole('heading', { name: strings.allDestinationsHeading })).toBeNull();
+    const heading = await screen.findByRole('heading', { name: strings.allDestinationsHeading });
+    const table = document.querySelector('.destinations__table');
+    expect(table).not.toBeNull();
+    // The heading sits before the table in document order.
+    expect(
+      (heading.compareDocumentPosition(table as Element) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
+    ).toBe(true);
+  });
+
+  it('shows no All destinations heading for an empty list', async () => {
+    renderSection(buildClient());
+
+    await screen.findByText(strings.destinationsEmpty);
+    expect(screen.queryByRole('heading', { name: strings.allDestinationsHeading })).toBeNull();
+  });
+
   it('shows a load error in the section', async () => {
     const client = buildClient({
       listDestinations: vi.fn().mockRejectedValue(new ApiError({ status: 502, message: 'bad gw' })),

@@ -1367,7 +1367,11 @@ async function expectPinnedTable({ wrapper }: { wrapper: Locator }): Promise<voi
     );
     const leadRight =
       element.querySelector('thead .admin-table__lead')?.getBoundingClientRect().right ?? 0;
-    const visibleRight = Math.min(wrapperRect.right, window.innerWidth);
+    // A pinned kebab (Actions) column covers the end edge, so a title is judged to its left.
+    const kebabLeft =
+      element.querySelector('thead .admin-table__kebab')?.getBoundingClientRect().left ??
+      Number.POSITIVE_INFINITY;
+    const visibleRight = Math.min(wrapperRect.right, window.innerWidth, kebabLeft);
     /** What is painted at the middle of the part of `target` that is on screen, or null. */
     const hitAtVisibleCentre = ({
       target,
@@ -1463,12 +1467,12 @@ async function expectPinnedTable({ wrapper }: { wrapper: Locator }): Promise<voi
   // The wrapper scrolled, not the page.
   expect(report.pageScrollLeft).toBe(0);
   expect(report.headers.length).toBeGreaterThan(2);
-  for (const header of report.headers) {
+  for (const [index, header] of report.headers.entries()) {
     expect(header.position).toBe('sticky');
     expect(header.alpha).toBe(1);
     // Still at the wrapper's top edge although the rows scrolled up under it.
     expect(Math.abs(header.gapTop)).toBeLessThanOrEqual(1);
-    expect(header.painted).not.toBe(false);
+    expect(header.painted, `header ${index} painted`).not.toBe(false);
   }
   // At least the corner and one more title were really hit-tested, over the scrolled rows.
   expect(report.headers.filter((header) => header.painted === true).length).toBeGreaterThan(1);
@@ -3502,7 +3506,13 @@ test.describe('admin UI task tabs', () => {
     const destinationRow = page.locator('.destinations__table tbody tr').first();
     // The status cell stacks the pill over the last-changed line, so the whole stack (pill plus
     // its history lines) is what sits at the row's vertical middle.
-    const statusCell = destinationRow.locator('td').nth(4);
+    // Derive the Status column from the header row so adding a column never shifts it.
+    await expect(destinationRow).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'All destinations' })).toBeVisible();
+    const headers = await page.locator('.destinations__table thead th').allTextContents();
+    const statusIndex = headers.findIndex((header) => header.trim() === 'Status');
+    expect(statusIndex).toBeGreaterThan(-1);
+    const statusCell = destinationRow.locator('td').nth(statusIndex);
     await expect(statusCell.locator('.destinations__pill')).toBeVisible();
     const stack = await statusCell.evaluate((cell) => {
       const parts = [...cell.querySelectorAll('.destinations__pill, .destinations__sub')];
@@ -4447,6 +4457,63 @@ test.describe('admin UI task tabs', () => {
         .first()
         .evaluate((element) => getComputedStyle(element).position),
     ).toBe('sticky');
+    expect(mock.unmocked).toEqual([]);
+  });
+
+  test('destinations kind at 390px: the Name cell shows the kind line and the table keeps five headers', async ({
+    page,
+  }) => {
+    const mock = await mockDelivery(page, {
+      destinations: [destinationWire({ name: 'hook1', type: 'webhook', kind: 'health' })],
+    });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/#routing');
+    const nameCell = page.locator('.destinations__table tbody tr').first().locator('td').first();
+    await expect(nameCell.locator('.admin-table__sub').filter({ hasText: /^Health$/ })).toHaveCount(
+      1,
+    );
+    await expect(page.getByRole('heading', { name: 'All destinations' })).toBeVisible();
+    const headers = page.locator('.destinations__table thead th');
+    await expect(headers).toHaveCount(5);
+    expect(await headers.allTextContents()).not.toContain('Kind');
+    const scroller = page.locator('.destinations__scroll');
+    const widthBefore = await scroller.evaluate((element) => element.scrollWidth);
+    await rowKebab({ page, row: 'hook1' }).click();
+    await expect(page.getByRole('menu')).toBeVisible();
+    expect(await scroller.evaluate((element) => element.scrollWidth)).toBe(widthBefore);
+    expect(mock.unmocked).toEqual([]);
+  });
+
+  test('destinations kind at 600px (roomy layout): the Kind header scrolls into view and the Name column stays pinned', async ({
+    page,
+  }) => {
+    const mock = await mockDelivery(page, {
+      destinations: [destinationWire({ name: 'hook1', type: 'webhook', kind: 'health' })],
+    });
+    // Above the 30rem breakpoint the roomy 7-column layout applies; the table overflows here.
+    await page.setViewportSize({ width: 600, height: 900 });
+    await page.goto('/#routing');
+    const scroller = page.locator('.destinations__scroll');
+    const nameCell = page.locator('.destinations__table tbody .admin-table__lead').first();
+    await expect(nameCell).toBeVisible();
+    expect(await nameCell.evaluate((element) => getComputedStyle(element).position)).toBe('sticky');
+    const overflow = await scroller.evaluate(
+      (element) => element.scrollWidth - element.clientWidth,
+    );
+    expect(overflow).toBeGreaterThan(0);
+    const leftBefore = (await nameCell.boundingBox())?.x ?? -1;
+    const kindHeader = page.locator('.destinations__table thead th').filter({ hasText: /^Kind$/ });
+    await scroller.evaluate((element) => {
+      element.scrollLeft = 40;
+    });
+    expect(await scroller.evaluate((element) => element.scrollLeft)).toBeGreaterThan(0);
+    const nameBox = await nameCell.boundingBox();
+    const kindBox = await kindHeader.boundingBox();
+    // The Kind header is in view and clear of the pinned Name column.
+    expect(kindBox?.x ?? -1).toBeGreaterThanOrEqual((nameBox?.x ?? 0) + (nameBox?.width ?? 0) - 1);
+    expect((kindBox?.x ?? 0) + (kindBox?.width ?? 0)).toBeLessThanOrEqual(600);
+    const leftAfter = (await nameCell.boundingBox())?.x ?? -2;
+    expect(leftAfter).toBe(leftBefore);
     expect(mock.unmocked).toEqual([]);
   });
 

@@ -705,6 +705,7 @@ export function DestinationsSection({
           onDelete={(name) => handleDelete({ name, origin: 'waiting' })}
         />
       )}
+      {!loading && destinations.length > 0 && <h2>{strings.allDestinationsHeading}</h2>}
       {!loading && destinations.length > 0 && (
         <DestinationsTable
           destinations={destinations}

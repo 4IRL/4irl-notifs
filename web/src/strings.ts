@@ -709,6 +709,7 @@ export const strings = {
 
   // "Waiting for a URL" section and the delete confirmation's waiting-message count.
   waitingHeading: 'Waiting for a URL',
+  allDestinationsHeading: 'All destinations',
   waitingHint:
     'These destinations were declared by an app but have no URL yet. Messages for them are kept for 7 days, then marked failed. You can replay them once a URL is set.',
   waitingTableLabel: 'Destinations waiting for a URL',
