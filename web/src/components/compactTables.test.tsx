@@ -472,13 +472,43 @@ describe('Destinations table, roomy layout', () => {
     expect(allKebabs()).toHaveLength(1);
     expect(screen.queryByRole('button', { name: 'Send test to family_ntfy' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Delete family_ntfy' })).toBeNull();
-    expect(columnTitles().slice(0, 5)).toEqual([
+    expect(columnTitles().slice(0, 6)).toEqual([
       strings.columnDestName,
       strings.columnOwner,
+      strings.columnDestKind,
       strings.columnDestType,
       strings.columnDestTarget,
       strings.columnDestStatus,
     ]);
+  });
+
+  it('narrow: no Kind column, the kind reads as a line in the Name cell', async () => {
+    setCompactViewport(true);
+    renderDestinations(
+      buildClient({
+        listDestinations: vi
+          .fn()
+          .mockResolvedValue([buildDestination({ name: 'family_ntfy', kind: 'health' })]),
+      }),
+    );
+    await screen.findByRole('button', { name: 'Actions for family_ntfy' });
+
+    expect(columnTitles()).not.toContain(strings.columnDestKind);
+    expect(columnTitles()).toHaveLength(5);
+    const nameCell = screen.getByText('family_ntfy', { exact: false }).closest('td');
+    expect(nameCell?.textContent).toContain(strings.fillKindLabels.health);
+    const kindLine = within(nameCell as HTMLElement).getByText(strings.fillKindLabels.health);
+    expect(kindLine.className).toContain('admin-table__sub');
+    const lineClasses = Array.from(nameCell?.querySelectorAll('span, div') ?? []).map(
+      (element) => element.className,
+    );
+    const ownerIndex = lineClasses.findIndex((name) => name.includes('admin-table__owner-line'));
+    const kindIndex = lineClasses.findIndex((name) => name.includes('admin-table__sub'));
+    expect(ownerIndex).toBeGreaterThanOrEqual(0);
+    expect(kindIndex).toBeGreaterThan(ownerIndex);
+    // The kind line is the first sub line, so the history lines follow it.
+    const text = nameCell?.textContent ?? '';
+    expect(text.indexOf(strings.fillKindLabels.health)).toBeLessThan(text.indexOf('Last changed'));
   });
 
   it('swaps layouts while mounted, keeping exactly one kebab and no inline buttons', async () => {
@@ -1672,7 +1702,7 @@ describe('Owner badge, roomy layout', () => {
     await chooseItem({ user, name: 'Edit row_a' });
     expect(screen.getByRole('dialog', { name: 'Edit destination row_a' })).toBeInTheDocument();
     expect(document.querySelectorAll('tbody tr')).toHaveLength(1);
-    expect(columnTitles()).toHaveLength(6);
+    expect(columnTitles()).toHaveLength(7);
     destinations.unmount();
 
     const routes = renderRoutes(

@@ -549,6 +549,7 @@ export const strings = {
   destinationsEmpty: 'No destinations yet.',
   destinationsLoadError: 'Could not load destinations.',
   columnDestName: 'Name',
+  columnDestKind: 'Kind',
   columnDestType: 'Type',
   columnDestTarget: 'Target',
   columnDestStatus: 'Status',

@@ -60,14 +60,15 @@ interface DestinationsTableProps {
 }
 
 // The reveal row spans every column of the layout in use, Actions included:
-// Name, Owner, Type, Target, Status, Actions when roomy; the narrow layout drops Owner.
-const WIDE_COLUMN_COUNT = 6;
+// Name, Owner, Kind, Type, Target, Status, Actions when roomy; the narrow layout drops Owner and
+// Kind (the kind reads as a line under the name).
+const WIDE_COLUMN_COUNT = 7;
 const COMPACT_COLUMN_COUNT = 5;
 
-type DestinationColumn = 'name' | 'owner' | 'type' | 'target' | 'status';
+type DestinationColumn = 'name' | 'owner' | 'kind' | 'type' | 'target' | 'status';
 
 // Roomy layout: the table's natural order.
-const WIDE_COLUMNS: DestinationColumn[] = ['name', 'owner', 'type', 'target', 'status'];
+const WIDE_COLUMNS: DestinationColumn[] = ['name', 'owner', 'kind', 'type', 'target', 'status'];
 // Narrow layout: identity and state first, so the first screen shows what the row is. No Owner
 // column here: the owner badge sits under the name in the first cell, in view without scrolling.
 const COMPACT_COLUMNS: DestinationColumn[] = ['name', 'status', 'type', 'target'];
@@ -239,6 +240,11 @@ export function DestinationsTable({
         {strings.columnOwner}
       </th>
     ),
+    kind: (
+      <th key="kind" scope="col">
+        {strings.columnDestKind}
+      </th>
+    ),
     type: (
       <th key="type" scope="col">
         {strings.columnDestType}
@@ -388,6 +394,11 @@ export function DestinationsTable({
                     </span>
                   )}
                   {compact && (
+                    <span className="admin-table__sub">
+                      {strings.fillKindLabels[destination.kind]}
+                    </span>
+                  )}
+                  {compact && (
                     <HistoryLines
                       destination={destination}
                       now={now}
@@ -402,6 +413,13 @@ export function DestinationsTable({
                     ownerKind={destination.ownerKind}
                     ownerAppId={destination.ownerAppId}
                   />
+                </td>
+              ),
+              kind: (
+                <td key="kind">
+                  <span className="destinations__pill destinations__pill--neutral">
+                    {strings.fillKindLabels[destination.kind]}
+                  </span>
                 </td>
               ),
               type: <td key="type">{strings.destinationTypeLabels[destination.type]}</td>,
