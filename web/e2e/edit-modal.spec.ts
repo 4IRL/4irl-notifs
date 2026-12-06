@@ -582,10 +582,10 @@ for (const viewport of VIEWPORTS) {
         const row = page.locator('.destinations__table tbody tr');
         const rowTextBefore = await row.innerText();
         expect(rowTextBefore).toContain('https://hooks.example.com/****');
-        // The Kind cell (wide) or the kind line under the name (compact) reads Health first.
-        const kindText = viewport.compact
-          ? row.locator('.admin-table__sub').filter({ hasText: /^(Health|Business)$/ })
-          : row.locator('td:nth-child(3) .destinations__pill--neutral');
+        // The Kind cell reads Health first: third column when wide, second when compact (no Owner).
+        const kindText = row.locator(
+          `td:nth-child(${viewport.compact ? 2 : 3}) .destinations__pill--neutral`,
+        );
         await expect(kindText).toHaveText('Health');
         const select = dialog.getByLabel('Change to');
         const change = dialog.getByRole('button', { name: 'Change kind', exact: true });

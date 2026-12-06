@@ -60,18 +60,27 @@ interface DestinationsTableProps {
 }
 
 // The reveal row spans every column of the layout in use, Actions included:
-// Name, Owner, Kind, Type, Target, Status, Actions when roomy; the narrow layout drops Owner and
-// Kind (the kind reads as a line under the name).
+// Name, Owner, Kind, Type, Target, Status, Actions when roomy; the narrow layout drops only Owner
+// (the owner badge sits under the name) and keeps Kind as its own column, since a kind line under
+// the name made every row taller. The history line likewise becomes its own Last changed column
+// (after Status) there; roomy keeps it under the Status pill and has no such column.
 const WIDE_COLUMN_COUNT = 7;
-const COMPACT_COLUMN_COUNT = 5;
+const COMPACT_COLUMN_COUNT = 7;
 
-type DestinationColumn = 'name' | 'owner' | 'kind' | 'type' | 'target' | 'status';
+type DestinationColumn = 'name' | 'owner' | 'kind' | 'type' | 'target' | 'status' | 'history';
 
 // Roomy layout: the table's natural order.
 const WIDE_COLUMNS: DestinationColumn[] = ['name', 'owner', 'kind', 'type', 'target', 'status'];
 // Narrow layout: identity and state first, so the first screen shows what the row is. No Owner
 // column here: the owner badge sits under the name in the first cell, in view without scrolling.
-const COMPACT_COLUMNS: DestinationColumn[] = ['name', 'status', 'type', 'target'];
+const COMPACT_COLUMNS: DestinationColumn[] = [
+  'name',
+  'kind',
+  'status',
+  'history',
+  'type',
+  'target',
+];
 
 function targetOf(destination: DestinationSummary): string {
   if (destination.type === 'ntfy') {
@@ -260,6 +269,11 @@ export function DestinationsTable({
         {strings.columnDestStatus}
       </th>
     ),
+    history: (
+      <th key="history" scope="col">
+        {strings.columnDestLastChanged}
+      </th>
+    ),
   };
 
   return (
@@ -393,18 +407,11 @@ export function DestinationsTable({
                       />
                     </span>
                   )}
-                  {compact && (
-                    <span className="admin-table__sub">
-                      {strings.fillKindLabels[destination.kind]}
-                    </span>
-                  )}
-                  {compact && (
-                    <HistoryLines
-                      destination={destination}
-                      now={now}
-                      className="admin-table__sub"
-                    />
-                  )}
+                </td>
+              ),
+              history: (
+                <td key="history">
+                  <HistoryLines destination={destination} now={now} className="destinations__sub" />
                 </td>
               ),
               owner: (

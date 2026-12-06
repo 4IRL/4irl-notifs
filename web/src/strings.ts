@@ -553,6 +553,7 @@ export const strings = {
   columnDestType: 'Type',
   columnDestTarget: 'Target',
   columnDestStatus: 'Status',
+  columnDestLastChanged: 'Last changed',
   columnDestActions: 'Actions',
   destinationTypeLabels: { ntfy: 'ntfy', discord: 'Discord', webhook: 'Webhook' },
   destinationTarget: ({ topic }: { topic: string }): string => `topic: ${topic}`,

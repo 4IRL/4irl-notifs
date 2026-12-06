@@ -1495,8 +1495,8 @@ describe('rotate signing secret', () => {
     const cell = secret.closest('td');
     expect(cell).toHaveClass('destinations__reveal-cell');
     const headerCount = within(screen.getByRole('table')).getAllByRole('columnheader').length;
-    expect(headerCount).toBe(5);
-    expect(cell?.getAttribute('colspan')).toBe('5');
+    expect(headerCount).toBe(7);
+    expect(cell?.getAttribute('colspan')).toBe('7');
     expect(cell?.getAttribute('colspan')).toBe(String(headerCount));
   });
 

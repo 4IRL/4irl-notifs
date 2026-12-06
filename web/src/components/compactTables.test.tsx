@@ -190,11 +190,14 @@ describe('Destinations table, narrow layout', () => {
     ).toHaveLength(0);
     expect(columnTitles()).toEqual([
       strings.columnDestName,
+      strings.columnDestKind,
       strings.columnDestStatus,
+      strings.columnDestLastChanged,
       strings.columnDestType,
       strings.columnDestTarget,
       strings.columnDestActions,
     ]);
+    expect(columnTitles()).toHaveLength(7);
     // The kebab is the whole Actions cell.
     expect(kebab('family_ntfy').closest('td')?.children).toHaveLength(1);
   });
@@ -482,33 +485,48 @@ describe('Destinations table, roomy layout', () => {
     ]);
   });
 
-  it('narrow: no Kind column, the kind reads as a line in the Name cell', async () => {
+  it('narrow: Kind is its own column after Name, with no kind line in the Name cell', async () => {
     setCompactViewport(true);
     renderDestinations(
       buildClient({
         listDestinations: vi
           .fn()
-          .mockResolvedValue([buildDestination({ name: 'family_ntfy', kind: 'health' })]),
+          .mockResolvedValue([
+            buildDestination({ name: 'family_ntfy', kind: 'business' }),
+            buildDestination({ name: 'chores_hook', kind: 'health' }),
+          ]),
       }),
     );
     await screen.findByRole('button', { name: 'Actions for family_ntfy' });
 
-    expect(columnTitles()).not.toContain(strings.columnDestKind);
-    expect(columnTitles()).toHaveLength(5);
-    const nameCell = screen.getByText('family_ntfy', { exact: false }).closest('td');
-    expect(nameCell?.textContent).toContain(strings.fillKindLabels.health);
-    const kindLine = within(nameCell as HTMLElement).getByText(strings.fillKindLabels.health);
-    expect(kindLine.className).toContain('admin-table__sub');
-    const lineClasses = Array.from(nameCell?.querySelectorAll('span, div') ?? []).map(
-      (element) => element.className,
+    expect(columnTitles()).toContain(strings.columnDestKind);
+    expect(columnTitles()).toHaveLength(7);
+    const kindColumn = columnTitles().indexOf(strings.columnDestKind);
+    const kindTexts = Array.from(document.querySelectorAll('tbody tr')).map(
+      (row) => row.querySelectorAll('td')[kindColumn]?.textContent ?? '',
     );
-    const ownerIndex = lineClasses.findIndex((name) => name.includes('admin-table__owner-line'));
-    const kindIndex = lineClasses.findIndex((name) => name.includes('admin-table__sub'));
-    expect(ownerIndex).toBeGreaterThanOrEqual(0);
-    expect(kindIndex).toBeGreaterThan(ownerIndex);
-    // The kind line is the first sub line, so the history lines follow it.
-    const text = nameCell?.textContent ?? '';
-    expect(text.indexOf(strings.fillKindLabels.health)).toBeLessThan(text.indexOf('Last changed'));
+    expect(kindTexts).toEqual([strings.fillKindLabels.business, strings.fillKindLabels.health]);
+    const nameCell = screen.getByText('family_ntfy', { exact: false }).closest('td');
+    const subTexts = Array.from(nameCell?.querySelectorAll('.admin-table__sub') ?? []).map(
+      (element) => element.textContent ?? '',
+    );
+    expect(subTexts.filter((text) => /^(Business|Health)$/.test(text))).toHaveLength(0);
+  });
+
+  it('narrow: the history line is the Last changed cell, not part of the Name cell', async () => {
+    setCompactViewport(true);
+    renderDestinations(
+      buildClient({
+        listDestinations: vi.fn().mockResolvedValue([buildDestination({ name: 'family_ntfy' })]),
+      }),
+    );
+    await screen.findByRole('button', { name: 'Actions for family_ntfy' });
+
+    const historyColumn = columnTitles().indexOf(strings.columnDestLastChanged);
+    expect(historyColumn).toBe(3);
+    const cells = Array.from(document.querySelectorAll('tbody tr')[0].querySelectorAll('td'));
+    expect(cells[0].textContent ?? '').not.toContain('Last changed');
+    expect(cells[historyColumn].textContent ?? '').toContain('Last changed');
   });
 
   it('swaps layouts while mounted, keeping exactly one kebab and no inline buttons', async () => {
@@ -1611,7 +1629,7 @@ describe('Owner badge, narrow layout', () => {
     await chooseItem({ user, name: 'Edit row_a' });
     expect(screen.getByRole('dialog', { name: 'Edit destination row_a' })).toBeInTheDocument();
     expect(document.querySelectorAll('tbody tr')).toHaveLength(1);
-    expect(columnTitles()).toHaveLength(5);
+    expect(columnTitles()).toHaveLength(7);
   });
 
   it('the Routes edit dialog adds no editor row to the narrow table', async () => {
