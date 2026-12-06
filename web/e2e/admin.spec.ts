@@ -4497,6 +4497,48 @@ test.describe('admin UI task tabs', () => {
     expect(mock.unmocked).toEqual([]);
   });
 
+  test('destinations at 390px: the Target column is as wide as its content, not stretched to the wrapper', async ({
+    page,
+  }) => {
+    const width = 390;
+    const mock = await mockDelivery(page, {
+      destinations: [
+        destinationWire({
+          name: 'hook1',
+          type: 'webhook',
+          secrets: { url: 'https://hooks.example.com/****', signing_secret: '****' },
+        }),
+        destinationWire({
+          name: 'hook2',
+          type: 'webhook',
+          enabled: false,
+          disabled_reason: 'the endpoint answered 410 Gone for three deliveries in a row',
+          secrets: { url: 'https://hooks.example.com/****', signing_secret: '****' },
+        }),
+      ],
+    });
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto('/#routing');
+    const targetCell = page.locator('.destinations__table tbody td.destinations__target').first();
+    await expect(targetCell).toBeVisible();
+    // Numbers only: the cell's width beyond its text and padding, and the table's overflow.
+    const measured = await targetCell.evaluate((element) => {
+      const style = getComputedStyle(element);
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      const padding = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
+      const scroller = element.closest('.destinations__scroll') as HTMLElement;
+      return {
+        slack:
+          element.getBoundingClientRect().width - range.getBoundingClientRect().width - padding,
+        overflow: scroller.scrollWidth - scroller.clientWidth,
+      };
+    });
+    expect(measured.overflow).toBeGreaterThan(0);
+    expect(measured.slack).toBeLessThanOrEqual(2);
+    expect(mock.unmocked).toEqual([]);
+  });
+
   test('destinations kind at 600px (roomy layout): the Kind header scrolls into view and the Name column stays pinned', async ({
     page,
   }) => {
