@@ -1136,7 +1136,8 @@ describe('rotate signing secret', () => {
     expect(client.rotateSecret).toHaveBeenCalledTimes(1);
     expect(client.rotateSecret).toHaveBeenCalledWith({ name: 'chores_hook', overlapHours: 24 });
     const secret = await screen.findByText('NEW_SECRET_VALUE');
-    expect(secret.closest('[tabindex="-1"]')).toHaveFocus();
+    // RevealBox focuses itself in a passive effect, which can land just after the text appears.
+    await waitFor(() => expect(secret.closest('[tabindex="-1"]')).toHaveFocus());
     expect(
       screen.getByText('Previous secret valid until 2099-01-02 03:04 UTC.'),
     ).toBeInTheDocument();
