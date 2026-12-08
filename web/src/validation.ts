@@ -80,11 +80,6 @@ export function isValidRouteChannelPattern(pattern: string): boolean {
 
 const HEARTBEAT_ID_PATTERN = /^[a-z0-9][a-z0-9_]{0,62}$/;
 
-/** Mirrors delivery-api's heartbeat check app_id rule (no reserved names). A UX pre-check only. */
-export function isValidHeartbeatAppId(appId: string): boolean {
-  return HEARTBEAT_ID_PATTERN.test(appId);
-}
-
 /** Mirrors delivery-api's heartbeat check name rule. A UX pre-check only. */
 export function isValidHeartbeatName(name: string): boolean {
   return HEARTBEAT_ID_PATTERN.test(name);

@@ -5,6 +5,7 @@ import {
   destinationWire,
   expectNoPageOverflow,
   expectTouchTarget,
+  heartbeatAppBindings,
   heartbeatWire,
   maxRenderedLines,
   mockDelivery,
@@ -43,6 +44,7 @@ async function openHeartbeats({
   await mockProvisioning(page);
   const mock = await mockDelivery(page, {
     destinations: [destinationWire({ name: 'hook1', type: 'webhook' })],
+    identityBindings: heartbeatAppBindings(),
     ...seed,
   });
   if (viewport !== undefined) {
@@ -79,7 +81,7 @@ test.describe('website probe checks', () => {
     const form = await openProbeAddForm(section);
     // The kind switch swaps Period/Grace for the probe fieldset.
     await expect(form.getByLabel('Period', { exact: true })).toHaveCount(0);
-    await form.getByLabel('App ID').fill('minecrafting');
+    await form.getByLabel('App ID').selectOption('minecrafting');
     await form.getByLabel('Check name').fill('site_up');
     await form.getByLabel('URL').fill(PROBE_URL);
     await form.getByLabel('Expected statuses').fill('200, 204');
@@ -127,7 +129,7 @@ test.describe('website probe checks', () => {
     await section.getByRole('button', { name: 'Add check', exact: true }).click();
     const form = section.getByRole('form', { name: 'Add check' });
     await expect(form.getByRole('radio', { name: 'Push (app pings in)' })).toBeChecked();
-    await form.getByLabel('App ID').fill('minecrafting');
+    await form.getByLabel('App ID').selectOption('minecrafting');
     await form.getByLabel('Check name').fill('daily_report');
     await form.getByRole('checkbox', { name: /^hook1/ }).check();
     await form.getByRole('button', { name: 'Add check', exact: true }).click();
@@ -153,7 +155,7 @@ test.describe('website probe checks', () => {
     });
 
     const form = await openProbeAddForm(section);
-    await form.getByLabel('App ID').fill('minecrafting');
+    await form.getByLabel('App ID').selectOption('minecrafting');
     await form.getByLabel('Check name').fill('site_up');
     await form.getByLabel('URL').fill(PROBE_URL);
     await form.getByLabel('Body must contain').fill('ok');
@@ -373,7 +375,7 @@ test.describe('website probe checks', () => {
     const { mock, section } = await openHeartbeats({ page, seed: {} });
 
     const form = await openProbeAddForm(section);
-    await form.getByLabel('App ID').fill('minecrafting');
+    await form.getByLabel('App ID').selectOption('minecrafting');
     await form.getByLabel('Check name').fill('site_up');
     await form.getByRole('checkbox', { name: /^hook1/ }).check();
     await form.getByLabel('Timeout (seconds)').fill('9');
@@ -423,7 +425,7 @@ test.describe('website probe checks', () => {
     const { mock, section } = await openHeartbeats({ page, seed: {} });
 
     const form = await openProbeAddForm(section);
-    await form.getByLabel('App ID').fill('minecrafting');
+    await form.getByLabel('App ID').selectOption('minecrafting');
     await form.getByLabel('Check name').fill('site_up');
     await form.getByLabel('URL').fill(PROBE_URL);
     await form.getByRole('checkbox', { name: /^hook1/ }).check();
@@ -531,7 +533,7 @@ test.describe('website probe checks', () => {
       });
 
       const form = await openProbeAddForm(section);
-      await form.getByLabel('App ID').fill('minecrafting');
+      await form.getByLabel('App ID').selectOption('minecrafting');
       await form.getByLabel('Check name').fill('site_up');
       await form.getByLabel('URL').fill(PROBE_URL);
       await form.getByRole('checkbox', { name: /^hook1/ }).check();

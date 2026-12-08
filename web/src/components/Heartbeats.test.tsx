@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../api/client';
 import type { DeliveryApiClient, DestinationSummary, HeartbeatCheck } from '../api/deliveryClient';
 import { strings } from '../strings';
+import { TEST_KNOWN_APPS } from '../test-known-apps';
 import { useTimeZone } from '../test-timezone';
 import { setCompactViewport } from '../test-viewport';
 import { AppNamesContext } from './AppLabel';
@@ -110,7 +111,13 @@ function renderSection(
   client: DeliveryApiClient,
   destinationsState: DestinationsLoadState = READY_DESTINATIONS,
 ) {
-  return render(<Heartbeats client={client} destinationsState={destinationsState} />);
+  return render(
+    <Heartbeats
+      client={client}
+      knownApps={TEST_KNOWN_APPS}
+      destinationsState={destinationsState}
+    />,
+  );
 }
 
 function label(check: HeartbeatCheck): string {
@@ -513,7 +520,11 @@ describe('Heartbeats app display names', () => {
     const client = buildClient({ listHeartbeats: vi.fn().mockResolvedValue([NAMED]) });
     render(
       <AppNamesContext.Provider value={new Map([['chores4irl', 'Chores']])}>
-        <Heartbeats client={client} destinationsState={READY_DESTINATIONS} />
+        <Heartbeats
+          client={client}
+          knownApps={TEST_KNOWN_APPS}
+          destinationsState={READY_DESTINATIONS}
+        />
       </AppNamesContext.Provider>,
     );
     await screen.findByRole('table');
@@ -1425,6 +1436,15 @@ function addForm(): HTMLElement {
   return screen.getByRole('form', { name: strings.addHeartbeatHeading });
 }
 
+/** The add form's no-enabled-destination status region (the App ID hint is a status too). */
+function destinationsWarning(): HTMLElement {
+  const region = document.getElementById('heartbeat-destinations-new-warning');
+  if (region === null) {
+    throw new Error('destinations warning region not found');
+  }
+  return region;
+}
+
 function submitButton(): HTMLElement {
   const submit = screen
     .getAllByRole('button', { name: strings.addHeartbeatAction })
@@ -1450,9 +1470,9 @@ async function fillAddForm({
   appId: string;
   name: string;
 }) {
-  // user.type rejects an empty string, so an empty value just leaves the field blank.
+  // An empty value leaves the select on its placeholder.
   if (appId !== '') {
-    await user.type(screen.getByLabelText(strings.heartbeatAppIdLabel), appId);
+    await user.selectOptions(screen.getByLabelText(strings.heartbeatAppIdLabel), appId);
   }
   if (name !== '') {
     await user.type(screen.getByLabelText(strings.heartbeatNameLabel), name);
@@ -1589,7 +1609,7 @@ describe('Heartbeats add check', () => {
     await screen.findByText(strings.heartbeatsEmpty);
 
     await user.click(button(strings.addHeartbeatAction));
-    await fillAddForm({ user, appId: '  minecrafting ', name: 'daily_report' });
+    await fillAddForm({ user, appId: 'minecrafting', name: 'daily_report' });
     await user.click(checkbox('family_ntfy'));
     await user.click(checkbox('ops_discord'));
     await user.click(submitButton());
@@ -1676,13 +1696,13 @@ describe('Heartbeats add check', () => {
     const hint = within(form).getByText(strings.heartbeatDestinationsHintEmpty);
     const fieldset = within(form).getByRole('group', { name: strings.heartbeatDestinationsLegend });
     expect(fieldset.getAttribute('aria-describedby')).toBe(hint.id);
-    expect(within(form).getByRole('status')).toBeEmptyDOMElement();
+    expect(destinationsWarning()).toBeEmptyDOMElement();
 
     // App ID left empty so the submit attempt fails validation and the form stays open.
     await fillAddForm({ user, appId: '', name: 'nightly' });
     await user.click(submitButton());
     expect(createHeartbeat).not.toHaveBeenCalled();
-    expect(within(addForm()).getByRole('status')).toBeEmptyDOMElement();
+    expect(destinationsWarning()).toBeEmptyDOMElement();
     expect(within(addForm()).queryByText(strings.heartbeatDestinationsNoEnabledWarning)).toBeNull();
   });
 
@@ -1722,13 +1742,15 @@ describe('Heartbeats add check', () => {
         within(addForm()).getByText(strings.heartbeatDestinationsNoEnabledWarning),
       ).toBeInTheDocument();
 
-      rerender(<Heartbeats client={client} destinationsState={notReady} />);
+      rerender(
+        <Heartbeats client={client} knownApps={TEST_KNOWN_APPS} destinationsState={notReady} />,
+      );
 
       expect(
         within(addForm()).queryByText(strings.heartbeatDestinationsNoEnabledWarning),
       ).toBeNull();
       expect(within(addForm()).queryByText(strings.heartbeatDestinationsHintEmpty)).toBeNull();
-      expect(within(addForm()).getByRole('status')).toBeEmptyDOMElement();
+      expect(destinationsWarning()).toBeEmptyDOMElement();
     },
   );
 
@@ -1739,7 +1761,7 @@ describe('Heartbeats add check', () => {
     await user.click(button(strings.addHeartbeatAction));
     // App ID left empty so the form stays open on another invalid field.
     await fillAddForm({ user, appId: '', name: 'nightly' });
-    const warning = within(addForm()).getByRole('status');
+    const warning = destinationsWarning();
     expect(warning).toBeEmptyDOMElement();
     await user.click(submitButton());
 
@@ -1762,8 +1784,7 @@ describe('Heartbeats add check', () => {
       message: string;
     };
     const cases: Case[] = [
-      { name: 'a bad app id', appId: 'Bad-App', message: strings.invalidHeartbeatAppId },
-      { name: 'an empty app id', appId: '', message: strings.invalidHeartbeatAppId },
+      { name: 'no app chosen', appId: '', message: strings.invalidHeartbeatAppId },
       { name: 'a bad check name', checkName: '_nope', message: strings.invalidHeartbeatName },
       {
         name: 'a period of zero',
@@ -1957,7 +1978,11 @@ describe('Heartbeats add check', () => {
     await user.click(button(strings.addHeartbeatAction));
 
     rerender(
-      <Heartbeats client={client} destinationsState={{ status: 'loading', destinations: [] }} />,
+      <Heartbeats
+        client={client}
+        knownApps={TEST_KNOWN_APPS}
+        destinationsState={{ status: 'loading', destinations: [] }}
+      />,
     );
     const toggle = screen
       .getAllByRole('button', { name: strings.addHeartbeatAction })
@@ -1979,6 +2004,7 @@ describe('Heartbeats add check', () => {
     rerender(
       <Heartbeats
         client={client}
+        knownApps={TEST_KNOWN_APPS}
         destinationsState={{ status: 'ready', destinations: [destination('family_ntfy')] }}
       />,
     );
@@ -2013,6 +2039,7 @@ describe('Heartbeats add check', () => {
     rerender(
       <Heartbeats
         client={client}
+        knownApps={TEST_KNOWN_APPS}
         destinationsState={{
           status: 'ready',
           destinations: [
@@ -2438,7 +2465,7 @@ describe('Heartbeats edit check', () => {
     });
     // Pristine Add: hint only, empty warning.
     expect(addFieldset).toHaveAttribute('aria-describedby', addHint.id);
-    const addWarning = within(addForm()).getByRole('status');
+    const addWarning = destinationsWarning();
     expect(addWarning).toBeEmptyDOMElement();
 
     // Add: ticking then unticking reveals the warning.
@@ -2833,7 +2860,7 @@ describe('Heartbeats edit check', () => {
     );
 
     await user.click(button(strings.addHeartbeatAction));
-    await user.type(screen.getByLabelText(strings.heartbeatAppIdLabel), 'typed_app');
+    await user.selectOptions(screen.getByLabelText(strings.heartbeatAppIdLabel), 'zqapp');
     await user.click(await screen.findByRole('button', { name: `Edit ${label(CHECK_1)}` }));
     expect(screen.queryByRole('form', { name: strings.addHeartbeatHeading })).toBeNull();
     expect(editForm(CHECK_1)).toBeInTheDocument();
@@ -2877,14 +2904,24 @@ describe('Heartbeats refresh signal', () => {
     const user = userEvent.setup();
     const client = buildClient({ listHeartbeats: vi.fn().mockResolvedValue([CHECK_1]) });
     const { rerender } = render(
-      <Heartbeats client={client} destinationsState={READY_DESTINATIONS} refreshSignal={0} />,
+      <Heartbeats
+        client={client}
+        knownApps={TEST_KNOWN_APPS}
+        destinationsState={READY_DESTINATIONS}
+        refreshSignal={0}
+      />,
     );
     await user.click(await screen.findByRole('button', { name: `Edit ${label(CHECK_1)}` }));
     expect(client.listHeartbeats).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('dialog', { name: /^Edit / })).toBeInTheDocument();
 
     rerender(
-      <Heartbeats client={client} destinationsState={READY_DESTINATIONS} refreshSignal={1} />,
+      <Heartbeats
+        client={client}
+        knownApps={TEST_KNOWN_APPS}
+        destinationsState={READY_DESTINATIONS}
+        refreshSignal={1}
+      />,
     );
 
     await waitFor(() => expect(client.listHeartbeats).toHaveBeenCalledTimes(2));

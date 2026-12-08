@@ -1109,8 +1109,12 @@ export const strings = {
   heartbeatCredentialsHintConfigMissing:
     'The last probe could not use the stored credentials. Enter new ones below.',
   heartbeatDestinationNotFoundMark: '(not found)',
-  invalidHeartbeatAppId:
-    'App ID must be lowercase letters, digits or underscores, starting with a letter or digit (up to 63 characters).',
+  invalidHeartbeatAppId: 'Choose an app',
+  heartbeatAppIdPlaceholder: 'Select an app',
+  heartbeatAppIdNone: 'No apps yet. Add one on the Apps tab.',
+  heartbeatAppIdIncomplete: 'Some apps may be missing: one list failed to load.',
+  heartbeatAppIdCleared: 'The selected app is no longer available. Choose another.',
+  heartbeatAppIdUnknown: 'That app is not registered. Pick another app or refresh the list.',
   invalidHeartbeatName:
     'Check name must be lowercase letters, digits or underscores, starting with a letter or digit (up to 63 characters).',
   invalidHeartbeatPeriod: 'Period must be between 1 minute and 31 days.',

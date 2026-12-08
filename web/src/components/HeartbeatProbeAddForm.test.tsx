@@ -10,6 +10,7 @@ import type {
   HeartbeatCheck,
 } from '../api/deliveryClient';
 import { strings } from '../strings';
+import { TEST_KNOWN_APPS } from '../test-known-apps';
 import { Heartbeats } from './Heartbeats';
 import type { DestinationsLoadState } from './RoutesSection';
 
@@ -117,7 +118,7 @@ async function openAddForm(
   state: DestinationsLoadState = DESTINATIONS,
 ): Promise<{ user: User; form: HTMLElement }> {
   const user = userEvent.setup();
-  render(<Heartbeats client={client} destinationsState={state} />);
+  render(<Heartbeats client={client} knownApps={TEST_KNOWN_APPS} destinationsState={state} />);
   await user.click(await screen.findByRole('button', { name: strings.addHeartbeatAction }));
   return { user, form: screen.getByRole('form', { name: strings.addHeartbeatHeading }) };
 }
@@ -141,7 +142,7 @@ function radio(form: HTMLElement, label: string): HTMLInputElement {
 }
 
 async function fillCommon({ user, form }: { user: User; form: HTMLElement }) {
-  await user.type(field(form, strings.heartbeatAppIdLabel), 'zqapp');
+  await user.selectOptions(field(form, strings.heartbeatAppIdLabel), 'zqapp');
   await user.type(field(form, strings.heartbeatNameLabel), 'site');
   await user.click(within(form).getByRole('checkbox', { name: /^ops_discord/ }));
 }
@@ -453,7 +454,7 @@ describe('add form: validation', () => {
     };
     const client = buildClient();
     const { user, form } = await openAddForm(client, many);
-    await user.type(field(form, strings.heartbeatAppIdLabel), 'zqapp');
+    await user.selectOptions(field(form, strings.heartbeatAppIdLabel), 'zqapp');
     await user.type(field(form, strings.heartbeatNameLabel), 'site');
     for (const checkboxElement of within(form).getAllByRole('checkbox')) {
       await user.click(checkboxElement);
@@ -484,7 +485,7 @@ describe('add form: validation', () => {
     const client = buildClient();
     const { user, form } = await openAddForm(client);
     await chooseProbe({ user, form });
-    await user.type(field(form, strings.heartbeatAppIdLabel), 'zqapp');
+    await user.selectOptions(field(form, strings.heartbeatAppIdLabel), 'zqapp');
     await user.type(field(form, strings.heartbeatNameLabel), 'site');
     await fillProbe({ user, form });
     await user.click(submit(form));
@@ -501,7 +502,7 @@ describe('add form: validation', () => {
   it('focuses the empty credential half before the destinations in DOM order', async () => {
     const { user, form } = await openAddForm(buildClient());
     await chooseProbe({ user, form });
-    await user.type(field(form, strings.heartbeatAppIdLabel), 'zqapp');
+    await user.selectOptions(field(form, strings.heartbeatAppIdLabel), 'zqapp');
     await user.type(field(form, strings.heartbeatNameLabel), 'site');
     await fillProbe({ user, form });
     await user.type(field(form, strings.heartbeatCredentialsClientSecretLabel), 'sec1');

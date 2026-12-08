@@ -543,6 +543,17 @@ export function identityBindingWire({
   };
 }
 
+/**
+ * Approved bindings that make `minecrafting` and `urls4irl` choosable in the heartbeat add
+ * form's App ID select (the known-app set is the registry apps plus approved bindings).
+ */
+export function heartbeatAppBindings(): Json[] {
+  return [
+    identityBindingWire({ appId: 'minecrafting' }),
+    identityBindingWire({ appId: 'urls4irl' }),
+  ];
+}
+
 export const REGISTRAR_APP_LIMIT = 50;
 
 export function identityRegistrarWire({
@@ -1378,6 +1389,11 @@ export async function mockDelivery(
           status: seed.heartbeatCreateError.status,
           body: { error: seed.heartbeatCreateError.message },
         });
+        return;
+      }
+      // The real server refuses an app with no approved binding (the specs seed those).
+      if (!identityBindings.some((binding) => binding.app_id === body.app_id)) {
+        await reply({ route, status: 400, body: { error: 'unknown app' } });
         return;
       }
       if (heartbeats.some((check) => check.app_id === body.app_id && check.name === body.name)) {

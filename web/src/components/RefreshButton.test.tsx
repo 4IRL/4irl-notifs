@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { DeliveryApiClient, ReadinessResult } from '../api/deliveryClient';
 import { strings } from '../strings';
 import { setCompactViewport } from '../test-viewport';
-import { AppIdentities } from './AppIdentities';
+import { AppIdentitiesHarness } from '../test-app-identities';
 import { DeliveryLog } from './DeliveryLog';
 import { StatusCardHost } from '../test-readiness-host';
 import { Heartbeats } from './Heartbeats';
@@ -223,7 +223,7 @@ const SITES: Site[] = [
     settled: [PENDING_REQUEST],
     firstLoad: [],
     announced: strings.identitiesPendingSummary({ count: 1 }),
-    element: (client) => <AppIdentities client={client} />,
+    element: (client) => <AppIdentitiesHarness client={client} />,
   },
   {
     name: 'Heartbeats',

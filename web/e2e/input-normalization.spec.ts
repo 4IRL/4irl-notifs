@@ -1,7 +1,12 @@
 import { expect, test } from '@playwright/test';
 import type { Locator, Page } from '@playwright/test';
 
-import { destinationWire, mockDelivery, mockProvisioning } from './support/adminMocks';
+import {
+  destinationWire,
+  heartbeatAppBindings,
+  mockDelivery,
+  mockProvisioning,
+} from './support/adminMocks';
 
 // Input normalization in a real browser: lowercase-as-you-type on the add forms (useLowercaseInput)
 // and https:// prepending on the probe URL (withHttpsScheme). The APIs are mocked at the network
@@ -169,6 +174,7 @@ for (const viewport of VIEWPORTS) {
         await mockProvisioning(page);
         const mock = await mockDelivery(page, {
           destinations: [destinationWire({ name: 'hook1', type: 'webhook' })],
+          identityBindings: heartbeatAppBindings(),
         });
         await page.goto('/#heartbeats');
         const section = page.getByRole('region', { name: 'Heartbeats' });
@@ -180,19 +186,17 @@ for (const viewport of VIEWPORTS) {
 
       async function fillProbe({ form, url }: { form: Locator; url: string }) {
         await form.getByRole('radio', { name: 'Website probe' }).check();
-        await form.getByLabel('App ID').pressSequentially('MineCrafting');
+        await form.getByLabel('App ID').selectOption('minecrafting');
         await form.getByLabel('Check name').pressSequentially('Site_Up');
         await form.getByRole('checkbox', { name: /^hook1/ }).check();
         await form.getByLabel('URL').pressSequentially(url);
       }
 
-      test('lowercase app id and check name, and the posted body', async ({ page }) => {
+      test('lowercase check name, and the posted body', async ({ page }) => {
         const { mock, section, form } = await openForm(page);
-        await expectLowercaseTyping(form.getByLabel('App ID'));
         await expectLowercaseTyping(form.getByLabel('Check name'));
-        await form.getByLabel('App ID').fill('');
         await form.getByLabel('Check name').fill('');
-        await form.getByLabel('App ID').pressSequentially('MineCrafting');
+        await form.getByLabel('App ID').selectOption('minecrafting');
         await form.getByLabel('Check name').pressSequentially('Daily_Report');
         await form.getByRole('checkbox', { name: /^hook1/ }).check();
         await form.getByRole('button', { name: 'Add check', exact: true }).click();

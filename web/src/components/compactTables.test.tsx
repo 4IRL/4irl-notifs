@@ -19,7 +19,7 @@ import { useDestinations } from '../hooks/useDestinations';
 import { strings } from '../strings';
 import { accessibleNameOf, labelInNameViolations } from '../test-labels';
 import { setCompactViewport } from '../test-viewport';
-import { AppIdentities } from './AppIdentities';
+import { AppIdentitiesHarness } from '../test-app-identities';
 import { AppsTable } from './AppsTable';
 import { DestinationsSection } from './DestinationsSection';
 import { Heartbeats } from './Heartbeats';
@@ -899,7 +899,7 @@ const BINDING = buildBinding({
 });
 
 function renderIdentities(client: DeliveryApiClient) {
-  return render(<AppIdentities client={client} />);
+  return render(<AppIdentitiesHarness client={client} />);
 }
 
 describe('App identities tables, narrow layout', () => {
