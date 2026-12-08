@@ -508,7 +508,7 @@ func (stubHeartbeatMessages) Submit(context.Context, message.Envelope) (message.
 
 func TestBuildHeartbeatWiresSupportedTypesIntoStoreAndService(testInstance *testing.T) {
 	_, supportedTypes := buildSinks(http.DefaultClient, "", newTestLogger())
-	store, service := buildHeartbeat(nil, nil, supportedTypes, stubHeartbeatMessages{}, http.DefaultClient, newTestLogger())
+	store, service := buildHeartbeat(nil, nil, supportedTypes, stubHeartbeatMessages{}, http.DefaultClient, nil, newTestLogger())
 
 	if want := []string{"discord", "webhook"}; !slices.Equal(store.SupportedTypes(), want) {
 		testInstance.Fatalf("store supported types = %v, want %v", store.SupportedTypes(), want)
@@ -556,14 +556,14 @@ func TestBuildHeartbeatWiresTheProbeClient(testInstance *testing.T) {
 		}
 	}
 
-	_, wired := buildHeartbeat(nil, nil, supportedTypes, stubHeartbeatMessages{}, probeClient, newTestLogger())
+	_, wired := buildHeartbeat(nil, nil, supportedTypes, stubHeartbeatMessages{}, probeClient, knownEverything{}, newTestLogger())
 	_, wiredErr := wired.Create(context.Background(), newExternalCheck())
 	var wiredValidation *heartbeat.ValidationError
 	if !errors.As(wiredErr, &wiredValidation) || wiredValidation.Message != heartbeat.MessageExternalAccessGated {
 		testInstance.Errorf("wired create error = %v, want validation %q", wiredErr, heartbeat.MessageExternalAccessGated)
 	}
 
-	_, unwired := buildHeartbeat(nil, nil, supportedTypes, stubHeartbeatMessages{}, nil, newTestLogger())
+	_, unwired := buildHeartbeat(nil, nil, supportedTypes, stubHeartbeatMessages{}, nil, knownEverything{}, newTestLogger())
 	_, unwiredErr := unwired.Create(context.Background(), newExternalCheck())
 	var unwiredValidation *heartbeat.ValidationError
 	if !errors.As(unwiredErr, &unwiredValidation) || unwiredValidation.Message != heartbeat.MessageExternalProbeUnavailable {
@@ -759,8 +759,8 @@ func TestBuildRegistrar(testInstance *testing.T) {
 	for _, testCase := range testCases {
 		testInstance.Run(testCase.name, func(subTest *testing.T) {
 			var logOutput bytes.Buffer
-			registrar := buildRegistrar(testCase.url, resolverFor(testCase.values, testCase.failName),
-				slog.New(slog.NewTextHandler(&logOutput, nil)))
+			registrar, _ := personServiceInterfaces(buildPersonsvcClient(testCase.url, resolverFor(testCase.values, testCase.failName),
+				slog.New(slog.NewTextHandler(&logOutput, nil))))
 
 			if (registrar == nil) != testCase.wantNil {
 				subTest.Fatalf("registrar nil = %v, want %v", registrar == nil, testCase.wantNil)
@@ -793,7 +793,7 @@ func TestBuildRegistrarTrimsCredentialsAndSendsThemAsHeaders(testInstance *testi
 		}[name], nil
 	}
 
-	registrar := buildRegistrar(" "+server.URL+" ", resolver, newTestLogger())
+	registrar, _ := personServiceInterfaces(buildPersonsvcClient(" "+server.URL+" ", resolver, newTestLogger()))
 	if registrar == nil {
 		testInstance.Fatal("registrar is nil, want a client for the trimmed URL")
 	}

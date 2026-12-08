@@ -1083,6 +1083,9 @@ func TestWriteHeartbeatErrorBranches(testInstance *testing.T) {
 		{name: "wrapped probe check ping", err: fmt.Errorf("ping: %w", heartbeat.ErrProbeCheckPing), wantStatus: 409, wantBody: `{"error":"check is a probe check"}`},
 		{name: "unknown destination", err: registry.ErrUnknownDestination, wantStatus: 400, wantBody: `{"error":"unknown destination"}`},
 		{name: "wrapped unknown destination", err: fmt.Errorf("link: %w", registry.ErrUnknownDestination), wantStatus: 400, wantBody: `{"error":"unknown destination"}`},
+		{name: "unknown app", err: heartbeat.ErrUnknownApp, wantStatus: 400, wantBody: `{"error":"unknown app"}`},
+		{name: "app lookup unavailable", err: heartbeat.ErrAppLookupUnavailable, wantStatus: 503, wantBody: `{"error":"app lookup unavailable"}`},
+		{name: "wrapped app lookup unavailable", err: fmt.Errorf("create: %w", heartbeat.ErrAppLookupUnavailable), wantStatus: 503, wantBody: `{"error":"app lookup unavailable"}`},
 		{name: "anything else", err: errors.New("boom"), wantStatus: 500, wantBody: `{"error":"internal error"}`},
 		{name: "canceled", err: context.Canceled, wantStatus: 500, wantBody: `{"error":"internal error"}`},
 		{name: "deadline", err: fmt.Errorf("wait: %w", context.DeadlineExceeded), wantStatus: 500, wantBody: `{"error":"internal error"}`},
@@ -1096,6 +1099,14 @@ func TestWriteHeartbeatErrorBranches(testInstance *testing.T) {
 			})
 		}
 	}
+}
+
+func TestCreateCheckUnknownAppAnswers400AndLookupFailureAnswers503(testInstance *testing.T) {
+	unknown := serveHeartbeats(failingHeartbeats(heartbeat.ErrUnknownApp), nil, http.MethodPost, "/v1/admin/heartbeats", validCreateCheckBody)
+	assertResponse(testInstance, unknown, http.StatusBadRequest, `{"error":"unknown app"}`+"\n")
+
+	unavailable := serveHeartbeats(failingHeartbeats(heartbeat.ErrAppLookupUnavailable), nil, http.MethodPost, "/v1/admin/heartbeats", validCreateCheckBody)
+	assertResponse(testInstance, unavailable, http.StatusServiceUnavailable, `{"error":"app lookup unavailable"}`+"\n")
 }
 
 func TestUnknownDestinationIsDistinctFromAFieldValidationError(testInstance *testing.T) {

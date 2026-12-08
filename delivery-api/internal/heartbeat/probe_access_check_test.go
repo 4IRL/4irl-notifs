@@ -104,6 +104,7 @@ func newExternalService(store Store, client *http.Client) *Service {
 		Messages:    &fakeMessages{},
 		Logger:      slog.New(slog.DiscardHandler),
 		ProbeClient: client,
+		Apps:        &fakeApps{known: true},
 	})
 }
 

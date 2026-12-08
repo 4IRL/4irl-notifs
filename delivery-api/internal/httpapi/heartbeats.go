@@ -19,6 +19,8 @@ const (
 	errMsgInvalidCheckID         = "invalid check id"
 	errMsgCheckNotFound          = "check not found"
 	errMsgCheckExists            = "check already exists"
+	errMsgUnknownApp             = "unknown app"
+	errMsgAppLookupUnavailable   = "app lookup unavailable"
 	errMsgCheckIdentityImmutable = "app_id and name are immutable"
 	errMsgProbeCheckPing         = "check is a probe check"
 	errMsgCheckKindImmutable     = "check kind is immutable"
@@ -611,6 +613,10 @@ func (server *Server) writeHeartbeatError(responseWriter http.ResponseWriter, re
 		writeError(responseWriter, http.StatusNotFound, errMsgCheckNotFound)
 	case errors.Is(err, heartbeat.ErrCheckExists):
 		writeError(responseWriter, http.StatusConflict, errMsgCheckExists)
+	case errors.Is(err, heartbeat.ErrUnknownApp):
+		writeError(responseWriter, http.StatusBadRequest, errMsgUnknownApp)
+	case errors.Is(err, heartbeat.ErrAppLookupUnavailable):
+		writeError(responseWriter, http.StatusServiceUnavailable, errMsgAppLookupUnavailable)
 	case errors.Is(err, heartbeat.ErrProbeCheckPing):
 		writeError(responseWriter, http.StatusConflict, errMsgProbeCheckPing)
 	case errors.Is(err, registry.ErrUnknownDestination):

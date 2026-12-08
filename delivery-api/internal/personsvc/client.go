@@ -32,6 +32,10 @@ const (
 
 	// maxResponseBytes caps how much of a response is drained.
 	maxResponseBytes = 64 << 10
+
+	// maxListResponseBytes caps the GET /apps body. It is larger than maxResponseBytes because a
+	// truncated list is unparseable; an over-limit body is an error, never truncated.
+	maxListResponseBytes = 1 << 20
 )
 
 // ErrNotConfigured means no person-service origin is configured.
@@ -202,6 +206,79 @@ func (client *Client) patch(ctx context.Context, appID string, displayName strin
 		return response.StatusCode, "failed",
 			fmt.Errorf("person-service update app: unexpected status %d", response.StatusCode)
 	}
+}
+
+type listAppsResponse struct {
+	Apps []struct {
+		AppID string `json:"app_id"`
+	} `json:"apps"`
+}
+
+// AppExists reports whether person-service lists appID, through GET /apps (no pagination), matching
+// app_id client-side. A 2xx response without the app is (false, nil). A transport error, timeout,
+// non-2xx status, unparseable body or a body over maxListResponseBytes is an error (never truncated).
+func (client *Client) AppExists(ctx context.Context, appID string) (bool, error) {
+	if !client.Configured() {
+		return false, ErrNotConfigured
+	}
+	started := time.Now()
+	client.logger.InfoContext(ctx, "personsvc list apps start", "app_id", appID)
+
+	found, status, outcome, callErr := client.listContains(ctx, appID)
+
+	attrs := []any{"app_id", appID, "outcome", outcome, "duration", time.Since(started).String()}
+	if status != 0 {
+		attrs = append(attrs, "status", status)
+	}
+	if callErr != nil {
+		client.logger.ErrorContext(ctx, "personsvc list apps end", append(attrs, "error", callErr.Error())...)
+		return false, callErr
+	}
+	client.logger.InfoContext(ctx, "personsvc list apps end", attrs...)
+	return found, nil
+}
+
+// listContains performs the GET and returns whether appID is listed, the status (0 when none), an
+// outcome label and an error.
+func (client *Client) listContains(ctx context.Context, appID string) (bool, int, string, error) {
+	request, requestErr := http.NewRequestWithContext(ctx, http.MethodGet, client.baseURL+appsPath, nil)
+	if requestErr != nil {
+		return false, 0, "failed", fmt.Errorf("person-service list apps: build request: %w", requestErr)
+	}
+	if client.accessID != "" {
+		request.Header.Set(accessClientIDHeader, client.accessID)
+	}
+	if client.accessSecret != "" {
+		request.Header.Set(accessClientSecretHeader, client.accessSecret)
+	}
+
+	response, doErr := client.httpClient.Do(request)
+	if doErr != nil {
+		return false, 0, "failed", fmt.Errorf("person-service list apps: request failed: %w", doErr)
+	}
+	defer func() { _ = response.Body.Close() }()
+	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
+		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, maxResponseBytes))
+		return false, response.StatusCode, "failed",
+			fmt.Errorf("person-service list apps: unexpected status %d", response.StatusCode)
+	}
+	body, readErr := io.ReadAll(io.LimitReader(response.Body, maxListResponseBytes+1))
+	if readErr != nil {
+		return false, response.StatusCode, "failed", fmt.Errorf("person-service list apps: read body: %w", readErr)
+	}
+	if len(body) > maxListResponseBytes {
+		return false, response.StatusCode, "failed", errors.New("person-service list apps: body too large")
+	}
+	var listing listAppsResponse
+	if decodeErr := json.Unmarshal(body, &listing); decodeErr != nil {
+		return false, response.StatusCode, "failed", fmt.Errorf("person-service list apps: decode body: %w", decodeErr)
+	}
+	for _, app := range listing.Apps {
+		if app.AppID == appID {
+			return true, response.StatusCode, "found", nil
+		}
+	}
+	return false, response.StatusCode, "not_found", nil
 }
 
 // post performs the request and returns the received status (0 when none), an

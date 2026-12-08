@@ -184,14 +184,74 @@ func resolveWatchdogReportToken(resolveSecret func(string) (string, error), logg
 	return token
 }
 
-// buildRegistrar returns the people-directory registrar used when the operator approves an app, or a nil
-// interface (never a typed-nil *personsvc.Client, which would bypass the fail-closed nil guard) when
-// PERSON_SERVICE_URL is unset. Approval then answers 503. One WARN names each missing or unreadable
-// variable, never its value.
-func buildRegistrar(personServiceURL string, resolveSecret func(string) (string, error), logger *slog.Logger) appidentity.AppRegistrar {
+// RegistryReader is the person-service registry read the known-app lookup needs.
+type RegistryReader interface {
+	AppExists(ctx context.Context, appID string) (bool, error)
+}
+
+// BindingChecker is the approved-binding read the known-app lookup needs.
+type BindingChecker interface {
+	HasBinding(ctx context.Context, appID string) (bool, error)
+}
+
+// personServiceInterfaces derives the registrar and registry-reader interfaces from the one client,
+// both nil interfaces (never a typed-nil *personsvc.Client) when the client is nil.
+func personServiceInterfaces(client *personsvc.Client) (appidentity.AppRegistrar, RegistryReader) {
+	if client == nil {
+		return nil, nil
+	}
+	return client, client
+}
+
+// knownApps is the heartbeat.AppLookup: an app is known if ANY source answers true. Only when every
+// source cleanly answered false is it unknown (false, nil); any error with no true answer is an error
+// (fail closed). The binding check is local and goes first; the registry is called only when not bound.
+type knownApps struct {
+	bindings BindingChecker
+	registry RegistryReader
+}
+
+var (
+	errBindingsNotConfigured = errors.New("binding checker not configured")
+	errRegistryNotConfigured = errors.New("person-service registry not configured")
+)
+
+func (lookup knownApps) Exists(ctx context.Context, appID string) (bool, error) {
+	var bindErr error
+	if lookup.bindings == nil {
+		bindErr = errBindingsNotConfigured
+	} else {
+		bound, err := lookup.bindings.HasBinding(ctx, appID)
+		if bound && err == nil {
+			return true, nil
+		}
+		bindErr = err
+	}
+	var registryErr error
+	if lookup.registry == nil {
+		registryErr = errRegistryNotConfigured
+	} else {
+		registered, err := lookup.registry.AppExists(ctx, appID)
+		if registered && err == nil {
+			return true, nil
+		}
+		registryErr = err
+	}
+	if joined := errors.Join(bindErr, registryErr); joined != nil {
+		return false, joined
+	}
+	return false, nil
+}
+
+// buildPersonsvcClient builds the person-service client once, or returns nil when PERSON_SERVICE_URL
+// is unset. Unset disables app registration on approval (503) and makes a heartbeat create for an
+// unbound app answer 503 app lookup unavailable.
+func buildPersonsvcClient(personServiceURL string, resolveSecret func(string) (string, error), logger *slog.Logger) *personsvc.Client {
 	personServiceURL = strings.TrimSpace(personServiceURL)
 	if personServiceURL == "" {
 		logger.Warn("app registration on approval disabled: " + personServiceURLEnv + " unset")
+		logger.Warn("heartbeat create for an app without an approved binding answers 503 app lookup unavailable: " +
+			personServiceURLEnv + " unset")
 		return nil
 	}
 	resolve := func(name string) string {
@@ -271,7 +331,7 @@ func buildSinks(guardedClient *http.Client, ntfyURL string, logger *slog.Logger)
 // service also receives, so the unassigned-alert count and the deliverable rule agree with submit.
 func buildHeartbeat(
 	pool *pgxpool.Pool, sealer *seal.Sealer, supportedTypes map[string]bool,
-	messages heartbeat.Messages, probeClient *http.Client, logger *slog.Logger,
+	messages heartbeat.Messages, probeClient *http.Client, apps heartbeat.AppLookup, logger *slog.Logger,
 ) (*heartbeat.PGStore, *heartbeat.Service) {
 	store := heartbeat.NewPGStore(pool, sealer, supportedTypes)
 	service := heartbeat.NewService(heartbeat.ServiceConfig{
@@ -281,6 +341,8 @@ func buildHeartbeat(
 		SupportedTypes: supportedTypes,
 		// ProbeClient is the SSRF-guarded client for the outside-probe opt-in's Access test request.
 		ProbeClient: probeClient,
+		// Apps decides which apps an operator may create a check for; nil would deny every admin create.
+		Apps: apps,
 	})
 	return store, service
 }
@@ -442,12 +504,15 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 		return fmt.Errorf("build oidc verifier: %w", verifierErr)
 	}
 	appIdentityStore := appidentity.NewPGStore(pool)
+	// The person-service client is built once; both interfaces are nil interfaces when unconfigured.
+	personRegistrar, personRegistry := personServiceInterfaces(
+		buildPersonsvcClient(os.Getenv(personServiceURLEnv), secretenv.Resolve, logger))
 	appIdentityService := appidentity.NewService(appidentity.ServiceConfig{
 		Store:    appIdentityStore,
 		Admin:    appIdentityStore,
 		Verifier: oidcVerifier,
 		// A nil interface when unconfigured: approval fails closed with 503.
-		Registrar: buildRegistrar(os.Getenv(personServiceURLEnv), secretenv.Resolve, logger),
+		Registrar: personRegistrar,
 		Logger:    logger,
 	})
 
@@ -513,7 +578,8 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 	}))
 	// The checker reads the message service as its alert sender, and its freshness tracker backs /readyz.
 	heartbeatFreshness := heartbeat.NewFreshness(time.Now)
-	heartbeatStore, heartbeatService := buildHeartbeat(pool, sealer, supportedTypes, messageService, guardedClient, logger)
+	heartbeatStore, heartbeatService := buildHeartbeat(pool, sealer, supportedTypes, messageService, guardedClient,
+		knownApps{bindings: appIdentityService, registry: personRegistry}, logger)
 	prober := newProberWiring(heartbeatStore, heartbeatService.HoldOffUntil, guardedClient, sealer, logger)
 	// See ServerConfig.Messages and ServerConfig.Publishers for why they are set only here.
 	handler := httpapi.NewServer(httpapi.ServerConfig{
