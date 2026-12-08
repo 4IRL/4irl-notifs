@@ -9,6 +9,7 @@ import type {
   IdentityRegistrar,
   IdentityRequest,
 } from '../api/deliveryClient';
+import type { BindingsStore } from '../hooks/useBindings';
 import { useExclusive } from '../hooks/useExclusive';
 import { useFocusRegistry } from '../hooks/useFocusRegistry';
 import { useCompactTable } from '../hooks/useCompactTable';
@@ -32,6 +33,8 @@ import './visuallyHidden.css';
 
 interface AppIdentitiesProps {
   client: DeliveryApiClient;
+  /** The shared approved-bindings load, owned by the parent (see useBindings). */
+  bindingsStore: BindingsStore;
   /** Bumped by the owner when the lists may have changed server-side; a change reloads quietly. */
   refreshSignal?: number;
   /** Called once after an approval succeeds (never on a rejected approve). */
@@ -328,13 +331,24 @@ function renderRequestStatusPill(request: IdentityRequest): JSX.Element {
  */
 export function AppIdentities({
   client,
+  bindingsStore,
   refreshSignal,
   onBindingApproved,
 }: AppIdentitiesProps): JSX.Element {
+  const {
+    bindings,
+    getBindings,
+    setBindings: commitBindings,
+    reload: reloadBindings,
+    loading: bindingsLoading,
+    error: bindingsError,
+  } = bindingsStore;
   const [requests, setRequests] = useState<IdentityRequest[]>([]);
-  const [bindings, setBindings] = useState<IdentityBinding[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [ownLoading, setLoading] = useState(true);
+  const [ownError, setError] = useState<string | null>(null);
+  // The panel waits for its own lists AND the shared bindings' first load.
+  const loading = ownLoading || bindingsLoading;
+  const error = ownError ?? bindingsError;
   const [now, setNow] = useState(() => Date.now());
   const [registrars, setRegistrars] = useState<IdentityRegistrar[]>([]);
   const [rowErrors, setRowErrors] = useState<Record<string, string>>({});
@@ -357,7 +371,6 @@ export function AppIdentities({
   const [retiredShownFor, setRetiredShownFor] = useState<ReadonlySet<string>>(new Set());
   const requestsRef = useRef<IdentityRequest[]>([]);
   const registrarsRef = useRef<IdentityRegistrar[]>([]);
-  const bindingsRef = useRef<IdentityBinding[]>([]);
   const loadingRef = useRef(true);
   const prefixInputRef = useRef<HTMLInputElement | null>(null);
   const approveReturnRef = useRef<HTMLElement | null>(null);
@@ -386,24 +399,18 @@ export function AppIdentities({
     setRequests(next);
   }, []);
 
-  const commitBindings = useCallback((next: IdentityBinding[]) => {
-    bindingsRef.current = next;
-    setBindings(next);
-  }, []);
-
   const commitLoading = useCallback((next: boolean) => {
     loadingRef.current = next;
     setLoading(next);
   }, []);
 
   const loadAll = useCallback(
-    ({ quiet }: { quiet: boolean }): Promise<void> =>
-      trackList(
-        Promise.all([
-          client.listIdentityRequests(),
-          client.listIdentityBindings(),
-          client.listRegistrars(),
-        ]),
+    ({ quiet, withBindings = true }: { quiet: boolean; withBindings?: boolean }): Promise<void> => {
+      // The shared bindings reload rides along with every list reload after the first (its own
+      // stale guard); the parent starts the first one itself.
+      const bindingsReload = withBindings ? reloadBindings({ quiet }) : Promise.resolve();
+      const ownReload = trackList(
+        Promise.all([client.listIdentityRequests(), client.listRegistrars()]),
       ).then((outcome) => {
         if (outcome.stale) {
           return;
@@ -413,13 +420,11 @@ export function AppIdentities({
         const stayQuiet = quiet && !loadingRef.current;
         if (outcome.ok) {
           commitRequests(outcome.value[0]);
-          commitBindings(outcome.value[1]);
-          commitRegistrars(outcome.value[2]);
+          commitRegistrars(outcome.value[1]);
           setError(null);
           setNow(Date.now());
         } else if (!stayQuiet) {
           commitRequests([]);
-          commitBindings([]);
           commitRegistrars([]);
           setError(
             messageOf({
@@ -431,13 +436,15 @@ export function AppIdentities({
           return;
         }
         commitLoading(false);
-      }),
-    [client, trackList, commitRequests, commitBindings, commitRegistrars, commitLoading],
+      });
+      return Promise.all([ownReload, bindingsReload]).then(() => undefined);
+    },
+    [client, trackList, reloadBindings, commitRequests, commitRegistrars, commitLoading],
   );
 
-  // Initial load.
+  // Initial load: the shared bindings load starts itself in the parent, so only the lists here.
   useEffect(() => {
-    void loadAll({ quiet: false });
+    void loadAll({ quiet: false, withBindings: false });
   }, [loadAll]);
 
   // A refresh signal change after mount reloads quietly; the mount value triggers nothing extra.
@@ -503,7 +510,7 @@ export function AppIdentities({
           commitRequests(requestsRef.current.filter((candidate) => candidate.id !== id));
           commitBindings(
             [
-              ...bindingsRef.current.filter((candidate) => candidate.appId !== binding.appId),
+              ...getBindings().filter((candidate) => candidate.appId !== binding.appId),
               binding,
             ].sort((left, right) => left.appId.localeCompare(right.appId)),
           );
@@ -581,11 +588,11 @@ export function AppIdentities({
         try {
           const revoked = await client.revokeIdentityKey({ id });
           // The app was unbound while this was in flight: nothing to update or focus.
-          if (!bindingsRef.current.some((candidate) => candidate.appId === appId)) {
+          if (!getBindings().some((candidate) => candidate.appId === appId)) {
             return;
           }
           commitBindings(
-            bindingsRef.current.map((candidate) =>
+            getBindings().map((candidate) =>
               candidate.appId === appId
                 ? {
                     ...candidate,
@@ -627,7 +634,7 @@ export function AppIdentities({
       work: async () => {
         try {
           const outcome = await client.unbindApp({ appId });
-          const latest = bindingsRef.current;
+          const latest = getBindings();
           const index = latest.findIndex((candidate) => candidate.appId === appId);
           const neighbour = index === -1 ? undefined : (latest[index + 1] ?? latest[index - 1]);
           commitBindings(latest.filter((candidate) => candidate.appId !== appId));
@@ -667,7 +674,7 @@ export function AppIdentities({
         try {
           const updated = await client.acknowledgeBinding({ appId });
           commitBindings(
-            bindingsRef.current.map((candidate) =>
+            getBindings().map((candidate) =>
               candidate.appId === appId
                 ? { ...candidate, acknowledgedAt: updated.acknowledgedAt }
                 : candidate,
@@ -709,7 +716,7 @@ export function AppIdentities({
       return;
     }
     clearRowError('ack-all');
-    const appIds = bindingsRef.current
+    const appIds = getBindings()
       .filter(isNewBinding)
       .map((candidate) => candidate.appId)
       .slice(0, ACKNOWLEDGE_ALL_LIMIT);
@@ -724,7 +731,7 @@ export function AppIdentities({
           const listed = new Set(appIds);
           const seenAt = new Date().toISOString();
           commitBindings(
-            bindingsRef.current.map((candidate) =>
+            getBindings().map((candidate) =>
               listed.has(candidate.appId) && isNewBinding(candidate)
                 ? { ...candidate, acknowledgedAt: seenAt }
                 : candidate,
@@ -747,7 +754,7 @@ export function AppIdentities({
 
   /** True while any per-row Mark seen request is in flight. */
   function anyAckBusy(): boolean {
-    return bindingsRef.current.some((candidate) => isBusy(`ack:${candidate.appId}`));
+    return getBindings().some((candidate) => isBusy(`ack:${candidate.appId}`));
   }
 
   /** Opens the prefix dialog for a registrar request; focus returns to its trigger on Cancel. */
@@ -869,7 +876,7 @@ export function AppIdentities({
           const index = latest.findIndex((candidate) => candidate.id === id);
           const neighbour = index === -1 ? undefined : (latest[index + 1] ?? latest[index - 1]);
           commitRegistrars(latest.filter((candidate) => candidate.id !== id));
-          commitBindings(bindingsRef.current.filter((candidate) => candidate.registrar?.id !== id));
+          commitBindings(getBindings().filter((candidate) => candidate.registrar?.id !== id));
           // The count comes from the response: registrars create apps, so a cached one drifts.
           setResult(
             outcome.deleted

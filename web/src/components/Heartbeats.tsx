@@ -6,6 +6,7 @@ import { useExclusive } from '../hooks/useExclusive';
 import { useFocusRegistry } from '../hooks/useFocusRegistry';
 import { useCompactTable } from '../hooks/useCompactTable';
 import { useLatestRequest } from '../hooks/useLatestRequest';
+import type { KnownApps } from '../knownApps';
 import { downCheckCount } from '../needsAttention';
 import { strings } from '../strings';
 import { AppLabel } from './AppLabel';
@@ -54,6 +55,10 @@ interface HeartbeatsProps {
    * destination checkboxes, so both track a destination mutation.
    */
   destinationsState: DestinationsLoadState;
+  /** The apps the add form's App ID select offers (registry plus approved). */
+  knownApps?: KnownApps;
+  /** Reloads the known apps (the add form calls it after a server "unknown app"). */
+  reloadKnownApps?: () => void;
 }
 
 type ToggleKind = 'pause' | 'resume';
@@ -431,6 +436,8 @@ export function Heartbeats({
   client,
   destinationsState,
   refreshSignal,
+  knownApps,
+  reloadKnownApps,
 }: HeartbeatsProps): JSX.Element {
   const compact = useCompactTable();
   const [adding, setAdding] = useState(false);
@@ -874,6 +881,8 @@ export function Heartbeats({
           destinations={destinationsState.destinations}
           destinationsReady={destinationsReady}
           onSubmit={handleAdd}
+          knownApps={knownApps}
+          reloadKnownApps={reloadKnownApps}
           onClose={() => {
             setAdding(false);
             requestFocus(ADD_KEY);

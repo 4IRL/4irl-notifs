@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
-import type { FormEvent, JSX, RefObject } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
+import type { ChangeEvent, FormEvent, JSX, KeyboardEvent, RefObject } from 'react';
 
 import { ApiError } from '../api/client';
 import type {
@@ -11,6 +11,9 @@ import type {
   UpdateHeartbeatParams,
 } from '../api/deliveryClient';
 import { useLowercaseInput } from '../hooks/useLowercaseInput';
+import { isUnknownAppRejection } from '../heartbeatErrors';
+import { NO_KNOWN_APPS, knownAppOptionText } from '../knownApps';
+import type { KnownApps } from '../knownApps';
 import { strings } from '../strings';
 import {
   HEARTBEAT_GRACE_RANGE_SECONDS,
@@ -18,7 +21,6 @@ import {
   MAX_HEARTBEAT_DESTINATIONS,
   accessCredentialProblem,
   bodyMatchProblem,
-  isValidHeartbeatAppId,
   isValidHeartbeatName,
   parseExpectedStatuses,
   probeIntervalProblem,
@@ -63,9 +65,13 @@ interface HeartbeatFormBaseProps {
   onDirtyChange?: (dirty: boolean) => void;
   /**
    * Receives the edit's target field (Period for a push check, URL for a probe) so the owner's
-   * dialog can focus it. In add mode it is the App ID input; it defaults to a private ref.
+   * dialog can focus it. The add form's App ID select is focused through a private ref.
    */
   firstFieldRef?: RefObject<HTMLInputElement | null>;
+  /** Add only: the apps a check may be added for (registry plus approved). Defaults to none. */
+  knownApps?: KnownApps;
+  /** Add only: asks the owner to reload the known apps (after a server "unknown app"). */
+  reloadKnownApps?: () => void;
 }
 
 interface HeartbeatAddFormProps extends HeartbeatFormBaseProps {
@@ -209,6 +215,8 @@ export function HeartbeatForm({
   onClose,
   onDirtyChange,
   firstFieldRef: firstFieldRefProp,
+  knownApps = NO_KNOWN_APPS,
+  reloadKnownApps,
 }: HeartbeatFormProps): JSX.Element {
   const isEdit = check !== undefined;
   const idSuffix = isEdit ? String(check.id) : 'new';
@@ -225,10 +233,7 @@ export function HeartbeatForm({
   const [staged, setStaged] = useState<CredentialsStaged>('untouched');
   const [appId, setAppId] = useState('');
   const [name, setName] = useState('');
-  // Add mode only renders these inputs, so edit mode never lowercases anything.
-  const appIdInput = useLowercaseInput({
-    setValue: (value) => updateField({ field: 'appId', setter: setAppId, value }),
-  });
+  // Add mode only renders this input, so edit mode never lowercases anything.
   const nameInput = useLowercaseInput({
     setValue: (value) => updateField({ field: 'name', setter: setName, value }),
   });
@@ -259,13 +264,18 @@ export function HeartbeatForm({
   const [submitting, setSubmitting] = useState(false);
   // Add only: the no-enabled-destination warning stays hidden until the user interacts.
   const [destinationsTouched, setDestinationsTouched] = useState(false);
-  const localFirstFieldRef = useRef<HTMLInputElement | null>(null);
+  // Add only: the server just refused the chosen app as unknown. Keeps the dedicated field
+  // error through the refresh that drops the app, until the user changes the select.
+  const [unknownAppRefused, setUnknownAppRefused] = useState(false);
+  // Add only: the chosen app vanished from a completed refresh; announced through the status hint.
+  const [selectionCleared, setSelectionCleared] = useState(false);
+  const firstFieldRef = useRef<HTMLSelectElement | null>(null);
+  const appHintId = useId();
   const localPeriodRef = useRef<HTMLInputElement | null>(null);
   const localUrlRef = useRef<HTMLInputElement | null>(null);
   const isProbeEditForm = baselineProbe !== null;
-  // The supplied ref marks the field the owner focuses: App ID on add, Period on a push edit,
-  // URL on a probe edit.
-  const firstFieldRef = (!isEdit ? firstFieldRefProp : undefined) ?? localFirstFieldRef;
+  // The supplied ref marks the field the owner focuses: Period on a push edit, URL on a probe
+  // edit. The add form's App ID select is focused through the private `firstFieldRef`.
   const periodRef = (isEdit && !isProbeEditForm ? firstFieldRefProp : undefined) ?? localPeriodRef;
   const urlRef = (isEdit && isProbeEditForm ? firstFieldRefProp : undefined) ?? localUrlRef;
   const nameRef = useRef<HTMLInputElement | null>(null);
@@ -288,6 +298,56 @@ export function HeartbeatForm({
   const externalAccessId = `${externalFieldId}-access`;
   const externalReasonId = `${externalFieldId}-unavailable`;
   const externalBlocked = !external && externalUnavailable;
+
+  // Blocked (aria-disabled, still focusable) while loading or with nothing to choose.
+  const appBlocked = knownApps.status === 'loading' || knownApps.options.length === 0;
+  // A completed refresh that no longer lists the chosen app clears the choice at once (adjusting
+  // state during render): the field error shows immediately and the status hint announces it.
+  // While the server's unknown-app error is showing, its dedicated text stays.
+  if (
+    !isEdit &&
+    appId !== '' &&
+    knownApps.status !== 'loading' &&
+    !knownApps.options.some((option) => option.appId === appId)
+  ) {
+    setAppId('');
+    setSelectionCleared(true);
+    setFieldErrors((current) => ({
+      ...current,
+      appId: unknownAppRefused ? strings.heartbeatAppIdUnknown : strings.invalidHeartbeatAppId,
+    }));
+  }
+  let appHint = '';
+  if (selectionCleared) {
+    appHint = strings.heartbeatAppIdCleared;
+  } else if (knownApps.status === 'loading') {
+    appHint = strings.appsLoading;
+  } else if (knownApps.status === 'none') {
+    appHint = strings.heartbeatAppIdNone;
+  } else if (knownApps.status === 'incomplete') {
+    appHint = strings.heartbeatAppIdIncomplete;
+  }
+
+  function handleAppChange(event: ChangeEvent<HTMLSelectElement>) {
+    if (appBlocked) {
+      return;
+    }
+    setUnknownAppRefused(false);
+    setSelectionCleared(false);
+    updateField({ field: 'appId', setter: setAppId, value: event.target.value });
+  }
+
+  function handleAppKeyDown(event: KeyboardEvent<HTMLSelectElement>) {
+    // Blocked: nothing may open the list. Tab and Escape still move on.
+    if (
+      appBlocked &&
+      ['ArrowDown', 'ArrowUp', 'Enter', ' ', 'Home', 'End', 'PageUp', 'PageDown'].includes(
+        event.key,
+      )
+    ) {
+      event.preventDefault();
+    }
+  }
 
   useEffect(() => {
     // Add focuses App ID on mount. An edit's dialog focuses its target (Period for a push edit,
@@ -561,11 +621,7 @@ export function HeartbeatForm({
     }
     setDestinationsTouched(true);
     // Add mode, Enter/Save mid-composition: submit what the fields will show.
-    const submitAppId = isEdit ? appId : appId.toLowerCase();
     const submitName = isEdit ? name : name.toLowerCase();
-    if (submitAppId !== appId) {
-      setAppId(submitAppId);
-    }
     if (submitName !== name) {
       setName(submitName);
     }
@@ -581,7 +637,8 @@ export function HeartbeatForm({
     const timeoutSeconds = timeoutText === '' ? Number.NaN : Number(timeoutText);
 
     const errors: FieldErrors<FormField> = {};
-    if (!isEdit && !isValidHeartbeatAppId(submitAppId.trim())) {
+    // Fail closed: only an app in the loaded list may go out; blocked or empty never does.
+    if (!isEdit && !knownApps.options.some((option) => option.appId === appId)) {
       errors.appId = strings.invalidHeartbeatAppId;
     }
     if (!isEdit && !isValidHeartbeatName(submitName.trim())) {
@@ -640,7 +697,7 @@ export function HeartbeatForm({
       }
       pending = onSubmit({
         kind: 'probe',
-        appId: submitAppId.trim(),
+        appId: appId.trim(),
         name: submitName.trim(),
         destinations: orderedSelected,
         probe: {
@@ -660,7 +717,7 @@ export function HeartbeatForm({
       }
       pending = onSubmit({
         kind: 'push',
-        appId: submitAppId.trim(),
+        appId: appId.trim(),
         name: submitName.trim(),
         periodSeconds,
         graceSeconds,
@@ -739,6 +796,13 @@ export function HeartbeatForm({
     pending
       .catch((rejection: unknown) => {
         setError(rejection instanceof ApiError ? rejection.message : strings.genericError);
+        if (!isEdit && isUnknownAppRejection(rejection)) {
+          // Only this exact 400 marks the App ID field; other failures stay in the alert.
+          setUnknownAppRefused(true);
+          setFieldErrors((current) => ({ ...current, appId: strings.heartbeatAppIdUnknown }));
+          firstFieldRef.current?.focus();
+          reloadKnownApps?.();
+        }
       })
       .finally(() => {
         setSubmitting(false);
@@ -805,23 +869,45 @@ export function HeartbeatForm({
           <>
             <div className="destination-form__field">
               <label htmlFor={`heartbeat-app-${idSuffix}`}>{strings.heartbeatAppIdLabel}</label>
-              <input
+              <select
                 ref={firstFieldRef}
                 id={`heartbeat-app-${idSuffix}`}
-                type="text"
-                autoComplete="off"
                 value={appId}
                 aria-invalid={fieldErrors.appId ? 'true' : undefined}
+                aria-disabled={appBlocked ? 'true' : undefined}
                 aria-describedby={describedBy({
                   fieldId: `heartbeat-app-${idSuffix}`,
-                  hasHint: false,
+                  hasHint: true,
+                  hintId: appHintId,
                   error: fieldErrors.appId,
                 })}
-                autoCapitalize="none"
-                autoCorrect="off"
-                spellCheck={false}
-                {...appIdInput}
-              />
+                onChange={handleAppChange}
+                onKeyDown={handleAppKeyDown}
+                onMouseDown={(event) => {
+                  if (appBlocked) {
+                    event.preventDefault();
+                  }
+                }}
+              >
+                <option value="">
+                  {knownApps.status === 'loading'
+                    ? strings.appsLoading
+                    : strings.heartbeatAppIdPlaceholder}
+                </option>
+                {knownApps.options.map((option) => (
+                  <option key={option.appId} value={option.appId}>
+                    {knownAppOptionText(option)}
+                  </option>
+                ))}
+              </select>
+              {/* Always mounted so screen readers announce the text when it is filled. */}
+              <p
+                id={appHintId}
+                role="status"
+                className="destination-form__hint destination-form__hint--status"
+              >
+                {appHint}
+              </p>
               {fieldErrors.appId && (
                 <span
                   id={fieldErrorId({ fieldId: `heartbeat-app-${idSuffix}` })}

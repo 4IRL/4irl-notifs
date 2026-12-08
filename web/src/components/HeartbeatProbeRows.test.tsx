@@ -9,6 +9,7 @@ import type {
   HeartbeatProbeResult,
 } from '../api/deliveryClient';
 import { strings } from '../strings';
+import { TEST_KNOWN_APPS } from '../test-known-apps';
 import { setCompactViewport } from '../test-viewport';
 import { Heartbeats } from './Heartbeats';
 import type { DestinationsLoadState } from './RoutesSection';
@@ -152,7 +153,13 @@ function buildClient(overrides: Partial<DeliveryApiClient> = {}): DeliveryApiCli
 }
 
 function renderSection(client: DeliveryApiClient) {
-  return render(<Heartbeats client={client} destinationsState={READY_DESTINATIONS} />);
+  return render(
+    <Heartbeats
+      client={client}
+      knownApps={TEST_KNOWN_APPS}
+      destinationsState={READY_DESTINATIONS}
+    />,
+  );
 }
 
 function rowOf(id: number): HTMLElement {

@@ -11,6 +11,7 @@ import type {
   HeartbeatProbeResult,
 } from '../api/deliveryClient';
 import { strings } from '../strings';
+import { TEST_KNOWN_APPS } from '../test-known-apps';
 import { Heartbeats } from './Heartbeats';
 import type { DestinationsLoadState } from './RoutesSection';
 
@@ -161,7 +162,7 @@ async function openEditor({
 }> {
   const api = buildClient({ listHeartbeats: vi.fn().mockResolvedValue([check]), ...client });
   const user = userEvent.setup();
-  render(<Heartbeats client={api} destinationsState={DESTINATIONS} />);
+  render(<Heartbeats client={api} knownApps={TEST_KNOWN_APPS} destinationsState={DESTINATIONS} />);
   await user.click(await screen.findByRole('button', { name: `Edit ${LABEL}` }));
   return { user, form: screen.getByRole('dialog', { name: `Edit ${LABEL}` }), api };
 }

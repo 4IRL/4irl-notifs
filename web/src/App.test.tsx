@@ -2642,9 +2642,9 @@ describe('App delivery refresh after Remove App and binding approval', () => {
 
     await removeUrls4irl(user);
 
-    await waitFor(() => expect(deliveryFetchCounts(deliveryClient)).toEqual([3, 2, 3, 3, 2]));
+    await waitFor(() => expect(deliveryFetchCounts(deliveryClient)).toEqual([3, 2, 3, 3, 3]));
     await settle();
-    expect(deliveryFetchCounts(deliveryClient)).toEqual([3, 2, 3, 3, 2]);
+    expect(deliveryFetchCounts(deliveryClient)).toEqual([3, 2, 3, 3, 3]);
   });
 
   it.each([400, 502])('re-requests none of the lists after a %i failure', async (status) => {
@@ -2685,9 +2685,9 @@ describe('App delivery refresh after Remove App and binding approval', () => {
 
     await removeUrls4irl(user);
 
-    await waitFor(() => expect(deliveryFetchCounts(deliveryClient)).toEqual([3, 2, 3, 3, 2]));
+    await waitFor(() => expect(deliveryFetchCounts(deliveryClient)).toEqual([3, 2, 3, 3, 3]));
     await settle();
-    expect(deliveryFetchCounts(deliveryClient)).toEqual([3, 2, 3, 3, 2]);
+    expect(deliveryFetchCounts(deliveryClient)).toEqual([3, 2, 3, 3, 3]);
     expect(personClient.listApps).toHaveBeenCalledTimes(2);
     expect(client.listUsers).toHaveBeenCalledTimes(2);
   });
@@ -4422,5 +4422,210 @@ describe('App Overview needs attention', () => {
       expect(unavailableLink()).not.toBeNull();
       expect(countLink()).toBeNull();
     });
+  });
+});
+
+describe('App heartbeat App ID select', () => {
+  const urls4irlApp = {
+    appId: 'urls4irl',
+    displayName: 'URLs4IRL',
+    description: null,
+    createdAt: '2026-07-25T10:00:00Z',
+  };
+
+  function bindingOf(appId: string) {
+    return {
+      appId,
+      githubRepository: `4IRL/${appId}`,
+      githubRepositoryId: 812345601,
+      githubOwnerId: 55,
+      workflowPath: '.github/workflows/prod-deploy.yml',
+      gitRef: 'refs/heads/main',
+      environment: 'production',
+      approvedAt: '2026-10-21T18:10:00Z',
+      registrar: null,
+      acknowledgedAt: '2026-10-21T18:10:00Z',
+      keys: [],
+    };
+  }
+
+  beforeEach(() => {
+    window.history.replaceState(null, '', '/');
+  });
+
+  afterEach(() => {
+    window.history.replaceState(null, '', '/');
+  });
+
+  async function openAddCheck({
+    deliveryClient,
+    personClient = buildFakePersonClient(),
+    appIdentitiesEnabled = false,
+  }: {
+    deliveryClient: DeliveryApiClient;
+    personClient?: PersonApiClient;
+    appIdentitiesEnabled?: boolean;
+  }) {
+    const user = userEvent.setup();
+    render(
+      <App
+        client={buildFakeClient()}
+        personClient={personClient}
+        deliveryClient={deliveryClient}
+        appsEnabled
+        destinationsEnabled
+        heartbeatsEnabled
+        appIdentitiesEnabled={appIdentitiesEnabled}
+      />,
+    );
+    await user.click(screen.getByRole('tab', { name: strings.tabHeartbeats }));
+    await screen.findByText(strings.heartbeatsEmpty);
+    await user.click(screen.getByRole('button', { name: strings.addHeartbeatAction }));
+    return user;
+  }
+
+  function appSelect(): HTMLSelectElement {
+    const form = screen.getByRole('form', { name: strings.addHeartbeatHeading });
+    return within(form).getByLabelText(strings.heartbeatAppIdLabel) as HTMLSelectElement;
+  }
+
+  function optionLabels(): string[] {
+    return within(appSelect())
+      .getAllByRole('option')
+      .map((option) => option.textContent ?? '');
+  }
+
+  it('offers the de-duplicated, sorted union of registry apps and approved bindings', async () => {
+    const deliveryClient = buildFakeDeliveryClient({
+      listIdentityBindings: vi.fn().mockResolvedValue([bindingOf('urls4irl'), bindingOf('app_1')]),
+    });
+    await openAddCheck({
+      deliveryClient,
+      personClient: buildFakePersonClient({ listApps: vi.fn().mockResolvedValue([urls4irlApp]) }),
+    });
+
+    await waitFor(() =>
+      expect(optionLabels()).toEqual([
+        strings.heartbeatAppIdPlaceholder,
+        'app_1',
+        'URLs4IRL (urls4irl)',
+      ]),
+    );
+  });
+
+  it('fetches the bindings once, even with the identities panel off', async () => {
+    const deliveryClient = buildFakeDeliveryClient({
+      listIdentityBindings: vi.fn().mockResolvedValue([bindingOf('app_1')]),
+    });
+    await openAddCheck({ deliveryClient, appIdentitiesEnabled: false });
+
+    await waitFor(() => expect(optionLabels()).toContain('app_1'));
+    expect(deliveryClient.listIdentityBindings).toHaveBeenCalledTimes(1);
+  });
+
+  it('fetches the bindings once when the identities panel is on too', async () => {
+    const deliveryClient = buildFakeDeliveryClient();
+    const user = await openAddCheck({ deliveryClient, appIdentitiesEnabled: true });
+    await user.click(screen.getByRole('tab', { name: strings.tabApps }));
+    await screen.findByText(strings.identitiesRequestsEmpty);
+
+    expect(deliveryClient.listIdentityBindings).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the registry apps with the incomplete note when the bindings load fails, and the identities banner with Retry', async () => {
+    const listIdentityBindings = vi
+      .fn()
+      .mockRejectedValueOnce(new ApiError({ status: 503, message: 'bindings down' }))
+      .mockResolvedValue([bindingOf('app_1')]);
+    const deliveryClient = buildFakeDeliveryClient({ listIdentityBindings });
+    const user = await openAddCheck({
+      deliveryClient,
+      personClient: buildFakePersonClient({ listApps: vi.fn().mockResolvedValue([urls4irlApp]) }),
+      appIdentitiesEnabled: true,
+    });
+
+    await waitFor(() =>
+      expect(optionLabels()).toEqual([strings.heartbeatAppIdPlaceholder, 'URLs4IRL (urls4irl)']),
+    );
+    expect(screen.getByText(strings.heartbeatAppIdIncomplete)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('tab', { name: strings.tabApps }));
+    expect(await screen.findByText(/bindings down/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: strings.identitiesRetry }));
+    await waitFor(() => expect(screen.queryByText(/bindings down/)).toBeNull());
+    expect(await screen.findByText(strings.identitiesRequestsEmpty)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('tab', { name: strings.tabHeartbeats }));
+    await waitFor(() => expect(optionLabels()).toContain('app_1'));
+    expect(screen.queryByText(strings.heartbeatAppIdIncomplete)).toBeNull();
+  });
+
+  it('adds an app registered on the Apps tab to the select without a reload', async () => {
+    const listApps = vi
+      .fn()
+      .mockResolvedValueOnce([])
+      .mockResolvedValue([{ ...urls4irlApp, appId: 'tasktracker', displayName: 'Task Tracker' }]);
+    const deliveryClient = buildFakeDeliveryClient();
+    const user = userEvent.setup();
+    render(
+      <App
+        client={buildFakeClient()}
+        personClient={buildFakePersonClient({ listApps })}
+        deliveryClient={deliveryClient}
+        appsEnabled
+        destinationsEnabled
+        heartbeatsEnabled
+        appIdentitiesEnabled
+      />,
+    );
+    await user.click(screen.getByRole('tab', { name: strings.tabApps }));
+    const form = within(sectionByHeading(strings.addAppHeading));
+    await user.type(form.getByLabelText(strings.appIdLabel), 'tasktracker');
+    await user.type(form.getByLabelText(strings.appDisplayNameLabel), 'Task Tracker');
+    await user.click(form.getByRole('button', { name: strings.addAppAction }));
+    await waitFor(() => expect(listApps).toHaveBeenCalledTimes(2));
+
+    await user.click(screen.getByRole('tab', { name: strings.tabHeartbeats }));
+    await screen.findByText(strings.heartbeatsEmpty);
+    await user.click(screen.getByRole('button', { name: strings.addHeartbeatAction }));
+
+    expect(optionLabels()).toContain('Task Tracker (tasktracker)');
+  });
+
+  it('refreshes the select when an identity request is approved on the Apps tab', async () => {
+    const deliveryClient = buildFakeDeliveryClient({
+      listIdentityRequests: vi.fn().mockResolvedValue([
+        {
+          id: 1,
+          kind: 'app' as const,
+          appId: 'app_1',
+          githubRepository: '4IRL/app_1',
+          githubRepositoryId: 812345601,
+          workflowPath: '.github/workflows/prod-deploy.yml',
+          gitRef: 'refs/heads/main',
+          environment: 'production',
+          githubRunId: '14022',
+          status: 'pending' as const,
+          createdAt: '2026-10-21T18:04:00Z',
+          updatedAt: '2026-10-21T18:04:00Z',
+        },
+      ]),
+      approveIdentityRequest: vi.fn().mockResolvedValue(bindingOf('app_1')),
+      listIdentityBindings: vi
+        .fn()
+        .mockResolvedValueOnce([])
+        .mockResolvedValue([bindingOf('app_1')]),
+    });
+    const user = await openAddCheck({ deliveryClient, appIdentitiesEnabled: true });
+    expect(optionLabels()).not.toContain('app_1');
+
+    await user.click(screen.getByRole('tab', { name: strings.tabApps }));
+    await user.click(
+      await screen.findByRole('button', { name: 'Approve identity request for app_1' }),
+    );
+    await waitFor(() => expect(deliveryClient.approveIdentityRequest).toHaveBeenCalledTimes(1));
+    await user.click(screen.getByRole('tab', { name: strings.tabHeartbeats }));
+
+    await waitFor(() => expect(optionLabels()).toContain('app_1'));
   });
 });

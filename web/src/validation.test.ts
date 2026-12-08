@@ -7,7 +7,6 @@ import {
   isValidChannel,
   isValidDestinationName,
   isValidEmail,
-  isValidHeartbeatAppId,
   isValidHeartbeatName,
   isValidNtfyTopic,
   isValidRouteAppPattern,
@@ -59,8 +58,7 @@ describe('heartbeat id validators', () => {
     ['_x', false],
     ['has-dash', false],
     ['', false],
-  ])('isValidHeartbeatAppId and isValidHeartbeatName agree on %j === %s', (value, expected) => {
-    expect(isValidHeartbeatAppId(value)).toBe(expected);
+  ])('isValidHeartbeatName on %j === %s', (value, expected) => {
     expect(isValidHeartbeatName(value)).toBe(expected);
   });
 });

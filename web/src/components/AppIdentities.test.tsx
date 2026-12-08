@@ -13,7 +13,7 @@ import type {
 import { strings } from '../strings';
 import { useTimeZone } from '../test-timezone';
 import { setCompactViewport } from '../test-viewport';
-import { AppIdentities } from './AppIdentities';
+import { AppIdentitiesHarness } from '../test-app-identities';
 
 afterEach(() => {
   cleanup();
@@ -132,7 +132,7 @@ function buildClient(overrides: Partial<DeliveryApiClient> = {}): DeliveryApiCli
 }
 
 function renderSection(client: DeliveryApiClient) {
-  return render(<AppIdentities client={client} />);
+  return render(<AppIdentitiesHarness client={client} />);
 }
 
 function button(name: string): HTMLElement {
@@ -1219,6 +1219,12 @@ describe('AppIdentities focus ownership and quiet reloads', () => {
     renderSection(
       buildClient({
         listIdentityRequests,
+        // The bindings reload is independent of the failing requests reload and, like a real
+        // server, lists the approved app.
+        listIdentityBindings: vi
+          .fn()
+          .mockResolvedValueOnce([])
+          .mockResolvedValue([buildBinding({ appId: 'app_1' })]),
         approveIdentityRequest: vi.fn().mockResolvedValue(buildBinding({ appId: 'app_1' })),
       }),
     );
@@ -1440,12 +1446,12 @@ describe('AppIdentities times in a non-UTC zone', () => {
 describe('AppIdentities refresh signal and approval callback', () => {
   it('loads once on mount and reloads exactly once more when the signal changes', async () => {
     const client = buildClient();
-    const { rerender } = render(<AppIdentities client={client} refreshSignal={0} />);
+    const { rerender } = render(<AppIdentitiesHarness client={client} refreshSignal={0} />);
     await screen.findByText(strings.identitiesRequestsEmpty);
     expect(client.listIdentityRequests).toHaveBeenCalledTimes(1);
     expect(client.listIdentityBindings).toHaveBeenCalledTimes(1);
 
-    rerender(<AppIdentities client={client} refreshSignal={1} />);
+    rerender(<AppIdentitiesHarness client={client} refreshSignal={1} />);
 
     await waitFor(() => expect(client.listIdentityRequests).toHaveBeenCalledTimes(2));
     expect(client.listIdentityBindings).toHaveBeenCalledTimes(2);
@@ -1455,7 +1461,7 @@ describe('AppIdentities refresh signal and approval callback', () => {
     const user = userEvent.setup();
     const onBindingApproved = vi.fn();
     render(
-      <AppIdentities
+      <AppIdentitiesHarness
         client={buildClient({
           listIdentityRequests: vi.fn().mockResolvedValue([REQUEST_1]),
           approveIdentityRequest: vi.fn().mockResolvedValue(buildBinding({ appId: 'app_1' })),
@@ -1474,7 +1480,7 @@ describe('AppIdentities refresh signal and approval callback', () => {
     const user = userEvent.setup();
     const onBindingApproved = vi.fn();
     render(
-      <AppIdentities
+      <AppIdentitiesHarness
         client={buildClient({
           listIdentityRequests: vi.fn().mockResolvedValue([REQUEST_1]),
           approveIdentityRequest: vi

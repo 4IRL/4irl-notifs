@@ -10,6 +10,7 @@ import {
   expectDialogInViewport,
   expectNoPageOverflow,
   expectTouchTarget,
+  heartbeatAppBindings,
   heartbeatWire,
   identityBindingWire,
   personalDestinationWire,
@@ -2080,7 +2081,7 @@ test.describe('admin UI task tabs', () => {
 
   test('heartbeats: Add check works without destinations', async ({ page }) => {
     // No destinations seeded: Add check is enabled and saves with none.
-    const mock = await mockDelivery(page);
+    const mock = await mockDelivery(page, { identityBindings: heartbeatAppBindings() });
     await page.goto('/#heartbeats');
     const section = page.getByRole('region', { name: 'Heartbeats' });
     await expect(section.getByText('No heartbeat checks yet.')).toBeVisible();
@@ -2091,9 +2092,9 @@ test.describe('admin UI task tabs', () => {
     const form = section.getByRole('form', { name: 'Add check' });
     await expect(form.getByText(/^No destinations are registered yet\./)).toBeVisible();
     // The registry is empty, so the warning stays hidden (region still mounted).
-    await expect(form.getByRole('status')).toBeAttached();
-    await expect(form.getByRole('status')).toBeHidden();
-    await form.getByLabel('App ID').fill('minecrafting');
+    await expect(form.locator('#heartbeat-destinations-new-warning')).toBeAttached();
+    await expect(form.locator('#heartbeat-destinations-new-warning')).toBeHidden();
+    await form.getByLabel('App ID').selectOption('minecrafting');
     await form.getByLabel('Check name').fill('daily_report');
     await form.getByRole('button', { name: 'Add check', exact: true }).click();
 
@@ -2121,7 +2122,7 @@ test.describe('admin UI task tabs', () => {
     const section = page.getByRole('region', { name: 'Heartbeats' });
     await section.getByRole('button', { name: 'Add check', exact: true }).click();
     const form = section.getByRole('form', { name: 'Add check' });
-    const warning = form.getByRole('status');
+    const warning = form.locator('#heartbeat-destinations-new-warning');
 
     // Pristine: the region is present but empty.
     await expect(warning).toBeAttached();
@@ -2179,6 +2180,7 @@ test.describe('admin UI task tabs', () => {
         destinationWire({ name: 'ops_discord', type: 'discord', enabled: false }),
       ],
       heartbeats: [heartbeatWire({ id: 1, name: 'nightly_backup' })],
+      identityBindings: heartbeatAppBindings(),
     });
 
     await page.goto('/#heartbeats');
@@ -2197,19 +2199,17 @@ test.describe('admin UI task tabs', () => {
     await expect(form.locator('label', { hasText: 'ops_discord' })).toContainText('(disabled)');
 
     // The no-destination warning region is mounted but hidden on the pristine form.
-    const warning = form.getByRole('status');
+    const warning = form.locator('#heartbeat-destinations-new-warning');
     await expect(warning).toBeAttached();
     await expect(warning).toBeHidden();
 
-    // Submit-time validation: a bad app id blocks, nothing is sent while it fails.
-    await form.getByLabel('App ID').fill('Bad App!');
+    // Submit-time validation: no app chosen blocks, nothing is sent while it fails.
     await form.getByLabel('Check name').fill('daily_report');
     await form.getByRole('button', { name: 'Add check', exact: true }).click();
     await expect(
-      form.locator('.destination-form__field-error', {
-        hasText: 'App ID must be lowercase letters, digits or underscores',
-      }),
+      form.locator('.destination-form__field-error', { hasText: 'Choose an app' }),
     ).toBeVisible();
+    await expect(form.getByLabel('App ID')).toBeFocused();
     expect(mock.mutations).toEqual([]);
     // The blocked attempt with nothing ticked shows the warning; ticking hook1 clears it.
     await expect(warning).toHaveText(NO_DESTINATION_WARNING);
@@ -2217,13 +2217,13 @@ test.describe('admin UI task tabs', () => {
     await expect(warning).toBeHidden();
 
     // A duplicate surfaces the server's message and keeps the form open.
-    await form.getByLabel('App ID').fill('urls4irl');
+    await form.getByLabel('App ID').selectOption('urls4irl');
     await form.getByLabel('Check name').fill('nightly_backup');
     await form.getByRole('checkbox', { name: /^hook1/ }).check();
     await form.getByRole('button', { name: 'Add check', exact: true }).click();
     await expect(form.getByRole('alert')).toHaveText('check already exists');
 
-    await form.getByLabel('App ID').fill('minecrafting');
+    await form.getByLabel('App ID').selectOption('minecrafting');
     await form.getByLabel('Check name').fill('daily_report');
     await form.getByRole('button', { name: 'Add check', exact: true }).click();
 
@@ -2539,6 +2539,7 @@ test.describe('admin UI task tabs', () => {
     page,
   }) => {
     const mock = await mockDelivery(page, {
+      identityBindings: heartbeatAppBindings(),
       heartbeats: [
         heartbeatWire({ id: 1, name: 'nightly_backup' }),
         heartbeatWire({

@@ -20,6 +20,9 @@ import type {
 } from './api/personClient';
 import type { DeliveryApiClient } from './api/deliveryClient';
 import type { HeldCounts } from './heldCounts';
+import { buildKnownApps } from './knownApps';
+import type { KnownAppsSourceStatus } from './knownApps';
+import { useBindings } from './hooks/useBindings';
 import { useDestinations } from './hooks/useDestinations';
 import { useReadiness } from './hooks/useReadiness';
 import { useLatestRequest } from './hooks/useLatestRequest';
@@ -312,12 +315,53 @@ function App({
     void refreshHeld();
   }, [gateOpen, refreshHeld]);
 
+  // The approved bindings, owned here so the identities panel and the heartbeat App ID select
+  // share one fetch. It runs whenever either needs it, regardless of the other's flag.
+  const bindingsEnabled =
+    deliveryClient !== undefined && (appIdentitiesEnabled || heartbeatsSectionEnabled);
+  const bindingsStore = useBindings({ client: deliveryClient, enabled: bindingsEnabled });
+  const reloadBindings = bindingsStore.reload;
+
   // Every registry mutation refreshes apps and held counts together (held messages are deleted
   // with their app). The held re-fetch starts first so heldRefreshing is true before listApps settles.
+  // Bindings reload too, so the heartbeat App ID select follows an added or removed app.
   const refreshAppsAndHeld = useCallback((): Promise<void> => {
     startHeldRefresh();
+    void reloadBindings({ quiet: true });
     return refreshApps();
-  }, [startHeldRefresh, refreshApps]);
+  }, [startHeldRefresh, refreshApps, reloadBindings]);
+
+  // The heartbeat App ID select's options: the union of registry apps and approved bindings.
+  let appsSourceStatus: KnownAppsSourceStatus = 'ok';
+  if (!appsSectionEnabled) {
+    appsSourceStatus = 'disabled';
+  } else if (appsLoading) {
+    appsSourceStatus = 'loading';
+  } else if (appsError !== null) {
+    appsSourceStatus = 'error';
+  }
+  let bindingsSourceStatus: KnownAppsSourceStatus = 'ok';
+  if (!bindingsEnabled) {
+    bindingsSourceStatus = 'disabled';
+  } else if (bindingsStore.loading) {
+    bindingsSourceStatus = 'loading';
+  } else if (bindingsStore.error !== null) {
+    bindingsSourceStatus = 'error';
+  }
+  const knownApps = useMemo(
+    () =>
+      buildKnownApps({
+        apps,
+        appsStatus: appsSourceStatus,
+        bindings: bindingsStore.bindings,
+        bindingsStatus: bindingsSourceStatus,
+      }),
+    [apps, appsSourceStatus, bindingsStore.bindings, bindingsSourceStatus],
+  );
+  const reloadKnownApps = useCallback(() => {
+    void refreshApps();
+    void reloadBindings({ quiet: true });
+  }, [refreshApps, reloadBindings]);
 
   // The one shared destinations load for Routing (Destinations, Routes) and Heartbeats; it starts
   // once either tab is first visited and reloads when an app removal may have cascaded. Overview
@@ -808,6 +852,7 @@ function App({
                     {appIdentitiesEnabled && (
                       <AppIdentities
                         client={deliveryClient}
+                        bindingsStore={bindingsStore}
                         refreshSignal={appRemovedSignal}
                         onBindingApproved={() => {
                           void refreshAppsAndHeld();
@@ -913,6 +958,8 @@ function App({
                       client={deliveryClient}
                       destinationsState={destinations.state}
                       refreshSignal={appRemovedSignal}
+                      knownApps={knownApps}
+                      reloadKnownApps={reloadKnownApps}
                     />
                   </>
                 ),

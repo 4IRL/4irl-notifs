@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { DestinationSummary, HeartbeatCheck, RouteSummary } from '../api/deliveryClient';
 import { strings } from '../strings';
+import { TEST_KNOWN_APPS } from '../test-known-apps';
 import { AddAppForm } from './AddAppForm';
 import { AddDestinationForm } from './AddDestinationForm';
 import { AppCombobox } from './AppCombobox';
@@ -50,6 +51,7 @@ describe('HeartbeatForm add', () => {
       <HeartbeatForm
         destinations={DESTINATIONS}
         destinationsReady
+        knownApps={TEST_KNOWN_APPS}
         onSubmit={onSubmit}
         onClose={vi.fn()}
       />,
@@ -57,29 +59,24 @@ describe('HeartbeatForm add', () => {
     return { onSubmit };
   }
 
-  it('lowercases app id and check name as typed and sets the keyboard attributes', () => {
+  it('lowercases the check name as typed and sets the keyboard attributes', () => {
     renderAdd();
-    const app = screen.getByLabelText(strings.heartbeatAppIdLabel);
     const name = screen.getByLabelText(strings.heartbeatNameLabel);
-    fireEvent.change(app, { target: { value: 'MyApp' } });
     fireEvent.change(name, { target: { value: 'Site' } });
-    expect(app).toHaveValue('myapp');
     expect(name).toHaveValue('site');
-    expectLowercaseAttributes(app);
     expectLowercaseAttributes(name);
   });
 
-  it('submits the lowercased value when Save is pressed mid-composition', async () => {
+  it('submits the lowercased name when Save is pressed mid-composition', async () => {
     const { onSubmit } = renderAdd();
     const app = screen.getByLabelText(strings.heartbeatAppIdLabel);
     const name = screen.getByLabelText(strings.heartbeatNameLabel);
-    typeMidComposition({ input: app, value: 'MyApp' });
+    fireEvent.change(app, { target: { value: 'zqapp' } });
     typeMidComposition({ input: name, value: 'Site' });
     fireEvent.click(screen.getByRole('checkbox', { name: /^ops_discord/ }));
     fireEvent.submit(app.closest('form') as HTMLFormElement);
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
-    expect(onSubmit.mock.calls[0][0]).toMatchObject({ appId: 'myapp', name: 'site' });
-    expect(app).toHaveValue('myapp');
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({ appId: 'zqapp', name: 'site' });
     expect(name).toHaveValue('site');
   });
 });
