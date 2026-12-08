@@ -70,6 +70,14 @@ type ServiceConfig struct {
 	// request made when an outside-probe opt-in is saved. Nil is allowed: an opt-in that needs the
 	// request is then refused (fail closed), and everything else is unaffected.
 	ProbeClient *http.Client
+	// Apps decides whether an app is known when an operator creates a check. Nil denies every
+	// admin create with ErrAppLookupUnavailable (fail closed).
+	Apps AppLookup
+}
+
+// AppLookup reports whether an app is known (registered or approved).
+type AppLookup interface {
+	Exists(ctx context.Context, appID string) (bool, error)
 }
 
 // Service is the heartbeat use-case layer: check CRUD, pause and resume, pings,
@@ -88,6 +96,8 @@ type Service struct {
 	logThrottle *logthrottle.Throttle
 	// probeClient makes the Access test request of an outside-probe opt-in; nil refuses the opt-in.
 	probeClient *http.Client
+	// apps is ServiceConfig.Apps; nil denies admin creates.
+	apps AppLookup
 }
 
 // Deliverable reports whether destination can deliver under this service's
@@ -114,6 +124,7 @@ func NewService(config ServiceConfig) *Service {
 		supportedTypes: make(map[string]bool, len(config.SupportedTypes)),
 		logThrottle:    logthrottle.New(heldAlertWarnInterval),
 		probeClient:    config.ProbeClient,
+		apps:           config.Apps,
 	}
 	for destinationType, supported := range config.SupportedTypes {
 		service.supportedTypes[destinationType] = supported
@@ -140,6 +151,9 @@ func (service *Service) Create(ctx context.Context, check NewCheck) (StoredCheck
 	if validateErr := ValidateNewCheck(check); validateErr != nil {
 		return StoredCheck{}, validateErr
 	}
+	if knownErr := service.requireKnownApp(ctx, check.AppID); knownErr != nil {
+		return StoredCheck{}, knownErr
+	}
 	if check.Probe != nil && check.Probe.External {
 		if refuseErr := service.refuseAccessGatedURL(
 			ctx, check.Probe.URL, check.Probe.TimeoutSeconds, "app_id", check.AppID); refuseErr != nil {
@@ -147,6 +161,29 @@ func (service *Service) Create(ctx context.Context, check NewCheck) (StoredCheck
 		}
 	}
 	return service.store.Create(ctx, check, service.now())
+}
+
+// requireKnownApp fails closed: nil lookup or a lookup error is ErrAppLookupUnavailable, a clean
+// "no" is ErrUnknownApp. A cancelled request context returns context.Canceled unwrapped, unlogged.
+func (service *Service) requireKnownApp(ctx context.Context, appID string) error {
+	if service.apps == nil {
+		service.logger.Error("heartbeat app lookup not configured; refusing create",
+			"step", "app_lookup", "app_id", appID)
+		return ErrAppLookupUnavailable
+	}
+	known, lookupErr := service.apps.Exists(ctx, appID)
+	if lookupErr != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
+		service.logger.Error("heartbeat app lookup failed; refusing create",
+			"step", "app_lookup", "app_id", appID, "error", lookupErr)
+		return ErrAppLookupUnavailable
+	}
+	if !known {
+		return ErrUnknownApp
+	}
+	return nil
 }
 
 // Get returns the check with that id, or ErrCheckNotFound.

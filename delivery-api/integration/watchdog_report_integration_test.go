@@ -163,6 +163,8 @@ func TestWatchdogReportPingsOpsHeartbeat(testInstance *testing.T) {
 	registerWatchdogRowCleanup(testInstance)
 	psql(testInstance, "DELETE FROM watchdog_report")
 	deleteExistingWatchdogOpsCheck(testInstance)
+	// The admin create refuses an app that is neither registered nor approved.
+	seedHeartbeatAppBinding(testInstance, watchdogOpsAppID)
 
 	suffix := randomSuffix(testInstance)
 	destinationName := "itest_" + suffix

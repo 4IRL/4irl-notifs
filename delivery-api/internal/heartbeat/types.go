@@ -160,6 +160,10 @@ var (
 	ErrCheckExists = errors.New("heartbeat check already exists")
 	// ErrProbeCheckPing means a push ping targeted a probe check.
 	ErrProbeCheckPing = errors.New("heartbeat: push ping on a probe check")
+	// ErrUnknownApp means an admin create named an app that is neither registered nor approved.
+	ErrUnknownApp = errors.New("heartbeat: unknown app")
+	// ErrAppLookupUnavailable means the known-app lookup is missing or failed, so the create is refused.
+	ErrAppLookupUnavailable = errors.New("heartbeat: app lookup unavailable")
 )
 
 // ValidationError reports a request field that failed validation. Message is

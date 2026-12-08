@@ -199,6 +199,7 @@ func startHeartbeatStack(testInstance *testing.T) *heartbeatStack {
 		service: heartbeat.NewService(heartbeat.ServiceConfig{
 			Store: store, Messages: messageService, Now: clock.Now, Logger: logger,
 			SupportedTypes: map[string]bool{registry.TypeWebhook: true},
+			Apps:           allKnownApps{},
 		}),
 		store:    store,
 		messages: messageService,
@@ -465,6 +466,7 @@ func TestRetryAfterATransientSubmitFailureDeliversEachDestinationExactlyOnce(tes
 	service := heartbeat.NewService(heartbeat.ServiceConfig{
 		Store: stack.store, Messages: flaky, Now: stack.clock.Now, Logger: slog.New(slog.DiscardHandler),
 		SupportedTypes: map[string]bool{registry.TypeWebhook: true},
+		Apps:           allKnownApps{},
 	})
 
 	if _, createErr := service.Create(stack.ctx, heartbeat.NewCheck{

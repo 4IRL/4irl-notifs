@@ -42,6 +42,9 @@ const (
 // test's own generated app_id.
 var heartbeatAppPattern = regexp.MustCompile(`^ithb_[0-9a-f]{16}$`)
 
+// seededAppPattern is the app id grammar the SQL in seedHeartbeatAppBinding may interpolate.
+var seededAppPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_]{0,62}$`)
+
 type checkDestinationJSON struct {
 	Name    string `json:"name"`
 	Type    string `json:"type"`
@@ -119,11 +122,38 @@ func cleanupHeartbeatCheck(testInstance *testing.T, checkID int64) {
 	})
 }
 
-// registerHeartbeatMessagesCleanup deletes every alert message of the test's own
+// seedHeartbeatAppBinding approves appID by inserting a synthetic binding, because the admin create
+// refuses an app that is neither registered nor approved. The binding's unique workflow identity
+// embeds the app id; the cleanup (registered before the check cleanups, so it runs after them) removes it.
+func seedHeartbeatAppBinding(testInstance *testing.T, appID string) {
+	testInstance.Helper()
+	if !seededAppPattern.MatchString(appID) {
+		testInstance.Fatalf("refusing to bind malformed app_id %q", appID)
+	}
+	if heartbeatAppPattern.MatchString(appID) {
+		// The harness binding is the one the later key exchanges expect; its cleanup unbinds the app.
+		appKeyFor(testInstance, appID)
+		return
+	}
+	// A binding the stack already holds for this app is left alone and not removed afterwards.
+	if existing := psql(testInstance, fmt.Sprintf("select count(*) from app_bindings where app_id = '%s'", appID)); existing != "0" {
+		return
+	}
+	psql(testInstance, fmt.Sprintf("insert into app_bindings (app_id, github_repository, github_repository_id, "+
+		"github_owner_id, workflow_path, git_ref, environment, approved_at, acknowledged_at) "+
+		"values ('%[1]s', 'itest/%[1]s', 987654321, 987654321, '.github/workflows/%[1]s.yml', 'refs/heads/main', null, now(), now())",
+		appID))
+	testInstance.Cleanup(func() {
+		psql(testInstance, fmt.Sprintf("delete from app_bindings where app_id = '%s'", appID))
+	})
+}
+
+// registerHeartbeatMessagesCleanup seeds the app's binding and deletes every alert message of the test's own
 // app (its deliveries and attempts cascade). Register it before the destination
 // so (LIFO) it runs after the destination and check cleanups.
 func registerHeartbeatMessagesCleanup(testInstance *testing.T, appID string) {
 	testInstance.Helper()
+	seedHeartbeatAppBinding(testInstance, appID)
 	testInstance.Cleanup(func() {
 		if !heartbeatAppPattern.MatchString(appID) {
 			testInstance.Errorf("cleanup: refusing to delete messages for malformed app_id %q", appID)
@@ -321,6 +351,26 @@ func TestHeartbeatCheckAcceptsZeroDestinations(testInstance *testing.T) {
 	requireStatus(testInstance, "PATCH destinations []", status, http.StatusOK, body)
 	if got := getCheck(testInstance, created.Check.ID); got.Destinations == nil || len(got.Destinations) != 0 {
 		testInstance.Fatalf("destinations after PATCH [] = %#v, want an empty array", got.Destinations)
+	}
+}
+
+// TestHeartbeatCreateRefusesUnknownApp: an app that is neither registered nor approved is refused
+// with 400 "unknown app" and no check row is created.
+func TestHeartbeatCreateRefusesUnknownApp(testInstance *testing.T) {
+	waitForReady(testInstance)
+
+	appID := heartbeatAppPrefix + randomSuffix(testInstance)
+	if !heartbeatAppPattern.MatchString(appID) {
+		testInstance.Fatalf("malformed generated app_id %q", appID)
+	}
+	status, body := adminRequest(testInstance, http.MethodPost, heartbeatsAdminPath, map[string]any{
+		"app_id": appID, "name": heartbeatCheckName, "period_seconds": 3600, "grace_seconds": 3600,
+		"destinations": []string{},
+	})
+	requireStatus(testInstance, "POST heartbeat check for an unknown app", status, http.StatusBadRequest, body)
+	requireErrorMessage(testInstance, "unknown app", body, "unknown app")
+	if got := psql(testInstance, fmt.Sprintf("select count(*) from heartbeat_checks where app_id = '%s'", appID)); got != "0" {
+		testInstance.Fatalf("an unknown-app refusal created %s check rows", got)
 	}
 }
 

@@ -240,6 +240,7 @@ func newServiceStartedAt(t *testing.T, store *fakeStore, messages *fakeMessages,
 		Now:            clock.Now,
 		Logger:         slog.New(slog.NewTextHandler(logs, nil)),
 		SupportedTypes: map[string]bool{registry.TypeNtfy: true},
+		Apps:           &fakeApps{known: true},
 	})
 	return service, clock, logs
 }
