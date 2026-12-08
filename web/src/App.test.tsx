@@ -838,13 +838,10 @@ describe('App', () => {
     await userEvent.type(form.getByLabelText(strings.appDisplayNameLabel), 'Task Tracker');
     await userEvent.click(form.getByRole('button', { name: strings.addAppAction }));
 
-    await waitFor(() =>
-      expect(personClient.createApp).toHaveBeenCalledWith({
-        appId: 'tasktracker',
-        displayName: 'Task Tracker',
-        description: undefined,
-      }),
-    );
+    await waitFor(() => expect(personClient.createApp).toHaveBeenCalledTimes(1));
+    const createArg = vi.mocked(personClient.createApp).mock.calls[0][0];
+    expect(createArg).toEqual({ appId: 'tasktracker', displayName: 'Task Tracker' });
+    expect(createArg).not.toHaveProperty('description');
     expect(client.provisionApp).toHaveBeenCalledWith({ appId: 'tasktracker' });
     expect(vi.mocked(client.provisionApp).mock.invocationCallOrder[0]).toBeLessThan(
       vi.mocked(personClient.createApp).mock.invocationCallOrder[0],
@@ -898,11 +895,9 @@ describe('App', () => {
     await waitFor(() =>
       expect(vi.mocked(personClient.listApps).mock.calls.length).toBe(listAppsCallsBefore + 1),
     );
-    expect(personClient.updateApp).toHaveBeenCalledWith({
-      appId: 'tasktracker',
-      displayName: 'Task Tracker',
-      description: undefined,
-    });
+    const updateArg = vi.mocked(personClient.updateApp).mock.calls[0][0];
+    expect(updateArg).toEqual({ appId: 'tasktracker', displayName: 'Task Tracker' });
+    expect(updateArg).not.toHaveProperty('description');
     expect(client.provisionApp).toHaveBeenCalledWith({ appId: 'tasktracker' });
     const addSection = screen
       .getByRole('heading', { name: strings.addAppHeading })
@@ -2071,7 +2066,7 @@ describe('App tabs', () => {
   });
 
   describe('App identities section', () => {
-    it('mounts first on the Apps tab, before Add app, and loads on the first Apps visit', async () => {
+    it('mounts after Add app on the Apps tab, and loads on the first Apps visit', async () => {
       const user = userEvent.setup();
       const deliveryClient = buildFakeDeliveryClient();
       render(
@@ -2090,8 +2085,9 @@ describe('App tabs', () => {
       const addApp = await screen.findByRole('heading', { name: strings.addAppHeading });
 
       expect(
-        identities.compareDocumentPosition(addApp) & Node.DOCUMENT_POSITION_FOLLOWING,
+        addApp.compareDocumentPosition(identities) & Node.DOCUMENT_POSITION_FOLLOWING,
       ).toBeTruthy();
+      expect(addApp.closest('.app__forms')).toBeNull();
       expect(await screen.findByText(strings.identitiesRequestsEmpty)).toBeInTheDocument();
       // One from the Overview attention list (the landing), one from the Apps section.
       expect(deliveryClient.listIdentityRequests).toHaveBeenCalledTimes(2);
@@ -3698,6 +3694,46 @@ describe('App app display names context', () => {
 
     const label = (await chip()).closest('.users-table__chip');
     await waitFor(() => expect(label).toHaveTextContent('URLs4IRL urls4irl'));
+  });
+
+  it('puts the provision form before the users table on the People tab, outside .app__forms', async () => {
+    render(
+      <App
+        client={buildFakeClient({ listUsers: vi.fn().mockResolvedValue(USERS) })}
+        personClient={buildFakePersonClient({
+          listApps: vi.fn().mockResolvedValue(appRows('URLs4IRL')),
+        })}
+        appsEnabled
+        deliveryClient={buildFakeDeliveryClient()}
+        personalDestinationsEnabled
+      />,
+    );
+
+    await userEvent.click(screen.getByRole('tab', { name: strings.tabPeople }));
+    const provision = await screen.findByRole('heading', { name: strings.provisionHeading });
+    const users = await screen.findByRole('heading', { name: strings.usersHeading });
+    expect(
+      provision.compareDocumentPosition(users) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(provision.closest('.app__forms')).toBeNull();
+  });
+
+  it('keeps Provision and Add an app inside one .app__forms on the legacy page (no tabs)', async () => {
+    render(
+      <App
+        client={buildFakeClient({ listUsers: vi.fn().mockResolvedValue(USERS) })}
+        personClient={buildFakePersonClient({
+          listApps: vi.fn().mockResolvedValue(appRows('URLs4IRL')),
+        })}
+        appsEnabled
+      />,
+    );
+
+    const provision = await screen.findByRole('heading', { name: strings.provisionHeading });
+    const addApp = await screen.findByRole('heading', { name: strings.addAppHeading });
+    const wrapper = provision.closest('.app__forms');
+    expect(wrapper !== null).toBe(true);
+    expect(wrapper === addApp.closest('.app__forms')).toBe(true);
   });
 
   it('supplies names to the user chips and the personal destination badges on the People tab (tab layout)', async () => {

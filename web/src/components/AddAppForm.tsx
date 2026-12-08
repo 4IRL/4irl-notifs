@@ -25,12 +25,17 @@ export type AddAppResult = ProvisionAppResult & { alreadyRegistered?: boolean };
  */
 export function AddAppForm({ onAddApp }: AddAppFormProps) {
   const [rawAppId, setAppId] = useState('');
-  const appIdInput = useLowercaseInput({ setValue: setAppId });
   const [displayName, setDisplayName] = useState('');
-  const [description, setDescription] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [result, setResult] = useState<AddAppResult | null>(null);
+  // Editing a field again dismisses the previous success (the status region stays mounted, emptied).
+  const appIdInput = useLowercaseInput({
+    setValue: (value: string) => {
+      setAppId(value);
+      setResult(null);
+    },
+  });
 
   function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -53,12 +58,7 @@ export function AddAppForm({ onAddApp }: AddAppFormProps) {
 
     setError(null);
     setIsSubmitting(true);
-    const trimmedDescription = description.trim();
-    onAddApp({
-      appId,
-      displayName: displayName.trim(),
-      description: trimmedDescription === '' ? undefined : trimmedDescription,
-    })
+    onAddApp({ appId, displayName: displayName.trim() })
       .then((provisionResult) => {
         setResult(provisionResult);
       })
@@ -72,38 +72,36 @@ export function AddAppForm({ onAddApp }: AddAppFormProps) {
   }
 
   return (
-    <section className="add-app-form">
-      <h2>{strings.addAppHeading}</h2>
+    <section className="add-app-form" aria-labelledby="add-app-heading">
+      <h2 id="add-app-heading">{strings.addAppHeading}</h2>
       <form onSubmit={handleSubmit}>
-        <label htmlFor="add-app-id">{strings.appIdLabel}</label>
-        <input
-          id="add-app-id"
-          type="text"
-          placeholder={strings.appIdPlaceholder}
-          value={rawAppId}
-          autoCapitalize="none"
-          autoCorrect="off"
-          spellCheck={false}
-          {...appIdInput}
-        />
+        <div className="add-app-form__field">
+          <label htmlFor="add-app-id">{strings.appIdLabel}</label>
+          <input
+            id="add-app-id"
+            type="text"
+            placeholder={strings.appIdPlaceholder}
+            value={rawAppId}
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            {...appIdInput}
+          />
+        </div>
 
-        <label htmlFor="add-app-display-name">{strings.appDisplayNameLabel}</label>
-        <input
-          id="add-app-display-name"
-          type="text"
-          placeholder={strings.appDisplayNamePlaceholder}
-          value={displayName}
-          onChange={(event) => setDisplayName(event.target.value)}
-        />
-
-        <label htmlFor="add-app-description">{strings.appDescriptionLabel}</label>
-        <input
-          id="add-app-description"
-          type="text"
-          placeholder={strings.appDescriptionPlaceholder}
-          value={description}
-          onChange={(event) => setDescription(event.target.value)}
-        />
+        <div className="add-app-form__field">
+          <label htmlFor="add-app-display-name">{strings.appDisplayNameLabel}</label>
+          <input
+            id="add-app-display-name"
+            type="text"
+            placeholder={strings.appDisplayNamePlaceholder}
+            value={displayName}
+            onChange={(event) => {
+              setDisplayName(event.target.value);
+              setResult(null);
+            }}
+          />
+        </div>
 
         <button type="submit" disabled={isSubmitting}>
           {isSubmitting ? strings.addingApp : strings.addAppAction}

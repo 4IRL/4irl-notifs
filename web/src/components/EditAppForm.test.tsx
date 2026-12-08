@@ -41,19 +41,20 @@ function renderForm(overrides: Partial<ComponentProps<typeof EditAppForm>> = {})
 }
 
 describe('EditAppForm', () => {
-  it('saves edited metadata, clearing an emptied description to null', async () => {
+  it('saves only the display name: the payload has no description key', async () => {
     const user = userEvent.setup();
     const { onUpdateApp } = renderForm();
 
-    const description = screen.getByLabelText(strings.appDescriptionLabel);
-    await user.clear(description);
+    expect(screen.queryByLabelText('Description')).not.toBeInTheDocument();
+    const name = screen.getByLabelText(strings.appDisplayNameLabel);
+    await user.clear(name);
+    await user.type(name, '  Renamed  ');
     await user.click(screen.getByRole('button', { name: strings.saveAction }));
 
-    expect(onUpdateApp).toHaveBeenCalledWith({
-      appId: 'urls4irl',
-      displayName: 'URLs4IRL',
-      description: null,
-    });
+    expect(onUpdateApp).toHaveBeenCalledTimes(1);
+    const payload = vi.mocked(onUpdateApp).mock.calls[0][0];
+    expect(payload).toEqual({ appId: 'urls4irl', displayName: 'Renamed' });
+    expect(payload).not.toHaveProperty('description');
   });
 
   it('rejects an empty display name without calling onUpdateApp', async () => {
@@ -130,15 +131,12 @@ describe('EditAppForm', () => {
     expect(screen.getByRole('status')).toBeEmptyDOMElement();
   });
 
-  it('treats whitespace-only and empty-description differences as untouched', async () => {
+  it('treats whitespace-only display-name differences as untouched', async () => {
     const user = userEvent.setup();
     const onDirtyChange = vi.fn();
-    const { onUpdateApp, onClose } = renderForm({
-      app: { ...app, description: null },
-      onDirtyChange,
-    });
+    const { onUpdateApp, onClose } = renderForm({ onDirtyChange });
 
-    await user.type(screen.getByLabelText(strings.appDescriptionLabel), '   ');
+    await user.type(screen.getByLabelText(strings.appDisplayNameLabel), '   ');
     await user.click(screen.getByRole('button', { name: strings.saveAction }));
 
     expect(onDirtyChange).not.toHaveBeenCalledWith(true);

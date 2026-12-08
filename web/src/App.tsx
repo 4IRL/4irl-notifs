@@ -594,7 +594,7 @@ function App({
   // after the mint is prefixed so the operator knows the mint happened; a
   // retry mints one more token (earlier ones live until Revoke & re-mint).
   const handleAddApp = useCallback(
-    async ({ appId, displayName, description }: CreateAppParams): Promise<AddAppResult> => {
+    async ({ appId, displayName }: CreateAppParams): Promise<AddAppResult> => {
       if (personClient === undefined) {
         throw new Error('person service not configured');
       }
@@ -610,14 +610,14 @@ function App({
       let alreadyRegistered = false;
       try {
         try {
-          await personClient.createApp({ appId, displayName, description });
+          await personClient.createApp({ appId, displayName });
         } catch (rejection: unknown) {
           // 409: approval already created the row. Apply the operator's values.
           if (!(rejection instanceof ApiError && rejection.status === 409)) {
             throw rejection;
           }
           alreadyRegistered = true;
-          await personClient.updateApp({ appId, displayName, description });
+          await personClient.updateApp({ appId, displayName });
         }
       } catch (rejection: unknown) {
         const detail = rejection instanceof Error ? rejection.message : String(rejection);
@@ -849,6 +849,7 @@ function App({
                 visible: visibleTabs.apps,
                 render: () => (
                   <>
+                    {appsSectionEnabled && <AddAppForm onAddApp={handleAddApp} />}
                     {appIdentitiesEnabled && (
                       <AppIdentities
                         client={deliveryClient}
@@ -858,11 +859,6 @@ function App({
                           void refreshAppsAndHeld();
                         }}
                       />
-                    )}
-                    {appsSectionEnabled && (
-                      <div className="app__forms">
-                        <AddAppForm onAddApp={handleAddApp} />
-                      </div>
                     )}
                     {appsSectionEnabled && (
                       <AppsTable
@@ -895,9 +891,7 @@ function App({
                 visible: visibleTabs.people,
                 render: () => (
                   <>
-                    <div className="app__forms">
-                      <ProvisionForm onProvision={handleProvision} apps={apps} />
-                    </div>
+                    <ProvisionForm onProvision={handleProvision} apps={apps} />
                     <UsersTable
                       users={users}
                       loading={loading}

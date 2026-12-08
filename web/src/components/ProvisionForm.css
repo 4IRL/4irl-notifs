@@ -2,9 +2,10 @@
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--surface);
-  padding: var(--space-4);
-  /* Width + placement are owned by the `.app__forms` flex wrapper (see App.css)
-     so the provision and add-app forms always match and lay out responsively. */
+  padding: var(--space-3);
+  min-width: 0;
+  /* On the tabs the form is a direct child of the panel grid (table width); on the legacy
+     page the `.app__forms` flex wrapper (App.css) owns its width. */
 }
 
 .provision-form h2 {
@@ -13,10 +14,24 @@
   margin-bottom: var(--space-3);
 }
 
+/* Fields in one row on wide screens, one column on phones (same grid as `destination-form`). */
 .provision-form form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(14rem, 100%), 1fr));
+  gap: var(--space-3);
+}
+
+.provision-form__field {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.provision-form__error,
+.provision-form__status,
+.provision-form__token-reveal {
+  grid-column: 1 / -1;
 }
 
 .provision-form label {
@@ -31,6 +46,9 @@
   color: var(--text-h);
   padding: var(--space-2);
   font-size: 1rem;
+  min-height: 2.75rem;
+  min-width: 0;
+  box-sizing: border-box;
 }
 
 .provision-form input:focus {
@@ -40,7 +58,9 @@
 }
 
 .provision-form button {
-  margin-top: var(--space-2);
+  /* Lines up with the inputs, not the labels. */
+  align-self: end;
+  min-height: 2.75rem;
   border: none;
   border-radius: var(--radius);
   background: var(--accent);
@@ -90,7 +110,7 @@
 /* The negative margin cancels the form's flex gap (`.provision-form form`, same var). */
 .provision-form__status:empty {
   height: 0;
-  margin-top: calc(-1 * var(--space-2));
+  margin-top: calc(-1 * var(--space-3));
 }
 
 .provision-form__status p {
@@ -144,6 +164,7 @@
 
 .provision-form button.provision-form__copy {
   margin-top: 0;
+  align-self: auto;
   background: transparent;
   color: var(--accent);
   border: 1px solid var(--accent);

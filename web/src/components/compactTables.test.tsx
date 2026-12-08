@@ -1941,7 +1941,6 @@ describe('Provisioning tables, roomy layout', () => {
     expect(columnTitles()).toEqual([
       strings.columnAppName,
       strings.columnAppId,
-      strings.columnAppDescription,
       strings.columnSubscribers,
       strings.columnCreated,
       'Actions',
