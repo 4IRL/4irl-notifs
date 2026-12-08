@@ -27,26 +27,15 @@ interface EditAppFormProps {
 
 interface Baseline {
   displayName: string;
-  description: string | null;
 }
 
-function normalised({
-  displayName,
-  description,
-}: {
-  displayName: string;
-  description: string;
-}): Baseline {
-  const trimmedDescription = description.trim();
-  return {
-    displayName: displayName.trim(),
-    description: trimmedDescription === '' ? null : trimmedDescription,
-  };
+function normalised({ displayName }: { displayName: string }): Baseline {
+  return { displayName: displayName.trim() };
 }
 
 /**
  * Edit form for a single app, rendered inside the shared edit dialog: edit
- * display_name/description metadata, plus the two publisher-token controls.
+ * display_name, plus the two publisher-token controls.
  * "Re-mint" is additive (zero-downtime — the old token stays valid); "Revoke &
  * re-mint" is a hard rotation gated behind the dialog's confirm step, because it
  * revokes the live token and breaks the app's publishing until it is redeployed.
@@ -63,18 +52,16 @@ export function EditAppForm({
   firstFieldRef,
 }: EditAppFormProps) {
   const [baseline, setBaseline] = useState<Baseline>(() =>
-    normalised({ displayName: app.displayName, description: app.description ?? '' }),
+    normalised({ displayName: app.displayName }),
   );
   const [displayName, setDisplayName] = useState(app.displayName);
-  const [description, setDescription] = useState(app.description ?? '');
   const [error, setError] = useState<string | null>(null);
   const [mintStatus, setMintStatus] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [isMinting, setIsMinting] = useState(false);
 
-  const current = normalised({ displayName, description });
-  const dirty =
-    current.displayName !== baseline.displayName || current.description !== baseline.description;
+  const current = normalised({ displayName });
+  const dirty = current.displayName !== baseline.displayName;
   const busy = isSaving || isMinting;
 
   const callbacks = useRef({ onDirtyChange, onBusyChange });
@@ -115,12 +102,8 @@ export function EditAppForm({
       return;
     }
     setIsSaving(true);
-    const saved = normalised({ displayName, description });
-    onUpdateApp({
-      appId: app.appId,
-      displayName: saved.displayName,
-      description: saved.description,
-    })
+    const saved = normalised({ displayName });
+    onUpdateApp({ appId: app.appId, displayName: saved.displayName })
       .then(() => {
         // The saved values are the new baseline, so a dialog that stays open is clean again.
         setBaseline(saved);
@@ -179,15 +162,6 @@ export function EditAppForm({
           type="text"
           value={displayName}
           onChange={(event) => setDisplayName(event.target.value)}
-        />
-
-        <label htmlFor={`edit-app-description-${app.appId}`}>{strings.appDescriptionLabel}</label>
-        <input
-          id={`edit-app-description-${app.appId}`}
-          type="text"
-          placeholder={strings.appDescriptionPlaceholder}
-          value={description}
-          onChange={(event) => setDescription(event.target.value)}
         />
 
         <div className="edit-app-form__actions">

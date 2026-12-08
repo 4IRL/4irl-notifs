@@ -92,7 +92,7 @@ describe('AppsTable', () => {
     renderTable();
     expect(screen.getByText('URLs4IRL')).toBeInTheDocument();
     expect(screen.getByText('urls4irl', { selector: '.apps-table__id' })).toBeInTheDocument();
-    expect(screen.getByText('Shared URL app')).toBeInTheDocument();
+    expect(screen.queryByText('Shared URL app')).not.toBeInTheDocument();
     expect(screen.getByText('3')).toBeInTheDocument();
   });
 
@@ -220,11 +220,9 @@ describe('AppsTable', () => {
     await user.click(screen.getByRole('button', { name: strings.saveAction }));
 
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    expect(props.onUpdateApp).toHaveBeenCalledWith({
-      appId: 'urls4irl',
-      displayName: 'URLs4IRL2',
-      description: 'Shared URL app',
-    });
+    const updateArg = vi.mocked(props.onUpdateApp).mock.calls[0][0];
+    expect(updateArg).toEqual({ appId: 'urls4irl', displayName: 'URLs4IRL2' });
+    expect(updateArg).not.toHaveProperty('description');
     // The announcement is written after the close, when `#root` is no longer inert.
     expect(root).not.toHaveAttribute('inert');
     await waitFor(() =>

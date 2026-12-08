@@ -25,6 +25,8 @@ export function ProvisionForm({ onProvision, apps = [] }: ProvisionFormProps) {
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [result, setResult] = useState<ProvisionResult | null>(null);
+  // Set when a field is edited after a result: hides only the copy status line.
+  const [statusDismissed, setStatusDismissed] = useState(false);
   const { status: copyStatus, copy: handleCopy, clear: clearCopyStatus } = useCopyStatus();
   const password = result?.password;
   const formatApp = useAppText();
@@ -35,6 +37,7 @@ export function ProvisionForm({ onProvision, apps = [] }: ProvisionFormProps) {
     // Clear the previous password, token and copy status on every submit
     // attempt (including validation failures) and invalidate in-flight copies.
     setResult(null);
+    setStatusDismissed(false);
     clearCopyStatus();
 
     // Enter/Save mid-composition: submit what the field will show.
@@ -68,27 +71,37 @@ export function ProvisionForm({ onProvision, apps = [] }: ProvisionFormProps) {
   }
 
   return (
-    <section className="provision-form">
-      <h2>{strings.provisionHeading}</h2>
+    <section className="provision-form" aria-labelledby="provision-heading">
+      <h2 id="provision-heading">{strings.provisionHeading}</h2>
       <form onSubmit={handleSubmit}>
-        <label htmlFor="provision-app-id">{strings.appIdLabel}</label>
-        <AppCombobox
-          id="provision-app-id"
-          value={rawAppId}
-          onChange={setAppId}
-          apps={apps}
-          placeholder={strings.appIdPlaceholder}
-          lowercase
-        />
+        <div className="provision-form__field">
+          <label htmlFor="provision-app-id">{strings.appIdLabel}</label>
+          <AppCombobox
+            id="provision-app-id"
+            value={rawAppId}
+            onChange={(value) => {
+              setAppId(value);
+              setStatusDismissed(true);
+            }}
+            apps={apps}
+            placeholder={strings.appIdPlaceholder}
+            lowercase
+          />
+        </div>
 
-        <label htmlFor="provision-email">{strings.emailLabel}</label>
-        <input
-          id="provision-email"
-          type="text"
-          placeholder={strings.emailPlaceholder}
-          value={email}
-          onChange={(event) => setEmail(event.target.value)}
-        />
+        <div className="provision-form__field">
+          <label htmlFor="provision-email">{strings.emailLabel}</label>
+          <input
+            id="provision-email"
+            type="text"
+            placeholder={strings.emailPlaceholder}
+            value={email}
+            onChange={(event) => {
+              setEmail(event.target.value);
+              setStatusDismissed(true);
+            }}
+          />
+        </div>
 
         <button type="submit" disabled={isSubmitting}>
           {isSubmitting ? strings.provisioning : strings.provisionAction}
@@ -108,7 +121,7 @@ export function ProvisionForm({ onProvision, apps = [] }: ProvisionFormProps) {
               <p>{strings.noPasswordRecovery}</p>
             </>
           )}
-          {copyStatus !== null && (
+          {copyStatus !== null && !statusDismissed && (
             <p
               key={copyStatus.count}
               className={
@@ -148,7 +161,10 @@ export function ProvisionForm({ onProvision, apps = [] }: ProvisionFormProps) {
                   <button
                     type="button"
                     className="provision-form__copy"
-                    onClick={() => handleCopy(password)}
+                    onClick={() => {
+                      setStatusDismissed(false);
+                      handleCopy(password);
+                    }}
                   >
                     {strings.copyPassword}
                   </button>

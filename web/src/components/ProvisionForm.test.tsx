@@ -403,6 +403,47 @@ describe('ProvisionForm password reveal', () => {
     expect(await screen.findByText(strings.passwordCopyUnavailable)).toBeInTheDocument();
   });
 
+  it('hides only the copy status when a field is edited; the password, token and lead stay', async () => {
+    const { user } = await revealPassword();
+    setClipboard({ writeText: vi.fn().mockResolvedValue(undefined) });
+    await user.click(screen.getByRole('button', { name: strings.copyPassword }));
+    expect(await screen.findByText(strings.passwordCopied)).toBeInTheDocument();
+
+    await user.type(screen.getByLabelText(strings.emailLabel), 'x');
+
+    expect(screen.queryByText(strings.passwordCopied)).not.toBeInTheDocument();
+    expect(screen.getByText(strings.passwordRevealLead)).toBeInTheDocument();
+    expect(screen.getByLabelText(strings.passwordLabel)).toHaveValue(PASSWORD);
+    expect(screen.getByText('tk_abc123')).toBeInTheDocument();
+
+    // Copy again after the edit: the fresh confirmation shows.
+    await user.click(screen.getByRole('button', { name: strings.copyPassword }));
+    expect(await screen.findByText(strings.passwordCopied)).toBeInTheDocument();
+  });
+
+  it('keeps the no-password guidance visible after a field edit', async () => {
+    const user = userEvent.setup();
+    render(<ProvisionForm onProvision={vi.fn().mockResolvedValue(baseResult)} />);
+    await fillAndSubmit(user);
+    await screen.findByText(strings.noPasswordReturned);
+
+    await user.type(screen.getByLabelText(strings.emailLabel), 'x');
+
+    expect(screen.getByText(strings.noPasswordReturned)).toBeInTheDocument();
+    expect(screen.getByText(strings.noPasswordRecovery)).toBeInTheDocument();
+  });
+
+  it('shows the copy status again after editing a field and re-submitting successfully', async () => {
+    const { user } = await revealPassword();
+    setClipboard({ writeText: vi.fn().mockResolvedValue(undefined) });
+    await user.type(screen.getByLabelText(strings.emailLabel), 'x');
+    await fillAndSubmit(user);
+    await screen.findByLabelText(strings.passwordLabel);
+
+    await user.click(screen.getByRole('button', { name: strings.copyPassword }));
+    expect(await screen.findByText(strings.passwordCopied)).toBeInTheDocument();
+  });
+
   it('keeps Copied until the next submit, then clears it', async () => {
     const { user } = await revealPassword();
     setClipboard({ writeText: vi.fn().mockResolvedValue(undefined) });

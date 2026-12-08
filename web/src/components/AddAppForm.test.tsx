@@ -46,7 +46,7 @@ describe('AddAppForm', () => {
     expect(onAddApp).not.toHaveBeenCalled();
   });
 
-  it('submits trimmed metadata (omitting an empty description) and shows the minted status', async () => {
+  it('submits trimmed metadata with no description key and shows the minted status', async () => {
     const user = userEvent.setup();
     const onAddApp = vi.fn().mockResolvedValue(publisherResult);
     render(<AddAppForm onAddApp={onAddApp} />);
@@ -55,11 +55,11 @@ describe('AddAppForm', () => {
     await user.type(screen.getByLabelText(strings.appDisplayNameLabel), '  Task Tracker  ');
     await user.click(screen.getByRole('button', { name: strings.addAppAction }));
 
-    expect(onAddApp).toHaveBeenCalledWith({
-      appId: 'tasktracker',
-      displayName: 'Task Tracker',
-      description: undefined,
-    });
+    expect(screen.queryByLabelText('Description')).not.toBeInTheDocument();
+    expect(onAddApp).toHaveBeenCalledTimes(1);
+    const payload = onAddApp.mock.calls[0][0] as Record<string, unknown>;
+    expect(payload).toEqual({ appId: 'tasktracker', displayName: 'Task Tracker' });
+    expect(payload).not.toHaveProperty('description');
     expect(await screen.findByText(mintedCopy)).toBeInTheDocument();
     expect(screen.getByRole('status')).toHaveTextContent(mintedCopy);
   });
@@ -89,6 +89,30 @@ describe('AddAppForm', () => {
 
     await screen.findByText(mintedCopy);
     expect(screen.queryByText(strings.appAlreadyRegisteredNote)).not.toBeInTheDocument();
+  });
+
+  it('empties the status region when either field is edited after a success', async () => {
+    const user = userEvent.setup();
+    const onAddApp = vi.fn().mockResolvedValue(publisherResult);
+    render(<AddAppForm onAddApp={onAddApp} />);
+
+    await user.type(screen.getByLabelText(strings.appIdLabel), 'tasktracker');
+    await user.type(screen.getByLabelText(strings.appDisplayNameLabel), 'Task Tracker');
+    await user.click(screen.getByRole('button', { name: strings.addAppAction }));
+    await screen.findByText(mintedCopy);
+
+    await user.type(screen.getByLabelText(strings.appDisplayNameLabel), 'x');
+    expect(screen.getByRole('status')).toBeEmptyDOMElement();
+
+    await user.click(screen.getByRole('button', { name: strings.addAppAction }));
+    await screen.findByText(mintedCopy);
+    await user.type(screen.getByLabelText(strings.appIdLabel), 'x');
+    expect(screen.getByRole('status')).toBeEmptyDOMElement();
+  });
+
+  it('labels the section by its heading', () => {
+    render(<AddAppForm onAddApp={vi.fn()} />);
+    expect(screen.getByRole('region', { name: strings.addAppHeading })).toBeInTheDocument();
   });
 
   it('clears a previous success when the next submit fails validation', async () => {

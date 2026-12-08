@@ -177,17 +177,14 @@ describe('RouteForm', () => {
 });
 
 describe('AddAppForm', () => {
-  it('lowercases the app id but keeps display name and description case', () => {
+  it('lowercases the app id but keeps display name case', () => {
     render(<AddAppForm onAddApp={vi.fn()} />);
     const appId = screen.getByLabelText(strings.appIdLabel);
     const display = screen.getByLabelText(strings.appDisplayNameLabel);
-    const description = screen.getByLabelText(strings.appDescriptionLabel);
     fireEvent.change(appId, { target: { value: 'TaskTracker' } });
     fireEvent.change(display, { target: { value: 'Task Tracker' } });
-    fireEvent.change(description, { target: { value: 'Tracks Tasks' } });
     expect(appId).toHaveValue('tasktracker');
     expect(display).toHaveValue('Task Tracker');
-    expect(description).toHaveValue('Tracks Tasks');
     expectLowercaseAttributes(appId);
   });
 

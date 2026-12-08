@@ -247,7 +247,6 @@ export const strings = {
   columnPerson: 'Person',
   columnAppName: 'Name',
   columnAppId: 'App ID',
-  columnAppDescription: 'Description',
   columnSubscribers: 'Subscribers',
 
   // Held-message counts (Apps and Unprovisioned apps).
@@ -261,9 +260,7 @@ export const strings = {
 
   addAppHeading: 'Add an app',
   appDisplayNameLabel: 'Display name',
-  appDescriptionLabel: 'Description',
   appDisplayNamePlaceholder: 'URLs4IRL',
-  appDescriptionPlaceholder: 'Short description (optional)',
   addAppAction: 'Add app',
   addingApp: 'Adding…',
 
@@ -288,8 +285,7 @@ export const strings = {
     `Publisher token for ${appId} revoked and re-minted. The old token no longer works.`,
   publisherMintedButRegisterFailed: 'Publisher token minted, but registering the app failed: ',
 
-  appAlreadyRegisteredNote:
-    'already registered; display name updated (description too if provided)',
+  appAlreadyRegisteredNote: 'already registered; display name updated',
 
   invalidDisplayName: 'Display name is required.',
 

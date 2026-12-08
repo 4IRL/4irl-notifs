@@ -98,6 +98,12 @@ the VPS; person-service + admin UI are Cloudflare-native.
   `{"url","expected_statuses","body_match","timeout_seconds","interval_seconds","consecutive_failures","failure_threshold","has_access_token","external","last_result":{"at","status","reason"}}`
   (`failure_threshold` is 3 today; read it from the view). A push ping or `/fail` on a probe check is
   `409 check is a probe check`, and an app cannot create one through `/v1/apps/{app_id}/heartbeats` (400).
+  **Known-app check.** `POST /v1/admin/heartbeats` (push and probe, the operator path only) refuses an `app_id`
+  that is neither in the person-service registry nor an approved delivery-api binding (the union of the two):
+  `400 unknown app`, or `503 app lookup unavailable` when the lookup is missing or failing (fail closed; with
+  person-service unconfigured, bound apps still succeed). The app-scoped `/v1/apps/{app_id}/heartbeats` create is
+  not checked (its key implies a binding), so an app-target manifest apply (the `notifs_ops` workflow) is
+  unaffected. The admin UI Heartbeats "Add check" form fills its App ID dropdown from the same union.
   Contract and client examples are in `docs/app-integration-guide.md` ("Heartbeats").
 - `/v1/admin/destinations` (`POST`, `GET`) and `/v1/admin/destinations/{name}` (`GET`, `PATCH`, `DELETE`) —
   the destination registry. Destination secrets are sealed with AES-256-GCM before they are stored and
@@ -848,6 +854,8 @@ Only delivery-api publishes for apps: an app sends through `POST /v1/messages` a
   or a deprovision that removes the user's last app).
 - **person-service D1** table `app(app_id PK, display_name, description, created_at)` — the first-class
   **app registry**, the operator-facing catalog behind the admin UI's Apps section (list/add/edit/remove).
+  The `description` column and API field are retained (no migration) but not surfaced: the admin UI shows
+  no Description column or field and never sends one, so stored values stay unchanged.
   It is advisory metadata layered over ntfy's still-derived reality: `POST /v1/provision` does **not**
   require an app to be registered, so the registry and ntfy can diverge (an app with ntfy subscribers but
   no registry row is not shown). The provisioning-api best-effort dual-deletes the row when an app is torn

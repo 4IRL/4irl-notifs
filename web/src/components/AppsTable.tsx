@@ -246,13 +246,10 @@ export function AppsTable({
                   </>
                 ) : (
                   <>
-                    <th scope="col" className="admin-table__lead">
+                    <th scope="col" className="admin-table__lead admin-table__fill">
                       {strings.columnAppName}
                     </th>
                     <th scope="col">{strings.columnAppId}</th>
-                    <th scope="col" className="admin-table__fill">
-                      {strings.columnAppDescription}
-                    </th>
                     <th scope="col">{strings.columnSubscribers}</th>
                     {held !== undefined && <th scope="col">{strings.columnHeld}</th>}
                     <th scope="col">{strings.columnCreated}</th>
@@ -328,9 +325,8 @@ export function AppsTable({
                       </>
                     ) : (
                       <>
-                        <td className="admin-table__lead">{app.displayName}</td>
+                        <td className="admin-table__lead admin-table__fill">{app.displayName}</td>
                         <td className="apps-table__id">{app.appId}</td>
-                        <td className="admin-table__fill">{app.description ?? ''}</td>
                         <td>{subscriberCountByApp.get(app.appId) ?? 0}</td>
                         {held !== undefined && (
                           <td>

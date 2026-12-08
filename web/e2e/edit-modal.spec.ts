@@ -224,10 +224,9 @@ const APP_CASE: FormCase = {
   expectSaved: async ({ page, mutations }) => {
     expect(patches(mutations)).toHaveLength(1);
     expect(patches(mutations)[0].pathname).toBe('/apps/urls4irl');
-    expect(patches(mutations)[0].body).toEqual({
-      display_name: 'URLs4IRL Renamed',
-      description: 'Shared URL app',
-    });
+    const body = patches(mutations)[0].body as Record<string, unknown>;
+    expect(body).toEqual({ display_name: 'URLs4IRL Renamed' });
+    expect('description' in body).toBe(false);
     await expect(page.locator('section.apps-table tbody tr')).toContainText('URLs4IRL Renamed');
     // Announced after the dialog has closed (the live region sits under the lifted inert).
     await expect(page.getByRole('status').filter({ hasText: 'Saved urls4irl.' })).toBeVisible();

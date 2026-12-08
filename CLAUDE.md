@@ -105,7 +105,7 @@ Components:
   messages), the operator delivery log and replay endpoints (`/v1/admin/deliveries`) and the operator
   scheduled-message list and cancel (`/v1/admin/scheduled-messages`), the operator held-message failure
   list (`GET /v1/admin/held-failures`) and held counts (`GET /v1/admin/held-messages`), heartbeat pings
-  (`/v1/heartbeats`) and the operator heartbeat CRUD (`/v1/admin/heartbeats`), alongside `/healthz` and
+  (`/v1/heartbeats`) and the operator heartbeat CRUD (`/v1/admin/heartbeats`; create refuses an app outside the union of person-service registry apps and approved bindings, 400 `unknown app` / 503 `app lookup unavailable`, and the UI dropdown uses the same union), alongside `/healthz` and
   `/readyz`. Every app-facing endpoint needs the calling app's own delivery key (`dak_...`, from the
   GitHub OIDC exchange at `/v1/app-identity/exchange`, approved by the operator under
   `/v1/admin/app-identity`; a deploy workflow approved once as a **registrar** with a reserved prefix
