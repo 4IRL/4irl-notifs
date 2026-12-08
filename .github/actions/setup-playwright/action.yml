@@ -69,6 +69,8 @@ runs:
     # --with-deps runs apt-get, which then reuses the cached debs and only downloads changed ones.
     # DPkg::Lock::Timeout makes apt wait up to 180s for a held dpkg lock instead of failing at
     # once: an apt-get orphaned by a timed-out try (see the install step) can still hold it.
+    # Acquire::Retries and the http(s) timeouts make apt retry a failed download and drop a
+    # connection that goes idle for 30s, instead of waiting on a stalled mirror for the whole try.
     - name: Point apt at the cached archive dir
       shell: bash
       run: |
@@ -79,6 +81,9 @@ runs:
           'Binary::apt::APT::Keep-Downloaded-Packages "true";' \
           'APT::Sandbox::User "root";' \
           'DPkg::Lock::Timeout "180";' \
+          'Acquire::Retries "3";' \
+          'Acquire::http::Timeout "30";' \
+          'Acquire::https::Timeout "30";' \
           | sudo tee /etc/apt/apt.conf.d/99-notifs-archive-cache > /dev/null
 
     - name: Install Playwright browsers
@@ -146,6 +151,30 @@ runs:
           fi
         }
 
+        # The runner's apt mirror list names a host local to the runner's region. When that host
+        # serves slowly (a 35 MB bundle at about 100 KB/s took every try past its limit), a retry
+        # against the same host only repeats the stall, so tries after the first use Ubuntu's
+        # canonical mirror instead. The list is only rewritten when the runner image has one.
+        APT_MIRRORS_FILE="/etc/apt/apt-mirrors.txt"
+        CANONICAL_MIRROR="http://archive.ubuntu.com/ubuntu/"
+
+        log_apt_mirrors() {
+          if [[ -f "$APT_MIRRORS_FILE" ]]; then
+            echo "apt mirrors: $(head -n 3 "$APT_MIRRORS_FILE" | tr '\n' ' ')"
+          else
+            echo "apt mirrors: no $APT_MIRRORS_FILE on this runner image"
+          fi
+        }
+
+        use_canonical_mirror() {
+          if [[ ! -f "$APT_MIRRORS_FILE" ]]; then
+            echo "::warning::no $APT_MIRRORS_FILE; leaving apt's mirror unchanged"
+            return 0
+          fi
+          echo "$CANONICAL_MIRROR" | sudo tee "$APT_MIRRORS_FILE" > /dev/null
+          echo "apt mirror switched to $CANONICAL_MIRROR for this try"
+        }
+
         # `timeout` signals only its direct child (npx/node). The root apt-get that Playwright starts
         # through sudo is a grandchild, so it outlives a timed-out try and keeps holding the dpkg
         # lock; every later try then failed in seconds with "Could not get lock".
@@ -211,6 +240,10 @@ runs:
 
         for attempt in $(seq 1 "$ATTEMPTS"); do
           use_fallback_dns_if_mirror_unresolvable
+          if [[ "$attempt" -gt 1 ]]; then
+            use_canonical_mirror
+          fi
+          log_apt_mirrors
           echo "playwright install: attempt $attempt of $ATTEMPTS (limit ${ATTEMPT_TIMEOUT_MINUTES}m)"
           start_seconds=$SECONDS
           # BROWSERS is intentionally unquoted so a space-separated list becomes separate args.
