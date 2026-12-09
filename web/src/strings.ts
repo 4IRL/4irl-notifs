@@ -696,6 +696,21 @@ export const strings = {
     'The app has since set a URL; the signing secret is now optional and kept unless you enter one.',
   fillModeNowPending:
     'This destination is waiting for a URL again; a signing secret is now required.',
+  fillSuggestionsHeading: ({ app }: { app: string }): string => `Or reuse a URL ${app} already has`,
+  fillSuggestionsHint:
+    'The hub copies the saved URL itself and never shows it here. Using one replaces any URL you typed above.',
+  fillSuggestionDisabled: 'Disabled',
+  fillSuggestionsLoading: 'Loading saved URLs…',
+  fillSuggestionsLoadError: "Couldn't load saved URLs. You can still paste one above.",
+  fillSuggestionsRetry: 'Retry',
+  fillSuggestionUse: 'Use this URL',
+  fillSuggestionUseFor: ({ name }: { name: string }): string => `Use this URL, saved for ${name}`,
+  fillSuggestionUnavailable: ({ name }: { name: string }): string =>
+    `${name} can no longer be copied. Pick another or paste a URL.`,
+  fillSuggestionsCount: ({ count }: { count: number }): string =>
+    `${count} saved URL${count === 1 ? '' : 's'} available`,
+  fillSuggestionsWebhookHint:
+    "The source's signing secret is copied too. The signing secret field above is ignored when you use a saved URL.",
   fillStatusActive: ({ name }: { name: string }): string => `${name} is now active.`,
   fillStatusDisabled: ({ name }: { name: string }): string =>
     `URL saved for ${name}; it stays disabled. Waiting messages are released once you enable it, and are kept only 7 days.`,

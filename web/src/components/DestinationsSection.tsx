@@ -812,6 +812,8 @@ export function DestinationsSection({
               run={(work) => exclusive({ action: 'fill', name: fillSnapshot.name, work })}
               fetchLatest={() => client.getDestination({ name: fillSnapshot.name })}
               save={(secrets) => client.updateDestination({ name: fillSnapshot.name, secrets })}
+              fetchSuggestions={() => client.listUrlSuggestions({ name: fillSnapshot.name })}
+              copyFrom={(source) => client.copyDestinationUrl({ name: fillSnapshot.name, source })}
               onStale={() => {
                 reload().catch(() => undefined);
               }}

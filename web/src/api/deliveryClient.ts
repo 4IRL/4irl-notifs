@@ -181,6 +181,20 @@ export interface RotateSecretResult {
   signingSecret: string;
 }
 
+/** A same-type URL the owning app already holds; only the masked form ever reaches the browser. */
+export interface UrlSuggestion {
+  name: string;
+  kind: DestinationKind;
+  maskedUrl: string;
+  enabled: boolean;
+}
+
+export interface CopyDestinationUrlParams {
+  name: string;
+  /** The suggestion row whose URL is copied server-side. */
+  source: string;
+}
+
 export interface SendTestParams {
   destination: string;
   /** The destination's owning app: the hub lets only that app send to an app-owned row. */
@@ -649,6 +663,8 @@ export interface DeliveryApiClient {
   updateDestination(params: UpdateDestinationParams): Promise<DestinationSummary>;
   deleteDestination(param: DestinationNameParam): Promise<void>;
   rotateSecret(params: RotateSecretParams): Promise<RotateSecretResult>;
+  listUrlSuggestions(params: DestinationNameParam): Promise<UrlSuggestion[]>;
+  copyDestinationUrl(params: CopyDestinationUrlParams): Promise<DestinationSummary>;
   sendTest(params: SendTestParams): Promise<MessageSummary>;
   listRoutes(): Promise<RouteSummary[]>;
   createRoute(params: CreateRouteParams): Promise<RouteSummary>;
@@ -1580,6 +1596,34 @@ export function createDeliveryApiClient({
         destination: mapDestination(wire.destination),
         signingSecret: wire.signing_secret,
       };
+    },
+
+    async listUrlSuggestions({ name }: DestinationNameParam): Promise<UrlSuggestion[]> {
+      const wire = (await request({
+        path: `/v1/admin/destinations/${encodeURIComponent(name)}/url-suggestions`,
+        method: 'GET',
+      })) as {
+        suggestions:
+          { name: string; kind: DestinationKind; masked_url: string; enabled: boolean }[] | null;
+      };
+      return (wire.suggestions ?? []).map((suggestion) => ({
+        name: suggestion.name,
+        kind: suggestion.kind,
+        maskedUrl: suggestion.masked_url,
+        enabled: suggestion.enabled,
+      }));
+    },
+
+    async copyDestinationUrl({
+      name,
+      source,
+    }: CopyDestinationUrlParams): Promise<DestinationSummary> {
+      const wire = (await request({
+        path: `/v1/admin/destinations/${encodeURIComponent(name)}/copy-url`,
+        method: 'POST',
+        body: { source },
+      })) as { destination: DestinationWire };
+      return mapDestination(wire.destination);
     },
 
     async sendTest({ destination, ownerAppId }: SendTestParams): Promise<MessageSummary> {

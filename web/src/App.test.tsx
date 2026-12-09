@@ -87,6 +87,8 @@ function buildFakeDeliveryClient(overrides: Partial<DeliveryApiClient> = {}): De
     updateDestination: vi.fn(),
     deleteDestination: vi.fn().mockResolvedValue(undefined),
     rotateSecret: vi.fn(),
+    listUrlSuggestions: vi.fn().mockResolvedValue([]),
+    copyDestinationUrl: vi.fn(),
     sendTest: vi.fn(),
     listRoutes: vi.fn().mockResolvedValue([]),
     createRoute: vi.fn(),

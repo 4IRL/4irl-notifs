@@ -34,6 +34,10 @@ export interface DeliveryMockSeed {
   cancelError?: { status: number; message: string };
   /** When set, PATCH of any destination fails with this status, message and optional code. */
   destinationPatchError?: { status: number; message: string; code?: string };
+  /** When set, GET of any destination's url-suggestions fails with this status and message. */
+  urlSuggestionsError?: { status: number; message: string };
+  /** When set, every copy-url POST answers this 409 and changes nothing. */
+  copyUrlRefusal?: 'copy_source_unavailable' | 'destination_already_filled';
   /** Heartbeat checks, as the admin list returns them. */
   heartbeats?: Json[];
   /** When set, creating a heartbeat check fails with this status and message. */
@@ -1136,6 +1140,87 @@ export async function mockDelivery(
         });
         destinations.push(created);
         await reply({ route, status: 201, body: { destination: created } });
+        return;
+      }
+    }
+    const urlKeyOf = (type: DestinationType): string =>
+      type === 'webhook' ? 'url' : 'webhook_url';
+    // A source is eligible by the server's rules: same app and type, filled, not the target.
+    // Kind and enabled are not filters; a row with no URL secret is skipped.
+    const eligibleSources = (target: DestinationWire): DestinationWire[] =>
+      destinations.filter(
+        (candidate) =>
+          candidate.name !== target.name &&
+          candidate.owner_app_id === target.owner_app_id &&
+          candidate.type === target.type &&
+          !candidate.pending &&
+          candidate.secrets?.[urlKeyOf(candidate.type)] !== undefined,
+      );
+    // A target is eligible when an app owns it and it is a discord or webhook destination.
+    const targetEligible = (target: DestinationWire): boolean =>
+      target.owner_kind === 'app' &&
+      Boolean(target.owner_app_id) &&
+      (target.type === 'discord' || target.type === 'webhook');
+    const suggestionsMatch =
+      /^\/delivery\/v1\/admin\/destinations\/([^/]+)\/(url-suggestions|copy-url)$/.exec(pathname);
+    if (suggestionsMatch !== null) {
+      const target = destinations.find((candidate) => candidate.name === suggestionsMatch[1]);
+      if (target === undefined) {
+        await reply({ route, status: 404, body: { error: 'destination does not exist' } });
+        return;
+      }
+      if (method === 'GET' && suggestionsMatch[2] === 'url-suggestions') {
+        if (seed.urlSuggestionsError !== undefined) {
+          const { status, message } = seed.urlSuggestionsError;
+          await reply({ route, status, body: { error: message } });
+          return;
+        }
+        const suggestions =
+          target.pending && targetEligible(target)
+            ? eligibleSources(target).map((source) => ({
+                name: source.name,
+                kind: source.kind,
+                masked_url: source.secrets?.[urlKeyOf(source.type)] ?? '',
+                enabled: source.enabled,
+              }))
+            : [];
+        await reply({ route, body: { suggestions } });
+        return;
+      }
+      if (method === 'POST' && suggestionsMatch[2] === 'copy-url') {
+        const source = (recorded.body as { source?: string }).source;
+        const refusal = ({ code, message }: { code: string; message: string }) =>
+          reply({ route, status: 409, body: { error: message, code } });
+        if (seed.copyUrlRefusal !== undefined) {
+          await refusal({ code: seed.copyUrlRefusal, message: 'copy refused' });
+          return;
+        }
+        if (!target.pending) {
+          await refusal({
+            code: 'destination_already_filled',
+            message: 'destination already has a URL',
+          });
+          return;
+        }
+        const origin = targetEligible(target)
+          ? eligibleSources(target).find((candidate) => candidate.name === source)
+          : undefined;
+        if (origin === undefined) {
+          await refusal({ code: 'copy_source_unavailable', message: 'source cannot be copied' });
+          return;
+        }
+        const key = urlKeyOf(target.type);
+        target.secrets = {
+          ...target.secrets,
+          [key]: origin.secrets?.[key] ?? '****',
+          ...(target.type === 'webhook' ? { signing_secret: '****' } : {}),
+        };
+        target.pending = false;
+        target.filled_by = 'operator';
+        target.last_changed_by = 'operator';
+        target.state = target.enabled ? 'active' : 'disabled';
+        target.last_changed_at = nextChangeAt();
+        await reply({ route, body: { destination: target } });
         return;
       }
     }

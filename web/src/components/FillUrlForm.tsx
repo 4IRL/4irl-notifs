@@ -1,8 +1,9 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { FormEvent, JSX, RefObject } from 'react';
 
 import { ApiError } from '../api/client';
-import type { DestinationSummary } from '../api/deliveryClient';
+import type { DestinationSummary, UrlSuggestion } from '../api/deliveryClient';
+import { useLatestRequest } from '../hooks/useLatestRequest';
 import { strings } from '../strings';
 import { actorLabel } from './actorLabel';
 import { fieldsFor, generateSigningSecret, validateField } from './destinationFields';
@@ -11,6 +12,7 @@ import { formatRelativePast } from './formatRelative';
 import { OwnerBadge } from './OwnerBadge';
 import { messageOf } from './rowState';
 import './DestinationForm.css';
+import './visuallyHidden.css';
 
 /** What a successful fill hands the owner: the saved row and any signing secret that was sent. */
 export interface FillSavedOutcome {
@@ -30,6 +32,10 @@ interface FillUrlFormProps {
   run: (work: () => Promise<void>) => Promise<void>;
   fetchLatest: () => Promise<DestinationSummary>;
   save: (secrets: Record<string, string>) => Promise<DestinationSummary>;
+  /** Lists the owning app's saved URLs this destination can reuse. */
+  fetchSuggestions: () => Promise<UrlSuggestion[]>;
+  /** Asks the hub to copy `source`'s saved URL into this destination (server-side). */
+  copyFrom: (source: string) => Promise<DestinationSummary>;
   /** The refetch showed a newer `lastChangedAt`: the owner reloads the shared list. */
   onStale: () => void;
   /** A refetch or PATCH answered 404. */
@@ -45,6 +51,12 @@ interface FillUrlFormProps {
 function isNotFound(rejection: unknown): boolean {
   return rejection instanceof ApiError && rejection.status === 404;
 }
+
+function isConflict({ rejection, code }: { rejection: unknown; code: string }): boolean {
+  return rejection instanceof ApiError && rejection.status === 409 && rejection.code === code;
+}
+
+type FocusTarget = 'status' | 'error' | 'url';
 
 function whoChanged(destination: DestinationSummary): string {
   if (destination.lastChangedBy === 'app') {
@@ -72,6 +84,8 @@ export function FillUrlForm({
   run,
   fetchLatest,
   save,
+  fetchSuggestions,
+  copyFrom,
   onStale,
   onRowGone,
   onAdopt,
@@ -130,6 +144,134 @@ export function FillUrlForm({
       firstFieldRef.current?.focus();
     }
   }, [urlFocusTick, firstFieldRef]);
+
+  // Saved-URL suggestions. `suggestionsKeyRef` is written only by the suggestions effect below.
+  const [suggestions, setSuggestions] = useState<UrlSuggestion[] | null>(null);
+  const [suggestionsLoading, setSuggestionsLoading] = useState(false);
+  const [suggestionsFailed, setSuggestionsFailed] = useState(false);
+  const [unavailable, setUnavailable] = useState<string | null>(null);
+  const [countAnnouncement, setCountAnnouncement] = useState('');
+  const [staleFromPick, setStaleFromPick] = useState(false);
+  const [focusRequest, setFocusRequest] = useState<{ target: FocusTarget; tick: number } | null>(
+    null,
+  );
+  const suggestionsKeyRef = useRef<string | null>(null);
+  const announcedKeyRef = useRef<string | null>(null);
+  const suggestionsAreaRef = useRef<HTMLDivElement | null>(null);
+  const statusRef = useRef<HTMLParagraphElement | null>(null);
+  const loadErrorRef = useRef<HTMLParagraphElement | null>(null);
+  const trackSuggestions = useLatestRequest();
+  const latestPropsRef = useRef({ fetchSuggestions, onRowGone });
+  useEffect(() => {
+    latestPropsRef.current = { fetchSuggestions, onRowGone };
+  });
+
+  const suggestionsEligible =
+    baseline.pending &&
+    baseline.ownerKind === 'app' &&
+    baseline.ownerAppId !== null &&
+    (baseline.type === 'discord' || baseline.type === 'webhook');
+
+  /**
+   * The one place suggestions are fetched (effect, Retry and a refused pick's refetch). It drops
+   * its answer, error, focus move and announcement when the baseline key changed meanwhile.
+   */
+  const loadSuggestions = useCallback(
+    async ({ moveFocus }: { moveFocus: boolean }) => {
+      const key = suggestionsKeyRef.current;
+      if (key === null) {
+        return;
+      }
+      setSuggestionsLoading(true);
+      setSuggestionsFailed(false);
+      const result = await trackSuggestions(
+        Promise.resolve().then(() => latestPropsRef.current.fetchSuggestions()),
+      );
+      if (suggestionsKeyRef.current !== key || result.stale) {
+        return;
+      }
+      setSuggestionsLoading(false);
+      let target: FocusTarget;
+      if (!result.ok) {
+        if (isNotFound(result.error)) {
+          latestPropsRef.current.onRowGone();
+          return;
+        }
+        setSuggestions(null);
+        setSuggestionsFailed(true);
+        target = 'error';
+      } else {
+        setSuggestions(result.value);
+        if (result.value.length > 0 && announcedKeyRef.current !== key) {
+          announcedKeyRef.current = key;
+          setCountAnnouncement(strings.fillSuggestionsCount({ count: result.value.length }));
+        }
+        target = result.value.length > 0 ? 'status' : 'url';
+      }
+      const active = document.activeElement;
+      const focusIsFree =
+        active === document.body ||
+        (suggestionsAreaRef.current !== null &&
+          active !== null &&
+          suggestionsAreaRef.current.contains(active));
+      if (moveFocus && focusIsFree) {
+        setFocusRequest((previous) => ({ target, tick: (previous?.tick ?? 0) + 1 }));
+      }
+    },
+    [trackSuggestions],
+  );
+
+  const baselineKeyName = baseline.name;
+  const baselineKeyPending = baseline.pending;
+  const baselineKeyChangedAt = baseline.lastChangedAt;
+  // A baseline change drops the previous baseline's list, messages and announcement (adjusted
+  // during render, before the effect below starts the new fetch).
+  const baselineKey = `${suggestionsEligible}|${baselineKeyName}|${baselineKeyPending}|${baselineKeyChangedAt}`;
+  const [seenBaselineKey, setSeenBaselineKey] = useState(baselineKey);
+  if (seenBaselineKey !== baselineKey) {
+    setSeenBaselineKey(baselineKey);
+    setSuggestions(null);
+    setSuggestionsLoading(false);
+    setSuggestionsFailed(false);
+    setUnavailable(null);
+    setCountAnnouncement('');
+  }
+  // The key is written and nulled in a layout effect so its cleanup runs synchronously in the
+  // commit: a late answer for the old baseline can never pass the key check after the new one
+  // committed.
+  useLayoutEffect(() => {
+    if (suggestionsEligible) {
+      suggestionsKeyRef.current = `${baselineKeyName}|${baselineKeyPending}|${baselineKeyChangedAt}`;
+    }
+    return () => {
+      suggestionsKeyRef.current = null;
+      announcedKeyRef.current = null;
+    };
+  }, [suggestionsEligible, baselineKeyName, baselineKeyPending, baselineKeyChangedAt]);
+  useEffect(() => {
+    if (suggestionsEligible) {
+      loadSuggestions({ moveFocus: false }).catch(() => undefined);
+    }
+  }, [
+    suggestionsEligible,
+    baselineKeyName,
+    baselineKeyPending,
+    baselineKeyChangedAt,
+    loadSuggestions,
+  ]);
+
+  useEffect(() => {
+    if (focusRequest === null) {
+      return;
+    }
+    if (focusRequest.target === 'status') {
+      statusRef.current?.focus();
+    } else if (focusRequest.target === 'error') {
+      loadErrorRef.current?.focus();
+    } else {
+      firstFieldRef.current?.focus();
+    }
+  }, [focusRequest, firstFieldRef]);
 
   /** Sends the typed values once, against `row`'s mode. Resolves true when the owner took over. */
   async function patch({ row, replacing }: { row: DestinationSummary; replacing: boolean }) {
@@ -208,9 +350,27 @@ export function FillUrlForm({
     }
   }
 
+  /** Shows the stale warning for `latest` and resets the signing-secret field for its mode. */
+  function adoptStale(latest: DestinationSummary) {
+    onStale();
+    if (latest.type === 'webhook' && !latest.pending) {
+      // Only the untouched pre-generated secret is dropped; an operator-typed one is kept.
+      if (secret === generated) {
+        setSecret('');
+      }
+    } else if (latest.type === 'webhook' && secret === '') {
+      setSecret(generated === '' ? generateSigningSecret() : generated);
+    }
+    setStale(latest);
+  }
+
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy || stale !== null || !validate()) {
+    if (busy || stale !== null) {
+      return;
+    }
+    setUnavailable(null);
+    if (!validate()) {
       return;
     }
     run(async () => {
@@ -219,19 +379,64 @@ export function FillUrlForm({
         return;
       }
       if (latest.lastChangedAt !== baseline.lastChangedAt) {
-        onStale();
-        if (latest.type === 'webhook' && !latest.pending) {
-          // Only the untouched pre-generated secret is dropped; an operator-typed one is kept.
-          if (secret === generated) {
-            setSecret('');
-          }
-        } else if (latest.type === 'webhook' && secret === '') {
-          setSecret(generated === '' ? generateSigningSecret() : generated);
-        }
-        setStale(latest);
+        setStaleFromPick(false);
+        adoptStale(latest);
         return;
       }
       await patch({ row: latest, replacing: false });
+    }).catch(showUnexpected);
+  }
+
+  function handleRetry() {
+    if (busy) {
+      return;
+    }
+    setError(null);
+    setUnavailable(null);
+    loadSuggestions({ moveFocus: true }).catch(() => undefined);
+  }
+
+  function handleUse(source: string) {
+    if (busy || stale !== null) {
+      return;
+    }
+    setError(null);
+    setUnavailable(null);
+    run(async () => {
+      const latest = await fetchLatestOrReport();
+      if (latest === null) {
+        return;
+      }
+      if (latest.lastChangedAt !== baseline.lastChangedAt) {
+        setStaleFromPick(true);
+        adoptStale(latest);
+        return;
+      }
+      let saved: DestinationSummary;
+      try {
+        saved = await copyFrom(source);
+      } catch (rejection: unknown) {
+        if (isNotFound(rejection)) {
+          onRowGone();
+        } else if (isConflict({ rejection, code: 'copy_source_unavailable' })) {
+          setUnavailable(strings.fillSuggestionUnavailable({ name: source }));
+          await loadSuggestions({ moveFocus: true });
+        } else if (isConflict({ rejection, code: 'destination_already_filled' })) {
+          const filled = await fetchLatestOrReport();
+          if (filled !== null) {
+            setStaleFromPick(true);
+            adoptStale(filled);
+          }
+        } else {
+          setError(messageOf({ rejection, fallback: strings.genericError }));
+        }
+        return;
+      }
+      try {
+        await onSaved({ saved, secret: null });
+      } catch (rejection: unknown) {
+        setError(messageOf({ rejection, fallback: strings.genericError }));
+      }
     }).catch(showUnexpected);
   }
 
@@ -260,6 +465,7 @@ export function FillUrlForm({
       setSecretError(null);
       setError(null);
       setNotice(announcement);
+      setStaleFromPick(false);
       setStale(null);
       setUrlFocusTick((tick) => tick + 1);
     }).catch(showUnexpected);
@@ -271,6 +477,7 @@ export function FillUrlForm({
       return;
     }
     run(async () => {
+      setStaleFromPick(false);
       setBaseline(row);
       onAdopt(row);
       setError(null);
@@ -278,6 +485,14 @@ export function FillUrlForm({
     }).catch(showUnexpected);
   }
 
+  const suggestionsHeadingId = `${idBase}-suggestions-heading`;
+  const suggestionsHidden = stale !== null || gone || !suggestionsEligible || !shownPending;
+  let statusText = '';
+  if (suggestions !== null && suggestions.length > 0) {
+    statusText = strings.fillSuggestionsCount({ count: suggestions.length });
+  } else if (suggestionsLoading) {
+    statusText = strings.fillSuggestionsLoading;
+  }
   const meta = stale ?? baseline;
   const titleSetting = baseline.pending;
   const showDisabledNotice = !meta.enabled;
@@ -427,14 +642,16 @@ export function FillUrlForm({
               >
                 {strings.fillReloadAction}
               </button>
-              <button
-                type="button"
-                className="modal__button modal__button--danger fill-form__button"
-                aria-disabled={busy ? 'true' : undefined}
-                onClick={handleReplaceAnyway}
-              >
-                {strings.fillReplaceAnywayAction}
-              </button>
+              {!staleFromPick && (
+                <button
+                  type="button"
+                  className="modal__button modal__button--danger fill-form__button"
+                  aria-disabled={busy ? 'true' : undefined}
+                  onClick={handleReplaceAnyway}
+                >
+                  {strings.fillReplaceAnywayAction}
+                </button>
+              )}
             </div>
           </div>
         )}
@@ -472,6 +689,82 @@ export function FillUrlForm({
           </p>
         )}
       </form>
+
+      <div
+        ref={suggestionsAreaRef}
+        className="fill-form__suggestions-area"
+        hidden={suggestionsHidden}
+      >
+        <p
+          ref={statusRef}
+          tabIndex={-1}
+          aria-live="off"
+          className="destination-form__hint fill-form__suggestions-status"
+        >
+          {statusText}
+        </p>
+        <div role="status" aria-live="polite" className="visually-hidden">
+          {countAnnouncement}
+        </div>
+        {suggestionsFailed && (
+          <div>
+            <p ref={loadErrorRef} role="alert" tabIndex={-1} className="destination-form__error">
+              {strings.fillSuggestionsLoadError}
+            </p>
+            <button
+              type="button"
+              className="destination-form__button destination-form__button--ghost"
+              aria-disabled={busy ? 'true' : undefined}
+              onClick={handleRetry}
+            >
+              {strings.fillSuggestionsRetry}
+            </button>
+          </div>
+        )}
+        {unavailable !== null && (
+          <p role="alert" className="destination-form__error">
+            {unavailable}
+          </p>
+        )}
+        {suggestions !== null && suggestions.length > 0 && (
+          <section className="fill-form__suggestions" aria-labelledby={suggestionsHeadingId}>
+            <h3 id={suggestionsHeadingId}>
+              {strings.fillSuggestionsHeading({ app: baseline.ownerAppId ?? '' })}
+            </h3>
+            <p className="destination-form__hint">{strings.fillSuggestionsHint}</p>
+            {isWebhook && (
+              <p className="destination-form__hint">{strings.fillSuggestionsWebhookHint}</p>
+            )}
+            <ul>
+              {suggestions.map((suggestion) => (
+                <li key={suggestion.name} className="fill-form__suggestion">
+                  <div className="fill-form__suggestion-text">
+                    <span className="fill-form__suggestion-name">{suggestion.name}</span>
+                    <span className="destinations__pill destinations__pill--neutral">
+                      {strings.fillKindLabels[suggestion.kind]}
+                    </span>
+                    {!suggestion.enabled && (
+                      <span className="destinations__pill destinations__pill--neutral">
+                        {strings.fillSuggestionDisabled}
+                      </span>
+                    )}
+                    <span className="fill-form__suggestion-url">{suggestion.maskedUrl}</span>
+                  </div>
+                  <button
+                    type="button"
+                    className="destination-form__button"
+                    aria-label={strings.fillSuggestionUseFor({ name: suggestion.name })}
+                    aria-disabled={busy ? 'true' : undefined}
+                    onClick={() => handleUse(suggestion.name)}
+                  >
+                    {strings.fillSuggestionUse}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+      </div>
     </div>
   );
 }
