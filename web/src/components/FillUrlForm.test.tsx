@@ -1,11 +1,11 @@
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { createRef } from 'react';
+import { createRef, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Mock } from 'vitest';
 
 import { ApiError } from '../api/client';
-import type { DestinationSummary } from '../api/deliveryClient';
+import type { DestinationSummary, UrlSuggestion } from '../api/deliveryClient';
 import { strings } from '../strings';
 import { FillUrlForm } from './FillUrlForm';
 import type { FillSavedOutcome } from './FillUrlForm';
@@ -56,6 +56,18 @@ interface Harness {
   onDirtyChange: Mock<(dirty: boolean) => void>;
   fetchLatest: Mock<() => Promise<DestinationSummary>>;
   save: Mock<(secrets: Record<string, string>) => Promise<DestinationSummary>>;
+  fetchSuggestions: Mock<() => Promise<UrlSuggestion[]>>;
+  copyFrom: Mock<(source: string) => Promise<DestinationSummary>>;
+}
+
+function buildSuggestion(overrides: Partial<UrlSuggestion> = {}): UrlSuggestion {
+  return {
+    name: 'app_filled',
+    kind: 'business',
+    maskedUrl: 'https://hooks.example.com/****',
+    enabled: true,
+    ...overrides,
+  };
 }
 
 function renderForm({
@@ -63,11 +75,19 @@ function renderForm({
   latest,
   busy = false,
   gone = false,
+  suggestions = [],
+  fetchSuggestions,
+  copyFrom,
+  trackBusy = false,
 }: {
+  trackBusy?: boolean;
   row: DestinationSummary;
   latest?: DestinationSummary;
   busy?: boolean;
   gone?: boolean;
+  suggestions?: UrlSuggestion[];
+  fetchSuggestions?: () => Promise<UrlSuggestion[]>;
+  copyFrom?: (source: string) => Promise<DestinationSummary>;
 }): Harness {
   const harness: Harness = {
     onStale: vi.fn(),
@@ -78,25 +98,43 @@ function renderForm({
     onDirtyChange: vi.fn(),
     fetchLatest: vi.fn().mockResolvedValue(latest ?? row),
     save: vi.fn().mockImplementation(() => Promise.resolve({ ...row, pending: false })),
+    fetchSuggestions: vi.fn(fetchSuggestions ?? (() => Promise.resolve(suggestions))),
+    copyFrom: vi.fn(copyFrom ?? (() => Promise.resolve({ ...row, pending: false }))),
   };
-  render(
-    <FillUrlForm
-      destination={row}
-      now={NOW}
-      busy={busy}
-      gone={gone}
-      run={(work) => work()}
-      fetchLatest={harness.fetchLatest}
-      save={harness.save}
-      onStale={harness.onStale}
-      onRowGone={harness.onRowGone}
-      onAdopt={harness.onAdopt}
-      onSaved={harness.onSaved}
-      onClose={harness.onClose}
-      onDirtyChange={harness.onDirtyChange}
-      firstFieldRef={createRef<HTMLInputElement>()}
-    />,
-  );
+  function Host() {
+    const [running, setRunning] = useState(false);
+    const run = trackBusy
+      ? async (work: () => Promise<void>) => {
+          setRunning(true);
+          try {
+            await work();
+          } finally {
+            setRunning(false);
+          }
+        }
+      : (work: () => Promise<void>) => work();
+    return (
+      <FillUrlForm
+        destination={row}
+        now={NOW}
+        busy={busy || running}
+        gone={gone}
+        run={run}
+        fetchLatest={harness.fetchLatest}
+        save={harness.save}
+        fetchSuggestions={harness.fetchSuggestions}
+        copyFrom={harness.copyFrom}
+        onStale={harness.onStale}
+        onRowGone={harness.onRowGone}
+        onAdopt={harness.onAdopt}
+        onSaved={harness.onSaved}
+        onClose={harness.onClose}
+        onDirtyChange={harness.onDirtyChange}
+        firstFieldRef={createRef<HTMLInputElement>()}
+      />
+    );
+  }
+  render(<Host />);
   return harness;
 }
 
@@ -502,5 +540,739 @@ describe('FillUrlForm', () => {
     expect(
       screen.getByRole('form', { name: strings.replaceUrlFor({ name: 'hook_one' }) }),
     ).toBeVisible();
+  });
+});
+
+interface Deferred<T> {
+  promise: Promise<T>;
+  resolve: (value: T) => void;
+  reject: (reason: unknown) => void;
+}
+
+function defer<T>(): Deferred<T> {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((resolveFn, rejectFn) => {
+    resolve = resolveFn;
+    reject = rejectFn;
+  });
+  return { promise, resolve, reject };
+}
+
+/** A rejected promise that is pre-marked handled, so a queued answer never trips the runner. */
+function failing(message: string): Promise<UrlSuggestion[]> {
+  const rejected = Promise.reject<UrlSuggestion[]>(new Error(message));
+  rejected.catch(() => undefined);
+  return rejected;
+}
+
+const HEADING = strings.fillSuggestionsHeading({ app: 'chores4irl' });
+
+function suggestionsArea(): Element | null {
+  return document.querySelector('.fill-form__suggestions-area');
+}
+
+function hiddenRegion(): Element | null {
+  return document.querySelector('.fill-form__suggestions-area .visually-hidden');
+}
+
+function useButton(name: string): HTMLElement {
+  return screen.getByRole('button', { name: strings.fillSuggestionUseFor({ name }) });
+}
+
+describe('FillUrlForm suggestions', () => {
+  it('lists a discord row`s candidates with a Disabled pill only for a disabled source', async () => {
+    renderForm({
+      row: buildRow(),
+      suggestions: [
+        buildSuggestion({ name: 'app_filled' }),
+        buildSuggestion({ name: 'app_off', kind: 'health', enabled: false }),
+      ],
+    });
+    expect(await screen.findByText(HEADING)).toBeVisible();
+    expect(screen.getByText(strings.fillSuggestionsHint)).toBeVisible();
+    expect(screen.queryByText(strings.fillSuggestionsWebhookHint)).toBeNull();
+    expect(screen.getAllByText(strings.fillSuggestionDisabled).length).toBe(1);
+    expect(screen.getAllByText('https://hooks.example.com/****').length).toBe(2);
+    expect(useButton('app_filled')).toHaveTextContent(strings.fillSuggestionUse);
+    expect(useButton('app_off')).toBeVisible();
+    expect(
+      screen.getByRole('region', { name: HEADING }).querySelector('h3')?.hasAttribute('tabindex'),
+    ).toBe(false);
+  });
+
+  it('shows the signing-secret hint for a webhook row only', async () => {
+    renderForm({ row: buildWebhookRow(), suggestions: [buildSuggestion()] });
+    expect(await screen.findByText(strings.fillSuggestionsWebhookHint)).toBeVisible();
+    expect(screen.getByText(strings.fillSuggestionsHint)).toBeVisible();
+  });
+
+  it('Save with a pasted URL still sends the same PATCH', async () => {
+    const user = userEvent.setup();
+    const harness = renderForm({ row: buildRow(), suggestions: [buildSuggestion()] });
+    await screen.findByText(HEADING);
+    await user.type(screen.getByLabelText(strings.destDiscordUrlLabel), FILL_URL);
+    await user.click(screen.getByRole('button', { name: strings.fillSaveAction }));
+    await waitFor(() => expect(harness.save).toHaveBeenCalledTimes(1));
+    expect(savedSecrets(harness).webhook_url).toBe(FILL_URL);
+    expect(harness.copyFrom).not.toHaveBeenCalled();
+  });
+
+  it('fetches nothing for a filled row, an operator-owned row or an ntfy row', async () => {
+    const filled = renderForm({
+      row: buildRow({ pending: false }),
+      suggestions: [buildSuggestion()],
+    });
+    cleanup();
+    const operatorOwned = renderForm({
+      row: buildRow({ ownerKind: 'operator', ownerAppId: null }),
+      suggestions: [buildSuggestion()],
+    });
+    cleanup();
+    const ntfy = renderForm({ row: buildRow({ type: 'ntfy' }), suggestions: [buildSuggestion()] });
+    expect(filled.fetchSuggestions).not.toHaveBeenCalled();
+    expect(operatorOwned.fetchSuggestions).not.toHaveBeenCalled();
+    expect(ntfy.fetchSuggestions).not.toHaveBeenCalled();
+    expect(screen.queryByText(HEADING)).toBeNull();
+  });
+
+  it('renders no heading for an empty answer', async () => {
+    const harness = renderForm({ row: buildRow(), suggestions: [] });
+    await waitFor(() => expect(harness.fetchSuggestions).toHaveBeenCalledTimes(1));
+    expect(screen.queryByText(HEADING)).toBeNull();
+    expect(screen.queryByRole('region')).toBeNull();
+  });
+
+  it('shows loading text without a heading, then the count on a status line with no live region', async () => {
+    const pending = defer<UrlSuggestion[]>();
+    renderForm({ row: buildRow(), fetchSuggestions: () => pending.promise });
+    expect(await screen.findByText(strings.fillSuggestionsLoading)).toBeVisible();
+    expect(screen.queryByText(HEADING)).toBeNull();
+    pending.resolve([buildSuggestion()]);
+    const count = strings.fillSuggestionsCount({ count: 1 });
+    const status = (await screen.findAllByText(count)).find(
+      (element) => element.getAttribute('aria-live') === 'off',
+    );
+    expect(status?.getAttribute('aria-live')).toBe('off');
+    expect(status?.hasAttribute('role')).toBe(false);
+  });
+
+  it('announces the count once in a separate hidden polite region', async () => {
+    renderForm({ row: buildRow(), suggestions: [buildSuggestion()] });
+    const count = strings.fillSuggestionsCount({ count: 1 });
+    await screen.findByText(HEADING);
+    expect(hiddenRegion()?.getAttribute('role')).toBe('status');
+    expect(hiddenRegion()?.getAttribute('aria-live')).toBe('polite');
+    expect(hiddenRegion()?.textContent).toBe(count);
+  });
+
+  it('shows the load error with Retry and no heading, and Retry focuses the status line when rows arrive', async () => {
+    const user = userEvent.setup();
+    const answers = [failing('down'), Promise.resolve([buildSuggestion()])];
+    const harness = renderForm({
+      row: buildRow(),
+      fetchSuggestions: () => answers.shift() ?? Promise.resolve([]),
+    });
+    expect(await screen.findByText(strings.fillSuggestionsLoadError)).toHaveAttribute(
+      'role',
+      'alert',
+    );
+    expect(screen.queryByText(HEADING)).toBeNull();
+    // Paste stays usable.
+    expect(screen.getByLabelText(strings.destDiscordUrlLabel)).toBeEnabled();
+
+    await user.click(screen.getByRole('button', { name: strings.fillSuggestionsRetry }));
+    await screen.findByText(HEADING);
+    const count = strings.fillSuggestionsCount({ count: 1 });
+    await waitFor(() => {
+      const focused = document.activeElement?.textContent;
+      expect(focused).toBe(count);
+    });
+    expect(harness.fetchSuggestions).toHaveBeenCalledTimes(2);
+  });
+
+  it('Retry focuses the error alert on a repeat error and the URL input on an empty answer', async () => {
+    const user = userEvent.setup();
+    const answers: Array<Promise<UrlSuggestion[]>> = [
+      failing('down'),
+      failing('still down'),
+      Promise.resolve([]),
+    ];
+    renderForm({
+      row: buildRow(),
+      fetchSuggestions: () => answers.shift() ?? Promise.resolve([]),
+    });
+    await screen.findByText(strings.fillSuggestionsLoadError);
+    await user.click(screen.getByRole('button', { name: strings.fillSuggestionsRetry }));
+    await waitFor(() =>
+      expect(document.activeElement?.textContent).toBe(strings.fillSuggestionsLoadError),
+    );
+    await user.click(screen.getByRole('button', { name: strings.fillSuggestionsRetry }));
+    await waitFor(() => expect(screen.getByLabelText(strings.destDiscordUrlLabel)).toHaveFocus());
+  });
+
+  it('does not steal focus from a field the operator is typing in', async () => {
+    const user = userEvent.setup();
+    const slow = defer<UrlSuggestion[]>();
+    const answers: Array<Promise<UrlSuggestion[]>> = [failing('down'), slow.promise];
+    renderForm({
+      row: buildWebhookRow(),
+      fetchSuggestions: () => answers.shift() ?? Promise.resolve([]),
+    });
+    await screen.findByText(strings.fillSuggestionsLoadError);
+    await user.click(screen.getByRole('button', { name: strings.fillSuggestionsRetry }));
+    await user.click(screen.getByLabelText(strings.destSigningSecretLabel));
+    slow.resolve([buildSuggestion()]);
+    await screen.findByText(HEADING);
+    expect(screen.getByLabelText(strings.destSigningSecretLabel)).toHaveFocus();
+  });
+
+  it('a 404 from the suggestions fetch reports the row gone', async () => {
+    const harness = renderForm({
+      row: buildRow(),
+      fetchSuggestions: () => Promise.reject(new ApiError({ status: 404, message: 'gone' })),
+    });
+    await waitFor(() => expect(harness.onRowGone).toHaveBeenCalledTimes(1));
+    expect(screen.queryByText(strings.fillSuggestionsLoadError)).toBeNull();
+  });
+
+  it('a pick calls only copyFrom with the source, ignores typed values and hands over no secret', async () => {
+    const user = userEvent.setup();
+    const harness = renderForm({ row: buildWebhookRow(), suggestions: [buildSuggestion()] });
+    await screen.findByText(HEADING);
+    await user.type(screen.getByLabelText(strings.destWebhookUrlLabel), 'not a url');
+    await user.click(useButton('app_filled'));
+
+    await waitFor(() => expect(harness.copyFrom).toHaveBeenCalledTimes(1));
+    expect(harness.copyFrom.mock.calls[0][0]).toBe('app_filled');
+    expect(harness.save).not.toHaveBeenCalled();
+    await waitFor(() => expect(harness.onSaved).toHaveBeenCalledTimes(1));
+    const outcome = harness.onSaved.mock.calls[0][0] as FillSavedOutcome;
+    expect(outcome.secret).toBeNull();
+  });
+
+  it('a stale pick warns with Reload only, copies nothing, and Reload refetches the list', async () => {
+    const user = userEvent.setup();
+    const latest = buildRow({ lastChangedAt: '2026-10-04T00:00:00Z' });
+    const harness = renderForm({
+      row: buildRow(),
+      latest,
+      suggestions: [buildSuggestion()],
+    });
+    await screen.findByText(HEADING);
+    await user.click(useButton('app_filled'));
+
+    expect(await screen.findByRole('button', { name: strings.fillReloadAction })).toBeVisible();
+    expect(screen.queryByRole('button', { name: strings.fillReplaceAnywayAction })).toBeNull();
+    expect(harness.copyFrom).not.toHaveBeenCalled();
+    expect(suggestionsArea()?.hasAttribute('hidden')).toBe(true);
+
+    await user.click(screen.getByRole('button', { name: strings.fillReloadAction }));
+    await waitFor(() => expect(harness.fetchSuggestions).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(suggestionsArea()?.hasAttribute('hidden')).toBe(false));
+    await user.click(useButton('app_filled'));
+    await waitFor(() => expect(harness.copyFrom).toHaveBeenCalledTimes(1));
+  });
+
+  it('a paste stale warning still offers Reload and Replace anyway', async () => {
+    const user = userEvent.setup();
+    renderForm({
+      row: buildRow(),
+      latest: buildRow({ lastChangedAt: '2026-10-04T00:00:00Z' }),
+      suggestions: [buildSuggestion()],
+    });
+    await user.type(screen.getByLabelText(strings.destDiscordUrlLabel), FILL_URL);
+    await user.click(screen.getByRole('button', { name: strings.fillSaveAction }));
+    expect(await screen.findByRole('button', { name: strings.fillReloadAction })).toBeVisible();
+    expect(screen.getByRole('button', { name: strings.fillReplaceAnywayAction })).toBeVisible();
+  });
+
+  it('a refused pick shows the named alert, keeps the rows, refetches and focuses the status line', async () => {
+    const user = userEvent.setup();
+    const harness = renderForm({
+      row: buildRow(),
+      suggestions: [buildSuggestion()],
+      copyFrom: () =>
+        Promise.reject(
+          new ApiError({ status: 409, message: 'nope', code: 'copy_source_unavailable' }),
+        ),
+    });
+    await screen.findByText(HEADING);
+    await user.click(useButton('app_filled'));
+
+    const unavailable = strings.fillSuggestionUnavailable({ name: 'app_filled' });
+    expect(await screen.findByText(unavailable)).toHaveAttribute('role', 'alert');
+    await waitFor(() => expect(harness.fetchSuggestions).toHaveBeenCalledTimes(2));
+    await waitFor(() =>
+      expect(document.activeElement?.textContent).toBe(strings.fillSuggestionsCount({ count: 1 })),
+    );
+    expect(useButton('app_filled')).toBeVisible();
+    // The next action clears the stale message.
+    await user.click(screen.getByRole('button', { name: strings.fillSaveAction }));
+    expect(screen.queryByText(unavailable)).toBeNull();
+  });
+
+  it('a refused pick that leaves an empty list still shows the alert and focuses the URL input', async () => {
+    const user = userEvent.setup();
+    const answers: Array<Promise<UrlSuggestion[]>> = [
+      Promise.resolve([buildSuggestion()]),
+      Promise.resolve([]),
+    ];
+    renderForm({
+      row: buildRow(),
+      fetchSuggestions: () => answers.shift() ?? Promise.resolve([]),
+      copyFrom: () =>
+        Promise.reject(
+          new ApiError({ status: 409, message: 'nope', code: 'copy_source_unavailable' }),
+        ),
+    });
+    await screen.findByText(HEADING);
+    await user.click(useButton('app_filled'));
+    expect(
+      await screen.findByText(strings.fillSuggestionUnavailable({ name: 'app_filled' })),
+    ).toBeVisible();
+    await waitFor(() => expect(screen.queryByText(HEADING)).toBeNull());
+    await waitFor(() => expect(screen.getByLabelText(strings.destDiscordUrlLabel)).toHaveFocus());
+  });
+
+  it('a 404 on the pick reports the row gone', async () => {
+    const user = userEvent.setup();
+    const harness = renderForm({
+      row: buildRow(),
+      suggestions: [buildSuggestion()],
+      copyFrom: () => Promise.reject(new ApiError({ status: 404, message: 'gone' })),
+    });
+    await screen.findByText(HEADING);
+    await user.click(useButton('app_filled'));
+    await waitFor(() => expect(harness.onRowGone).toHaveBeenCalledTimes(1));
+  });
+
+  it('an already-filled pick adopts the latest row as a stale warning with the list hidden', async () => {
+    const user = userEvent.setup();
+    const filled = buildWebhookRow({ pending: false, lastChangedAt: '2026-10-04T00:00:00Z' });
+    const harness = renderForm({
+      row: buildWebhookRow(),
+      suggestions: [buildSuggestion()],
+      copyFrom: () =>
+        Promise.reject(
+          new ApiError({ status: 409, message: 'filled', code: 'destination_already_filled' }),
+        ),
+    });
+    await screen.findByText(HEADING);
+    harness.fetchLatest.mockResolvedValueOnce(buildWebhookRow()).mockResolvedValue(filled);
+    await user.click(useButton('app_filled'));
+
+    expect(await screen.findByRole('button', { name: strings.fillReloadAction })).toBeVisible();
+    expect(screen.queryByRole('button', { name: strings.fillReplaceAnywayAction })).toBeNull();
+    expect(suggestionsArea()?.hasAttribute('hidden')).toBe(true);
+    expect(harness.copyFrom).toHaveBeenCalledTimes(1);
+    // The pre-generated secret is dropped exactly as after a stale Save.
+    expect(
+      (
+        screen.getByLabelText(
+          strings.fillOptionalLabel({ label: strings.destSigningSecretLabel }),
+        ) as HTMLInputElement
+      ).value,
+    ).toBe('');
+  });
+
+  it('an already-filled pick whose refetch fails with a non-404 shows that error', async () => {
+    const user = userEvent.setup();
+    const harness = renderForm({
+      row: buildWebhookRow(),
+      suggestions: [buildSuggestion()],
+      copyFrom: () =>
+        Promise.reject(
+          new ApiError({ status: 409, message: 'filled', code: 'destination_already_filled' }),
+        ),
+    });
+    await screen.findByText(HEADING);
+    harness.fetchLatest
+      .mockResolvedValueOnce(buildWebhookRow())
+      .mockRejectedValueOnce(new ApiError({ status: 500, message: 'refetch down' }));
+    await user.click(useButton('app_filled'));
+
+    expect(await screen.findByText('refetch down')).toHaveAttribute('role', 'alert');
+    expect(harness.copyFrom).toHaveBeenCalledTimes(1);
+    expect(harness.onRowGone).not.toHaveBeenCalled();
+  });
+
+  it('an already-filled pick whose refetch is a 404 reports the row gone', async () => {
+    const user = userEvent.setup();
+    const harness = renderForm({
+      row: buildWebhookRow(),
+      suggestions: [buildSuggestion()],
+      copyFrom: () =>
+        Promise.reject(
+          new ApiError({ status: 409, message: 'filled', code: 'destination_already_filled' }),
+        ),
+    });
+    await screen.findByText(HEADING);
+    harness.fetchLatest
+      .mockResolvedValueOnce(buildWebhookRow())
+      .mockRejectedValueOnce(new ApiError({ status: 404, message: 'gone' }));
+    await user.click(useButton('app_filled'));
+
+    await waitFor(() => expect(harness.onRowGone).toHaveBeenCalledTimes(1));
+    expect(harness.copyFrom).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores a second Use click and a Save while a pick is in flight', async () => {
+    const user = userEvent.setup();
+    const pending = defer<DestinationSummary>();
+    const row = buildRow();
+    const harness = renderForm({
+      row,
+      suggestions: [buildSuggestion()],
+      copyFrom: () => pending.promise,
+      trackBusy: true,
+    });
+    await screen.findByText(HEADING);
+    await user.click(useButton('app_filled'));
+    await waitFor(() => expect(harness.copyFrom).toHaveBeenCalledTimes(1));
+    await user.click(useButton('app_filled'));
+    await user.click(screen.getByRole('button', { name: strings.savingDestination }));
+
+    expect(harness.copyFrom).toHaveBeenCalledTimes(1);
+    expect(harness.save).not.toHaveBeenCalled();
+    pending.resolve({ ...row, pending: false });
+    await waitFor(() => expect(harness.onSaved).toHaveBeenCalledTimes(1));
+  });
+
+  it('shows another pick error with the existing message', async () => {
+    const user = userEvent.setup();
+    renderForm({
+      row: buildRow(),
+      suggestions: [buildSuggestion()],
+      copyFrom: () => Promise.reject(new ApiError({ status: 500, message: 'boom' })),
+    });
+    await screen.findByText(HEADING);
+    await user.click(useButton('app_filled'));
+    expect(await screen.findByText('boom')).toHaveAttribute('role', 'alert');
+  });
+
+  it('marks every Use button and Retry aria-disabled while busy and ignores clicks', async () => {
+    const user = userEvent.setup();
+    const harness = renderForm({ row: buildRow(), busy: true, suggestions: [buildSuggestion()] });
+    await screen.findByText(HEADING);
+    expect(useButton('app_filled')).toHaveAttribute('aria-disabled', 'true');
+    await user.click(useButton('app_filled'));
+    expect(harness.fetchLatest).not.toHaveBeenCalled();
+    expect(harness.copyFrom).not.toHaveBeenCalled();
+  });
+
+  it('ignores a Retry answer that lands after Reload adopted a filled row', async () => {
+    const user = userEvent.setup();
+    const late = defer<UrlSuggestion[]>();
+    const answers: Array<Promise<UrlSuggestion[]>> = [failing('down'), late.promise];
+    renderForm({
+      row: buildRow(),
+      latest: buildRow({ pending: false, lastChangedAt: '2026-10-04T00:00:00Z' }),
+      fetchSuggestions: () => answers.shift() ?? Promise.resolve([]),
+    });
+    await screen.findByText(strings.fillSuggestionsLoadError);
+    await user.click(screen.getByRole('button', { name: strings.fillSuggestionsRetry }));
+    await user.type(screen.getByLabelText(strings.destDiscordUrlLabel), FILL_URL);
+    await user.click(screen.getByRole('button', { name: strings.fillSaveAction }));
+    await user.click(await screen.findByRole('button', { name: strings.fillReloadAction }));
+    await waitFor(() => expect(screen.getByLabelText(strings.destDiscordUrlLabel)).toHaveFocus());
+
+    await act(async () => {
+      late.resolve([buildSuggestion()]);
+      await late.promise;
+    });
+    expect(suggestionsArea()?.hasAttribute('hidden')).toBe(true);
+    expect(screen.queryByText(HEADING)).toBeNull();
+    expect(screen.queryByText(strings.fillSuggestionsCount({ count: 1 }))).toBeNull();
+    expect(hiddenRegion()?.textContent).toBe('');
+    expect(screen.getByLabelText(strings.destDiscordUrlLabel)).toHaveFocus();
+  });
+
+  it('ignores a late old-baseline answer after Reload adopted another pending row', async () => {
+    const user = userEvent.setup();
+    const late = defer<UrlSuggestion[]>();
+    const fresh = defer<UrlSuggestion[]>();
+    const answers: Array<Promise<UrlSuggestion[]>> = [failing('down'), late.promise, fresh.promise];
+    const harness = renderForm({
+      row: buildRow(),
+      latest: buildRow({ lastChangedAt: '2026-10-04T00:00:00Z' }),
+      fetchSuggestions: () => answers.shift() ?? Promise.resolve([]),
+    });
+    await screen.findByText(strings.fillSuggestionsLoadError);
+    await user.click(screen.getByRole('button', { name: strings.fillSuggestionsRetry }));
+    await user.type(screen.getByLabelText(strings.destDiscordUrlLabel), FILL_URL);
+    await user.click(screen.getByRole('button', { name: strings.fillSaveAction }));
+    await user.click(await screen.findByRole('button', { name: strings.fillReloadAction }));
+    await waitFor(() => expect(harness.fetchSuggestions).toHaveBeenCalledTimes(3));
+
+    await act(async () => {
+      late.resolve([buildSuggestion({ name: 'old_one' })]);
+      await late.promise;
+    });
+    expect(screen.queryByText(HEADING)).toBeNull();
+    expect(screen.queryByText(strings.fillSuggestionsCount({ count: 1 }))).toBeNull();
+    expect(hiddenRegion()?.textContent).toBe('');
+
+    await act(async () => {
+      fresh.resolve([buildSuggestion({ name: 'new_one' })]);
+      await fresh.promise;
+    });
+    expect(screen.queryByText('new_one')).not.toBeNull();
+    expect(screen.queryByText('old_one')).toBeNull();
+    expect(hiddenRegion()?.textContent).toBe(strings.fillSuggestionsCount({ count: 1 }));
+  });
+
+  it('a late Retry answer leaves focus on a showing stale warning', async () => {
+    const user = userEvent.setup();
+    const late = defer<UrlSuggestion[]>();
+    const answers: Array<Promise<UrlSuggestion[]>> = [failing('down'), late.promise];
+    renderForm({
+      row: buildRow(),
+      latest: buildRow({ lastChangedAt: '2026-10-04T00:00:00Z' }),
+      fetchSuggestions: () => answers.shift() ?? Promise.resolve([]),
+    });
+    await screen.findByText(strings.fillSuggestionsLoadError);
+    await user.click(screen.getByRole('button', { name: strings.fillSuggestionsRetry }));
+    await user.type(screen.getByLabelText(strings.destDiscordUrlLabel), FILL_URL);
+    await user.click(screen.getByRole('button', { name: strings.fillSaveAction }));
+    await screen.findByRole('button', { name: strings.fillReloadAction });
+    expect(document.activeElement?.classList.contains('fill-form__stale')).toBe(true);
+
+    await act(async () => {
+      late.resolve([buildSuggestion()]);
+      await late.promise;
+    });
+    expect(document.activeElement?.classList.contains('fill-form__stale')).toBe(true);
+  });
+
+  it('announces once per baseline: a refused-pick refetch does not re-announce, Reload clears and re-announces', async () => {
+    const user = userEvent.setup();
+    const reloaded = defer<UrlSuggestion[]>();
+    const answers: Array<Promise<UrlSuggestion[]>> = [
+      Promise.resolve([buildSuggestion()]),
+      Promise.resolve([buildSuggestion(), buildSuggestion({ name: 'second' })]),
+      reloaded.promise,
+    ];
+    const harness = renderForm({
+      row: buildRow(),
+      latest: buildRow({ lastChangedAt: '2026-10-04T00:00:00Z' }),
+      fetchSuggestions: () => answers.shift() ?? Promise.resolve([]),
+      copyFrom: () =>
+        Promise.reject(
+          new ApiError({ status: 409, message: 'nope', code: 'copy_source_unavailable' }),
+        ),
+    });
+    await screen.findByText(HEADING);
+    expect(hiddenRegion()?.textContent).toBe(strings.fillSuggestionsCount({ count: 1 }));
+    harness.fetchLatest.mockResolvedValueOnce(buildRow());
+    await user.click(useButton('app_filled'));
+    await waitFor(() => expect(harness.fetchSuggestions).toHaveBeenCalledTimes(2));
+    await screen.findByText(strings.fillSuggestionsCount({ count: 2 }));
+    // The visible status line moved to 2; the announcement for this baseline stays at 1.
+    expect(hiddenRegion()?.textContent).toBe(strings.fillSuggestionsCount({ count: 1 }));
+
+    await user.type(screen.getByLabelText(strings.destDiscordUrlLabel), FILL_URL);
+    await user.click(screen.getByRole('button', { name: strings.fillSaveAction }));
+    await user.click(await screen.findByRole('button', { name: strings.fillReloadAction }));
+    await waitFor(() => expect(harness.fetchSuggestions).toHaveBeenCalledTimes(3));
+    expect(hiddenRegion()?.textContent).toBe('');
+    await act(async () => {
+      reloaded.resolve([
+        buildSuggestion(),
+        buildSuggestion({ name: 'b' }),
+        buildSuggestion({ name: 'c' }),
+      ]);
+      await reloaded.promise;
+    });
+    expect(hiddenRegion()?.textContent).toBe(strings.fillSuggestionsCount({ count: 3 }));
+  });
+
+  it('keeps the announcement region empty while loading and on a load error', async () => {
+    const pending = defer<UrlSuggestion[]>();
+    renderForm({ row: buildRow(), fetchSuggestions: () => pending.promise });
+    await screen.findByText(strings.fillSuggestionsLoading);
+    expect(hiddenRegion()?.textContent).toBe('');
+    await act(async () => {
+      pending.reject(new Error('down'));
+      await pending.promise.catch(() => undefined);
+    });
+    await screen.findByText(strings.fillSuggestionsLoadError);
+    expect(hiddenRegion()?.textContent).toBe('');
+  });
+
+  it('Retry is aria-disabled and ignored while busy', async () => {
+    const user = userEvent.setup();
+    const harness = renderForm({
+      row: buildRow(),
+      busy: true,
+      fetchSuggestions: () => failing('down'),
+    });
+    const retry = await screen.findByRole('button', { name: strings.fillSuggestionsRetry });
+    expect(retry.getAttribute('aria-disabled')).toBe('true');
+    await user.click(retry);
+    expect(harness.fetchSuggestions).toHaveBeenCalledTimes(1);
+  });
+
+  it('a new pick clears the previous unavailable alert and error, and Retry clears the alert', async () => {
+    const user = userEvent.setup();
+    const unavailableError = new ApiError({
+      status: 409,
+      message: 'nope',
+      code: 'copy_source_unavailable',
+    });
+    const copyAnswers: Array<Error | null> = [
+      unavailableError,
+      new ApiError({ status: 500, message: 'boom' }),
+      null,
+    ];
+    const answers: Array<Promise<UrlSuggestion[]>> = [
+      Promise.resolve([buildSuggestion()]),
+      failing('down'),
+      Promise.resolve([buildSuggestion()]),
+    ];
+    const row = buildRow();
+    const harness = renderForm({
+      row,
+      fetchSuggestions: () => answers.shift() ?? Promise.resolve([buildSuggestion()]),
+      copyFrom: () => {
+        const next = copyAnswers.shift() ?? null;
+        return next === null ? Promise.resolve({ ...row, pending: false }) : Promise.reject(next);
+      },
+    });
+    const unavailable = strings.fillSuggestionUnavailable({ name: 'app_filled' });
+    await screen.findByText(HEADING);
+    await user.click(useButton('app_filled'));
+    // The refetch failed: the alert and the load error show together.
+    expect(await screen.findByText(unavailable)).toBeVisible();
+    await user.click(await screen.findByRole('button', { name: strings.fillSuggestionsRetry }));
+    await screen.findByText(HEADING);
+    expect(screen.queryByText(unavailable)).toBeNull();
+
+    await user.click(useButton('app_filled'));
+    expect(await screen.findByText('boom')).toBeVisible();
+    await user.click(useButton('app_filled'));
+    await waitFor(() => expect(harness.onSaved).toHaveBeenCalledTimes(1));
+    expect(screen.queryByText('boom')).toBeNull();
+  });
+
+  it('keeps the rows mounted during a refused pick`s deferred refetch', async () => {
+    const user = userEvent.setup();
+    const refetch = defer<UrlSuggestion[]>();
+    const answers: Array<Promise<UrlSuggestion[]>> = [
+      Promise.resolve([buildSuggestion()]),
+      refetch.promise,
+    ];
+    renderForm({
+      row: buildRow(),
+      fetchSuggestions: () => answers.shift() ?? Promise.resolve([]),
+      copyFrom: () =>
+        Promise.reject(
+          new ApiError({ status: 409, message: 'nope', code: 'copy_source_unavailable' }),
+        ),
+    });
+    await screen.findByText(HEADING);
+    await user.click(useButton('app_filled'));
+    await screen.findByText(strings.fillSuggestionUnavailable({ name: 'app_filled' }));
+    expect(screen.queryByText(HEADING)).not.toBeNull();
+    expect(useButton('app_filled')).toBeVisible();
+    await act(async () => {
+      refetch.resolve([buildSuggestion()]);
+      await refetch.promise;
+    });
+    expect(useButton('app_filled')).toBeVisible();
+  });
+
+  it('a refused pick`s late refetch answer does not steal focus from a field the operator moved to', async () => {
+    const user = userEvent.setup();
+    const refetch = defer<UrlSuggestion[]>();
+    const answers: Array<Promise<UrlSuggestion[]>> = [
+      Promise.resolve([buildSuggestion()]),
+      refetch.promise,
+    ];
+    renderForm({
+      row: buildWebhookRow(),
+      fetchSuggestions: () => answers.shift() ?? Promise.resolve([]),
+      copyFrom: () =>
+        Promise.reject(
+          new ApiError({ status: 409, message: 'nope', code: 'copy_source_unavailable' }),
+        ),
+    });
+    await screen.findByText(HEADING);
+    await user.click(useButton('app_filled'));
+    await screen.findByText(strings.fillSuggestionUnavailable({ name: 'app_filled' }));
+    await user.click(screen.getByLabelText(strings.destSigningSecretLabel));
+    await act(async () => {
+      refetch.resolve([buildSuggestion()]);
+      await refetch.promise;
+    });
+    expect(screen.getByLabelText(strings.destSigningSecretLabel)).toHaveFocus();
+  });
+
+  it('a stale pick on a webhook drops the untouched pre-generated secret', async () => {
+    const user = userEvent.setup();
+    renderForm({
+      row: buildWebhookRow(),
+      latest: buildWebhookRow({ pending: false, lastChangedAt: '2026-10-04T00:00:00Z' }),
+      suggestions: [buildSuggestion()],
+    });
+    await screen.findByText(HEADING);
+    await user.click(useButton('app_filled'));
+    await screen.findByRole('button', { name: strings.fillReloadAction });
+    const secretInput = screen.getByLabelText(
+      strings.fillOptionalLabel({ label: strings.destSigningSecretLabel }),
+    ) as HTMLInputElement;
+    expect(secretInput.value).toBe('');
+  });
+
+  it('keeps the suggestions wrapper and its status region mounted while hidden for stale and gone', async () => {
+    const user = userEvent.setup();
+    renderForm({
+      row: buildRow(),
+      latest: buildRow({ lastChangedAt: '2026-10-04T00:00:00Z' }),
+      suggestions: [buildSuggestion()],
+    });
+    await screen.findByText(HEADING);
+    await user.click(useButton('app_filled'));
+    await screen.findByRole('button', { name: strings.fillReloadAction });
+    expect(suggestionsArea()?.hasAttribute('hidden')).toBe(true);
+    expect(suggestionsArea()?.querySelectorAll('[role="status"]').length).toBe(1);
+    cleanup();
+
+    renderForm({ row: buildRow(), gone: true, suggestions: [buildSuggestion()] });
+    expect(suggestionsArea()?.hasAttribute('hidden')).toBe(true);
+    expect(suggestionsArea()?.querySelectorAll('[role="status"]').length).toBe(1);
+  });
+
+  it('a Reload after a stale pick restores Replace anyway for a later stale paste', async () => {
+    const user = userEvent.setup();
+    const harness = renderForm({
+      row: buildRow(),
+      latest: buildRow({ lastChangedAt: '2026-10-04T00:00:00Z' }),
+      suggestions: [buildSuggestion()],
+    });
+    await screen.findByText(HEADING);
+    await user.click(useButton('app_filled'));
+    await user.click(await screen.findByRole('button', { name: strings.fillReloadAction }));
+    await screen.findByText(HEADING);
+    harness.fetchLatest.mockResolvedValue(buildRow({ lastChangedAt: '2026-10-04T12:00:00Z' }));
+    await user.type(screen.getByLabelText(strings.destDiscordUrlLabel), FILL_URL);
+    await user.click(screen.getByRole('button', { name: strings.fillSaveAction }));
+    expect(await screen.findByRole('button', { name: strings.fillReloadAction })).toBeVisible();
+    expect(screen.getByRole('button', { name: strings.fillReplaceAnywayAction })).toBeVisible();
+  });
+
+  it('refetches when a Reload brings a row that is now pending, and fetches nothing before that', async () => {
+    const user = userEvent.setup();
+    const harness = renderForm({
+      row: buildRow({ pending: false }),
+      latest: buildRow({ pending: true, lastChangedAt: '2026-10-04T00:00:00Z' }),
+      suggestions: [buildSuggestion()],
+    });
+    expect(harness.fetchSuggestions).not.toHaveBeenCalled();
+    await user.type(screen.getByLabelText(strings.destDiscordUrlLabel), FILL_URL);
+    await user.click(screen.getByRole('button', { name: strings.fillSaveAction }));
+    await user.click(await screen.findByRole('button', { name: strings.fillReloadAction }));
+    expect(await screen.findByText(HEADING)).toBeVisible();
+    expect(harness.fetchSuggestions).toHaveBeenCalledTimes(1);
   });
 });

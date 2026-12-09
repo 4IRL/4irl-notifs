@@ -206,3 +206,64 @@
 .fill-form__button {
   min-height: 2.75rem;
 }
+
+/* Saved-URL suggestions below the paste form. */
+.fill-form__suggestions-area[hidden] {
+  display: none;
+}
+
+.fill-form__suggestions-area {
+  border-top: 1px solid var(--border);
+  margin-top: var(--space-3);
+  padding-top: var(--space-3);
+}
+
+.fill-form__suggestions ul {
+  list-style: none;
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-2);
+}
+
+.fill-form__suggestion {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  border: 1px solid var(--border);
+  background: var(--input-bg);
+  border-radius: var(--radius);
+  padding: var(--space-2) var(--space-3);
+}
+
+.fill-form__suggestion-text {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.fill-form__suggestion-name {
+  font-weight: 600;
+}
+
+.fill-form__suggestion-url {
+  font-family: var(--mono);
+  overflow-wrap: anywhere;
+}
+
+.fill-form__suggestions-area .destination-form__button:focus-visible,
+.fill-form__suggestions-area [tabindex='-1']:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@media (max-width: 30rem) {
+  .fill-form__suggestions-area .fill-form__suggestion .destination-form__button {
+    width: 100%;
+  }
+}

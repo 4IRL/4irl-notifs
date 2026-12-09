@@ -10,7 +10,13 @@ import {
   openRowMenu,
   rowKebab,
 } from './support/adminMocks';
-import type { DestinationDeliveryMock, RecordedRequest } from './support/adminMocks';
+import type {
+  DeliveryMockSeed,
+  DestinationDeliveryMock,
+  RecordedRequest,
+} from './support/adminMocks';
+
+type DestinationWire = ReturnType<typeof destinationWire>;
 
 // The operator fill flow on the Routing tab against the mocked admin API: a "Waiting for a URL"
 // row gets its URL (Set URL), the stale-write warning, the delete confirmation and the narrow
@@ -27,10 +33,17 @@ const WEBHOOK_URL = 'https://hooks.example.com/billing';
 const MIN_SIGNING_SECRET = /^.{32,}$/;
 const DESTINATION_PATH = '/delivery/v1/admin/destinations';
 
-async function setup(page: Page): Promise<DestinationDeliveryMock> {
+const SOURCE_DISABLED = 'app_off_source';
+
+async function setup(
+  page: Page,
+  { extra = [], seed = {} }: { extra?: DestinationWire[]; seed?: DeliveryMockSeed } = {},
+): Promise<DestinationDeliveryMock> {
   await mockProvisioning(page);
   const mock = await mockDelivery(page, {
+    ...seed,
     destinations: [
+      ...extra,
       destinationWire({
         name: DISCORD,
         type: 'discord',
@@ -66,6 +79,21 @@ async function setup(page: Page): Promise<DestinationDeliveryMock> {
   await page.goto('/#routing');
   await expect(page.getByRole('heading', { name: 'Waiting for a URL' })).toBeVisible();
   return mock;
+}
+
+const SUGGESTIONS_HEADING = 'Or reuse a URL urls4irl already has';
+
+function useLabel(name: string): string {
+  return `Use this URL, saved for ${name}`;
+}
+
+async function openSetUrl({ page, name }: { page: Page; name: string }): Promise<Locator> {
+  await waitingSection(page)
+    .getByRole('button', { name: `Set URL for ${name}`, exact: true })
+    .click();
+  const dialog = page.getByRole('dialog', { name: `Set URL for ${name}`, exact: true });
+  await expect(dialog).toBeVisible();
+  return dialog;
 }
 
 function waitingSection(page: Page): Locator {
@@ -217,6 +245,147 @@ test.describe('operator fill on desktop', () => {
     expect(deletes[0].pathname).toBe(`${DESTINATION_PATH}/${WEBHOOK}`);
     expect(mock.unmocked).toEqual([]);
   });
+
+  test('picking a saved URL posts only the source name, sends no PATCH and fills the row', async ({
+    page,
+  }) => {
+    const mock = await setup(page);
+    const discordRow = waitingSection(page).getByRole('row', {
+      name: new RegExp(`^${DISCORD}\\b`),
+    });
+    await expect(discordRow).toHaveCount(1);
+    const dialog = await openSetUrl({ page, name: DISCORD });
+    await expect(dialog.getByRole('heading', { name: SUGGESTIONS_HEADING })).toBeVisible();
+    await dialog.getByRole('button', { name: useLabel(FILLED), exact: true }).click();
+    await expect(dialog).toBeHidden();
+
+    const posts = methodRequests({ mock, method: 'POST' }).filter(
+      (request) => request.pathname === `${DESTINATION_PATH}/${DISCORD}/copy-url`,
+    );
+    expect(posts).toHaveLength(1);
+    expect(posts[0].body).toEqual({ source: FILLED });
+    expect(methodRequests({ mock, method: 'PATCH' })).toHaveLength(0);
+    await expect(discordRow).toHaveCount(0);
+    await expect(
+      waitingSection(page).getByRole('row', { name: new RegExp(`^${WEBHOOK}\\b`) }),
+    ).toHaveCount(1);
+    expect(mock.unmocked).toEqual([]);
+  });
+
+  test('a load error shows the alert and Retry, no heading, and pasting still saves', async ({
+    page,
+  }) => {
+    const mock = await setup(page, {
+      seed: { urlSuggestionsError: { status: 500, message: 'boom' } },
+    });
+    const dialog = await openSetUrl({ page, name: DISCORD });
+    await expect(
+      dialog.getByRole('alert').filter({ hasText: "Couldn't load saved URLs" }),
+    ).toBeVisible();
+    await expect(dialog.getByRole('button', { name: 'Retry', exact: true })).toBeVisible();
+    await expect(dialog.getByRole('heading', { name: SUGGESTIONS_HEADING })).toHaveCount(0);
+
+    await dialog.getByLabel('Discord webhook URL').fill(DISCORD_URL);
+    await dialog.getByRole('button', { name: 'Save URL', exact: true }).click();
+    await expect(dialog).toBeHidden();
+    const patches = methodRequests({ mock, method: 'PATCH' });
+    expect(patches).toHaveLength(1);
+    expect(patches[0].body).toMatchObject({ secrets: { webhook_url: DISCORD_URL } });
+    expect(mock.unmocked).toEqual([]);
+  });
+
+  test('a refused pick keeps the dialog open and says the source cannot be copied', async ({
+    page,
+  }) => {
+    const mock = await setup(page, { seed: { copyUrlRefusal: 'copy_source_unavailable' } });
+    const dialog = await openSetUrl({ page, name: DISCORD });
+    await dialog.getByRole('button', { name: useLabel(FILLED), exact: true }).click();
+    await expect(
+      dialog.getByRole('alert').filter({ hasText: `${FILLED} can no longer be copied` }),
+    ).toBeVisible();
+    await expect(dialog).toBeVisible();
+    const posts = methodRequests({ mock, method: 'POST' }).filter((request) =>
+      request.pathname.endsWith('/copy-url'),
+    );
+    expect(posts).toHaveLength(1);
+    expect(methodRequests({ mock, method: 'PATCH' })).toHaveLength(0);
+    expect(mock.unmocked).toEqual([]);
+  });
+
+  test('while the suggestions GET is held the loading text shows and no heading', async ({
+    page,
+  }) => {
+    const mock = await setup(page);
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route(/\/url-suggestions(\?|$)/, async (route) => {
+      await gate;
+      await route.fallback();
+    });
+    const dialog = await openSetUrl({ page, name: DISCORD });
+    try {
+      await expect(dialog.getByText('Loading saved URLs…')).toBeVisible();
+      await expect(dialog.getByRole('heading', { name: SUGGESTIONS_HEADING })).toHaveCount(0);
+    } finally {
+      release();
+    }
+    await expect(dialog.getByRole('heading', { name: SUGGESTIONS_HEADING })).toBeVisible();
+    await expect(dialog.getByText('Loading saved URLs…')).toBeHidden();
+    expect(mock.unmocked).toEqual([]);
+  });
+
+  test('a waiting row with no candidates shows no suggestions section', async ({ page }) => {
+    const mock = await setup(page);
+    const dialog = await openSetUrl({ page, name: WEBHOOK });
+    await expect(dialog.getByRole('button', { name: 'Save URL', exact: true })).toBeVisible();
+    // The GET is recorded on arrival; the loading text going away below is what proves it answered.
+    await expect
+      .poll(() => mock.reads.some((request) => request.pathname.endsWith('/url-suggestions')))
+      .toBe(true);
+    await expect(dialog.getByText('Loading saved URLs…')).toBeHidden();
+    await expect(dialog.getByRole('heading', { name: /reuse a URL/ })).toHaveCount(0);
+    await expect(dialog.getByRole('button', { name: /^Use this URL/ })).toHaveCount(0);
+    expect(mock.unmocked).toEqual([]);
+  });
+
+  test('a disabled filled source is listed with a Disabled pill and its pick posts the source', async ({
+    page,
+  }) => {
+    const mock = await setup(page, {
+      extra: [
+        destinationWire({
+          name: SOURCE_DISABLED,
+          type: 'discord',
+          kind: 'business',
+          enabled: false,
+          secrets: { webhook_url: 'https://discord.com/****' },
+          filled_by: 'app',
+          ownerKind: 'app',
+          ownerAppId: 'urls4irl',
+        }),
+      ],
+    });
+    const dialog = await openSetUrl({ page, name: DISCORD });
+    const disabledItem = dialog.getByRole('listitem').filter({ hasText: SOURCE_DISABLED });
+    const enabledItem = dialog
+      .getByRole('listitem')
+      .filter({ hasText: FILLED, hasNotText: SOURCE_DISABLED });
+    await expect(disabledItem).toHaveCount(1);
+    await expect(enabledItem).toHaveCount(1);
+    await expect(disabledItem.getByText('Disabled', { exact: true })).toHaveCount(1);
+    await expect(enabledItem.getByText('Disabled', { exact: true })).toHaveCount(0);
+
+    await dialog.getByRole('button', { name: useLabel(SOURCE_DISABLED), exact: true }).click();
+    await expect(dialog).toBeHidden();
+    const posts = methodRequests({ mock, method: 'POST' }).filter((request) =>
+      request.pathname.endsWith('/copy-url'),
+    );
+    expect(posts).toHaveLength(1);
+    expect(posts[0].body).toEqual({ source: SOURCE_DISABLED });
+    expect(mock.unmocked).toEqual([]);
+  });
 });
 
 test.describe('operator fill at 420px', () => {
@@ -246,6 +415,34 @@ test.describe('operator fill at 420px', () => {
     await expectTouchTarget(dialog.getByRole('button', { name: 'Save URL', exact: true }));
     await expectTouchTarget(dialog.getByRole('button', { name: 'Cancel', exact: true }));
     expect(methodRequests({ mock, method: 'PATCH' })).toHaveLength(0);
+    expect(mock.unmocked).toEqual([]);
+  });
+
+  test('the Use this URL button is full width with a 44px target and the dialog fits', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 900 });
+    const mock = await setup(page);
+    const menu = await openRowMenu({ page, row: `${DISCORD} (waiting for a URL)` });
+    await menu.getByRole('menuitem', { name: `Set URL for ${DISCORD}`, exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: `Set URL for ${DISCORD}`, exact: true });
+    await expect(dialog).toBeVisible();
+    const use = dialog.getByRole('button', { name: useLabel(FILLED), exact: true });
+    await expect(use).toBeVisible();
+    await expectTouchTarget(use);
+    const item = dialog.getByRole('listitem').filter({ hasText: FILLED });
+    const useBox = await use.boundingBox();
+    // The row's content width (inside its padding): the full-width button fills exactly that.
+    const contentWidth = await item.evaluate((element) => {
+      const style = getComputedStyle(element);
+      return element.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    });
+    if (useBox === null) {
+      throw new Error('the Use button is not rendered');
+    }
+    expect(useBox.width).toBeGreaterThanOrEqual(contentWidth - 2);
+    await expectDialogInViewport(page);
+    expect(methodRequests({ mock, method: 'POST' })).toHaveLength(0);
     expect(mock.unmocked).toEqual([]);
   });
 });

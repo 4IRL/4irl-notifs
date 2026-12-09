@@ -74,6 +74,8 @@ function buildClient(overrides: Partial<DeliveryApiClient> = {}): DeliveryApiCli
     updateDestination: vi.fn().mockResolvedValue(undefined),
     deleteDestination: vi.fn().mockResolvedValue(undefined),
     rotateSecret: vi.fn(),
+    listUrlSuggestions: vi.fn().mockResolvedValue([]),
+    copyDestinationUrl: vi.fn(),
     sendTest: vi.fn(),
     listRoutes: vi.fn().mockResolvedValue([]),
     createRoute: vi.fn(),
@@ -2932,6 +2934,56 @@ describe('fill dialog: guards, isolation and cleanup', () => {
     await waitFor(() =>
       expect(screen.queryByText(new RegExp(`^${strings.destinationUrlSetByApp}`))).toBeNull(),
     );
+  });
+});
+
+describe('fill dialog saved-URL suggestions', () => {
+  it('lists the suggestions for the row and a pick copies through the client, reported like a paste', async () => {
+    const user = userEvent.setup();
+    const row = buildPendingDiscord({ ownerKind: 'app', ownerAppId: 'chores4irl' });
+    const saved = {
+      ...row,
+      pending: false,
+      state: 'active' as const,
+      filledBy: 'operator' as const,
+    };
+    const client = buildFillClient({
+      rows: [row],
+      saved,
+      overrides: {
+        listUrlSuggestions: vi.fn().mockResolvedValue([
+          {
+            name: 'app_filled',
+            kind: 'business',
+            maskedUrl: 'https://hooks.example.com/****',
+            enabled: true,
+          },
+        ]),
+        copyDestinationUrl: vi.fn().mockResolvedValue(saved),
+      },
+    });
+    renderSection(client);
+
+    await chooseRowAction({ user, row: 'ops_discord', name: 'Set URL for ops_discord' });
+    const dialog = screen.getByRole('dialog');
+    await user.click(
+      await within(dialog).findByRole('button', {
+        name: strings.fillSuggestionUseFor({ name: 'app_filled' }),
+      }),
+    );
+
+    await waitFor(() => expect(client.copyDestinationUrl).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(client.listUrlSuggestions).mock.calls[0]?.[0]).toEqual({
+      name: 'ops_discord',
+    });
+    expect(vi.mocked(client.copyDestinationUrl).mock.calls[0]?.[0]).toEqual({
+      name: 'ops_discord',
+      source: 'app_filled',
+    });
+    expect(client.updateDestination).not.toHaveBeenCalled();
+    expect(
+      await screen.findByText(strings.fillStatusActive({ name: 'ops_discord' })),
+    ).toBeVisible();
   });
 });
 

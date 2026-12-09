@@ -505,6 +505,87 @@ describe('delivery api client', () => {
     expect(result.destination.name).toBe('ops_webhook');
   });
 
+  describe('url suggestions', () => {
+    it('listUrlSuggestions GETs the encoded path and maps snake_case to camelCase', async () => {
+      fetchMock.mockResolvedValue(
+        jsonResponse({
+          body: {
+            suggestions: [
+              {
+                name: 'app_health',
+                kind: 'health',
+                masked_url: 'https://h.test/****',
+                enabled: false,
+              },
+              {
+                name: 'app_biz',
+                kind: 'business',
+                masked_url: 'https://b.test/****',
+                enabled: true,
+              },
+            ],
+          },
+        }),
+      );
+
+      const suggestions = await makeClient().listUrlSuggestions({ name: 'ops/web hook' });
+
+      const { url, init } = lastCall();
+      expect(url).toBe(
+        'https://admin.test/delivery/v1/admin/destinations/ops%2Fweb%20hook/url-suggestions',
+      );
+      expect(init.method).toBe('GET');
+      expect(suggestions).toEqual([
+        { name: 'app_health', kind: 'health', maskedUrl: 'https://h.test/****', enabled: false },
+        { name: 'app_biz', kind: 'business', maskedUrl: 'https://b.test/****', enabled: true },
+      ]);
+    });
+
+    it('listUrlSuggestions maps a null suggestions list to an empty array', async () => {
+      fetchMock.mockResolvedValue(jsonResponse({ body: { suggestions: null } }));
+
+      expect(await makeClient().listUrlSuggestions({ name: 'ops_webhook' })).toEqual([]);
+    });
+
+    it('copyDestinationUrl POSTs exactly the source and maps the destination', async () => {
+      fetchMock.mockResolvedValue(jsonResponse({ body: { destination: destinationWire } }));
+
+      const destination = await makeClient().copyDestinationUrl({
+        name: 'ops/web hook',
+        source: 'app_health',
+      });
+
+      const { url, init, headers } = lastCall();
+      expect(url).toBe(
+        'https://admin.test/delivery/v1/admin/destinations/ops%2Fweb%20hook/copy-url',
+      );
+      expect(init.method).toBe('POST');
+      expect(headers['X-Requested-With']).toBeTruthy();
+      expect(init.body).toBe(JSON.stringify({ source: 'app_health' }));
+      expect(destination.name).toBe('ops_webhook');
+    });
+
+    it.each(['copy_source_unavailable', 'destination_already_filled'])(
+      'copyDestinationUrl surfaces the 409 code %s on ApiError.code',
+      async (code) => {
+        fetchMock.mockResolvedValue(
+          jsonResponse({ status: 409, body: { error: 'refused', code } }),
+        );
+
+        const failure = (await makeClient()
+          .copyDestinationUrl({ name: 'ops_webhook', source: 'app_health' })
+          .then(
+            () => null,
+            (error: unknown) => error,
+          )) as ApiError;
+
+        expect(failure).toBeInstanceOf(ApiError);
+        expect(failure.status).toBe(409);
+        expect(failure.code).toBe(code);
+      },
+    );
+  });
+
   it('sendTest posts the exact envelope with ?wait=10 and a fresh key per call', async () => {
     fetchMock.mockImplementation(async () =>
       jsonResponse({
