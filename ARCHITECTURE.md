@@ -117,6 +117,20 @@ the VPS; person-service + admin UI are Cloudflare-native.
   `signing_secret` beside the masked destination. `invalid overlap_hours` → 400, ntfy/discord → 422,
   unknown name → 404. A second rotation during an open overlap invalidates the first rotation's secret
   immediately.
+- `GET /v1/admin/destinations/{name}/url-suggestions` and `POST /v1/admin/destinations/{name}/copy-url`
+  (body `{"source":"<destination name>"}`) — operator-only, on no `/v1/apps/...` route. For a waiting
+  (`pending`), app-owned discord or webhook target, the first lists the same app's filled destinations of
+  the same type as `{"suggestions":[{"name","kind","masked_url","enabled"}]}` (never null, masked URL only);
+  any other target gets an empty list and a missing one 404. The second copies the source's stored URL
+  (and, for a webhook, its current signing secret, never the rotation overlap) into the target on the
+  server and re-seals it under the target's name, so the URL is never returned or sent by the browser. It
+  answers `200 {"destination": ...}` like `PATCH`. A target that already has a URL → 409
+  `destination_already_filled`; an unusable or missing source → 409 `copy_source_unavailable` (a missing target is 404 and wins over a bad
+  source; a successful copy releases the target's parked deliveries like any fill; 409, because the Pages
+  proxy turns any upstream 401/403 into a 502). The copy is independent of the source: each row rotates on
+  its own, so a copied row is one more consumer to update when the webhook is rotated. The copy reflects
+  the source as it was read; the source is read before the target row lock, so a signing-secret rotation
+  on the source in that window is not picked up.
 - `/v1/apps/{app_id}/destinations` (`POST`, `GET`), `/v1/apps/{app_id}/destinations/{name}` (`GET`, `PATCH`,
   `DELETE`) and `POST /v1/apps/{app_id}/destinations/{name}/rotate-secret` — app-scoped destination CRUD with
   the same bodies, secret masking and sealing as the admin routes. It needs an app key (`Authorization:
