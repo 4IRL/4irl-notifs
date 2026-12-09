@@ -125,7 +125,22 @@ var (
 	ErrHealthSecretOperatorOnly = errors.New("health destination URL can only be set by the operator")
 	// ErrHealthDeleteOperatorOnly means an app key tried to delete a filled health destination.
 	ErrHealthDeleteOperatorOnly = errors.New("filled health destination can only be deleted by the operator")
+	// ErrDestinationAlreadyFilled means a URL copy targeted a destination that already has a URL.
+	ErrDestinationAlreadyFilled = errors.New("the target already has a URL")
+	// ErrCopySourceUnavailable means a URL copy's source can't be used: missing, pending, another owner,
+	// another type, the same row, or unreadable.
+	ErrCopySourceUnavailable = errors.New(
+		"the source can't be copied: missing, pending, another owner, another type, the same row, or unreadable")
 )
+
+// URLSuggestion is a filled destination of the same app and type whose stored URL can be copied into a
+// waiting destination. MaskedURL is the masked form only; the URL itself never leaves the hub.
+type URLSuggestion struct {
+	Name      string `json:"name"`
+	Kind      string `json:"kind"`
+	MaskedURL string `json:"masked_url"`
+	Enabled   bool   `json:"enabled"`
+}
 
 // ValidationError reports a request field that failed validation. Message is
 // safe to return to the client: it names the field, never its value.

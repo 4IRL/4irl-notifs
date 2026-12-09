@@ -359,6 +359,37 @@ func TestAppRoutesNeverAcceptAnOwnerFromTheBody(testInstance *testing.T) {
 	assertResponse(testInstance, recorder, http.StatusBadRequest, `{"error":"invalid JSON body"}`+"\n")
 }
 
+// The URL suggestion and copy actions are operator-only: no app-key route exposes them, and the app PATCH
+// still refuses a `source` field.
+func TestAppRoutesDoNotExposeURLSuggestionsOrCopy(testInstance *testing.T) {
+	for _, route := range []struct{ method, path string }{
+		{http.MethodGet, appDestinationPath + "/url-suggestions"},
+		{http.MethodPost, appDestinationPath + "/url-suggestions"},
+		{http.MethodGet, appDestinationPath + "/copy-url"},
+		{http.MethodPost, appDestinationPath + "/copy-url"},
+	} {
+		apps := &fakeAppRegistry{}
+		rig := newAppRig(apps)
+
+		recorder := rig.serve(route.method, route.path, `{"source":"app_a_other"}`, bearerKey)
+
+		if recorder.Code != http.StatusNotFound && recorder.Code != http.StatusMethodNotAllowed {
+			testInstance.Fatalf("%s %s status = %d, want 404 or 405", route.method, route.path, recorder.Code)
+		}
+		if apps.totalCalls() != 0 {
+			testInstance.Fatalf("%s %s reached the app registry", route.method, route.path)
+		}
+	}
+
+	apps := &fakeAppRegistry{}
+	rig := newAppRig(apps)
+	recorder := rig.serve(http.MethodPatch, appDestinationPath, `{"source":"app_a_other"}`, bearerKey)
+	assertResponse(testInstance, recorder, http.StatusBadRequest, `{"error":"invalid JSON body"}`+"\n")
+	if apps.totalCalls() != 0 {
+		testInstance.Fatalf("the app PATCH accepted a source field")
+	}
+}
+
 func TestAppRoutesRequireTheAppKey(testInstance *testing.T) {
 	for _, route := range allAppRoutes() {
 		testInstance.Run(route.name, func(subTest *testing.T) {

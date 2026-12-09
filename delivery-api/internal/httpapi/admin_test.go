@@ -76,6 +76,29 @@ type fakeRegistry struct {
 	deleteRouteResult bool
 	deleteRouteErr    error
 	deleteRouteCalls  []int64
+
+	urlSuggestionsResult []registry.URLSuggestion
+	urlSuggestionsErr    error
+	urlSuggestionsCalls  []string
+
+	copyURLResult registry.AdminDestinationView
+	copyURLErr    error
+	copyURLCalls  []copyURLCall
+}
+
+type copyURLCall struct {
+	target string
+	source string
+}
+
+func (fake *fakeRegistry) URLSuggestions(_ context.Context, target string) ([]registry.URLSuggestion, error) {
+	fake.urlSuggestionsCalls = append(fake.urlSuggestionsCalls, target)
+	return fake.urlSuggestionsResult, fake.urlSuggestionsErr
+}
+
+func (fake *fakeRegistry) CopyDestinationURL(_ context.Context, target, source string) (registry.AdminDestinationView, error) {
+	fake.copyURLCalls = append(fake.copyURLCalls, copyURLCall{target: target, source: source})
+	return fake.copyURLResult, fake.copyURLErr
 }
 
 type updateDestinationCall struct {
@@ -155,7 +178,8 @@ func (fake *fakeRegistry) totalCalls() int {
 		len(fake.getDestinationCalls) + len(fake.updateDestinationCalls) +
 		len(fake.deleteDestinationCalls) + len(fake.rotateSecretCalls) + len(fake.createRouteCalls) +
 		fake.listRoutesCalls + len(fake.getRouteCalls) +
-		len(fake.updateRouteCalls) + len(fake.deleteRouteCalls)
+		len(fake.updateRouteCalls) + len(fake.deleteRouteCalls) +
+		len(fake.urlSuggestionsCalls) + len(fake.copyURLCalls)
 }
 
 // failingRegistry returns a fakeRegistry whose every method fails with err.
@@ -172,6 +196,8 @@ func failingRegistry(err error) *fakeRegistry {
 		getRouteErr:          err,
 		updateRouteErr:       err,
 		deleteRouteErr:       err,
+		urlSuggestionsErr:    err,
+		copyURLErr:           err,
 	}
 }
 
@@ -228,6 +254,7 @@ const (
 	validCreateDestinationBody = `{"name":"ops_ntfy","type":"ntfy","config":{"topic":"ops"},"secrets":{"token":"tk_secret"}}`
 	validPatchDestinationBody  = `{"enabled":false}`
 	validRotateSecretBody      = `{"overlap_hours":24}`
+	validCopyURLBody           = `{"source":"app_a_other"}`
 	validCreateRouteBody       = `{"app_pattern":"*","channel_pattern":"backup_*","destinations":["ops_ntfy"]}`
 	validPatchRouteBody        = `{"enabled":false}`
 )
@@ -240,6 +267,8 @@ func allAdminRoutes() []adminRoute {
 		{name: "patch destination", method: http.MethodPatch, path: "/v1/admin/destinations/ops_ntfy", body: validPatchDestinationBody},
 		{name: "delete destination", method: http.MethodDelete, path: "/v1/admin/destinations/ops_ntfy"},
 		{name: "rotate secret", method: http.MethodPost, path: "/v1/admin/destinations/ops_ntfy/rotate-secret", body: validRotateSecretBody},
+		{name: "url suggestions", method: http.MethodGet, path: "/v1/admin/destinations/ops_ntfy/url-suggestions"},
+		{name: "copy url", method: http.MethodPost, path: "/v1/admin/destinations/ops_ntfy/copy-url", body: validCopyURLBody},
 		{name: "create route", method: http.MethodPost, path: "/v1/admin/routes", body: validCreateRouteBody},
 		{name: "list routes", method: http.MethodGet, path: "/v1/admin/routes"},
 		{name: "get route", method: http.MethodGet, path: "/v1/admin/routes/7"},
@@ -310,6 +339,16 @@ func TestAdminHappyPaths(testInstance *testing.T) {
 			wantBody: `{"destination":` + sampleDestinationJSON + `,"signing_secret":"` + sampleRotatedSecret + `"}` + "\n",
 		},
 		{
+			name: "url suggestions", method: http.MethodGet, path: "/v1/admin/destinations/ops_ntfy/url-suggestions",
+			wantStatus: http.StatusOK,
+			wantBody:   `{"suggestions":[{"name":"app_a_other","kind":"business","masked_url":"https://example.test/****","enabled":false}]}` + "\n",
+		},
+		{
+			name: "copy url", method: http.MethodPost, path: "/v1/admin/destinations/ops_ntfy/copy-url",
+			body: validCopyURLBody, wantStatus: http.StatusOK,
+			wantBody: `{"destination":` + sampleDestinationJSON + "}\n",
+		},
+		{
 			name: "create route", method: http.MethodPost, path: "/v1/admin/routes",
 			body: validCreateRouteBody, wantStatus: http.StatusCreated,
 			wantBody: `{"route":` + sampleRouteJSON + "}\n",
@@ -343,11 +382,15 @@ func TestAdminHappyPaths(testInstance *testing.T) {
 				deleteDestinationResult: true,
 				rotateSecretResult:      sampleDestinationView(),
 				rotateSecretSecret:      sampleRotatedSecret,
-				createRouteResult:       sampleRouteView(),
-				listRoutesResult:        []registry.RouteView{sampleRouteView()},
-				getRouteResult:          sampleRouteView(),
-				updateRouteResult:       sampleRouteView(),
-				deleteRouteResult:       true,
+				urlSuggestionsResult: []registry.URLSuggestion{{
+					Name: "app_a_other", Kind: "business", MaskedURL: "https://example.test/****", Enabled: false,
+				}},
+				copyURLResult:     sampleDestinationView(),
+				createRouteResult: sampleRouteView(),
+				listRoutesResult:  []registry.RouteView{sampleRouteView()},
+				getRouteResult:    sampleRouteView(),
+				updateRouteResult: sampleRouteView(),
+				deleteRouteResult: true,
 			}
 
 			recorder := serveAdmin(fake, nil, testCase.method, testCase.path, testCase.body)
@@ -460,6 +503,28 @@ func TestAdminRequestsReachRegistryWithDecodedFields(testInstance *testing.T) {
 		assertResponse(subTest, recorder, http.StatusBadRequest, `{"error":"invalid JSON body"}`+"\n")
 		if len(fake.updateDestinationCalls) != 0 {
 			subTest.Fatalf("registry update calls = %+v, want none", fake.updateDestinationCalls)
+		}
+	})
+
+	testInstance.Run("copy url", func(subTest *testing.T) {
+		fake := &fakeRegistry{}
+
+		serveAdmin(fake, nil, http.MethodPost, "/v1/admin/destinations/ops_ntfy/copy-url", validCopyURLBody)
+
+		want := []copyURLCall{{target: "ops_ntfy", source: "app_a_other"}}
+		if !reflect.DeepEqual(fake.copyURLCalls, want) {
+			subTest.Fatalf("calls = %+v, want %+v", fake.copyURLCalls, want)
+		}
+	})
+
+	testInstance.Run("url suggestions", func(subTest *testing.T) {
+		fake := &fakeRegistry{}
+
+		recorder := serveAdmin(fake, nil, http.MethodGet, "/v1/admin/destinations/ops_ntfy/url-suggestions", "")
+
+		assertResponse(subTest, recorder, http.StatusOK, `{"suggestions":[]}`+"\n")
+		if !reflect.DeepEqual(fake.urlSuggestionsCalls, []string{"ops_ntfy"}) {
+			subTest.Fatalf("calls = %+v", fake.urlSuggestionsCalls)
 		}
 	})
 
@@ -664,6 +729,41 @@ func TestAdminPathValidatedBeforeBody(testInstance *testing.T) {
 	assertResponse(testInstance, recorder, http.StatusBadRequest, `{"error":"invalid route id"}`+"\n")
 }
 
+// TestAdminURLSuggestionRoutesRejectBadInputBeforeTheRegistry verifies bad names and bodies never reach the
+// registry.
+func TestAdminURLSuggestionRoutesRejectBadInputBeforeTheRegistry(testInstance *testing.T) {
+	testCases := []struct {
+		name       string
+		method     string
+		path       string
+		body       string
+		wantStatus int
+	}{
+		{"suggestions bad name", http.MethodGet, "/v1/admin/destinations/Bad%20Name/url-suggestions", "", http.StatusBadRequest},
+		{"copy bad target name", http.MethodPost, "/v1/admin/destinations/Bad%20Name/copy-url", validCopyURLBody, http.StatusBadRequest},
+		{"copy unknown field", http.MethodPost, "/v1/admin/destinations/ops_ntfy/copy-url", `{"source":"app_a_other","url":"x"}`, http.StatusBadRequest},
+		{"copy missing source", http.MethodPost, "/v1/admin/destinations/ops_ntfy/copy-url", `{}`, http.StatusBadRequest},
+		{"copy empty source", http.MethodPost, "/v1/admin/destinations/ops_ntfy/copy-url", `{"source":""}`, http.StatusBadRequest},
+		{"copy invalid source slug", http.MethodPost, "/v1/admin/destinations/ops_ntfy/copy-url", `{"source":"Not A Slug"}`, http.StatusBadRequest},
+		{"copy malformed json", http.MethodPost, "/v1/admin/destinations/ops_ntfy/copy-url", `{not json`, http.StatusBadRequest},
+	}
+
+	for _, testCase := range testCases {
+		testInstance.Run(testCase.name, func(subTest *testing.T) {
+			fake := &fakeRegistry{}
+
+			recorder := serveAdmin(fake, nil, testCase.method, testCase.path, testCase.body)
+
+			if recorder.Code != testCase.wantStatus {
+				subTest.Fatalf("status = %d, want %d; body = %s", recorder.Code, testCase.wantStatus, recorder.Body.String())
+			}
+			if fake.totalCalls() != 0 {
+				subTest.Fatalf("registry calls = %d, want 0", fake.totalCalls())
+			}
+		})
+	}
+}
+
 // TestAdminMapsServiceErrors verifies every registry error maps to its status
 // and message on every admin route.
 func TestAdminMapsServiceErrors(testInstance *testing.T) {
@@ -741,6 +841,14 @@ func TestAdminMapsServiceErrors(testInstance *testing.T) {
 			name: "health delete operator only", err: registry.ErrHealthDeleteOperatorOnly, wantStatus: http.StatusForbidden,
 			wantBody: `{"error":"filled health destination can only be deleted by the operator; ask the operator to delete it",` +
 				`"code":"health_delete_operator_only"}` + "\n",
+		},
+		{
+			name: "destination already filled", err: registry.ErrDestinationAlreadyFilled, wantStatus: http.StatusConflict,
+			wantBody: `{"error":"destination already has a URL","code":"destination_already_filled"}` + "\n",
+		},
+		{
+			name: "copy source unavailable", err: registry.ErrCopySourceUnavailable, wantStatus: http.StatusConflict,
+			wantBody: `{"error":"source destination cannot be copied","code":"copy_source_unavailable"}` + "\n",
 		},
 		{
 			name: "wrapped sentinel", err: fmt.Errorf("wrap: %w", registry.ErrRouteNotFound),

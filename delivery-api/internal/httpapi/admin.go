@@ -46,6 +46,11 @@ const (
 	errMsgHealthSecretOperatorOnly = "health destination URL can only be set by the operator; ask the operator to set it in the admin UI"
 	errMsgHealthDeleteOperatorOnly = "filled health destination can only be deleted by the operator; ask the operator to delete it"
 
+	errMsgDestinationAlreadyFilled = "destination already has a URL"
+	errMsgCopySourceUnavailable    = "source destination cannot be copied"
+
+	errCodeDestinationAlreadyFilled = "destination_already_filled"
+	errCodeCopySourceUnavailable    = "copy_source_unavailable"
 	errCodeDestinationPending       = "destination_pending"
 	errCodeKindImmutable            = "kind_immutable"
 	errCodeOperatorDisabled         = "operator_disabled"
@@ -160,6 +165,16 @@ type rotateSecretRequestBody struct {
 type rotateSecretResponseBody struct {
 	Destination   registry.AdminDestinationView `json:"destination"`
 	SigningSecret string                        `json:"signing_secret"`
+}
+
+// urlSuggestionsResponseBody wraps the URL suggestions; the slice is never nil. Each carries the masked URL only.
+type urlSuggestionsResponseBody struct {
+	Suggestions []registry.URLSuggestion `json:"suggestions"`
+}
+
+// copyURLRequestBody is the POST /v1/admin/destinations/{name}/copy-url body: only the source destination's name.
+type copyURLRequestBody struct {
+	Source string `json:"source"`
 }
 
 // createRouteRequestBody is the POST /v1/admin/routes body.
@@ -313,6 +328,50 @@ func (server *Server) handleRotateSecret(responseWriter http.ResponseWriter, req
 		return
 	}
 	writeJSON(responseWriter, http.StatusOK, rotateSecretResponseBody{Destination: view, SigningSecret: signingSecret})
+}
+
+// handleURLSuggestions serves GET /v1/admin/destinations/{name}/url-suggestions. Operator-only: the list holds
+// masked URLs, never a stored URL.
+func (server *Server) handleURLSuggestions(responseWriter http.ResponseWriter, request *http.Request) {
+	name, ok := server.pathDestinationName(responseWriter, request)
+	if !ok {
+		return
+	}
+
+	suggestions, err := server.registry.URLSuggestions(request.Context(), name)
+	if err != nil {
+		server.writeServiceError(responseWriter, request, err)
+		return
+	}
+	if suggestions == nil {
+		suggestions = []registry.URLSuggestion{}
+	}
+	writeJSON(responseWriter, http.StatusOK, urlSuggestionsResponseBody{Suggestions: suggestions})
+}
+
+// handleCopyURL serves POST /v1/admin/destinations/{name}/copy-url: the hub copies the source's stored URL into
+// the waiting target on the server, so the URL never appears in the request or the response.
+func (server *Server) handleCopyURL(responseWriter http.ResponseWriter, request *http.Request) {
+	name, ok := server.pathDestinationName(responseWriter, request)
+	if !ok {
+		return
+	}
+
+	var body copyURLRequestBody
+	if !decodeJSON(responseWriter, request, &body, maxAdminBodyBytes) {
+		return
+	}
+	if err := registry.ValidateDestinationName(body.Source); err != nil {
+		server.writeServiceError(responseWriter, request, err)
+		return
+	}
+
+	view, err := server.registry.CopyDestinationURL(request.Context(), name, body.Source)
+	if err != nil {
+		server.writeServiceError(responseWriter, request, err)
+		return
+	}
+	writeJSON(responseWriter, http.StatusOK, destinationResponseBody{Destination: view})
 }
 
 // handleCreateRoute serves POST /v1/admin/routes (201).
@@ -504,6 +563,11 @@ func (server *Server) writeServiceError(responseWriter http.ResponseWriter, requ
 		writeError(responseWriter, http.StatusUnprocessableEntity, errMsgRotationUnsupported)
 	case errors.Is(err, registry.ErrDestinationPending):
 		writeErrorCode(responseWriter, http.StatusConflict, errCodeDestinationPending, errMsgDestinationPending)
+	case errors.Is(err, registry.ErrDestinationAlreadyFilled):
+		// 409, never 401/403: the Pages proxy turns those into a 502.
+		writeErrorCode(responseWriter, http.StatusConflict, errCodeDestinationAlreadyFilled, errMsgDestinationAlreadyFilled)
+	case errors.Is(err, registry.ErrCopySourceUnavailable):
+		writeErrorCode(responseWriter, http.StatusConflict, errCodeCopySourceUnavailable, errMsgCopySourceUnavailable)
 	case errors.Is(err, registry.ErrKindImmutable):
 		writeErrorCode(responseWriter, http.StatusForbidden, errCodeKindImmutable, errMsgKindImmutable)
 	case errors.Is(err, registry.ErrOperatorDisabled):
