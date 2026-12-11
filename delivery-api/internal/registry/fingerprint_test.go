@@ -20,9 +20,9 @@ var fingerprintPattern = regexp.MustCompile(`^[0-9a-f]{8}$`)
 
 func testFingerprintKey(testInstance *testing.T) urlfingerprint.Key {
 	testInstance.Helper()
-	key, err := urlfingerprint.ParseHexKey(testFingerprintKeyHex)
-	if err != nil {
-		testInstance.Fatalf("ParseHexKey: %v", err)
+	key, parseErr := urlfingerprint.ParseHexKey(testFingerprintKeyHex)
+	if parseErr != nil {
+		testInstance.Fatalf("ParseHexKey: %v", parseErr)
 	}
 	return key
 }
@@ -46,19 +46,19 @@ func (fixture serviceFixture) withSource(source SharedURLSource) {
 
 func (fixture serviceFixture) createOperatorDiscord(testInstance *testing.T, name, url string) {
 	testInstance.Helper()
-	_, err := fixture.service.CreateDestination(context.Background(), DestinationInput{
+	_, createErr := fixture.service.CreateDestination(context.Background(), DestinationInput{
 		Name: name, Type: TypeDiscord, Secrets: map[string]string{"webhook_url": url},
 	})
-	if err != nil {
-		testInstance.Fatalf("create %q: %v", name, err)
+	if createErr != nil {
+		testInstance.Fatalf("create %q: %v", name, createErr)
 	}
 }
 
 func (fixture serviceFixture) listByName(testInstance *testing.T) map[string]AdminDestinationView {
 	testInstance.Helper()
-	views, err := fixture.service.ListDestinations(context.Background())
-	if err != nil {
-		testInstance.Fatalf("ListDestinations: %v", err)
+	views, listErr := fixture.service.ListDestinations(context.Background())
+	if listErr != nil {
+		testInstance.Fatalf("ListDestinations: %v", listErr)
 	}
 	byName := map[string]AdminDestinationView{}
 	for _, view := range views {
@@ -80,9 +80,9 @@ func TestListDestinationsSharedWithGroupsEqualURLs(testInstance *testing.T) {
 	fixture.createOperatorDiscord(testInstance, "d_other", copyTestDiscordURLTwo)
 	fixture.createWebhook(testInstance, "hook")
 	off := false
-	if _, err := fixture.service.UpdateDestination(context.Background(), "c_discord",
-		DestinationPatch{Enabled: &off}); err != nil {
-		testInstance.Fatalf("disable: %v", err)
+	if _, disableErr := fixture.service.UpdateDestination(context.Background(), "c_discord",
+		DestinationPatch{Enabled: &off}); disableErr != nil {
+		testInstance.Fatalf("disable: %v", disableErr)
 	}
 
 	rows := fixture.listByName(testInstance)
@@ -127,13 +127,13 @@ func TestListDestinationsNullFingerprintRows(testInstance *testing.T) {
 	fixture := newServiceFixture(testInstance)
 	fixture.withSource(&fakeSharedSource{})
 	ctx := context.Background()
-	if _, err := fixture.service.CreateAppDestination(ctx, appA, DestinationInput{Name: "app_a_pending", Type: TypeDiscord}); err != nil {
-		testInstance.Fatalf("create pending: %v", err)
+	if _, pendingErr := fixture.service.CreateAppDestination(ctx, appA, DestinationInput{Name: "app_a_pending", Type: TypeDiscord}); pendingErr != nil {
+		testInstance.Fatalf("create pending: %v", pendingErr)
 	}
-	if _, err := fixture.service.CreateDestination(ctx, DestinationInput{
+	if _, ntfyErr := fixture.service.CreateDestination(ctx, DestinationInput{
 		Name: "ntfy_row", Type: TypeNtfy, Config: map[string]string{"topic": "alerts"},
-	}); err != nil {
-		testInstance.Fatalf("create ntfy: %v", err)
+	}); ntfyErr != nil {
+		testInstance.Fatalf("create ntfy: %v", ntfyErr)
 	}
 	fixture.createOperatorDiscord(testInstance, "broken", testDiscordURL)
 	broken := fixture.store.destinations["broken"]
@@ -220,13 +220,13 @@ func TestNoKeyMeansNoFingerprintsAndNoSuggestions(testInstance *testing.T) {
 	fixture.createAppDiscord(testInstance, appA, "app_a_source", true)
 
 	rows := fixture.listByName(testInstance)
-	suggestions, err := fixture.service.URLSuggestions(context.Background(), "app_a_target")
+	suggestions, suggestErr := fixture.service.URLSuggestions(context.Background(), "app_a_target")
 
 	if rows["one"].Fingerprint != nil || rows["one"].SharedWith != nil {
 		testInstance.Fatalf("row = %+v", rows["one"])
 	}
-	if err != nil || len(suggestions) != 0 {
-		testInstance.Fatalf("suggestions = %+v, err %v", suggestions, err)
+	if suggestErr != nil || len(suggestions) != 0 {
+		testInstance.Fatalf("suggestions = %+v, err %v", suggestions, suggestErr)
 	}
 }
 
@@ -271,9 +271,9 @@ func TestAdminJSONHasNoPlaintextURLOrLongDigest(testInstance *testing.T) {
 	fixture.createOperatorDiscord(testInstance, "one", testDiscordURL)
 	fixture.createOperatorDiscord(testInstance, "two", testDiscordURL)
 
-	views, err := fixture.service.ListDestinations(context.Background())
-	if err != nil {
-		testInstance.Fatalf("list: %v", err)
+	views, listErr := fixture.service.ListDestinations(context.Background())
+	if listErr != nil {
+		testInstance.Fatalf("list: %v", listErr)
 	}
 	body, marshalErr := json.Marshal(views)
 	if marshalErr != nil {
@@ -301,10 +301,10 @@ func TestURLSuggestionsCarryTheFingerprint(testInstance *testing.T) {
 	fixture.createAppRow(testInstance, appA, "app_a_zzz", TypeDiscord,
 		map[string]string{"webhook_url": copyTestDiscordURLTwo}, true)
 
-	suggestions, err := fixture.service.URLSuggestions(context.Background(), "app_a_target")
+	suggestions, suggestErr := fixture.service.URLSuggestions(context.Background(), "app_a_target")
 
-	if err != nil || len(suggestions) != 3 {
-		testInstance.Fatalf("suggestions = %+v, err %v", suggestions, err)
+	if suggestErr != nil || len(suggestions) != 3 {
+		testInstance.Fatalf("suggestions = %+v, err %v", suggestions, suggestErr)
 	}
 	if !fingerprintPattern.MatchString(suggestions[0].Fingerprint) || suggestions[0].Fingerprint != suggestions[1].Fingerprint ||
 		suggestions[2].Fingerprint == suggestions[0].Fingerprint {
