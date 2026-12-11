@@ -581,6 +581,11 @@ for (const viewport of VIEWPORTS) {
         const row = page.locator('.destinations__table tbody tr');
         const rowTextBefore = await row.innerText();
         expect(rowTextBefore).toContain('https://hooks.example.com/****');
+        // The Kind cell reads Health first: third column when wide, second when compact (no Owner).
+        const kindText = row.locator(
+          `td:nth-child(${viewport.compact ? 2 : 3}) .destinations__pill--neutral`,
+        );
+        await expect(kindText).toHaveText('Health');
         const select = dialog.getByLabel('Change to');
         const change = dialog.getByRole('button', { name: 'Change kind', exact: true });
         const confirm = dialog.getByRole('button', {
@@ -610,6 +615,7 @@ for (const viewport of VIEWPORTS) {
         await confirm.click();
         await expect(dialog.getByText('hook1 is now Business.')).toBeVisible();
         await expect(select).toHaveValue('business');
+        await expect(kindText).toHaveText('Business');
         const patches = fixture.mutations.filter((request) => request.method === 'PATCH');
         expect(patches).toHaveLength(1);
         expect(patches[0].pathname.endsWith('/destinations/hook1')).toBe(true);

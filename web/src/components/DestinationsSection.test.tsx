@@ -161,6 +161,29 @@ describe('DestinationsSection states', () => {
     expect(await screen.findByText(strings.destinationsEmpty)).toBeInTheDocument();
   });
 
+  it('labels the main table with an All destinations heading only once destinations exist', async () => {
+    const client = buildClient({
+      listDestinations: vi.fn().mockResolvedValue([buildDestination({ name: 'ops' })]),
+    });
+    renderSection(client);
+
+    expect(screen.queryByRole('heading', { name: strings.allDestinationsHeading })).toBeNull();
+    const heading = await screen.findByRole('heading', { name: strings.allDestinationsHeading });
+    const table = document.querySelector('.destinations__table');
+    expect(table).not.toBeNull();
+    // The heading sits before the table in document order.
+    expect(
+      (heading.compareDocumentPosition(table as Element) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
+    ).toBe(true);
+  });
+
+  it('shows no All destinations heading for an empty list', async () => {
+    renderSection(buildClient());
+
+    await screen.findByText(strings.destinationsEmpty);
+    expect(screen.queryByRole('heading', { name: strings.allDestinationsHeading })).toBeNull();
+  });
+
   it('shows a load error in the section', async () => {
     const client = buildClient({
       listDestinations: vi.fn().mockRejectedValue(new ApiError({ status: 502, message: 'bad gw' })),
@@ -619,7 +642,31 @@ describe('owner column', () => {
     await renderOwned();
 
     const headers = screen.getAllByRole('columnheader').map((header) => header.textContent);
-    expect(headers.slice(0, 3)).toEqual([strings.columnDestName, strings.columnOwner, 'Type']);
+    expect(headers.slice(0, 3)).toEqual([
+      strings.columnDestName,
+      strings.columnOwner,
+      strings.columnDestKind,
+    ]);
+  });
+
+  it('shows each row kind as text in a Kind cell', async () => {
+    const client = buildClient({
+      listDestinations: vi
+        .fn()
+        .mockResolvedValue([
+          buildDestination({ name: 'ops', kind: 'business' }),
+          buildDestination({ name: 'pulse', kind: 'health' }),
+        ]),
+    });
+    renderSection(client);
+    await screen.findByText('pulse');
+
+    expect(within(rowOf('ops')).getAllByRole('cell')[2].textContent).toBe(
+      strings.fillKindLabels.business,
+    );
+    expect(within(rowOf('pulse')).getAllByRole('cell')[2].textContent).toBe(
+      strings.fillKindLabels.health,
+    );
   });
 
   it('shows Operator, App · <id> and Unknown with a hidden Owner prefix, never colour alone', async () => {
@@ -1446,11 +1493,35 @@ describe('rotate signing secret', () => {
     expect(secret.closest('.destinations__reveal-row')).not.toBeNull();
     const headerCount = within(screen.getByRole('table')).getAllByRole('columnheader').length;
     expect(cell).toHaveAttribute('colspan', String(headerCount));
+    expect(cell?.getAttribute('colspan')).toBe('7');
 
     // Dismissing with the dialog closed returns focus to the row's Edit button.
     await user.click(button(strings.revealDismiss));
     expect(screen.queryByText('NEW_SECRET_VALUE')).not.toBeInTheDocument();
     await waitFor(() => expect(kebabOf('chores_hook')).toHaveFocus());
+  });
+
+  it('in the compact layout the reveal row spans all 7 columns', async () => {
+    const user = userEvent.setup();
+    setCompactViewport(true);
+    const client = buildClient({
+      listDestinations: vi.fn().mockResolvedValue([buildWebhook()]),
+      rotateSecret: vi
+        .fn()
+        .mockResolvedValue({ destination: rotated(), signingSecret: 'NEW_SECRET_VALUE' }),
+    });
+    renderSection(client);
+
+    await chooseRowAction({ user, row: 'chores_hook', name: 'Edit chores_hook' });
+    await user.click(button('Rotate chores_hook'));
+    await user.click(button('Confirm rotate chores_hook'));
+
+    const secret = await screen.findByText('NEW_SECRET_VALUE');
+    const cell = secret.closest('td');
+    expect(cell).toHaveClass('destinations__reveal-cell');
+    const headerCount = within(screen.getByRole('table')).getAllByRole('columnheader').length;
+    expect(headerCount).toBe(7);
+    expect(cell?.getAttribute('colspan')).toBe(String(headerCount));
   });
 
   it('a dirty rotate keeps the dialog open with the typed values and the reveal inside it', async () => {
