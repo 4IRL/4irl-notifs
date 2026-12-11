@@ -22,6 +22,10 @@
 
 /* The table layout (nowrap cells, scroll wrapper, pinned titles and first column) is
    shared: see adminTable.css. */
+/* No column takes the spare width (Target used to be the `admin-table__fill` column, which left a
+   wide empty gap before Fingerprint and gave the other columns no more than their content), so
+   at 1280px every column, the Status pill included, keeps its content width left of the pinned
+   row menu. */
 .destinations__name,
 .destinations__target {
   font-family: var(--mono);

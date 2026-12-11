@@ -537,7 +537,7 @@ export function DestinationsTable({
                 </td>
               ),
               target: (
-                <td key="target" className="destinations__target admin-table__fill">
+                <td key="target" className="destinations__target">
                   {unreadable ? (
                     <>
                       <span className="destinations__pill destinations__pill--fail">
@@ -557,7 +557,7 @@ export function DestinationsTable({
                 </td>
               ),
               status: (
-                <td key="status">
+                <td key="status" className="destinations__state">
                   <span
                     className={`destinations__pill destinations__pill--${destination.enabled ? 'ok' : 'fail'}`}
                   >

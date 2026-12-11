@@ -4661,6 +4661,57 @@ test.describe('admin UI task tabs', () => {
     expect(mock.unmocked).toEqual([]);
   });
 
+  test('destinations at 1280px: with short names the Status pill is fully visible left of the row menu and the table box does not scroll', async ({
+    page,
+  }) => {
+    const mock = await mockDelivery(page, {
+      destinations: [
+        destinationWire({
+          name: 'chip_hook',
+          type: 'webhook',
+          secrets: hookSecrets,
+          fingerprint: 'bbbb2222',
+          shared_with: [{ name: 'personal_12', source: 'personal', enabled: true }],
+        }),
+        destinationWire({
+          name: 'other_hook',
+          type: 'webhook',
+          secrets: hookSecrets,
+          fingerprint: 'bbbb2222',
+          shared_with: [{ name: 'chip_hook', source: 'destination', enabled: true }],
+        }),
+      ],
+    });
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto('/#routing');
+    await expect(page.locator('.destinations__shared-name').first()).toBeVisible();
+    const measureFit = () =>
+      page.locator('.destinations__scroll').evaluate((scroller) => {
+        const menuLefts = [...scroller.querySelectorAll('td.admin-table__kebab')].map(
+          (cell) => cell.getBoundingClientRect().left,
+        );
+        const pillRights = [
+          ...scroller.querySelectorAll('td.destinations__state .destinations__pill'),
+        ].map((pill) => pill.getBoundingClientRect().right);
+        return {
+          menus: menuLefts.length,
+          pills: pillRights.length,
+          subs: scroller.querySelectorAll('td.destinations__state .destinations__sub').length,
+          gap: Math.min(...menuLefts) - Math.max(...pillRights),
+          overflow: scroller.scrollWidth - scroller.clientWidth,
+        };
+      });
+    await expect
+      .poll(async () => {
+        const fit = await measureFit();
+        return (
+          fit.menus === 2 && fit.pills === 2 && fit.subs === 2 && fit.gap >= 1 && fit.overflow <= 0
+        );
+      })
+      .toBe(true);
+    expect(mock.unmocked).toEqual([]);
+  });
+
   test('destinations at 1280px: a list with shared_with null on fingerprinted rows reads Unavailable', async ({
     page,
   }) => {
