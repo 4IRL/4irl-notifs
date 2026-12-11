@@ -3,6 +3,7 @@ package personal
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"maps"
 	"slices"
@@ -15,6 +16,7 @@ import (
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/personhash"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/registry"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/seal"
+	"github.com/4IRL/4irl-notifs/delivery-api/internal/urlfingerprint"
 )
 
 const (
@@ -24,6 +26,8 @@ const (
 	secretsErrorKey = "secrets_error"
 	maskedValue     = "****"
 )
+
+var errNoFingerprintKey = errors.New("url fingerprint key is not configured")
 
 // Messages the HTTP layer returns verbatim (they name fields, never values).
 const (
@@ -76,6 +80,9 @@ type Store interface {
 	Get(ctx context.Context, id int64) (Destination, error)
 	ListByPerson(ctx context.Context, personHash string) ([]Destination, error)
 	ListForAdmin(ctx context.Context, personHash string) ([]Destination, int, error)
+	// ListAllForURLMatching returns every row (no cap, no person filter) with only id, label, type,
+	// sealed secrets and enabled populated.
+	ListAllForURLMatching(ctx context.Context) ([]Destination, error)
 	Update(ctx context.Context, id int64, mutate func(Destination) (Destination, error)) (Destination, error)
 	Delete(ctx context.Context, id int64) (bool, error)
 	// DeleteManaged deletes the row only when it is the person's and appID is its live registrar, in one statement.
@@ -103,10 +110,17 @@ type Service struct {
 	sealer     *seal.Sealer
 	urlChecker registry.DestinationURLChecker
 	logger     *slog.Logger
+	// fingerprintKey is nil unless WithURLFingerprintKey is set; SharedURLEntries then fails closed.
+	fingerprintKey *urlfingerprint.Key
 }
 
 // Option configures a Service.
 type Option func(*Service)
+
+// WithURLFingerprintKey sets the key behind SharedURLEntries digests. Without it SharedURLEntries fails.
+func WithURLFingerprintKey(key urlfingerprint.Key) Option {
+	return func(service *Service) { service.fingerprintKey = &key }
+}
 
 // WithURLChecker sets the registration-time SSRF check. Without one, every write
 // that carries a URL fails closed with registry.ErrURLCheckUnavailable.
@@ -402,6 +416,43 @@ func (service *Service) AdminList(ctx context.Context, personHash string) ([]Adm
 	}
 	return views, total, nil
 }
+
+// SharedURLEntries returns the URL digest of every personal destination, for the admin list's "shared with".
+// It fails closed: no key, an unopenable row or a row without a URL fails the whole call (the error names the
+// row id, never the URL), because a skipped row could hide a real sharer. It decrypts one row per personal
+// destination on every call, so the row count is logged. It implements registry.SharedURLSource.
+func (service *Service) SharedURLEntries(ctx context.Context) ([]registry.SharedURLEntry, error) {
+	if service.fingerprintKey == nil {
+		return nil, errNoFingerprintKey
+	}
+	stored, storeErr := service.store.ListAllForURLMatching(ctx)
+	if storeErr != nil {
+		return nil, storeErr
+	}
+	entries := make([]registry.SharedURLEntry, 0, len(stored))
+	for _, destination := range stored {
+		secrets, openErr := OpenSecrets(service.sealer, destination.ID, destination.SealedSecrets)
+		if openErr != nil {
+			service.logger.ErrorContext(ctx, "personal destination secrets could not be opened for url matching",
+				"id", destination.ID, "error", openErr)
+			return nil, fmt.Errorf("open personal destination %d for url matching: %w", destination.ID, openErr)
+		}
+		urlKey := urlSecretKey(destination.Type)
+		if urlKey == "" || secrets[urlKey] == "" {
+			service.logger.ErrorContext(ctx, "personal destination has no url for url matching",
+				"id", destination.ID)
+			return nil, fmt.Errorf("personal destination %d has no url for url matching", destination.ID)
+		}
+		entries = append(entries, registry.SharedURLEntry{
+			Digest: service.fingerprintKey.Digest(secrets[urlKey]), Name: destination.Label,
+			Source: registry.SharedSourcePersonal, Enabled: destination.Enabled, ID: destination.ID,
+		})
+	}
+	service.logger.InfoContext(ctx, "personal destinations loaded for url matching", "count", len(entries))
+	return entries, nil
+}
+
+var _ registry.SharedURLSource = (*Service)(nil)
 
 // AdminSetEnabled is the operator's disable/enable. Disabling records
 // disabled_by = operator and the optional reason (at most 200 characters);

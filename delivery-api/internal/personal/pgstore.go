@@ -135,6 +135,31 @@ ORDER BY created_at DESC, id DESC LIMIT (CASE WHEN $1 = '' THEN $2::int END)`, p
 	return destinations, total, nil
 }
 
+// ListAllForURLMatching returns every personal destination, uncapped and across all people, with only the
+// columns the shared-URL lookup needs (id, label, type, sealed secrets, enabled), ordered by id.
+func (store *PGStore) ListAllForURLMatching(ctx context.Context) ([]Destination, error) {
+	rows, queryErr := store.pool.Query(ctx,
+		`SELECT id, label, type, sealed_secrets, enabled FROM personal_destinations ORDER BY id`)
+	if queryErr != nil {
+		return nil, pgutil.WrapDBError("list personal destinations for url matching", queryErr)
+	}
+	defer rows.Close()
+	destinations := []Destination{}
+	for rows.Next() {
+		var destination Destination
+		if scanErr := rows.Scan(
+			&destination.ID, &destination.Label, &destination.Type, &destination.SealedSecrets, &destination.Enabled,
+		); scanErr != nil {
+			return nil, pgutil.WrapDBError("list personal destinations for url matching", scanErr)
+		}
+		destinations = append(destinations, destination)
+	}
+	if rowsErr := rows.Err(); rowsErr != nil {
+		return nil, pgutil.WrapDBError("list personal destinations for url matching", rowsErr)
+	}
+	return destinations, nil
+}
+
 // CountByPerson returns how many destinations the person holds.
 func (store *PGStore) CountByPerson(ctx context.Context, personHash string) (int, error) {
 	var count int

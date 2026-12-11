@@ -530,14 +530,17 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 	// The worker is built after the registry service, so the parked-release wake goes through a variable
 	// assigned right after dispatch.NewWorker; a write that releases nothing never calls it.
 	var wakeWorker func()
+	// Personal destinations share the registry's SSRF registration check. The sealer is mandatory at
+	// startup (seal.FromEnv fails otherwise), so the service is always wired here. It is built first
+	// because it is the registry's source for "shared with" (personal imports registry, not the reverse).
+	personalService := personal.NewService(personal.NewPGStore(pool, sealer), sealer, logger,
+		personal.WithURLChecker(registry.NewURLChecker(nil, logger)),
+		personal.WithURLFingerprintKey(fingerprintKey))
 	registryService := registry.NewService(registry.NewPGStore(pool), sealer, logger,
 		registry.WithURLChecker(registry.NewURLChecker(nil, logger)),
 		registry.WithURLFingerprintKey(fingerprintKey),
+		registry.WithSharedURLSource(personalService),
 		registry.WithParkedReleased(lateWake(&wakeWorker)))
-	// Personal destinations share the registry's SSRF registration check. The sealer is mandatory at
-	// startup (seal.FromEnv fails otherwise), so the service is always wired here.
-	personalService := personal.NewService(personal.NewPGStore(pool, sealer), sealer, logger,
-		personal.WithURLChecker(registry.NewURLChecker(nil, logger)))
 
 	// One transport client per process: it owns the connection pool and the SSRF guard. Production passes
 	// the zero Config, so the address policy and TLS settings are the guarded defaults.

@@ -113,6 +113,15 @@ func (store *fakeStore) ListForAdmin(_ context.Context, personHash string) ([]De
 	return listed, len(listed), nil
 }
 
+func (store *fakeStore) ListAllForURLMatching(_ context.Context) ([]Destination, error) {
+	listed := []Destination{}
+	for _, row := range store.rows {
+		listed = append(listed, *row)
+	}
+	slices.SortFunc(listed, func(left, right Destination) int { return int(left.ID - right.ID) })
+	return listed, nil
+}
+
 func (store *fakeStore) Update(
 	_ context.Context, id int64, mutate func(Destination) (Destination, error),
 ) (Destination, error) {
