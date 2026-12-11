@@ -604,6 +604,48 @@ describe('FillUrlForm suggestions', () => {
     ).toBe(false);
   });
 
+  it('shows each suggestion fingerprint with a screen-reader prefix, and none when null', async () => {
+    renderForm({
+      row: buildRow(),
+      suggestions: [
+        buildSuggestion({ name: 'app_filled', fingerprint: 'a1b2c3d4' }),
+        buildSuggestion({ name: 'app_other', fingerprint: null }),
+      ],
+    });
+    await screen.findByText(HEADING);
+    const spans = document.querySelectorAll('.fill-form__suggestion-fingerprint');
+    expect(spans.length).toBe(1);
+    expect(spans[0]?.textContent).toBe(`${strings.fillSuggestionFingerprintLabel} a1b2c3d4`);
+    expect(spans[0]?.getAttribute('translate')).toBe('no');
+    expect(spans[0]?.querySelector('.visually-hidden')?.textContent).toBe(
+      `${strings.fillSuggestionFingerprintLabel} `,
+    );
+    expect(useButton('app_filled')).toHaveTextContent(strings.fillSuggestionUse);
+  });
+
+  it('tells same-masked-URL suggestions apart and a pick still sends only the source name', async () => {
+    const user = userEvent.setup();
+    const harness = renderForm({
+      row: buildRow(),
+      suggestions: [
+        buildSuggestion({ name: 'app_one', fingerprint: 'a1b2c3d4' }),
+        buildSuggestion({ name: 'app_two', fingerprint: 'e5f6a7b8' }),
+      ],
+    });
+    await screen.findByText(HEADING);
+    const texts = Array.from(
+      document.querySelectorAll('.fill-form__suggestion-fingerprint'),
+      (span) => span.textContent,
+    );
+    expect(texts).toEqual([
+      `${strings.fillSuggestionFingerprintLabel} a1b2c3d4`,
+      `${strings.fillSuggestionFingerprintLabel} e5f6a7b8`,
+    ]);
+    await user.click(useButton('app_two'));
+    await waitFor(() => expect(harness.copyFrom).toHaveBeenCalledTimes(1));
+    expect(harness.copyFrom.mock.calls[0][0]).toBe('app_two');
+  });
+
   it('shows the signing-secret hint for a webhook row only', async () => {
     renderForm({ row: buildWebhookRow(), suggestions: [buildSuggestion()] });
     expect(await screen.findByText(strings.fillSuggestionsWebhookHint)).toBeVisible();

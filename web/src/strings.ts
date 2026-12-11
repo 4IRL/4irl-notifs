@@ -717,6 +717,7 @@ export const strings = {
   fillSuggestionsLoadError: "Couldn't load saved URLs. You can still paste one above.",
   fillSuggestionsRetry: 'Retry',
   fillSuggestionUse: 'Use this URL',
+  fillSuggestionFingerprintLabel: 'URL fingerprint',
   fillSuggestionUseFor: ({ name }: { name: string }): string => `Use this URL, saved for ${name}`,
   fillSuggestionUnavailable: ({ name }: { name: string }): string =>
     `${name} can no longer be copied. Pick another or paste a URL.`,

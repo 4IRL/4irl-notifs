@@ -11,6 +11,7 @@ import { formatDateTimeZone } from './formatLocalTime';
 import { formatRelativePast } from './formatRelative';
 import { OwnerBadge } from './OwnerBadge';
 import { messageOf } from './rowState';
+import './DestinationFingerprint.css';
 import './DestinationForm.css';
 import './visuallyHidden.css';
 
@@ -749,6 +750,17 @@ export function FillUrlForm({
                       </span>
                     )}
                     <span className="fill-form__suggestion-url">{suggestion.maskedUrl}</span>
+                    {suggestion.fingerprint !== null && (
+                      <span
+                        className="destinations__fingerprint fill-form__suggestion-fingerprint"
+                        translate="no"
+                      >
+                        <span className="visually-hidden">
+                          {strings.fillSuggestionFingerprintLabel}{' '}
+                        </span>
+                        {suggestion.fingerprint}
+                      </span>
+                    )}
                   </div>
                   <button
                     type="button"
