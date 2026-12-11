@@ -807,7 +807,8 @@ export function FillUrlForm({
                   <li key={group.key} className="fill-form__suggestion">
                     <div className="fill-form__suggestion-text">
                       <span className="fill-form__suggestion-name">
-                        {target} ·{' '}
+                        {target}
+                        {strings.fillSuggestionTitleSeparator}
                         {group.fingerprint === null ? (
                           strings.fillSuggestionFingerprintUnavailable
                         ) : (

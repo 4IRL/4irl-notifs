@@ -49,6 +49,7 @@ interface ChannelWarningParams {
 }
 
 const broadcastAudience = 'ntfy · all app subscribers';
+const FILL_SUGGESTION_TITLE_SEPARATOR = ' · ';
 
 export const strings = {
   appTitle: '4IRL Notifications Admin',
@@ -718,13 +719,14 @@ export const strings = {
   fillSuggestionsRetry: 'Retry',
   fillSuggestionUse: 'Use this URL',
   fillSuggestionFingerprintLabel: 'URL fingerprint',
+  fillSuggestionTitleSeparator: FILL_SUGGESTION_TITLE_SEPARATOR,
   fillSuggestionCardTitle: ({
     target,
     fingerprint,
   }: {
     target: string;
     fingerprint: string;
-  }): string => `${target} · ${fingerprint}`,
+  }): string => `${target}${FILL_SUGGESTION_TITLE_SEPARATOR}${fingerprint}`,
   fillSuggestionFingerprintUnavailable: 'fingerprint unavailable',
   fillSuggestionCopiesFrom: ({ name }: { name: string }): string => `Copies from ${name}`,
   fillSuggestionUsedBy: 'Used by',
