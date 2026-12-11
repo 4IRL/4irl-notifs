@@ -116,7 +116,81 @@ describe('delivery api client', () => {
         lastChangedAt: '2026-10-17T11:00:00Z',
         waitingCount: 0,
         oldestWaitingAt: null,
+        fingerprint: null,
+        sharedWith: null,
       },
+    ]);
+  });
+
+  it('maps fingerprint and shared_with, failing closed on malformed values', async () => {
+    const mapRow = async (extra: Record<string, unknown>) => {
+      fetchMock.mockResolvedValueOnce(
+        jsonResponse({ body: { destinations: [{ ...destinationWire, ...extra }] } }),
+      );
+      const [row] = await makeClient().listDestinations();
+      return row;
+    };
+    const good = await mapRow({
+      fingerprint: 'a1b2c3d4',
+      shared_with: [
+        { name: 'x', source: 'destination', enabled: true },
+        { name: 'Ann', source: 'personal', enabled: false },
+      ],
+    });
+    expect(good.fingerprint).toBe('a1b2c3d4');
+    expect(
+      good.sharedWith?.map((entry) => `${entry.source}:${entry.name}:${entry.enabled}`),
+    ).toEqual(['destination:x:true', 'personal:Ann:false']);
+    expect((await mapRow({ fingerprint: 'A1B2C3D4' })).fingerprint).toBeNull();
+    expect((await mapRow({ fingerprint: 'a1b2c3' })).fingerprint).toBeNull();
+    expect((await mapRow({ shared_with: [] })).sharedWith).toEqual([]);
+    expect((await mapRow({ shared_with: null })).sharedWith).toBeNull();
+    const badSource = await mapRow({
+      shared_with: [
+        { name: 'x', source: 'destination', enabled: true },
+        { name: 'y', source: 'alien', enabled: true },
+      ],
+    });
+    expect(badSource.sharedWith).toBeNull();
+    const badName = await mapRow({
+      shared_with: [{ name: 5, source: 'destination', enabled: true }],
+    });
+    expect(badName.sharedWith).toBeNull();
+    const missingEnabled = await mapRow({
+      shared_with: [{ name: 'x', source: 'destination' }],
+    });
+    expect(missingEnabled.sharedWith?.map((entry) => entry.enabled)).toEqual([false]);
+  });
+
+  it('maps a suggestion fingerprint, null when malformed or absent', async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({
+        body: {
+          suggestions: [
+            {
+              name: 'a',
+              kind: 'business',
+              masked_url: 'https://h/****',
+              fingerprint: 'deadbeef',
+              enabled: true,
+            },
+            {
+              name: 'b',
+              kind: 'business',
+              masked_url: 'https://h/****',
+              fingerprint: 'nope',
+              enabled: true,
+            },
+            { name: 'c', kind: 'business', masked_url: 'https://h/****', enabled: true },
+          ],
+        },
+      }),
+    );
+    const suggestions = await makeClient().listUrlSuggestions({ name: 'ops_webhook' });
+    expect(suggestions.map((suggestion) => suggestion.fingerprint)).toEqual([
+      'deadbeef',
+      null,
+      null,
     ]);
   });
 
@@ -536,8 +610,20 @@ describe('delivery api client', () => {
       );
       expect(init.method).toBe('GET');
       expect(suggestions).toEqual([
-        { name: 'app_health', kind: 'health', maskedUrl: 'https://h.test/****', enabled: false },
-        { name: 'app_biz', kind: 'business', maskedUrl: 'https://b.test/****', enabled: true },
+        {
+          name: 'app_health',
+          kind: 'health',
+          maskedUrl: 'https://h.test/****',
+          fingerprint: null,
+          enabled: false,
+        },
+        {
+          name: 'app_biz',
+          kind: 'business',
+          maskedUrl: 'https://b.test/****',
+          fingerprint: null,
+          enabled: true,
+        },
       ]);
     });
 

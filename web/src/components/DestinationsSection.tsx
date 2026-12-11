@@ -676,6 +676,9 @@ export function DestinationsSection({
           {strings.addDestinationAction}
         </button>
       </div>
+      <p id="destinations-fingerprint-hint" className="destinations__fingerprint-hint">
+        {strings.destinationsFingerprintHint}
+      </p>
       {adding && (
         <AddDestinationForm
           onAdd={handleAdd}
@@ -726,6 +729,7 @@ export function DestinationsSection({
             onSetEnabled={handleSetEnabled}
             onDelete={(name) => handleDelete({ name, origin: 'table' })}
             onDismissReveal={dismissReveal}
+            stale={error !== null}
           />
         </>
       )}

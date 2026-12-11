@@ -553,6 +553,17 @@ export const strings = {
   columnDestActions: 'Actions',
   destinationTypeLabels: { ntfy: 'ntfy', discord: 'Discord', webhook: 'Webhook' },
   destinationTarget: ({ topic }: { topic: string }): string => `topic: ${topic}`,
+  columnDestFingerprint: 'Fingerprint',
+  columnDestSharedWith: 'Shared with',
+  destinationTargetWithDetail: ({ type, detail }: { type: string; detail: string }): string =>
+    `${type} · ${detail}`,
+  destinationNotShared: 'Not shared',
+  destinationSharedUnavailable: 'Unavailable',
+  destinationNoUrl: 'No URL',
+  destinationSharedPersonal: 'personal',
+  destinationSharedDisabled: 'disabled',
+  destinationsFingerprintHint:
+    "A fingerprint is a short code for a destination's URL; destinations with the same code post to the same URL.",
   destinationEnabled: 'Enabled',
   destinationDisabled: 'Disabled',
   destinationDisabledNoReason: 'Disabled by an operator.',

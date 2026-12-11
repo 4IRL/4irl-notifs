@@ -47,6 +47,8 @@ function buildDestination(
     lastChangedBy: 'operator',
     waitingCount: 0,
     oldestWaitingAt: null,
+    fingerprint: null,
+    sharedWith: null,
     lastChangedAt: '2026-10-01T00:00:00Z',
     ...overrides,
   };
@@ -211,12 +213,203 @@ describe('DestinationsSection states', () => {
     });
     renderSection(client);
 
-    expect(await screen.findByText('https://discord.com/****')).toBeInTheDocument();
-    expect(screen.getByText('topic: family_alerts')).toBeInTheDocument();
-    expect(screen.getByText('https://chores.4irl.app/****')).toBeInTheDocument();
+    expect(await screen.findByText('Discord', { selector: 'td' })).toBeInTheDocument();
+    expect(screen.getByText('ntfy · topic: family_alerts')).toBeInTheDocument();
+    expect(screen.getByText('Webhook · chores.4irl.app')).toBeInTheDocument();
+    expect(screen.queryByText('https://discord.com/****')).not.toBeInTheDocument();
+    expect(screen.queryByText('https://chores.4irl.app/****')).not.toBeInTheDocument();
+    expect(screen.queryByRole('columnheader', { name: strings.columnDestType })).toBeNull();
     expect(screen.getByText('gone: receiver returned 410')).toBeInTheDocument();
     expect(screen.getAllByText(strings.destinationEnabled)).toHaveLength(2);
     expect(screen.getAllByText(strings.destinationDisabled)).toHaveLength(1);
+  });
+});
+
+const HASH_A = 'a1b2c3d4';
+const HASH_B = '0badf00d';
+
+function allDestinationsTable(): HTMLElement {
+  const table = document.querySelector<HTMLElement>(
+    '[aria-labelledby="destinations-heading"][role="group"] table',
+  );
+  if (table === null) {
+    throw new Error('no all-destinations table');
+  }
+  return table;
+}
+
+function rowOf(name: string): HTMLElement {
+  const row = within(allDestinationsTable())
+    .getByText(name, { selector: 'td.destinations__name' })
+    .closest('tr');
+  if (row === null) {
+    throw new Error(`no row for ${name}`);
+  }
+  return row;
+}
+
+function sharedRows(): DestinationSummary[] {
+  return [
+    buildWebhook(
+      {
+        fingerprint: HASH_A,
+        sharedWith: [
+          { name: 'beta_hook', source: 'destination', enabled: true },
+          { name: 'Ann laptop', source: 'personal', enabled: true },
+          { name: 'old_hook', source: 'destination', enabled: false },
+        ],
+      },
+      'alpha_hook',
+    ),
+    buildWebhook({ fingerprint: HASH_B, sharedWith: [] }, 'solo_hook'),
+    buildWebhook({ fingerprint: HASH_B, sharedWith: null }, 'lookup_failed'),
+    buildDestination({ name: 'family_ntfy' }),
+    buildDestination({
+      name: 'pending_discord',
+      type: 'discord',
+      config: {},
+      secrets: {},
+      pending: true,
+      state: 'pending',
+      filledBy: null,
+    }),
+    buildDestination({
+      name: 'broken_hook',
+      type: 'webhook',
+      config: {},
+      secrets: { error: '****' },
+    }),
+  ];
+}
+
+describe('fingerprint and shared with', () => {
+  it('shows the wide header order and the hint after the head row', async () => {
+    renderSection(buildClient({ listDestinations: vi.fn().mockResolvedValue(sharedRows()) }));
+    await screen.findByText('alpha_hook');
+
+    const titles = within(allDestinationsTable())
+      .getAllByRole('columnheader')
+      .map((header) => header.textContent ?? '');
+    expect(titles.slice(0, 7)).toEqual([
+      strings.columnDestName,
+      strings.columnOwner,
+      strings.columnDestKind,
+      strings.columnDestTarget,
+      strings.columnDestFingerprint,
+      strings.columnDestSharedWith,
+      strings.columnDestStatus,
+    ]);
+    const hint = screen.getByText(strings.destinationsFingerprintHint);
+    expect(hint.id).toBe('destinations-fingerprint-hint');
+    expect(hint.previousElementSibling?.className).toBe('destinations__head');
+    const scroll = allDestinationsTable().closest('.destinations__scroll');
+    expect(scroll?.getAttribute('aria-describedby')).toBe(hint.id);
+  });
+
+  it('renders each fingerprint and shared-with state', async () => {
+    renderSection(buildClient({ listDestinations: vi.fn().mockResolvedValue(sharedRows()) }));
+    await screen.findByText('alpha_hook');
+
+    const alpha = within(rowOf('alpha_hook'));
+    expect(alpha.getByText(HASH_A)).toBeInTheDocument();
+    const items = alpha.getAllByRole('listitem').map((item) => item.textContent ?? '');
+    expect(items).toEqual(['beta_hook', 'Ann laptoppersonal', 'old_hookdisabled']);
+
+    const solo = within(rowOf('solo_hook'));
+    expect(solo.getByText(HASH_B)).toBeInTheDocument();
+    expect(solo.getByText(strings.destinationNotShared)).toBeInTheDocument();
+
+    const failed = within(rowOf('lookup_failed'));
+    expect(failed.getByText(HASH_B)).toBeInTheDocument();
+    expect(failed.getByText(strings.destinationSharedUnavailable)).toBeInTheDocument();
+    expect(failed.queryByText(strings.destinationNotShared)).toBeNull();
+
+    expect(within(rowOf('family_ntfy')).getAllByText(strings.destinationNoUrl)).toHaveLength(2);
+    const pending = within(rowOf('pending_discord'));
+    expect(pending.getAllByText(strings.destinationNoUrl)).toHaveLength(2);
+    expect(pending.getByText(strings.destinationWaitingForUrl)).toHaveAttribute(
+      'id',
+      'dest-pending-pending_discord',
+    );
+    const broken = within(rowOf('broken_hook'));
+    expect(broken.getAllByText(strings.destinationSharedUnavailable)).toHaveLength(2);
+    expect(broken.getByText(strings.destinationSecretsUnreadable)).toBeInTheDocument();
+  });
+
+  it('renders two personal sharers with the same label without duplicate-key errors', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    renderSection(
+      buildClient({
+        listDestinations: vi.fn().mockResolvedValue([
+          buildWebhook(
+            {
+              fingerprint: HASH_A,
+              sharedWith: [
+                { name: 'Ann laptop', source: 'personal', enabled: true },
+                { name: 'Ann laptop', source: 'personal', enabled: true },
+              ],
+            },
+            'dup_hook',
+          ),
+        ]),
+      }),
+    );
+    await screen.findByText('dup_hook');
+
+    expect(within(rowOf('dup_hook')).getAllByRole('listitem')).toHaveLength(2);
+    expect(errorSpy.mock.calls.length).toBe(0);
+    errorSpy.mockRestore();
+  });
+
+  it('treats a mutation response as no data: the row keeps the reloaded list values', async () => {
+    const user = userEvent.setup();
+    const rows = sharedRows();
+    const client = buildClient({
+      listDestinations: vi.fn().mockResolvedValue(rows),
+      updateDestination: vi
+        .fn()
+        .mockResolvedValue({ ...rows[0], fingerprint: null, sharedWith: null }),
+    });
+    renderSection(client);
+    await screen.findByText('alpha_hook');
+
+    await chooseRowAction({ user, row: 'alpha_hook', name: 'Disable alpha_hook' });
+    await user.click(button('Confirm disable alpha_hook'));
+    await waitFor(() => expect(client.listDestinations).toHaveBeenCalledTimes(2));
+
+    const alpha = within(rowOf('alpha_hook'));
+    expect(alpha.getByText(HASH_A)).toBeInTheDocument();
+    expect(alpha.getAllByRole('listitem')).toHaveLength(3);
+  });
+
+  it('reads Unavailable on every row after a failed reload until a reload succeeds', async () => {
+    const user = userEvent.setup();
+    const listDestinations = vi
+      .fn()
+      .mockResolvedValueOnce(sharedRows())
+      .mockRejectedValueOnce(new ApiError({ status: 502, message: 'bad gw' }))
+      .mockResolvedValue(sharedRows());
+    renderSection(buildClient({ listDestinations }));
+    await screen.findByText('alpha_hook');
+
+    await chooseRowAction({ user, row: 'alpha_hook', name: 'Disable alpha_hook' });
+    await user.click(button('Confirm disable alpha_hook'));
+    await waitFor(() => expect(listDestinations).toHaveBeenCalledTimes(2));
+    await screen.findByRole('alert');
+
+    const stale = within(rowOf('alpha_hook'));
+    expect(stale.queryByText(HASH_A)).toBeNull();
+    expect(stale.queryAllByRole('listitem')).toHaveLength(0);
+    expect(stale.getAllByText(strings.destinationSharedUnavailable)).toHaveLength(2);
+    expect(
+      within(rowOf('solo_hook')).getAllByText(strings.destinationSharedUnavailable),
+    ).toHaveLength(2);
+    expect(within(rowOf('solo_hook')).queryByText(strings.destinationNotShared)).toBeNull();
+
+    await chooseRowAction({ user, row: 'alpha_hook', name: 'Disable alpha_hook' });
+    await user.click(button('Confirm disable alpha_hook'));
+    await waitFor(() => expect(within(rowOf('alpha_hook')).getByText(HASH_A)).toBeInTheDocument());
+    expect(within(rowOf('alpha_hook')).getAllByRole('listitem')).toHaveLength(3);
   });
 });
 
@@ -797,7 +990,7 @@ describe('add destination', () => {
         secrets: {},
       }),
     );
-    expect(await screen.findByText('topic: family_alerts')).toBeInTheDocument();
+    expect(await screen.findByText('ntfy · topic: family_alerts')).toBeInTheDocument();
     expect(screen.queryByRole('region', { name: strings.addDestinationHeading })).toBeNull();
   });
 
@@ -1493,7 +1686,7 @@ describe('rotate signing secret', () => {
     expect(secret.closest('.destinations__reveal-row')).not.toBeNull();
     const headerCount = within(screen.getByRole('table')).getAllByRole('columnheader').length;
     expect(cell).toHaveAttribute('colspan', String(headerCount));
-    expect(cell?.getAttribute('colspan')).toBe('7');
+    expect(cell?.getAttribute('colspan')).toBe('8');
 
     // Dismissing with the dialog closed returns focus to the row's Edit button.
     await user.click(button(strings.revealDismiss));
@@ -1501,7 +1694,7 @@ describe('rotate signing secret', () => {
     await waitFor(() => expect(kebabOf('chores_hook')).toHaveFocus());
   });
 
-  it('in the compact layout the reveal row spans all 7 columns', async () => {
+  it('in the compact layout the reveal row spans all 8 columns', async () => {
     const user = userEvent.setup();
     setCompactViewport(true);
     const client = buildClient({
@@ -1520,7 +1713,7 @@ describe('rotate signing secret', () => {
     const cell = secret.closest('td');
     expect(cell).toHaveClass('destinations__reveal-cell');
     const headerCount = within(screen.getByRole('table')).getAllByRole('columnheader').length;
-    expect(headerCount).toBe(7);
+    expect(headerCount).toBe(8);
     expect(cell?.getAttribute('colspan')).toBe(String(headerCount));
   });
 
@@ -1693,7 +1886,7 @@ describe('rotate signing secret', () => {
 describe('change destination kind', () => {
   const businessLabel = strings.fillKindLabels.business;
   const healthLabel = strings.fillKindLabels.health;
-  const maskedUrl = 'https://chores.4irl.app/****';
+  const maskedUrl = 'Webhook · chores.4irl.app';
 
   function kindSelect() {
     return screen.getByLabelText(strings.changeKindLabel);
@@ -2202,7 +2395,7 @@ describe('overlapping refreshes', () => {
     await waitFor(() => expect(listDestinations).toHaveBeenCalledTimes(2));
 
     second.resolve([created]);
-    expect(await screen.findByText('topic: family_alerts')).toBeInTheDocument();
+    expect(await screen.findByText('ntfy · topic: family_alerts')).toBeInTheDocument();
     initial.resolve([buildDestination({ name: 'stale_one' })]);
     await initial.promise;
 

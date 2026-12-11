@@ -38,6 +38,8 @@ function buildRow(overrides: Partial<DestinationSummary> = {}): DestinationSumma
     lastChangedBy: 'app',
     waitingCount: 2,
     oldestWaitingAt: '2026-10-02T00:00:00Z',
+    fingerprint: null,
+    sharedWith: null,
     lastChangedAt: '2026-10-01T00:00:00Z',
     ...overrides,
   };
@@ -65,6 +67,7 @@ function buildSuggestion(overrides: Partial<UrlSuggestion> = {}): UrlSuggestion 
     name: 'app_filled',
     kind: 'business',
     maskedUrl: 'https://hooks.example.com/****',
+    fingerprint: null,
     enabled: true,
     ...overrides,
   };

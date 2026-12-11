@@ -6,6 +6,7 @@ import { useCompactTable } from '../hooks/useCompactTable';
 import { strings } from '../strings';
 import { actorLabel } from './actorLabel';
 import { hasUnreadableSecrets } from './destinationFields';
+import { targetLabelOf } from './destinationTarget';
 import { formatDateTimeZone } from './formatLocalTime';
 import { formatRelativePast } from './formatRelative';
 import { OwnerBadge } from './OwnerBadge';
@@ -17,6 +18,8 @@ import { revealFocusedControl } from './adminTableFocus';
 import { canSetUrlOf, deleteConfirmNotice } from './waitingDestinations';
 import './adminTable.css';
 import './DestinationsTable.css';
+import './DestinationFingerprint.css';
+import './visuallyHidden.css';
 
 /** Mutating actions that carry a per-row busy flag. */
 export type DestinationAction = 'test' | 'toggle' | 'delete' | 'save' | 'rotate' | 'fill' | 'kind';
@@ -57,34 +60,124 @@ interface DestinationsTableProps {
   onSetEnabled: (params: { name: string; enabled: boolean }) => void;
   onDelete: (name: string) => void;
   onDismissReveal: (name: string) => void;
+  /** The last reload failed: Fingerprint and Shared with read Unavailable on every row. */
+  stale: boolean;
 }
 
 // The reveal row spans every column of the layout in use, Actions included: the column list plus
-// one for Actions. Roomy: Name, Owner, Kind, Type, Target, Status; the narrow layout drops only
-// Owner (the owner badge sits under the name) and keeps Kind as its own column, since a kind line
-// under the name made every row taller. The history line likewise becomes its own Last changed
-// column (after Status) there; roomy keeps it under the Status pill and has no such column.
-type DestinationColumn = 'name' | 'owner' | 'kind' | 'type' | 'target' | 'status' | 'history';
+// one for Actions. Roomy: Name, Owner, Kind, Target, Fingerprint, Shared with, Status, Actions;
+// the narrow layout drops only Owner (the owner badge sits under the name) and keeps Kind as its
+// own column, since a kind line under the name made every row taller. The history line likewise
+// becomes its own Last changed column there; roomy keeps it under the Status pill and has no such
+// column. Narrow puts Fingerprint right after Status so shared rows are easy to match.
+type DestinationColumn =
+  'name' | 'owner' | 'kind' | 'target' | 'fingerprint' | 'sharedWith' | 'status' | 'history';
 
 // Roomy layout: the table's natural order.
-const WIDE_COLUMNS: DestinationColumn[] = ['name', 'owner', 'kind', 'type', 'target', 'status'];
+const WIDE_COLUMNS: DestinationColumn[] = [
+  'name',
+  'owner',
+  'kind',
+  'target',
+  'fingerprint',
+  'sharedWith',
+  'status',
+];
 // Narrow layout: identity and state first, so the first screen shows what the row is. No Owner
 // column here: the owner badge sits under the name in the first cell, in view without scrolling.
 const COMPACT_COLUMNS: DestinationColumn[] = [
   'name',
   'kind',
   'status',
+  'fingerprint',
   'history',
-  'type',
   'target',
+  'sharedWith',
 ];
 
-function targetOf(destination: DestinationSummary): string {
-  if (destination.type === 'ntfy') {
-    return strings.destinationTarget({ topic: destination.config.topic ?? '' });
+/** A dash for "no value", with the reason as screen-reader-only text. */
+function DashWithReason({ reason }: { reason: string }): JSX.Element {
+  return (
+    <span className="destinations__dash">
+      <span aria-hidden="true">—</span>
+      <span className="visually-hidden">{reason}</span>
+    </span>
+  );
+}
+
+/** Why a row has no fingerprint: no URL to fingerprint, or one that could not be read. */
+function noFingerprintReason(destination: DestinationSummary): string {
+  if (hasUnreadableSecrets(destination.secrets)) {
+    return strings.destinationSharedUnavailable;
   }
-  const key = destination.type === 'discord' ? 'webhook_url' : 'url';
-  return destination.secrets[key] ?? '';
+  return destination.pending || destination.type === 'ntfy'
+    ? strings.destinationNoUrl
+    : strings.destinationSharedUnavailable;
+}
+
+function FingerprintCell({
+  destination,
+  stale,
+}: {
+  destination: DestinationSummary;
+  stale: boolean;
+}): JSX.Element {
+  if (stale) {
+    return <DashWithReason reason={strings.destinationSharedUnavailable} />;
+  }
+  if (destination.fingerprint === null) {
+    return <DashWithReason reason={noFingerprintReason(destination)} />;
+  }
+  return (
+    <span className="destinations__fingerprint" translate="no">
+      {destination.fingerprint}
+    </span>
+  );
+}
+
+function SharedWithCell({
+  destination,
+  stale,
+}: {
+  destination: DestinationSummary;
+  stale: boolean;
+}): JSX.Element {
+  const { sharedWith, fingerprint } = destination;
+  if (stale) {
+    return <DashWithReason reason={strings.destinationSharedUnavailable} />;
+  }
+  if (sharedWith === null) {
+    if (fingerprint !== null) {
+      return (
+        <span className="destinations__pill destinations__pill--warn">
+          {strings.destinationSharedUnavailable}
+        </span>
+      );
+    }
+    return <DashWithReason reason={noFingerprintReason(destination)} />;
+  }
+  if (sharedWith.length === 0) {
+    return <span className="destinations__sub">{strings.destinationNotShared}</span>;
+  }
+  return (
+    <ul className="destinations__shared-list" role="list">
+      {sharedWith.map((entry, index) => (
+        <li key={`${entry.source}:${entry.name}:${index}`} className="destinations__shared-item">
+          {entry.name}
+          {entry.source === 'personal' && (
+            <span className="destinations__pill destinations__pill--neutral">
+              {strings.destinationSharedPersonal}
+            </span>
+          )}
+          {!entry.enabled && (
+            <span className="destinations__pill destinations__pill--neutral">
+              {strings.destinationSharedDisabled}
+            </span>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
 }
 
 function stateLabel(state: string): { label: string; modifier: string } {
@@ -231,6 +324,7 @@ export function DestinationsTable({
   onSetEnabled,
   onDelete,
   onDismissReveal,
+  stale,
 }: DestinationsTableProps): JSX.Element {
   const compact = useCompactTable();
   const columns = compact ? COMPACT_COLUMNS : WIDE_COLUMNS;
@@ -251,9 +345,14 @@ export function DestinationsTable({
         {strings.columnDestKind}
       </th>
     ),
-    type: (
-      <th key="type" scope="col">
-        {strings.columnDestType}
+    fingerprint: (
+      <th key="fingerprint" scope="col">
+        {strings.columnDestFingerprint}
+      </th>
+    ),
+    sharedWith: (
+      <th key="sharedWith" scope="col">
+        {strings.columnDestSharedWith}
       </th>
     ),
     target: (
@@ -279,6 +378,7 @@ export function DestinationsTable({
       onFocus={revealFocusedControl}
       role="group"
       aria-labelledby="destinations-heading"
+      aria-describedby="destinations-fingerprint-hint"
       tabIndex={0}
     >
       <table className="admin-table destinations__table">
@@ -426,7 +526,16 @@ export function DestinationsTable({
                   </span>
                 </td>
               ),
-              type: <td key="type">{strings.destinationTypeLabels[destination.type]}</td>,
+              fingerprint: (
+                <td key="fingerprint">
+                  <FingerprintCell destination={destination} stale={stale} />
+                </td>
+              ),
+              sharedWith: (
+                <td key="sharedWith" className="destinations__shared">
+                  <SharedWithCell destination={destination} stale={stale} />
+                </td>
+              ),
               target: (
                 <td key="target" className="destinations__target admin-table__fill">
                   {unreadable ? (
@@ -443,7 +552,7 @@ export function DestinationsTable({
                       {strings.destinationWaitingForUrl}
                     </span>
                   ) : (
-                    targetOf(destination)
+                    targetLabelOf(destination)
                   )}
                 </td>
               ),

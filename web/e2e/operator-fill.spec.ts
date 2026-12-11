@@ -176,7 +176,8 @@ test.describe('operator fill on desktop', () => {
     const mainTable = page.getByRole('group', { name: 'Destinations', exact: true });
     const tableRow = mainTable.getByRole('row', { name: new RegExp(`^${DISCORD}\\b`) });
     await expect(tableRow).toHaveCount(1);
-    await expect(tableRow).toContainText('Discord****Enabled');
+    await expect(tableRow).toContainText('Discord');
+    await expect(tableRow).not.toContainText('****');
     await expect(tableRow).not.toContainText('123/abc');
     await expect(tableRow).toContainText('Enabled');
     await expect(

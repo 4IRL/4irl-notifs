@@ -175,6 +175,8 @@ export function destinationWire({
   last_changed_at = TIMESTAMP,
   waiting_count = 0,
   oldest_waiting_at = null,
+  fingerprint,
+  shared_with = null,
   ...owner
 }: {
   name: string;
@@ -191,6 +193,13 @@ export function destinationWire({
   last_changed_at?: string;
   waiting_count?: number;
   oldest_waiting_at?: string | null;
+  /**
+   * 8 hex characters. Default: a hash of the name for a filled discord or webhook (so rows share
+   * only when a spec gives them the same value), null for pending, ntfy and unreadable rows.
+   */
+  fingerprint?: string | null;
+  /** Explicit list value; null (default) lets the mock's list compute it from equal fingerprints. */
+  shared_with?: DestinationWire['shared_with'];
 } & OwnerWireSeed): DestinationWire {
   nextDestinationId += 1;
   let state = 'active';
@@ -221,7 +230,32 @@ export function destinationWire({
     updated_at: TIMESTAMP,
     waiting_count,
     oldest_waiting_at,
+    fingerprint:
+      fingerprint !== undefined
+        ? fingerprint
+        : pending || secrets === undefined || 'error' in secrets
+          ? null
+          : defaultFingerprint({ name, type }),
+    shared_with,
   };
+}
+
+/** A stable 8-hex stand-in for the server's keyed URL digest; null for a type with no URL. */
+function defaultFingerprint({
+  name,
+  type,
+}: {
+  name: string;
+  type: DestinationType;
+}): string | null {
+  if (type === 'ntfy') {
+    return null;
+  }
+  let hash = 0x811c9dc5;
+  for (const character of name) {
+    hash = Math.imul(hash ^ character.charCodeAt(0), 0x01000193) >>> 0;
+  }
+  return hash.toString(16).padStart(8, '0');
 }
 
 export function routeWire({
@@ -1115,7 +1149,26 @@ export async function mockDelivery(
     }
     if (pathname === '/delivery/v1/admin/destinations') {
       if (method === 'GET') {
-        await reply({ route, body: { destinations } });
+        // Only the list computes `shared_with`: rows with equal fingerprints list each other;
+        // an explicit seed value wins. Single-row responses carry the stored null.
+        const listed = destinations.map((row) => ({
+          ...row,
+          shared_with:
+            row.shared_with ??
+            (row.fingerprint === null || row.fingerprint === undefined
+              ? null
+              : destinations
+                  .filter(
+                    (other) => other.name !== row.name && other.fingerprint === row.fingerprint,
+                  )
+                  .sort((left, right) => (left.name < right.name ? -1 : 1))
+                  .map((other) => ({
+                    name: other.name,
+                    source: 'destination',
+                    enabled: other.enabled,
+                  }))),
+        }));
+        await reply({ route, body: { destinations: listed } });
         return;
       }
       if (method === 'POST') {
@@ -1181,6 +1234,7 @@ export async function mockDelivery(
                 name: source.name,
                 kind: source.kind,
                 masked_url: source.secrets?.[urlKeyOf(source.type)] ?? '',
+                fingerprint: source.fingerprint ?? null,
                 enabled: source.enabled,
               }))
             : [];
@@ -1217,6 +1271,8 @@ export async function mockDelivery(
         };
         target.pending = false;
         target.filled_by = 'operator';
+        // A copy has the source's URL, so it has the source's fingerprint.
+        target.fingerprint = origin.fingerprint ?? null;
         target.last_changed_by = 'operator';
         target.state = target.enabled ? 'active' : 'disabled';
         target.last_changed_at = nextChangeAt();
@@ -1293,6 +1349,7 @@ export async function mockDelivery(
         if (filling) {
           target.pending = false;
           target.filled_by = 'operator';
+          target.fingerprint = defaultFingerprint({ name: target.name, type: target.type });
         }
         if (!target.enabled) {
           target.state = 'disabled';
