@@ -838,6 +838,11 @@ export function FillUrlForm({
                                   {strings.destinationSharedPersonal}
                                 </span>
                               )}
+                              {user.count > 1 && (
+                                <span className="destinations__pill destinations__pill--neutral">
+                                  {strings.fillSuggestionSharerCount({ count: user.count })}
+                                </span>
+                              )}
                               {!user.enabled && (
                                 <span className="destinations__pill destinations__pill--neutral">
                                   {strings.destinationSharedDisabled}

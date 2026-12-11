@@ -728,6 +728,7 @@ export const strings = {
   fillSuggestionFingerprintUnavailable: 'fingerprint unavailable',
   fillSuggestionCopiesFrom: ({ name }: { name: string }): string => `Copies from ${name}`,
   fillSuggestionUsedBy: 'Used by',
+  fillSuggestionSharerCount: ({ count }: { count: number }): string => `×${count}`,
   fillSuggestionHeartbeats: 'Heartbeats',
   fillSuggestionNoHeartbeats: 'No heartbeat checks',
   fillSuggestionHeartbeatLabel: ({ appId, name }: { appId: string; name: string }): string =>

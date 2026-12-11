@@ -6,6 +6,11 @@ import type {
   UrlSuggestion,
 } from '../api/deliveryClient';
 
+/** A user of a URL; `count` is how many same-label personal entries collapsed into it (1 otherwise). */
+export interface GroupUser extends SharedDestination {
+  count: number;
+}
+
 export interface SuggestionGroup {
   key: string;
   fingerprint: string | null;
@@ -15,7 +20,7 @@ export interface SuggestionGroup {
   pick: UrlSuggestion;
   allDisabled: boolean;
   /** Everything known to use this URL. */
-  users: SharedDestination[];
+  users: GroupUser[];
   /** True when the personal part of `users` could not be determined. */
   sharingUnavailable: boolean;
   /** Checks alerting through the registry users; null when the heartbeat list is unknown. */
@@ -79,7 +84,7 @@ function usersOf({
   fingerprint: string | null;
   destinations: DestinationSummary[];
   destinationsStale: boolean;
-}): { users: SharedDestination[]; sharingUnavailable: boolean } {
+}): { users: GroupUser[]; sharingUnavailable: boolean } {
   const matching =
     destinationsStale || fingerprint === null
       ? []
@@ -91,26 +96,43 @@ function usersOf({
           name: source.name,
           source: 'destination' as const,
           enabled: source.enabled,
+          count: 1,
         })),
       ),
       sharingUnavailable: true,
     };
   }
-  const registry = new Map<string, SharedDestination>();
-  const personal = new Map<string, SharedDestination>();
+  const registry = new Map<string, GroupUser>();
+  const personal = new Map<string, GroupUser>();
   // A source the (older) list does not know yet still belongs to its own card.
   for (const source of sources) {
     registry.set(source.name, {
       name: source.name,
       source: 'destination',
       enabled: source.enabled,
+      count: 1,
     });
   }
   for (const row of matching) {
-    registry.set(row.name, { name: row.name, source: 'destination', enabled: row.enabled });
+    registry.set(row.name, {
+      name: row.name,
+      source: 'destination',
+      enabled: row.enabled,
+      count: 1,
+    });
+    // Each row lists every personal sharer of the URL, so a label's count is the
+    // most any one row reports, never the sum across rows.
+    const rowCounts = new Map<string, GroupUser>();
     for (const entry of row.sharedWith ?? []) {
       if (entry.source === 'personal') {
-        personal.set(entry.name, entry);
+        const seen = rowCounts.get(entry.name);
+        rowCounts.set(entry.name, { ...(seen ?? entry), count: (seen?.count ?? 0) + 1 });
+      }
+    }
+    for (const [label, entry] of rowCounts) {
+      const known = personal.get(label);
+      if (known === undefined || entry.count > known.count) {
+        personal.set(label, entry);
       }
     }
   }

@@ -129,6 +129,39 @@ describe('groupSuggestions', () => {
     expect(group.sharingUnavailable).toBe(false);
   });
 
+  it('counts same-label personal sharers that collapse into one entry', () => {
+    const [group] = groupSuggestions({
+      ...base,
+      suggestions: [suggestion({ name: 'a', fingerprint: 'aaaaaaaa' })],
+      destinations: [
+        row({
+          name: 'a',
+          fingerprint: 'aaaaaaaa',
+          sharedWith: [
+            { name: 'Alerts', source: 'personal', enabled: true },
+            { name: 'Alerts', source: 'personal', enabled: true },
+            { name: 'Solo', source: 'personal', enabled: true },
+          ],
+        }),
+        row({
+          name: 'b',
+          fingerprint: 'aaaaaaaa',
+          sharedWith: [
+            { name: 'Alerts', source: 'personal', enabled: true },
+            { name: 'Alerts', source: 'personal', enabled: true },
+            { name: 'Solo', source: 'personal', enabled: true },
+          ],
+        }),
+      ],
+    });
+    expect(group.users.map((user) => `${user.source}:${user.name}:${user.count}`)).toEqual([
+      'destination:a:1',
+      'destination:b:1',
+      'personal:Alerts:2',
+      'personal:Solo:1',
+    ]);
+  });
+
   it('flags unknown personal sharing when every matching row has sharedWith null', () => {
     const [group] = groupSuggestions({
       ...base,

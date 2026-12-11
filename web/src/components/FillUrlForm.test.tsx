@@ -748,6 +748,35 @@ describe('FillUrlForm suggestions', () => {
     expect(harness.copyFrom.mock.calls[0][0]).toBe('app_two');
   });
 
+  it('shows a count only for personal sharers whose same label collapsed', async () => {
+    renderForm({
+      row: buildRow(),
+      suggestions: [buildSuggestion({ name: 'app_one', fingerprint: 'a1b2c3d4' })],
+      destinations: [
+        buildRow({
+          name: 'app_one',
+          fingerprint: 'a1b2c3d4',
+          sharedWith: [
+            { name: 'Alerts', source: 'personal', enabled: true },
+            { name: 'Alerts', source: 'personal', enabled: true },
+            { name: 'Solo', source: 'personal', enabled: true },
+          ],
+        }),
+      ],
+    });
+    await screen.findByText(HEADING);
+    const items = Array.from(
+      document.querySelectorAll('.fill-form__suggestion-uses li'),
+      (item) => item.textContent ?? '',
+    );
+    const countText = strings.fillSuggestionSharerCount({ count: 2 });
+    expect(items.filter((text) => text.includes(countText)).length).toBe(1);
+    const singleText = strings.fillSuggestionSharerCount({ count: 1 });
+    expect(items.find((text) => text.includes('Alerts'))?.includes(countText)).toBe(true);
+    expect(items.find((text) => text.includes('Solo'))?.includes(singleText)).toBe(false);
+    expect(items.find((text) => text.includes('app_one'))?.includes(singleText)).toBe(false);
+  });
+
   it('still renders every card when the heartbeat or route fetch fails', async () => {
     renderForm({
       row: buildRow(),
