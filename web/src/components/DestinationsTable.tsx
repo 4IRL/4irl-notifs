@@ -356,7 +356,7 @@ export function DestinationsTable({
       </th>
     ),
     target: (
-      <th key="target" scope="col" className="admin-table__fill">
+      <th key="target" scope="col">
         {strings.columnDestTarget}
       </th>
     ),

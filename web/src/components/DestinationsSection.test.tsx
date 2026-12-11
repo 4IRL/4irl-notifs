@@ -316,6 +316,15 @@ describe('fingerprint and shared with', () => {
     expect(scroll?.getAttribute('aria-describedby')).toBe(hint.id);
   });
 
+  it('gives no header or cell the spare-width fill class, so no column takes the spare width', async () => {
+    renderSection(buildClient({ listDestinations: vi.fn().mockResolvedValue(sharedRows()) }));
+    await screen.findByText('alpha_hook');
+
+    const table = allDestinationsTable();
+    expect(within(table).getAllByRole('columnheader').length).toBeGreaterThan(0);
+    expect(table.querySelectorAll('.admin-table__fill').length).toBe(0);
+  });
+
   it('renders each fingerprint and shared-with state', async () => {
     renderSection(buildClient({ listDestinations: vi.fn().mockResolvedValue(sharedRows()) }));
     await screen.findByText('alpha_hook');
