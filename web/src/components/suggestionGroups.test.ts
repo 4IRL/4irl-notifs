@@ -20,11 +20,29 @@ function suggestion(overrides: Partial<UrlSuggestion>): UrlSuggestion {
   };
 }
 
-function row(name: string, fingerprint: string, sharedWith: SharedDestination[] | null) {
+function row({
+  name,
+  fingerprint,
+  sharedWith,
+}: {
+  name: string;
+  fingerprint: string;
+  sharedWith: SharedDestination[] | null;
+}) {
   return { name, fingerprint, sharedWith, enabled: true } as DestinationSummary;
 }
 
-function check(id: number, appId: string, name: string, destination: string): HeartbeatCheck {
+function check({
+  id,
+  appId,
+  name,
+  destination,
+}: {
+  id: number;
+  appId: string;
+  name: string;
+  destination: string;
+}): HeartbeatCheck {
   return {
     id,
     appId,
@@ -33,7 +51,17 @@ function check(id: number, appId: string, name: string, destination: string): He
   } as HeartbeatCheck;
 }
 
-function route(id: number, appPattern: string, channelPattern: string, names: string[]) {
+function route({
+  id,
+  appPattern,
+  channelPattern,
+  names,
+}: {
+  id: number;
+  appPattern: string;
+  channelPattern: string;
+  names: string[];
+}) {
   return { id, appPattern, channelPattern, destinations: names, enabled: true } as RouteSummary;
 }
 
@@ -80,9 +108,17 @@ describe('groupSuggestions', () => {
       ...base,
       suggestions: [suggestion({ name: 'a', fingerprint: 'aaaaaaaa' })],
       destinations: [
-        row('z_other', 'aaaaaaaa', [{ name: 'pers', source: 'personal', enabled: true }]),
-        row('a', 'aaaaaaaa', [{ name: 'z_other', source: 'destination', enabled: true }]),
-        row('x', 'bbbbbbbb', []),
+        row({
+          name: 'z_other',
+          fingerprint: 'aaaaaaaa',
+          sharedWith: [{ name: 'pers', source: 'personal', enabled: true }],
+        }),
+        row({
+          name: 'a',
+          fingerprint: 'aaaaaaaa',
+          sharedWith: [{ name: 'z_other', source: 'destination', enabled: true }],
+        }),
+        row({ name: 'x', fingerprint: 'bbbbbbbb', sharedWith: [] }),
       ],
     });
     expect(group.users.map((user) => `${user.source}:${user.name}`)).toEqual([
@@ -97,7 +133,7 @@ describe('groupSuggestions', () => {
     const [group] = groupSuggestions({
       ...base,
       suggestions: [suggestion({ name: 'a', fingerprint: 'aaaaaaaa' })],
-      destinations: [row('a', 'aaaaaaaa', null)],
+      destinations: [row({ name: 'a', fingerprint: 'aaaaaaaa', sharedWith: null })],
     });
     expect(group.sharingUnavailable).toBe(true);
     expect(group.users.length).toBe(1);
@@ -108,7 +144,13 @@ describe('groupSuggestions', () => {
     const stale = groupSuggestions({
       ...base,
       suggestions,
-      destinations: [row('a', 'aaaaaaaa', [{ name: 'p', source: 'personal', enabled: true }])],
+      destinations: [
+        row({
+          name: 'a',
+          fingerprint: 'aaaaaaaa',
+          sharedWith: [{ name: 'p', source: 'personal', enabled: true }],
+        }),
+      ],
       destinationsStale: true,
     })[0];
     expect(stale.users.map((user) => user.name)).toEqual(['a']);
@@ -118,7 +160,7 @@ describe('groupSuggestions', () => {
     const nullFp = groupSuggestions({
       ...base,
       suggestions: [suggestion({ name: 'a' })],
-      destinations: [row('a', 'aaaaaaaa', [])],
+      destinations: [row({ name: 'a', fingerprint: 'aaaaaaaa', sharedWith: [] })],
     })[0];
     expect(nullFp.sharingUnavailable).toBe(true);
   });
@@ -129,9 +171,9 @@ describe('groupSuggestions', () => {
       suggestion({ name: 'b', fingerprint: 'aaaaaaaa' }),
     ];
     const heartbeats = [
-      check(2, 'zeta', 'job', 'a'),
-      check(1, 'alpha', 'job', 'b'),
-      check(3, 'alpha', 'unrelated', 'q'),
+      check({ id: 2, appId: 'zeta', name: 'job', destination: 'a' }),
+      check({ id: 1, appId: 'alpha', name: 'job', destination: 'b' }),
+      check({ id: 3, appId: 'alpha', name: 'unrelated', destination: 'q' }),
     ];
     const [group] = groupSuggestions({ ...base, suggestions, heartbeats });
     expect(group.heartbeats?.map((entry) => `${entry.appId}/${entry.name}`)).toEqual([
@@ -148,10 +190,10 @@ describe('groupSuggestions', () => {
       suggestion({ name: 'b', fingerprint: 'aaaaaaaa' }),
     ];
     const routes = [
-      route(1, 'z', 'x', ['a', 'b']),
-      route(2, 'a', 'y', ['b']),
-      route(3, 'a', 'b', ['a']),
-      route(4, 'q', 'q', ['unrelated']),
+      route({ id: 1, appPattern: 'z', channelPattern: 'x', names: ['a', 'b'] }),
+      route({ id: 2, appPattern: 'a', channelPattern: 'y', names: ['b'] }),
+      route({ id: 3, appPattern: 'a', channelPattern: 'b', names: ['a'] }),
+      route({ id: 4, appPattern: 'q', channelPattern: 'q', names: ['unrelated'] }),
     ];
     const [group] = groupSuggestions({ ...base, suggestions, routes });
     expect(group.routes?.map((entry) => `${entry.appPattern}/${entry.channelPattern}`)).toEqual([

@@ -39,7 +39,7 @@ export function groupKeyOf(suggestion: UrlSuggestion): string {
     : `fp:${suggestion.fingerprint}`;
 }
 
-function compareText(left: string, right: string): number {
+function compareText({ left, right }: { left: string; right: string }): number {
   if (left < right) {
     return -1;
   }
@@ -47,7 +47,7 @@ function compareText(left: string, right: string): number {
 }
 
 function byName<T extends { name: string }>(items: T[]): T[] {
-  return [...items].sort((left, right) => compareText(left.name, right.name));
+  return [...items].sort((left, right) => compareText({ left: left.name, right: right.name }));
 }
 
 function usersOf({
@@ -144,7 +144,8 @@ export function groupSuggestions({
             ).values(),
           ].sort(
             (left, right) =>
-              compareText(left.appId, right.appId) || compareText(left.name, right.name),
+              compareText({ left: left.appId, right: right.appId }) ||
+              compareText({ left: left.name, right: right.name }),
           );
     const matchedRoutes =
       routes === null
@@ -164,8 +165,8 @@ export function groupSuggestions({
             ).values(),
           ].sort(
             (left, right) =>
-              compareText(left.appPattern, right.appPattern) ||
-              compareText(left.channelPattern, right.channelPattern),
+              compareText({ left: left.appPattern, right: right.appPattern }) ||
+              compareText({ left: left.channelPattern, right: right.channelPattern }),
           );
     groups.push({
       key,
@@ -179,5 +180,7 @@ export function groupSuggestions({
       routes: matchedRoutes,
     });
   }
-  return groups.sort((left, right) => compareText(left.pick.name, right.pick.name));
+  return groups.sort((left, right) =>
+    compareText({ left: left.pick.name, right: right.pick.name }),
+  );
 }
