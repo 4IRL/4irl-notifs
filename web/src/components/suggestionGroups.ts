@@ -50,6 +50,25 @@ function byName<T extends { name: string }>(items: T[]): T[] {
   return [...items].sort((left, right) => compareText({ left: left.name, right: right.name }));
 }
 
+/** Keeps the matching items, projects each, dedupes by id (last wins) and sorts. */
+function matchedSorted<Item extends { id: number }, Projected extends { id: number }>({
+  items,
+  matches,
+  project,
+  compare,
+}: {
+  items: Item[];
+  matches: (item: Item) => boolean;
+  project: (item: Item) => Projected;
+  compare: (left: Projected, right: Projected) => number;
+}): Projected[] {
+  const byId = new Map<number, Projected>();
+  for (const item of items.filter(matches)) {
+    byId.set(item.id, project(item));
+  }
+  return [...byId.values()].sort(compare);
+}
+
 function usersOf({
   sources,
   fingerprint,
@@ -136,38 +155,29 @@ export function groupSuggestions({
     const matchedHeartbeats =
       heartbeats === null
         ? null
-        : [
-            ...new Map(
-              heartbeats
-                .filter((check) => check.destinations.some((dest) => registryNames.has(dest.name)))
-                .map((check) => [check.id, { id: check.id, appId: check.appId, name: check.name }]),
-            ).values(),
-          ].sort(
-            (left, right) =>
+        : matchedSorted({
+            items: heartbeats,
+            matches: (check) => check.destinations.some((dest) => registryNames.has(dest.name)),
+            project: (check) => ({ id: check.id, appId: check.appId, name: check.name }),
+            compare: (left, right) =>
               compareText({ left: left.appId, right: right.appId }) ||
               compareText({ left: left.name, right: right.name }),
-          );
+          });
     const matchedRoutes =
       routes === null
         ? null
-        : [
-            ...new Map(
-              routes
-                .filter((route) => route.destinations.some((name) => registryNames.has(name)))
-                .map((route) => [
-                  route.id,
-                  {
-                    id: route.id,
-                    appPattern: route.appPattern,
-                    channelPattern: route.channelPattern,
-                  },
-                ]),
-            ).values(),
-          ].sort(
-            (left, right) =>
+        : matchedSorted({
+            items: routes,
+            matches: (route) => route.destinations.some((name) => registryNames.has(name)),
+            project: (route) => ({
+              id: route.id,
+              appPattern: route.appPattern,
+              channelPattern: route.channelPattern,
+            }),
+            compare: (left, right) =>
               compareText({ left: left.appPattern, right: right.appPattern }) ||
               compareText({ left: left.channelPattern, right: right.channelPattern }),
-          );
+          });
     groups.push({
       key,
       fingerprint: bucket.fingerprint,
