@@ -106,16 +106,17 @@
   margin-top: var(--space-2);
 }
 
-/* No column takes the spare width (Target used to be the `admin-table__fill` column, which left a
-   wide empty gap before Fingerprint and gave the other columns no more than their content), so
-   at 1280px every column, the Status pill included, keeps its content width left of the pinned
-   row menu. */
 /* The result reads under the row's state (the actions live in the kebab): a long reason wraps
    inside a capped width instead of widening the nowrap table. The cap leaves room for the Kind,
    Target, Fingerprint and Shared with columns so a long result still fits a 1280px viewport
    without sideways scrolling. The 14rem cap is tuned so the 1280px e2e (actionsFitViolations in
    web/e2e/admin.spec.ts) has no sideways scroll with the Fingerprint and Shared with columns
-   added. */
+   added.
+
+   No column takes the spare width (Target used to be the `admin-table__fill` column, which left a
+   wide empty gap before Fingerprint and gave the other columns no more than their content), so
+   at 1280px every column, the Status pill included, keeps its content width left of the pinned
+   row menu. */
 .admin-table td .destinations__result {
   max-width: 14rem;
   white-space: normal;
