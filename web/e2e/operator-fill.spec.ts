@@ -34,6 +34,7 @@ const MIN_SIGNING_SECRET = /^.{32,}$/;
 const DESTINATION_PATH = '/delivery/v1/admin/destinations';
 
 const SOURCE_DISABLED = 'app_off_source';
+const FILLED_FINGERPRINT = 'deadbeef';
 
 async function setup(
   page: Page,
@@ -70,6 +71,7 @@ async function setup(
         type: 'discord',
         kind: 'business',
         secrets: { webhook_url: 'https://discord.com/****' },
+        fingerprint: FILLED_FINGERPRINT,
         filled_by: 'app',
         ownerKind: 'app',
         ownerAppId: 'urls4irl',
@@ -247,6 +249,16 @@ test.describe('operator fill on desktop', () => {
     expect(mock.unmocked).toEqual([]);
   });
 
+  test('the suggestion list shows each suggestion fingerprint', async ({ page }) => {
+    const mock = await setup(page);
+    const dialog = await openSetUrl({ page, name: DISCORD });
+    const item = dialog.getByRole('listitem').filter({ hasText: FILLED });
+    await expect(item.locator('.fill-form__suggestion-fingerprint')).toContainText(
+      FILLED_FINGERPRINT,
+    );
+    expect(mock.unmocked).toEqual([]);
+  });
+
   test('picking a saved URL posts only the source name, sends no PATCH and fills the row', async ({
     page,
   }) => {
@@ -418,6 +430,35 @@ test.describe('operator fill at 420px', () => {
     expect(methodRequests({ mock, method: 'PATCH' })).toHaveLength(0);
     expect(mock.unmocked).toEqual([]);
   });
+
+  for (const width of [420, 390]) {
+    test(`the suggestion shows its fingerprint inside the dialog at ${width}px`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await expectSuggestionFingerprintInside(page);
+    });
+  }
+
+  async function expectSuggestionFingerprintInside(page: Page): Promise<void> {
+    const mock = await setup(page);
+    const menu = await openRowMenu({ page, row: `${DISCORD} (waiting for a URL)` });
+    await menu.getByRole('menuitem', { name: `Set URL for ${DISCORD}`, exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: `Set URL for ${DISCORD}`, exact: true });
+    const item = dialog.getByRole('listitem').filter({ hasText: FILLED });
+    const fingerprint = item.locator('.fill-form__suggestion-fingerprint');
+    await expect(fingerprint).toHaveCount(1);
+    await expect(fingerprint).toContainText(FILLED_FINGERPRINT);
+    const inside = await fingerprint.evaluate((element) => {
+      const box = element.getBoundingClientRect();
+      const row = (element.closest('li') as HTMLElement).getBoundingClientRect();
+      return (
+        box.right <= row.right + 1 && box.left >= row.left - 1 && box.right <= window.innerWidth
+      );
+    });
+    expect(inside).toBe(true);
+    expect(mock.unmocked).toEqual([]);
+  }
 
   test('the Use this URL button is full width with a 44px target and the dialog fits', async ({
     page,

@@ -36,6 +36,8 @@ export interface DeliveryMockSeed {
   destinationPatchError?: { status: number; message: string; code?: string };
   /** When set, GET of any destination's url-suggestions fails with this status and message. */
   urlSuggestionsError?: { status: number; message: string };
+  /** When true the list answers `shared_with: null` on every row (the sharing lookup failed). */
+  sharingFailed?: boolean;
   /** When set, every copy-url POST answers this 409 and changes nothing. */
   copyUrlRefusal?: 'copy_source_unavailable' | 'destination_already_filled';
   /** Heartbeat checks, as the admin list returns them. */
@@ -1154,8 +1156,10 @@ export async function mockDelivery(
         const listed = destinations.map((row) => ({
           ...row,
           shared_with:
-            row.shared_with ??
-            (row.fingerprint === null || row.fingerprint === undefined
+            (seed.sharingFailed === true ? null : row.shared_with) ??
+            (row.fingerprint === null ||
+            row.fingerprint === undefined ||
+            seed.sharingFailed === true
               ? null
               : destinations
                   .filter(
@@ -1230,13 +1234,16 @@ export async function mockDelivery(
         }
         const suggestions =
           target.pending && targetEligible(target)
-            ? eligibleSources(target).map((source) => ({
-                name: source.name,
-                kind: source.kind,
-                masked_url: source.secrets?.[urlKeyOf(source.type)] ?? '',
-                fingerprint: source.fingerprint ?? null,
-                enabled: source.enabled,
-              }))
+            ? eligibleSources(target)
+                // The server leaves out a candidate whose fingerprint cannot be computed.
+                .filter((source) => typeof source.fingerprint === 'string')
+                .map((source) => ({
+                  name: source.name,
+                  kind: source.kind,
+                  masked_url: source.secrets?.[urlKeyOf(source.type)] ?? '',
+                  fingerprint: source.fingerprint ?? null,
+                  enabled: source.enabled,
+                }))
             : [];
         await reply({ route, body: { suggestions } });
         return;
