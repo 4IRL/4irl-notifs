@@ -1237,6 +1237,17 @@ graph TD
   `DELIVERY_WATCHDOG_REPORT_TOKEN_FILE`. Set the same value on the Worker (runbook below). Like the other
   file secrets it is read at startup only, so rotating it also needs `docker compose -f docker-compose.prod.yml
   up -d --force-recreate delivery-api` on the VPS.
+- **`DELIVERY_URL_FINGERPRINT_KEY` (delivery-api, required for `serve`)**: the key of the HMAC-SHA256 fingerprint
+  the admin destinations list shows for each destination URL (and the "Shared with" grouping built from it). Also
+  accepted as `DELIVERY_URL_FINGERPRINT_KEY_FILE`. Exactly 64 lowercase hex characters, different from
+  `DELIVERY_MASTER_KEY` and `DELIVERY_MASTER_KEY_PREVIOUS`; `serve` refuses to start without it. It is display only
+  and never stored, so rotating it changes every fingerprint and nothing else, and losing it needs no restore.
+- **`URL_FINGERPRINT_KEY` (required repo secret)**: the production value of the key above (`openssl rand -hex 32`),
+  never the public local-dev value in `docker-compose.yml`. The deploy fails before touching the VPS if it is
+  missing, malformed, the dev value, or equal to either master key (the value is never printed), writes it to
+  `secrets-persistent/URL_FINGERPRINT_KEY` on every deploy, and `docker-compose.prod.yml` reads it only as
+  `DELIVERY_URL_FINGERPRINT_KEY_FILE`. Read at startup only, so rotating it also needs `docker compose -f
+  docker-compose.prod.yml up -d --force-recreate delivery-api`. It exists nowhere else (not in the backup).
 - **person-service D1 schema** is applied by CI: `worker-deploy.yml` runs `wrangler d1 migrations apply
   person-service --remote` **before** `wrangler deploy`, so a new Worker code path never hits a table its
   migration hasn't created (idempotent — applied migrations are skipped). Adding a table = add a

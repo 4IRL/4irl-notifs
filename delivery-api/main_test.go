@@ -1125,6 +1125,10 @@ const devInternalCredential = "fedcba98765432100123456789abcdeffedcba98765432100
 // pasted into a workflow still fails the literal check.
 const devWatchdogReportToken = "0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9"
 
+// devURLFingerprintKey is the public, dev-only URL fingerprint key the local compose file carries
+// (prod-deploy.yml rejects it; it differs from the dev master key).
+const devURLFingerprintKey = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+
 // composeServiceLines returns the non-comment lines of one service block in a compose file, each
 // trimmed with any trailing " #" comment removed, so a commented-out line never satisfies a check.
 func composeServiceLines(testInstance *testing.T, composeFile string, service string) []string {
@@ -1536,7 +1540,7 @@ func TestProdDeployWorkflowValidatesTheInternalCredentialFirst(testInstance *tes
 	hexLiteral := regexp.MustCompile(`[0-9a-f]{64}`)
 	for name, contents := range map[string]string{"prod-deploy.yml": deploy, "prod-build-and-deploy.yml": string(buildContents)} {
 		for _, literal := range hexLiteral.FindAllString(contents, -1) {
-			if literal != devInternalCredential && literal != devWatchdogReportToken {
+			if literal != devInternalCredential && literal != devWatchdogReportToken && literal != devURLFingerprintKey {
 				testInstance.Errorf("%s contains a 64-hex literal that is not a public dev value", name)
 			}
 		}
@@ -1578,6 +1582,44 @@ func TestProdComposeMountsThePreviousMasterKeySecret(testInstance *testing.T) {
 	plainValue := regexp.MustCompile(`(?m)(^|[\s"'-])DELIVERY_MASTER_KEY_PREVIOUS[ \t]*[=:][ \t]*[^\s/]`)
 	if plainValue.Match(contents) {
 		testInstance.Error("docker-compose.prod.yml sets a plain DELIVERY_MASTER_KEY_PREVIOUS value; production reads only the _FILE secret")
+	}
+}
+
+// TestProdComposeMountsTheURLFingerprintKeySecret pins production: delivery-api reads the URL
+// fingerprint key only through a _FILE secret mapped to the persistent directory, never a plain
+// value, and delivery-migrate carries no fingerprint key.
+func TestProdComposeMountsTheURLFingerprintKeySecret(testInstance *testing.T) {
+	const secretPath = "/run/secrets/URL_FINGERPRINT_KEY"
+	deliveryLines := composeServiceLines(testInstance, "docker-compose.prod.yml", "delivery-api")
+	migrateLines := composeServiceLines(testInstance, "docker-compose.prod.yml", "delivery-migrate")
+
+	gotValue, present := composeEnvValue(deliveryLines, "DELIVERY_URL_FINGERPRINT_KEY_FILE")
+	if !present || gotValue != secretPath {
+		testInstance.Errorf("docker-compose.prod.yml delivery-api: DELIVERY_URL_FINGERPRINT_KEY_FILE = %q (present=%v), want %q", gotValue, present, secretPath)
+	}
+	if !composeListsSecret(deliveryLines, "URL_FINGERPRINT_KEY") {
+		testInstance.Error("docker-compose.prod.yml delivery-api does not list the URL_FINGERPRINT_KEY secret")
+	}
+	if _, plainPresent := composeEnvValue(deliveryLines, "DELIVERY_URL_FINGERPRINT_KEY"); plainPresent {
+		testInstance.Error("docker-compose.prod.yml delivery-api sets a plain DELIVERY_URL_FINGERPRINT_KEY value; use the _FILE secret")
+	}
+	for _, migrateLine := range migrateLines {
+		if strings.Contains(migrateLine, "URL_FINGERPRINT_KEY") {
+			testInstance.Errorf("docker-compose.prod.yml delivery-migrate must not carry the fingerprint key, found %q", migrateLine)
+		}
+	}
+
+	contents, readErr := os.ReadFile(filepath.Join("..", "docker-compose.prod.yml"))
+	if readErr != nil {
+		testInstance.Fatalf("read docker-compose.prod.yml: %v", readErr)
+	}
+	secretMapping := regexp.MustCompile(`(?m)^  URL_FINGERPRINT_KEY:\n    file: \./secrets-persistent/URL_FINGERPRINT_KEY$`)
+	if !secretMapping.Match(contents) {
+		testInstance.Error("docker-compose.prod.yml does not map URL_FINGERPRINT_KEY to ./secrets-persistent/URL_FINGERPRINT_KEY")
+	}
+	plainValue := regexp.MustCompile(`(?m)(^|[\s"'-])DELIVERY_URL_FINGERPRINT_KEY[ \t]*[=:][ \t]*[^\s/]`)
+	if plainValue.Match(contents) {
+		testInstance.Error("docker-compose.prod.yml sets a plain DELIVERY_URL_FINGERPRINT_KEY value; production reads only the _FILE secret")
 	}
 }
 
