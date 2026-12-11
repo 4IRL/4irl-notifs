@@ -59,14 +59,11 @@ interface DestinationsTableProps {
   onDismissReveal: (name: string) => void;
 }
 
-// The reveal row spans every column of the layout in use, Actions included:
-// Name, Owner, Kind, Type, Target, Status, Actions when roomy; the narrow layout drops only Owner
-// (the owner badge sits under the name) and keeps Kind as its own column, since a kind line under
-// the name made every row taller. The history line likewise becomes its own Last changed column
-// (after Status) there; roomy keeps it under the Status pill and has no such column.
-const WIDE_COLUMN_COUNT = 7;
-const COMPACT_COLUMN_COUNT = 7;
-
+// The reveal row spans every column of the layout in use, Actions included: the column list plus
+// one for Actions. Roomy: Name, Owner, Kind, Type, Target, Status; the narrow layout drops only
+// Owner (the owner badge sits under the name) and keeps Kind as its own column, since a kind line
+// under the name made every row taller. The history line likewise becomes its own Last changed
+// column (after Status) there; roomy keeps it under the Status pill and has no such column.
 type DestinationColumn = 'name' | 'owner' | 'kind' | 'type' | 'target' | 'status' | 'history';
 
 // Roomy layout: the table's natural order.
@@ -237,7 +234,7 @@ export function DestinationsTable({
 }: DestinationsTableProps): JSX.Element {
   const compact = useCompactTable();
   const columns = compact ? COMPACT_COLUMNS : WIDE_COLUMNS;
-  const columnCount = compact ? COMPACT_COLUMN_COUNT : WIDE_COLUMN_COUNT;
+  const columnCount = columns.length + 1;
   const headers: Record<DestinationColumn, JSX.Element> = {
     name: (
       <th key="name" scope="col" className="admin-table__lead">

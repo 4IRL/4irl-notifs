@@ -1476,7 +1476,7 @@ describe('rotate signing secret', () => {
     await waitFor(() => expect(kebabOf('chores_hook')).toHaveFocus());
   });
 
-  it('in the compact layout the reveal row spans all 5 columns', async () => {
+  it('in the compact layout the reveal row spans all 7 columns', async () => {
     const user = userEvent.setup();
     setCompactViewport(true);
     const client = buildClient({
@@ -1496,7 +1496,6 @@ describe('rotate signing secret', () => {
     expect(cell).toHaveClass('destinations__reveal-cell');
     const headerCount = within(screen.getByRole('table')).getAllByRole('columnheader').length;
     expect(headerCount).toBe(7);
-    expect(cell?.getAttribute('colspan')).toBe('7');
     expect(cell?.getAttribute('colspan')).toBe(String(headerCount));
   });
 

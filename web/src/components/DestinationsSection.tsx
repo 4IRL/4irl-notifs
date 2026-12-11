@@ -705,24 +705,26 @@ export function DestinationsSection({
           onDelete={(name) => handleDelete({ name, origin: 'waiting' })}
         />
       )}
-      {!loading && destinations.length > 0 && <h2>{strings.allDestinationsHeading}</h2>}
       {!loading && destinations.length > 0 && (
-        <DestinationsTable
-          destinations={destinations}
-          editingName={editingName}
-          isBusy={isBusy}
-          rowErrors={rowErrors}
-          testResults={testResults}
-          reveals={reveals}
-          now={now}
-          registerControl={registerControl}
-          onEdit={openEditor}
-          onFillUrl={openFill}
-          onSendTest={handleSendTest}
-          onSetEnabled={handleSetEnabled}
-          onDelete={(name) => handleDelete({ name, origin: 'table' })}
-          onDismissReveal={dismissReveal}
-        />
+        <>
+          <h2>{strings.allDestinationsHeading}</h2>
+          <DestinationsTable
+            destinations={destinations}
+            editingName={editingName}
+            isBusy={isBusy}
+            rowErrors={rowErrors}
+            testResults={testResults}
+            reveals={reveals}
+            now={now}
+            registerControl={registerControl}
+            onEdit={openEditor}
+            onFillUrl={openFill}
+            onSendTest={handleSendTest}
+            onSetEnabled={handleSetEnabled}
+            onDelete={(name) => handleDelete({ name, origin: 'table' })}
+            onDismissReveal={dismissReveal}
+          />
+        </>
       )}
       <EditModal
         open={editingName !== null}

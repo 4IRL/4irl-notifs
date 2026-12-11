@@ -4539,6 +4539,52 @@ test.describe('admin UI task tabs', () => {
     expect(mock.unmocked).toEqual([]);
   });
 
+  test('a short admin table at 390px: the shared auto-width fill rule keeps Actions at its width and the fill column at its content', async ({
+    page,
+  }) => {
+    const mock = await mockDelivery(page);
+    await page.route('**/people', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          people: [
+            {
+              person_hash: 'abcdefgh23456777',
+              email: 'a@b.co',
+              created_at: '2026-01-01T00:00:00Z',
+            },
+          ],
+        }),
+      });
+    });
+    await page.setViewportSize({ width: 390, height: 900 });
+    await page.goto('/#routing');
+    await openTab({ page, name: 'People' });
+    const fillCell = page.locator('.people-table__table tbody td.admin-table__fill').first();
+    await expect(fillCell).toBeVisible();
+    // Numbers only: widths of the kebab cell and the fill cell, and whether the page scrolls sideways.
+    const measured = await fillCell.evaluate((element) => {
+      const style = getComputedStyle(element);
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      const padding = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
+      const kebab = element.closest('tr')?.querySelector('td.admin-table__kebab');
+      return {
+        fillWidth: element.getBoundingClientRect().width,
+        contentWidth: range.getBoundingClientRect().width + padding,
+        kebabWidth: kebab?.getBoundingClientRect().width ?? -1,
+        remPx: parseFloat(getComputedStyle(document.documentElement).fontSize),
+        pageOverflow: document.documentElement.scrollWidth - window.innerWidth,
+      };
+    });
+    // The wrapper may scroll (the narrow table always overflows a little); the page must not.
+    expect(measured.pageOverflow).toBeLessThanOrEqual(0);
+    expect(Math.abs(measured.kebabWidth - 3 * measured.remPx)).toBeLessThanOrEqual(3);
+    expect(measured.fillWidth).toBeGreaterThanOrEqual(measured.contentWidth - 1);
+    expect(mock.unmocked).toEqual([]);
+  });
+
   test('destinations kind at 600px (roomy layout): the Kind header scrolls into view and the Name column stays pinned', async ({
     page,
   }) => {
