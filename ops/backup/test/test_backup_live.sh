@@ -166,7 +166,7 @@ if [ -e "$WORKROOT/staging" ]; then _fail "staging dir removed after the snapsho
 # Nothing from secrets-persistent or the master key reaches the repository.
 files="$(restic_cmd ls latest --host 4irl-notifs --tag notifs 2> /dev/null)"
 out=""
-if grep -qE 'secrets-persistent|DELIVERY_MASTER_KEY|NOTIFS_OPS_DELIVERY_KEY' <<< "$files"; then _fail "snapshot holds no secrets-persistent files" "$files"; else _pass; fi
+if grep -qE 'secrets-persistent|DELIVERY_MASTER_KEY|URL_FINGERPRINT_KEY|NOTIFS_OPS_DELIVERY_KEY' <<< "$files"; then _fail "snapshot holds no secrets-persistent files" "$files"; else _pass; fi
 
 # No root-owned file appeared in the ntfy volume (a root-run sqlite would leave a root-owned -shm/-wal).
 stray="$(docker run --rm --network none --user 0:0 -v "$NTFYVOL:/d:ro" "$SQLITE_IMAGE" find /d '!' -uid "${UIDGID%%:*}" 2> /dev/null)"
