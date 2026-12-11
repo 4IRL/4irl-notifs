@@ -545,9 +545,11 @@ export const strings = {
   destinationsEmpty: 'No destinations yet.',
   destinationsLoadError: 'Could not load destinations.',
   columnDestName: 'Name',
+  columnDestKind: 'Kind',
   columnDestType: 'Type',
   columnDestTarget: 'Target',
   columnDestStatus: 'Status',
+  columnDestLastChanged: 'Last changed',
   columnDestActions: 'Actions',
   destinationTypeLabels: { ntfy: 'ntfy', discord: 'Discord', webhook: 'Webhook' },
   destinationTarget: ({ topic }: { topic: string }): string => `topic: ${topic}`,
@@ -719,6 +721,7 @@ export const strings = {
 
   // "Waiting for a URL" section and the delete confirmation's waiting-message count.
   waitingHeading: 'Waiting for a URL',
+  allDestinationsHeading: 'All destinations',
   waitingHint:
     'These destinations were declared by an app but have no URL yet. Messages for them are kept for 7 days, then marked failed. You can replay them once a URL is set.',
   waitingTableLabel: 'Destinations waiting for a URL',

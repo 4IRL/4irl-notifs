@@ -107,9 +107,10 @@
 }
 
 /* The result reads under the row's state (the actions live in the kebab): a long reason wraps
-   inside a capped width instead of widening the nowrap table. */
+   inside a capped width instead of widening the nowrap table. The cap leaves room for the Kind
+   column so a long result still fits a 1280px viewport without sideways scrolling. */
 .admin-table td .destinations__result {
-  max-width: 24rem;
+  max-width: 20rem;
   white-space: normal;
   overflow-wrap: anywhere;
 }

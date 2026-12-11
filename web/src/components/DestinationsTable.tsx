@@ -59,18 +59,25 @@ interface DestinationsTableProps {
   onDismissReveal: (name: string) => void;
 }
 
-// The reveal row spans every column of the layout in use, Actions included:
-// Name, Owner, Type, Target, Status, Actions when roomy; the narrow layout drops Owner.
-const WIDE_COLUMN_COUNT = 6;
-const COMPACT_COLUMN_COUNT = 5;
-
-type DestinationColumn = 'name' | 'owner' | 'type' | 'target' | 'status';
+// The reveal row spans every column of the layout in use, Actions included: the column list plus
+// one for Actions. Roomy: Name, Owner, Kind, Type, Target, Status; the narrow layout drops only
+// Owner (the owner badge sits under the name) and keeps Kind as its own column, since a kind line
+// under the name made every row taller. The history line likewise becomes its own Last changed
+// column (after Status) there; roomy keeps it under the Status pill and has no such column.
+type DestinationColumn = 'name' | 'owner' | 'kind' | 'type' | 'target' | 'status' | 'history';
 
 // Roomy layout: the table's natural order.
-const WIDE_COLUMNS: DestinationColumn[] = ['name', 'owner', 'type', 'target', 'status'];
+const WIDE_COLUMNS: DestinationColumn[] = ['name', 'owner', 'kind', 'type', 'target', 'status'];
 // Narrow layout: identity and state first, so the first screen shows what the row is. No Owner
 // column here: the owner badge sits under the name in the first cell, in view without scrolling.
-const COMPACT_COLUMNS: DestinationColumn[] = ['name', 'status', 'type', 'target'];
+const COMPACT_COLUMNS: DestinationColumn[] = [
+  'name',
+  'kind',
+  'status',
+  'history',
+  'type',
+  'target',
+];
 
 function targetOf(destination: DestinationSummary): string {
   if (destination.type === 'ntfy') {
@@ -227,7 +234,7 @@ export function DestinationsTable({
 }: DestinationsTableProps): JSX.Element {
   const compact = useCompactTable();
   const columns = compact ? COMPACT_COLUMNS : WIDE_COLUMNS;
-  const columnCount = compact ? COMPACT_COLUMN_COUNT : WIDE_COLUMN_COUNT;
+  const columnCount = columns.length + 1;
   const headers: Record<DestinationColumn, JSX.Element> = {
     name: (
       <th key="name" scope="col" className="admin-table__lead">
@@ -237,6 +244,11 @@ export function DestinationsTable({
     owner: (
       <th key="owner" scope="col">
         {strings.columnOwner}
+      </th>
+    ),
+    kind: (
+      <th key="kind" scope="col">
+        {strings.columnDestKind}
       </th>
     ),
     type: (
@@ -252,6 +264,11 @@ export function DestinationsTable({
     status: (
       <th key="status" scope="col">
         {strings.columnDestStatus}
+      </th>
+    ),
+    history: (
+      <th key="history" scope="col">
+        {strings.columnDestLastChanged}
       </th>
     ),
   };
@@ -387,13 +404,11 @@ export function DestinationsTable({
                       />
                     </span>
                   )}
-                  {compact && (
-                    <HistoryLines
-                      destination={destination}
-                      now={now}
-                      className="admin-table__sub"
-                    />
-                  )}
+                </td>
+              ),
+              history: (
+                <td key="history">
+                  <HistoryLines destination={destination} now={now} className="destinations__sub" />
                 </td>
               ),
               owner: (
@@ -402,6 +417,13 @@ export function DestinationsTable({
                     ownerKind={destination.ownerKind}
                     ownerAppId={destination.ownerAppId}
                   />
+                </td>
+              ),
+              kind: (
+                <td key="kind">
+                  <span className="destinations__pill destinations__pill--neutral">
+                    {strings.fillKindLabels[destination.kind]}
+                  </span>
                 </td>
               ),
               type: <td key="type">{strings.destinationTypeLabels[destination.type]}</td>,
