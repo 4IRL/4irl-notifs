@@ -120,7 +120,8 @@ the VPS; person-service + admin UI are Cloudflare-native.
 - `GET /v1/admin/destinations/{name}/url-suggestions` and `POST /v1/admin/destinations/{name}/copy-url`
   (body `{"source":"<destination name>"}`) — operator-only, on no `/v1/apps/...` route. For a waiting
   (`pending`), app-owned discord or webhook target, the first lists the same app's filled destinations of
-  the same type as `{"suggestions":[{"name","kind","masked_url","enabled"}]}` (never null, masked URL only);
+  the same type as `{"suggestions":[{"name","kind","masked_url","enabled","fingerprint"}]}` (never null, masked URL plus the same 8-hex
+  fingerprint as the list; with no fingerprint key the list is empty);
   any other target gets an empty list and a missing one 404. The second copies the source's stored URL
   (and, for a webhook, its current signing secret, never the rotation overlap) into the target on the
   server and re-seals it under the target's name, so the URL is never returned or sent by the browser. It
@@ -315,7 +316,12 @@ the VPS; person-service + admin UI are Cloudflare-native.
   `disabled_by` (`app` | `operator` | `system`, null while enabled), `last_changed_by`, `last_changed_at` and
   `manifest_declared` (true for a row an app manifest declared; always false for an operator-created row).
   Admin routes add the operator-only `waiting_count` (parked deliveries, 0 when none) and `oldest_waiting_at`
-  (null when none); app routes never return them.
+  (null when none), and `fingerprint` (8 lowercase hex characters of an HMAC of the stored URL under
+  `DELIVERY_URL_FINGERPRINT_KEY`; null for a pending, ntfy or unreadable row, or with no key) and
+  `shared_with` (`[{"name","source":"destination"|"personal","enabled"}]`: the other destinations, personal
+  ones by label, whose URL is identical; `[]` when none; null when the row has no fingerprint, when the
+  sharing lookup failed or no sharing source is configured, and on every single-row response, since only the list computes it); app routes
+  never return any of them.
   Error bodies may carry a machine-readable `code` beside `error`. `kind` rules: existing app-owned rows are
   backfilled to `business` and every other existing row to `health`; an app key cannot change `kind`
   (403 `kind_immutable`), cannot set a health row's URL (403 `health_secret_operator_only`) or delete a

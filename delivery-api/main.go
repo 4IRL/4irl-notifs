@@ -470,8 +470,8 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 	if sealErr != nil {
 		return sealErr
 	}
-	// Validated here so serve fails fast; the key is handed to the registry service in a later step.
-	_, fingerprintKeyErr := loadFingerprintKey(secretenv.Resolve)
+	// Validated here so serve fails fast; handed to the registry service below.
+	fingerprintKey, fingerprintKeyErr := loadFingerprintKey(secretenv.Resolve)
 	if fingerprintKeyErr != nil {
 		logger.Error("url fingerprint key is missing or invalid", "error", fingerprintKeyErr)
 		return fingerprintKeyErr
@@ -532,6 +532,7 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 	var wakeWorker func()
 	registryService := registry.NewService(registry.NewPGStore(pool), sealer, logger,
 		registry.WithURLChecker(registry.NewURLChecker(nil, logger)),
+		registry.WithURLFingerprintKey(fingerprintKey),
 		registry.WithParkedReleased(lateWake(&wakeWorker)))
 	// Personal destinations share the registry's SSRF registration check. The sealer is mandatory at
 	// startup (seal.FromEnv fails otherwise), so the service is always wired here.

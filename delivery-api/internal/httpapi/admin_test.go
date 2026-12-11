@@ -202,6 +202,7 @@ func failingRegistry(err error) *fakeRegistry {
 }
 
 func sampleDestinationView() registry.AdminDestinationView {
+	sampleFingerprint := "ab12cd34"
 	return registry.AdminDestinationView{DestinationView: registry.DestinationView{
 		ID:            7,
 		Name:          "ops_ntfy",
@@ -216,7 +217,7 @@ func sampleDestinationView() registry.AdminDestinationView {
 		OwnerKind:     registry.OwnerOperator,
 		CreatedAt:     adminTimestamp,
 		UpdatedAt:     adminTimestamp,
-	}}
+	}, Fingerprint: &sampleFingerprint}
 }
 
 const sampleDestinationJSON = `{"id":7,"name":"ops_ntfy","type":"ntfy","state":"active","pending":false,` +
@@ -224,7 +225,7 @@ const sampleDestinationJSON = `{"id":7,"name":"ops_ntfy","type":"ntfy","state":"
 	`"last_changed_by":"operator","last_changed_at":"` + adminTimestampJSON + `",` +
 	`"config":{"topic":"ops"},"secrets":{"token":"****abcd"},"owner_kind":"operator","owner_app_id":null,` +
 	`"manifest_declared":false,"created_at":"` + adminTimestampJSON + `","updated_at":"` + adminTimestampJSON + `",` +
-	`"waiting_count":0,"oldest_waiting_at":null}`
+	`"waiting_count":0,"oldest_waiting_at":null,"fingerprint":"ab12cd34","shared_with":null}`
 
 func sampleRouteView() registry.RouteView {
 	return registry.RouteView{
@@ -341,7 +342,7 @@ func TestAdminHappyPaths(testInstance *testing.T) {
 		{
 			name: "url suggestions", method: http.MethodGet, path: "/v1/admin/destinations/ops_ntfy/url-suggestions",
 			wantStatus: http.StatusOK,
-			wantBody:   `{"suggestions":[{"name":"app_a_other","kind":"business","masked_url":"https://example.test/****","enabled":false}]}` + "\n",
+			wantBody:   `{"suggestions":[{"name":"app_a_other","kind":"business","masked_url":"https://example.test/****","enabled":false,"fingerprint":"ab12cd34"}]}` + "\n",
 		},
 		{
 			name: "copy url", method: http.MethodPost, path: "/v1/admin/destinations/ops_ntfy/copy-url",
@@ -383,7 +384,7 @@ func TestAdminHappyPaths(testInstance *testing.T) {
 				rotateSecretResult:      sampleDestinationView(),
 				rotateSecretSecret:      sampleRotatedSecret,
 				urlSuggestionsResult: []registry.URLSuggestion{{
-					Name: "app_a_other", Kind: "business", MaskedURL: "https://example.test/****", Enabled: false,
+					Name: "app_a_other", Kind: "business", MaskedURL: "https://example.test/****", Enabled: false, Fingerprint: "ab12cd34",
 				}},
 				copyURLResult:     sampleDestinationView(),
 				createRouteResult: sampleRouteView(),
