@@ -36,6 +36,10 @@ export interface DeliveryMockSeed {
   destinationPatchError?: { status: number; message: string; code?: string };
   /** When set, GET of any destination's url-suggestions fails with this status and message. */
   urlSuggestionsError?: { status: number; message: string };
+  /** Makes `GET /v1/admin/heartbeats` fail. */
+  heartbeatsListError?: { status: number; message: string };
+  /** Makes `GET /v1/admin/routes` fail. */
+  routesListError?: { status: number; message: string };
   /** When true the list answers `shared_with: null` on every row (the sharing lookup failed). */
   sharingFailed?: boolean;
   /** When set, every copy-url POST answers this 409 and changes nothing. */
@@ -1382,6 +1386,11 @@ export async function mockDelivery(
     }
     if (pathname === '/delivery/v1/admin/routes') {
       if (method === 'GET') {
+        if (seed.routesListError !== undefined) {
+          const { status, message } = seed.routesListError;
+          await reply({ route, status, body: { error: message } });
+          return;
+        }
         await reply({ route, body: { routes } });
         return;
       }
@@ -1512,6 +1521,11 @@ export async function mockDelivery(
       return;
     }
     if (method === 'GET' && pathname === '/delivery/v1/admin/heartbeats') {
+      if (seed.heartbeatsListError !== undefined) {
+        const { status, message } = seed.heartbeatsListError;
+        await reply({ route, status, body: { error: message } });
+        return;
+      }
       await reply({ route, body: { checks: heartbeats } });
       return;
     }

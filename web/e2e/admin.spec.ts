@@ -4580,6 +4580,87 @@ test.describe('admin UI task tabs', () => {
     expect(mock.unmocked).toEqual([]);
   });
 
+  test('destinations at 1280px: a short personal sharer reads on one line, the chip is not a circle and a 64-character name stays inside 20rem', async ({
+    page,
+  }) => {
+    const longName = 'x'.repeat(64);
+    const mock = await mockDelivery(page, {
+      destinations: [
+        destinationWire({
+          name: 'chip_hook',
+          type: 'webhook',
+          secrets: hookSecrets,
+          fingerprint: 'bbbb2222',
+          shared_with: [
+            { name: 'personal_12', source: 'personal', enabled: true },
+            { name: longName, source: 'destination', enabled: true },
+          ],
+        }),
+      ],
+    });
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto('/#routing');
+    const row = page
+      .locator('.destinations__table tbody tr')
+      .filter({ has: page.locator('td:first-child', { hasText: /^chip_hook\b/ }) });
+    await expect(row).toHaveCount(1);
+    const chip = row.locator('.destinations__shared-item', { hasText: 'personal_12' });
+    const measured = await chip.locator('.destinations__shared-name').evaluate((element) => {
+      const box = element.getBoundingClientRect();
+      // One line is at most ~1.5 x the font size; two wrapped lines are over 2 x.
+      const fontSize = parseFloat(getComputedStyle(element).fontSize);
+      const chipElement = element.closest('li') as HTMLElement;
+      const chipBox = chipElement.getBoundingClientRect();
+      return {
+        nameHeight: box.height,
+        oneLineLimit: fontSize * 2,
+        chipWidth: chipBox.width,
+        chipHeight: chipBox.height,
+        radius: getComputedStyle(chipElement).borderTopLeftRadius,
+      };
+    });
+    expect(measured.nameHeight).toBeLessThan(measured.oneLineLimit);
+    expect(measured.chipWidth).toBeGreaterThan(measured.chipHeight);
+    expect(measured.radius).not.toBe('999px');
+    const listRem = await row.locator('ul.destinations__shared-list').evaluate((element) => {
+      const rootFontSize = parseFloat(getComputedStyle(document.documentElement).fontSize);
+      return element.getBoundingClientRect().width / rootFontSize;
+    });
+    expect(listRem).toBeLessThanOrEqual(SHARED_LIST_MAX_REM + 0.05);
+    expect(listRem).toBeGreaterThanOrEqual(11 - 0.05);
+    expect(mock.unmocked).toEqual([]);
+  });
+
+  test('destinations at 1280px: a short personal sharer fits the table without sideways scroll', async ({
+    page,
+  }) => {
+    const mock = await mockDelivery(page, {
+      destinations: [
+        destinationWire({
+          name: 'chip_hook',
+          type: 'webhook',
+          secrets: hookSecrets,
+          fingerprint: 'bbbb2222',
+          shared_with: [{ name: 'personal_12', source: 'personal', enabled: true }],
+        }),
+      ],
+    });
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto('/#routing');
+    await expect(page.locator('.destinations__shared-name')).toHaveCount(1);
+    await expect
+      .poll(
+        () =>
+          actionsFitViolations({
+            wrapper: page.locator('.destinations__scroll'),
+            extraLines: '.destinations__sub, .destinations__result, .destinations__row-error',
+          }),
+        { message: 'destinations with the chip fix' },
+      )
+      .toEqual([]);
+    expect(mock.unmocked).toEqual([]);
+  });
+
   test('destinations at 1280px: a list with shared_with null on fingerprinted rows reads Unavailable', async ({
     page,
   }) => {

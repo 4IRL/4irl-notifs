@@ -1,4 +1,4 @@
-import type { DestinationSummary } from '../api/deliveryClient';
+import type { DestinationSummary, DestinationType } from '../api/deliveryClient';
 import { strings } from '../strings';
 
 const MASKED_HOST_PATTERN = /^https:\/\/([A-Za-z0-9.-]+(?::\d{1,5})?)\/\*{4}$/;
@@ -14,7 +14,21 @@ export function targetLabelOf(destination: DestinationSummary): string {
       detail: strings.destinationTarget({ topic: destination.config.topic ?? '' }),
     });
   }
-  const host = MASKED_HOST_PATTERN.exec(destination.secrets.url ?? '')?.[1];
+  return targetLabelOfUrl({ type: destination.type, maskedUrl: destination.secrets.url ?? '' });
+}
+
+/** The target label from a masked URL: the type, plus the host for a webhook. Never echoes the string. */
+export function targetLabelOfUrl({
+  type,
+  maskedUrl,
+}: {
+  type: DestinationType;
+  maskedUrl: string;
+}): string {
+  if (type !== 'webhook') {
+    return strings.destinationTypeLabels[type];
+  }
+  const host = MASKED_HOST_PATTERN.exec(maskedUrl)?.[1];
   if (host === undefined) {
     return strings.destinationTypeLabels.webhook;
   }

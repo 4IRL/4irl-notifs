@@ -820,6 +820,10 @@ export function DestinationsSection({
               fetchLatest={() => client.getDestination({ name: fillSnapshot.name })}
               save={(secrets) => client.updateDestination({ name: fillSnapshot.name, secrets })}
               fetchSuggestions={() => client.listUrlSuggestions({ name: fillSnapshot.name })}
+              fetchHeartbeats={() => client.listHeartbeats()}
+              fetchRoutes={() => client.listRoutes()}
+              destinations={destinations}
+              destinationsStale={error !== null}
               copyFrom={(source) => client.copyDestinationUrl({ name: fillSnapshot.name, source })}
               onStale={() => {
                 reload().catch(() => undefined);

@@ -137,10 +137,19 @@
   flex-wrap: wrap;
   gap: var(--space-1);
   max-width: 20rem;
+  /* Wide enough for a ~12-character name plus the "personal" pill on one line. */
+  min-width: 11rem;
   white-space: normal;
   list-style: none;
   margin: 0;
   padding: 0;
+}
+
+/* Break-word (not anywhere) keeps the name's min-content width, so short names never split. */
+.destinations__shared-name {
+  overflow-wrap: break-word;
+  word-break: normal;
+  min-width: 0;
 }
 
 .destinations__shared-item {
@@ -151,12 +160,11 @@
   max-width: 100%;
   padding: 0 var(--space-2);
   border: 1px solid var(--border);
-  border-radius: 999px;
+  border-radius: var(--radius);
   background: var(--surface);
   font-family: var(--mono);
   font-size: 0.75rem;
   color: var(--text-h);
-  overflow-wrap: anywhere;
   white-space: normal;
 }
 

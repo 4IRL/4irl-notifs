@@ -718,7 +718,35 @@ export const strings = {
   fillSuggestionsRetry: 'Retry',
   fillSuggestionUse: 'Use this URL',
   fillSuggestionFingerprintLabel: 'URL fingerprint',
-  fillSuggestionUseFor: ({ name }: { name: string }): string => `Use this URL, saved for ${name}`,
+  fillSuggestionCardTitle: ({
+    target,
+    fingerprint,
+  }: {
+    target: string;
+    fingerprint: string;
+  }): string => `${target} · ${fingerprint}`,
+  fillSuggestionFingerprintUnavailable: 'fingerprint unavailable',
+  fillSuggestionCopiesFrom: ({ name }: { name: string }): string => `Copies from ${name}`,
+  fillSuggestionUsedBy: 'Used by',
+  fillSuggestionHeartbeats: 'Heartbeats',
+  fillSuggestionNoHeartbeats: 'No heartbeat checks',
+  fillSuggestionHeartbeatLabel: ({ appId, name }: { appId: string; name: string }): string =>
+    `${appId} · ${name}`,
+  fillSuggestionHeartbeatsUnavailable: 'Heartbeat usage unavailable',
+  fillSuggestionUsageLoading: 'Loading…',
+  fillSuggestionRoutes: 'Routes',
+  fillSuggestionNoRoutes: 'No routes',
+  fillSuggestionRouteLabel: ({
+    appPattern,
+    channelPattern,
+  }: {
+    appPattern: string;
+    channelPattern: string;
+  }): string => `${appPattern} / ${channelPattern}`,
+  fillSuggestionRoutesUnavailable: 'Route usage unavailable',
+  fillSuggestionSharingUnavailable: 'Personal sharing unavailable',
+  fillSuggestionUseGroupFor: ({ title, name }: { title: string; name: string }): string =>
+    `Use the URL ${title}, copied from ${name}`,
   fillSuggestionUnavailable: ({ name }: { name: string }): string =>
     `${name} can no longer be copied. Pick another or paste a URL.`,
   fillSuggestionsCount: ({ count }: { count: number }): string =>

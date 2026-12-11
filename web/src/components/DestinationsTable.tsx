@@ -163,7 +163,7 @@ function SharedWithCell({
     <ul className="destinations__shared-list" role="list">
       {sharedWith.map((entry, index) => (
         <li key={`${entry.source}:${entry.name}:${index}`} className="destinations__shared-item">
-          {entry.name}
+          <span className="destinations__shared-name">{entry.name}</span>
           {entry.source === 'personal' && (
             <span className="destinations__pill destinations__pill--neutral">
               {strings.destinationSharedPersonal}

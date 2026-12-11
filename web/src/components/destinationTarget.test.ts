@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { DestinationSummary } from '../api/deliveryClient';
-import { targetLabelOf } from './destinationTarget';
+import { targetLabelOf, targetLabelOfUrl } from './destinationTarget';
 
 function build(overrides: Partial<DestinationSummary>): DestinationSummary {
   return {
@@ -58,6 +58,17 @@ describe('targetLabelOf', () => {
     expect(targetLabelOf(build({ secrets: { url: 'https://hooks.example.com:8443/****' } }))).toBe(
       'Webhook · hooks.example.com:8443',
     );
+  });
+
+  it('labels a suggestion by type and host without echoing unexpected strings', () => {
+    expect(targetLabelOfUrl({ type: 'discord', maskedUrl: 'https://discord.com/****' })).toBe(
+      'Discord',
+    );
+    expect(targetLabelOfUrl({ type: 'webhook', maskedUrl: 'https://hooks.slack.com/****' })).toBe(
+      'Webhook · hooks.slack.com',
+    );
+    expect(targetLabelOfUrl({ type: 'webhook', maskedUrl: '****' })).toBe('Webhook');
+    expect(targetLabelOfUrl({ type: 'webhook', maskedUrl: 'https://a.b/secret' })).toBe('Webhook');
   });
 
   it('adds the topic for ntfy', () => {

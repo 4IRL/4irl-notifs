@@ -283,6 +283,16 @@ function sharedRows(): DestinationSummary[] {
 }
 
 describe('fingerprint and shared with', () => {
+  it('wraps a personal sharer name in its own name element', async () => {
+    renderSection(buildClient({ listDestinations: vi.fn().mockResolvedValue(sharedRows()) }));
+    await screen.findByText('alpha_hook');
+    const names = Array.from(
+      allDestinationsTable().querySelectorAll('.destinations__shared-name'),
+      (element) => element.textContent ?? '',
+    );
+    expect(names.includes('Ann laptop')).toBe(true);
+  });
+
   it('shows the wide header order and the hint after the head row', async () => {
     renderSection(buildClient({ listDestinations: vi.fn().mockResolvedValue(sharedRows()) }));
     await screen.findByText('alpha_hook');
@@ -3232,9 +3242,12 @@ describe('fill dialog saved-URL suggestions', () => {
     const dialog = screen.getByRole('dialog');
     await user.click(
       await within(dialog).findByRole('button', {
-        name: strings.fillSuggestionUseFor({ name: 'app_filled' }),
+        name: /copied from app_filled$/,
       }),
     );
+    expect(dialog.textContent?.includes('/****')).toBe(false);
+    expect(client.listHeartbeats).toHaveBeenCalledTimes(1);
+    expect(client.listRoutes).toHaveBeenCalledTimes(1);
 
     await waitFor(() => expect(client.copyDestinationUrl).toHaveBeenCalledTimes(1));
     expect(vi.mocked(client.listUrlSuggestions).mock.calls[0]?.[0]).toEqual({
