@@ -1522,6 +1522,36 @@ async function expectPinnedTable({ wrapper }: { wrapper: Locator }): Promise<voi
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /**
+ * Seed a `chip_hook` webhook destination (plus any other destinations), show the Routing view
+ * at 1280px wide and return the mock. The three 1280px layout tests share this setup.
+ */
+async function openChipHookAt1280({
+  page,
+  sharedWith,
+  otherDestinations = [],
+}: {
+  page: Page;
+  sharedWith: ReturnType<typeof destinationWire>['shared_with'];
+  otherDestinations?: ReturnType<typeof destinationWire>[];
+}): ReturnType<typeof mockDelivery> {
+  const mock = await mockDelivery(page, {
+    destinations: [
+      destinationWire({
+        name: 'chip_hook',
+        type: 'webhook',
+        secrets: hookSecrets,
+        fingerprint: 'bbbb2222',
+        shared_with: sharedWith,
+      }),
+      ...otherDestinations,
+    ],
+  });
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto('/#routing');
+  return mock;
+}
+
+/**
  * Every way an admin table's Actions column does not fit its wrapper without sideways
  * scrolling: the wrapper scrolls, a button or an extra line (owner note, test result, row
  * error) sticks out of its cell's content box or the wrapper, an extra line is cut off, or the
@@ -4584,22 +4614,13 @@ test.describe('admin UI task tabs', () => {
     page,
   }) => {
     const longName = 'x'.repeat(64);
-    const mock = await mockDelivery(page, {
-      destinations: [
-        destinationWire({
-          name: 'chip_hook',
-          type: 'webhook',
-          secrets: hookSecrets,
-          fingerprint: 'bbbb2222',
-          shared_with: [
-            { name: 'personal_12', source: 'personal', enabled: true },
-            { name: longName, source: 'destination', enabled: true },
-          ],
-        }),
+    const mock = await openChipHookAt1280({
+      page,
+      sharedWith: [
+        { name: 'personal_12', source: 'personal', enabled: true },
+        { name: longName, source: 'destination', enabled: true },
       ],
     });
-    await page.setViewportSize({ width: 1280, height: 900 });
-    await page.goto('/#routing');
     const row = page
       .locator('.destinations__table tbody tr')
       .filter({ has: page.locator('td:first-child', { hasText: /^chip_hook\b/ }) });
@@ -4634,19 +4655,10 @@ test.describe('admin UI task tabs', () => {
   test('destinations at 1280px: a short personal sharer fits the table without sideways scroll', async ({
     page,
   }) => {
-    const mock = await mockDelivery(page, {
-      destinations: [
-        destinationWire({
-          name: 'chip_hook',
-          type: 'webhook',
-          secrets: hookSecrets,
-          fingerprint: 'bbbb2222',
-          shared_with: [{ name: 'personal_12', source: 'personal', enabled: true }],
-        }),
-      ],
+    const mock = await openChipHookAt1280({
+      page,
+      sharedWith: [{ name: 'personal_12', source: 'personal', enabled: true }],
     });
-    await page.setViewportSize({ width: 1280, height: 900 });
-    await page.goto('/#routing');
     await expect(page.locator('.destinations__shared-name')).toHaveCount(1);
     await expect
       .poll(
@@ -4664,15 +4676,10 @@ test.describe('admin UI task tabs', () => {
   test('destinations at 1280px: with short names the Status pill is fully visible left of the row menu and the table box does not scroll', async ({
     page,
   }) => {
-    const mock = await mockDelivery(page, {
-      destinations: [
-        destinationWire({
-          name: 'chip_hook',
-          type: 'webhook',
-          secrets: hookSecrets,
-          fingerprint: 'bbbb2222',
-          shared_with: [{ name: 'personal_12', source: 'personal', enabled: true }],
-        }),
+    const mock = await openChipHookAt1280({
+      page,
+      sharedWith: [{ name: 'personal_12', source: 'personal', enabled: true }],
+      otherDestinations: [
         destinationWire({
           name: 'other_hook',
           type: 'webhook',
@@ -4682,8 +4689,6 @@ test.describe('admin UI task tabs', () => {
         }),
       ],
     });
-    await page.setViewportSize({ width: 1280, height: 900 });
-    await page.goto('/#routing');
     await expect(page.locator('.destinations__shared-name').first()).toBeVisible();
     const measureFit = () =>
       page.locator('.destinations__scroll').evaluate((scroller) => {
