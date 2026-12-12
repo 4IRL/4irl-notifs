@@ -30,7 +30,6 @@ export function watchdogTargetDisplay({
 }): WatchdogTargetDisplay {
   const check = checksByTarget.get(targetId);
   if (check !== undefined) {
-    // Phase 2: label-first branch goes here
     return {
       mapped: true,
       primary: strings.watchdogTargetCheckName({ appId: check.appId, name: check.name }),

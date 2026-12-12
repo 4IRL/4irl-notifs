@@ -1538,7 +1538,13 @@ describe('App tabs', () => {
       return [{ id: 4, appId: 'urls4irl', name }];
     }
 
-    function renderNamed(overrides: Partial<DeliveryApiClient>, heartbeatsEnabled = true) {
+    function renderNamed({
+      overrides,
+      heartbeatsEnabled = true,
+    }: {
+      overrides: Partial<DeliveryApiClient>;
+      heartbeatsEnabled?: boolean;
+    }) {
       const deliveryClient = buildFakeDeliveryClient({
         getWatchdogStatus: vi.fn().mockResolvedValue(probeStatus),
         ...overrides,
@@ -1563,7 +1569,7 @@ describe('App tabs', () => {
 
     it('shows app / check name over the raw id once the names load', async () => {
       renderNamed({
-        listHeartbeats: vi.fn().mockResolvedValue(checkNamed('nightly_backup')),
+        overrides: { listHeartbeats: vi.fn().mockResolvedValue(checkNamed('nightly_backup')) },
       });
 
       await waitFor(() =>
@@ -1572,7 +1578,7 @@ describe('App tabs', () => {
     });
 
     it('with heartbeats gated off the card is raw and no heartbeat list is requested', async () => {
-      const deliveryClient = renderNamed({}, false);
+      const deliveryClient = renderNamed({ overrides: {}, heartbeatsEnabled: false });
 
       await waitFor(() => expect(cardRows()).toEqual(['probe-4', 'ntfy']));
       await settle();
@@ -1584,7 +1590,11 @@ describe('App tabs', () => {
       async (edge) => {
         const user = userEvent.setup();
         let current = checkNamed('before');
-        renderNamed({ listHeartbeats: vi.fn().mockImplementation(() => Promise.resolve(current)) });
+        renderNamed({
+          overrides: {
+            listHeartbeats: vi.fn().mockImplementation(() => Promise.resolve(current)),
+          },
+        });
         await waitFor(() => expect(cardRows()[0]).toBe('urls4irl / before, probe-4'));
 
         current = checkNamed('after');
@@ -1608,7 +1618,7 @@ describe('App tabs', () => {
         toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'],
       });
       try {
-        const deliveryClient = renderNamed({ listHeartbeats });
+        const deliveryClient = renderNamed({ overrides: { listHeartbeats } });
         await act(async () => {
           await vi.advanceTimersByTimeAsync(0);
         });
@@ -1642,7 +1652,7 @@ describe('App tabs', () => {
         }
         return Promise.resolve(checkNamed('nightly_backup'));
       });
-      const deliveryClient = renderNamed({ listHeartbeats });
+      const deliveryClient = renderNamed({ overrides: { listHeartbeats } });
       await waitFor(() => expect(cardRows()[0]).toBe('urls4irl / nightly_backup, probe-4'));
       const statusCalls = vi.mocked(deliveryClient.getWatchdogStatus).mock.calls.length;
 
@@ -1664,7 +1674,7 @@ describe('App tabs', () => {
     it('a names load that never settles does not delay the card or stick Refresh busy', async () => {
       const user = userEvent.setup();
       const deliveryClient = renderNamed({
-        listHeartbeats: vi.fn().mockReturnValue(new Promise(() => undefined)),
+        overrides: { listHeartbeats: vi.fn().mockReturnValue(new Promise(() => undefined)) },
       });
 
       await waitFor(() => expect(cardRows()).toEqual(['probe-4', 'ntfy']));
