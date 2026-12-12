@@ -14,12 +14,30 @@
 }
 
 .watchdog-card__target dt {
-  font-family: var(--mono);
+  flex: 0 1 auto;
+  min-width: min(10rem, 100%);
+  max-width: 100%;
   font-size: 0.875rem;
   color: var(--text-h);
-  min-width: 10rem;
   text-transform: none;
   letter-spacing: 0;
+  overflow-wrap: anywhere;
+}
+
+.watchdog-card__name {
+  display: block;
+  line-height: 1.45;
+}
+
+.watchdog-card__name--raw {
+  font-family: var(--mono);
+}
+
+.watchdog-card__id {
+  display: block;
+  min-height: 1.45em;
+  font: 0.8125rem/1.45 var(--mono);
+  color: var(--text);
   overflow-wrap: anywhere;
 }
 

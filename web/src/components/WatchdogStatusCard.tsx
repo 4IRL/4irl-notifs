@@ -1,14 +1,17 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import type { JSX } from 'react';
 
-import type { WatchdogStatus } from '../api/deliveryClient';
+import type { HeartbeatCheck, WatchdogStatus } from '../api/deliveryClient';
 import type { WatchdogResult } from '../hooks/useWatchdogStatus';
 import { strings } from '../strings';
 import { formatDateTimeZone } from './formatLocalTime';
 import { formatRelativePast } from './formatRelative';
 import { TICK_MS, isSectionHidden } from './heartbeatRowState';
 import { RefreshButton } from './RefreshButton';
+import { checksByTargetId, watchdogTargetDisplay } from './watchdogTargetName';
+import type { WatchdogTargetDisplay } from './watchdogTargetName';
 import './DeliveryStatusCard.css';
+import './visuallyHidden.css';
 import './WatchdogStatusCard.css';
 
 const SECONDS_PER_MINUTE = 60;
@@ -21,6 +24,26 @@ interface WatchdogStatusCardProps {
   reload: (options: { quiet: boolean }) => Promise<void>;
   /** True while the Overview tab is the selected tab; a false-to-true change reloads quietly. */
   isActive: boolean;
+  /** Heartbeat checks used to name probe targets; absent or null leaves every row raw. */
+  checks?: readonly HeartbeatCheck[] | null;
+}
+
+function renderTargetName(display: WatchdogTargetDisplay): JSX.Element {
+  if (display.mapped) {
+    return (
+      <>
+        <span className="watchdog-card__name">{display.primary}</span>
+        <span className="visually-hidden">{strings.separatorComma}</span>
+        <span className="watchdog-card__id">{display.secondary}</span>
+      </>
+    );
+  }
+  return (
+    <>
+      <span className="watchdog-card__name watchdog-card__name--raw">{display.primary}</span>
+      <span className="watchdog-card__id" aria-hidden="true"></span>
+    </>
+  );
 }
 
 type PillModifier = 'ok' | 'fail' | 'neutral' | 'warn';
@@ -90,7 +113,9 @@ export function WatchdogStatusCard({
   loadedAt,
   reload,
   isActive,
+  checks,
 }: WatchdogStatusCardProps) {
+  const checksByTarget = useMemo(() => checksByTargetId(checks), [checks]);
   const sectionRef = useRef<HTMLElement | null>(null);
   const reloadRef = useRef(reload);
   const wasActiveRef = useRef(isActive);
@@ -194,7 +219,11 @@ export function WatchdogStatusCard({
                   .join(strings.separator);
                 return (
                   <div key={target.id} className="watchdog-card__target">
-                    <dt>{target.id}</dt>
+                    <dt>
+                      {renderTargetName(
+                        watchdogTargetDisplay({ targetId: target.id, checksByTarget }),
+                      )}
+                    </dt>
                     <dd>
                       <span
                         className={`status-card__pill status-card__pill--${target.ok ? 'ok' : 'fail'}`}

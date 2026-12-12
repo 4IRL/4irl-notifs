@@ -433,6 +433,7 @@ export const strings = {
   unassignedAlertsHint: 'Give each check an enabled destination in Heartbeats.',
   columnActions: 'Actions',
   separator: ' · ',
+  separatorComma: ', ',
   adminTestDeliveryTitle: 'Test from 4IRL admin',
   adminTestDeliveryBody: ({ destination }: { destination: string }): string =>
     `Test delivery to ${destination}`,

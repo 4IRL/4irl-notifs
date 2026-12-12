@@ -33,6 +33,7 @@ import type { TabId } from './components/AppTabs';
 import { DeliveryStatusCard } from './components/DeliveryStatusCard';
 import { WatchdogStatusCard } from './components/WatchdogStatusCard';
 import { useWatchdogStatus } from './hooks/useWatchdogStatus';
+import { useOverviewHeartbeats } from './hooks/useOverviewHeartbeats';
 import { DeliveryLog } from './components/DeliveryLog';
 import { AppIdentities } from './components/AppIdentities';
 import { DeliveryRegistry } from './components/DeliveryRegistry';
@@ -394,6 +395,22 @@ function App({
     enabled: destinationsEnabled,
     started: visitedTabs.has('overview'),
   });
+
+  // Check names for the watchdog card; reloaded on the card's own edges (see the wrapper below).
+  const overviewHeartbeats = useOverviewHeartbeats({
+    client: deliveryClient,
+    enabled: heartbeatsSectionEnabled,
+    started: visitedTabs.has('overview'),
+  });
+  const reloadOverviewHeartbeats = overviewHeartbeats.reload;
+  const reloadWatchdog = watchdog.reload;
+  const reloadWatchdogCard = useCallback(
+    ({ quiet }: { quiet: boolean }): Promise<void> => {
+      void reloadOverviewHeartbeats();
+      return reloadWatchdog({ quiet });
+    },
+    [reloadOverviewHeartbeats, reloadWatchdog],
+  );
 
   const handleTabVisit = useCallback((tabId: TabId) => {
     setVisitedTabs((previous) => (previous.has(tabId) ? previous : new Set(previous).add(tabId)));
@@ -830,8 +847,9 @@ function App({
                       <WatchdogStatusCard
                         result={watchdog.result}
                         loadedAt={watchdog.loadedAt}
-                        reload={watchdog.reload}
+                        reload={reloadWatchdogCard}
                         isActive={isActive}
+                        checks={overviewHeartbeats.checks}
                       />
                     )}
                     <NeedsAttention
