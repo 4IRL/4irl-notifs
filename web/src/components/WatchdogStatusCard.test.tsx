@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { WatchdogStatus, WatchdogTarget } from '../api/deliveryClient';
+import type { HeartbeatCheck, WatchdogStatus, WatchdogTarget } from '../api/deliveryClient';
 import type { WatchdogResult } from '../hooks/useWatchdogStatus';
 import { strings } from '../strings';
 import { useTimeZone } from '../test-timezone';
@@ -239,6 +239,97 @@ describe('WatchdogStatusCard states', () => {
     expect(times[0]?.getAttribute('dateTime')).toBe(REPORTED_AT);
     expect(times[0]?.textContent).toBe('2 min ago');
     expect(screen.getByText(/2026-11-29 18:35 UTC/)).toBeInTheDocument();
+  });
+});
+
+describe('WatchdogStatusCard names', () => {
+  const checks = [
+    { id: 4, appId: 'urls4irl', name: 'nightly_backup' },
+  ] as unknown as readonly HeartbeatCheck[];
+  const namedResult = okResult({
+    targets: [
+      target({ id: 'delivery-api' }),
+      target({ id: 'probe-4' }),
+      target({ id: 'probe-31' }),
+    ],
+  });
+
+  function renderNamed(checksProp?: readonly HeartbeatCheck[] | null) {
+    return render(
+      <WatchdogStatusCard
+        result={namedResult}
+        loadedAt={NOW}
+        reload={vi.fn().mockResolvedValue(undefined)}
+        isActive
+        checks={checksProp}
+      />,
+    );
+  }
+
+  function rowTexts(container: HTMLElement): string[] {
+    return Array.from(container.querySelectorAll('.watchdog-card__target dt')).map(
+      (node) => node.textContent ?? '',
+    );
+  }
+
+  it('maps a known probe and keeps other rows raw', () => {
+    const { container } = renderNamed(checks);
+
+    expect(rowTexts(container)).toEqual([
+      'delivery-api',
+      'urls4irl / nightly_backup, probe-4',
+      'probe-31',
+    ]);
+  });
+
+  it('each row has exactly one id element; unmapped is empty and aria-hidden', () => {
+    const { container } = renderNamed(checks);
+    const rows = Array.from(container.querySelectorAll('.watchdog-card__target dt'));
+
+    expect(rows.map((row) => row.querySelectorAll('.watchdog-card__id').length)).toEqual([1, 1, 1]);
+    const ids = rows.map((row) => row.querySelector('.watchdog-card__id'));
+    expect(ids[0]?.getAttribute('aria-hidden')).toBe('true');
+    expect(ids[0]?.textContent).toBe('');
+    expect(ids[1]?.hasAttribute('aria-hidden')).toBe(false);
+    expect(ids[1]?.textContent).toBe('probe-4');
+  });
+
+  it('puts the visually hidden separator between name and id', () => {
+    const { container } = renderNamed(checks);
+    const row = container.querySelectorAll('.watchdog-card__target dt')[1];
+
+    const parts = Array.from(row?.children ?? []).map((child) => child.className);
+    expect(parts).toEqual(['watchdog-card__name', 'visually-hidden', 'watchdog-card__id']);
+    expect(row?.children[1]?.textContent).toBe(', ');
+  });
+
+  it.each([undefined, null])('without checks (%s) every row is raw', (value) => {
+    const { container } = renderNamed(value);
+
+    expect(rowTexts(container)).toEqual(['delivery-api', 'probe-4', 'probe-31']);
+  });
+
+  it('rerendering from null to a loaded list keeps row and id counts', () => {
+    const view = renderNamed(null);
+    const counts = () => [
+      view.container.querySelectorAll('.watchdog-card__target').length,
+      view.container.querySelectorAll('.watchdog-card__id').length,
+    ];
+    expect(counts()).toEqual([3, 3]);
+    expect(rowTexts(view.container)[1]).toBe('probe-4');
+
+    view.rerender(
+      <WatchdogStatusCard
+        result={namedResult}
+        loadedAt={NOW}
+        reload={vi.fn().mockResolvedValue(undefined)}
+        isActive
+        checks={checks}
+      />,
+    );
+
+    expect(counts()).toEqual([3, 3]);
+    expect(rowTexts(view.container)[1]).toBe('urls4irl / nightly_backup, probe-4');
   });
 });
 

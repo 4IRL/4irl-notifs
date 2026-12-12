@@ -434,6 +434,7 @@ export const strings = {
   unassignedAlertsHint: 'Give each check an enabled destination in Heartbeats.',
   columnActions: 'Actions',
   separator: ' · ',
+  separatorComma: ', ',
   adminTestDeliveryTitle: 'Test from 4IRL admin',
   adminTestDeliveryBody: ({ destination }: { destination: string }): string =>
     `Test delivery to ${destination}`,
@@ -465,6 +466,8 @@ export const strings = {
 
   // Overview tab: external watchdog card.
   watchdogHeading: 'External watchdog',
+  watchdogTargetCheckName: ({ appId, name }: { appId: string; name: string }): string =>
+    `${appId} / ${name}`,
   watchdogRefresh: 'Refresh watchdog status',
   watchdogLastReportLabel: 'Last report',
   watchdogNever: 'never',

@@ -4,6 +4,7 @@ import type { Locator, Page } from '@playwright/test';
 import {
   appWire,
   expectNoPageOverflow,
+  heartbeatWire,
   mockDelivery,
   mockProvisioning,
   watchdogTargetWire,
@@ -160,6 +161,157 @@ test.describe('watchdog card on desktop', () => {
     await page.getByRole('tab', { name: 'Overview' }).click();
     await expect.poll(() => watchdogReads(mock)).toBe(2);
     await expect(card(page).getByRole('status')).toHaveText('Reporting');
+  });
+});
+
+const HEARTBEATS_PATH = '/delivery/v1/admin/heartbeats';
+const LONG_CHECK_NAME = 'nightly_backup_verification_of_the_offsite_archive_and_restore_drill';
+
+function namedSeed({
+  checkName = 'nightly_backup',
+  heartbeatsListError,
+}: {
+  checkName?: string;
+  heartbeatsListError?: { status: number; message: string };
+}): DeliveryMockSeed {
+  return {
+    heartbeats: [
+      heartbeatWire({
+        id: 4,
+        appId: 'urls4irl',
+        name: checkName,
+        probe: { external: true, lastResult: null },
+      }),
+    ],
+    heartbeatsListError,
+    watchdog: {
+      reported_at: minutesAgo(1),
+      run_at: minutesAgo(1),
+      stale: false,
+      stale_after_seconds: 900,
+      targets: [
+        watchdogTargetWire({ id: 'delivery-api' }),
+        watchdogTargetWire({ id: 'probe-4' }),
+        watchdogTargetWire({ id: 'probe-999' }),
+      ],
+    },
+  };
+}
+
+function targetRow({ page, index }: { page: Page; index: number }): Locator {
+  return card(page).locator('.watchdog-card__target').nth(index);
+}
+
+/** Opens the Overview and waits until the (failing) heartbeats list response has arrived. */
+async function gotoAfterFailedHeartbeats(page: Page): Promise<void> {
+  const failed = page.waitForResponse(
+    (response) => new URL(response.url()).pathname === HEARTBEATS_PATH && response.status() === 500,
+  );
+  await page.goto('/#overview');
+  await failed;
+}
+
+async function rowHeight({ page, index }: { page: Page; index: number }): Promise<number> {
+  await page.evaluate(() => document.fonts.ready);
+  const box = await targetRow({ page, index }).boundingBox();
+  if (box === null) {
+    throw new Error(`watchdog row ${index} has no bounding box`);
+  }
+  return box.height;
+}
+
+test.describe('watchdog card names on desktop', () => {
+  test.beforeEach(async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+  });
+
+  test('a probe target shows app / check name; built-in and unknown ids stay raw', async ({
+    page,
+  }) => {
+    await setup({ page, seed: namedSeed({}) });
+    await page.goto('/#overview');
+
+    const mapped = targetRow({ page, index: 1 });
+    await expect(mapped.locator('dt .watchdog-card__name')).toHaveText('urls4irl / nightly_backup');
+    await expect(mapped.locator('dt .watchdog-card__id')).toHaveText('probe-4');
+    await expect(targetRow({ page, index: 0 }).locator('dt')).toHaveText('delivery-api');
+    await expect(targetRow({ page, index: 2 }).locator('dt')).toHaveText('probe-999');
+  });
+
+  test('a failed heartbeats load leaves every row raw and the card healthy', async ({ page }) => {
+    await setup({
+      page,
+      seed: namedSeed({ heartbeatsListError: { status: 500, message: 'heartbeats unavailable' } }),
+    });
+    await gotoAfterFailedHeartbeats(page);
+
+    await expect(card(page).getByRole('status')).toHaveText('Reporting');
+    await expect(targetRow({ page, index: 0 }).locator('dt')).toHaveText('delivery-api');
+    await expect(targetRow({ page, index: 1 }).locator('dt')).toHaveText('probe-4');
+    await expect(targetRow({ page, index: 2 }).locator('dt')).toHaveText('probe-999');
+    await expect(card(page).getByText('Up', { exact: true })).toHaveCount(3);
+    await expect(card(page).getByRole('alert')).toHaveCount(0);
+  });
+
+  test('mapped and unmapped rows are the same height', async ({ page }) => {
+    await setup({ page, seed: namedSeed({}) });
+    await page.goto('/#overview');
+    await expect(targetRow({ page, index: 1 }).locator('dt .watchdog-card__name')).toHaveText(
+      'urls4irl / nightly_backup',
+    );
+
+    const mappedHeight = await rowHeight({ page, index: 1 });
+    const rawHeight = await rowHeight({ page, index: 0 });
+    expect(Math.abs(mappedHeight - rawHeight)).toBeLessThanOrEqual(1);
+  });
+
+  test('names arriving do not change the probe-4 row height', async ({ page }) => {
+    await setup({ page, seed: namedSeed({}) });
+    let releaseHeartbeats: () => void = () => undefined;
+    const heartbeatsGate = new Promise<void>((resolve) => {
+      releaseHeartbeats = resolve;
+    });
+    // Registered after the mock, so it runs first and holds the list until released.
+    await page.route(`**${HEARTBEATS_PATH}`, async (route) => {
+      await heartbeatsGate;
+      await route.fallback();
+    });
+
+    await page.goto('/#overview');
+    await expect(card(page).getByRole('status')).toHaveText('Reporting');
+    await expect(targetRow({ page, index: 1 }).locator('dt')).toHaveText('probe-4');
+    const rawHeight = await rowHeight({ page, index: 1 });
+
+    releaseHeartbeats();
+    await expect(targetRow({ page, index: 1 }).locator('dt .watchdog-card__name')).toHaveText(
+      'urls4irl / nightly_backup',
+    );
+    const namedHeight = await rowHeight({ page, index: 1 });
+
+    expect(Math.abs(namedHeight - rawHeight)).toBeLessThanOrEqual(1);
+  });
+});
+
+test.describe('watchdog card names on a phone', () => {
+  test('a long check name wraps inside its row', async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 800 });
+    await setup({ page, seed: namedSeed({ checkName: LONG_CHECK_NAME }) });
+    await page.goto('/#overview');
+
+    const mapped = targetRow({ page, index: 1 });
+    await expect(mapped.locator('dt .watchdog-card__name')).toHaveText(
+      `urls4irl / ${LONG_CHECK_NAME}`,
+    );
+    await expectNoPageOverflow(page);
+    const rowBox = await mapped.boundingBox();
+    const nameBox = await mapped.locator('dt .watchdog-card__name').boundingBox();
+    if (rowBox === null || nameBox === null) {
+      throw new Error('mapped watchdog row has no bounding box');
+    }
+    expect(nameBox.x).toBeGreaterThanOrEqual(rowBox.x - 1);
+    expect(nameBox.x + nameBox.width).toBeLessThanOrEqual(rowBox.x + rowBox.width + 1);
+    const overflowing = await mapped.evaluate((row) => row.scrollWidth > row.clientWidth + 1);
+    expect(overflowing).toBe(false);
   });
 });
 

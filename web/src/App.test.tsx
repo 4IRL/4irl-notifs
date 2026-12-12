@@ -1524,6 +1524,177 @@ describe('App tabs', () => {
     expect(deliveryClient.getWatchdogStatus).not.toHaveBeenCalled();
   });
 
+  describe('watchdog card names', () => {
+    const probeStatus = {
+      reportedAt: '2026-11-29T18:35:03Z',
+      runAt: '2026-11-29T18:35:00Z',
+      stale: false,
+      staleAfterSeconds: 900,
+      targets: [
+        { id: 'probe-4', ok: true, detail: null, httpStatus: 200, durationMs: 10 },
+        { id: 'ntfy', ok: true, detail: null, httpStatus: 200, durationMs: 10 },
+      ],
+    };
+
+    function checkNamed(name: string) {
+      return [{ id: 4, appId: 'urls4irl', name }];
+    }
+
+    function renderNamed({
+      overrides,
+      heartbeatsEnabled = true,
+    }: {
+      overrides: Partial<DeliveryApiClient>;
+      heartbeatsEnabled?: boolean;
+    }) {
+      const deliveryClient = buildFakeDeliveryClient({
+        getWatchdogStatus: vi.fn().mockResolvedValue(probeStatus),
+        ...overrides,
+      });
+      render(
+        <App
+          client={buildFakeClient()}
+          deliveryClient={deliveryClient}
+          destinationsEnabled
+          heartbeatsEnabled={heartbeatsEnabled}
+        />,
+      );
+      return deliveryClient;
+    }
+
+    function cardRows(): string[] {
+      const card = sectionByHeading(strings.watchdogHeading);
+      return Array.from(card.querySelectorAll('.watchdog-card__target dt')).map(
+        (node) => node.textContent ?? '',
+      );
+    }
+
+    it('shows app / check name over the raw id once the names load', async () => {
+      renderNamed({
+        overrides: { listHeartbeats: vi.fn().mockResolvedValue(checkNamed('nightly_backup')) },
+      });
+
+      await waitFor(() =>
+        expect(cardRows()).toEqual(['urls4irl / nightly_backup, probe-4', 'ntfy']),
+      );
+    });
+
+    it('with heartbeats gated off the card is raw and no heartbeat list is requested', async () => {
+      const deliveryClient = renderNamed({ overrides: {}, heartbeatsEnabled: false });
+
+      await waitFor(() => expect(cardRows()).toEqual(['probe-4', 'ntfy']));
+      await settle();
+      expect(deliveryClient.listHeartbeats).not.toHaveBeenCalled();
+    });
+
+    it.each(['refresh', 'visibility', 'tab'] as const)(
+      'the %s edge reloads the names',
+      async (edge) => {
+        const user = userEvent.setup();
+        let current = checkNamed('before');
+        renderNamed({
+          overrides: {
+            listHeartbeats: vi.fn().mockImplementation(() => Promise.resolve(current)),
+          },
+        });
+        await waitFor(() => expect(cardRows()[0]).toBe('urls4irl / before, probe-4'));
+
+        current = checkNamed('after');
+        if (edge === 'refresh') {
+          await user.click(screen.getByRole('button', { name: strings.watchdogRefresh }));
+        } else if (edge === 'visibility') {
+          fireEvent(document, new Event('visibilitychange'));
+        } else {
+          await user.click(tab(strings.tabPeople));
+          await user.click(tab(strings.tabOverview));
+        }
+
+        await waitFor(() => expect(cardRows()[0]).toBe('urls4irl / after, probe-4'));
+      },
+    );
+
+    it('the card timer tick reloads the names', async () => {
+      const listHeartbeats = vi.fn().mockResolvedValue(checkNamed('nightly_backup'));
+      // Fake timers must be installed before the card mounts so its interval is faked.
+      vi.useFakeTimers({
+        toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'],
+      });
+      try {
+        const deliveryClient = renderNamed({ overrides: { listHeartbeats } });
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(0);
+        });
+        expect(cardRows()[0]).toBe('urls4irl / nightly_backup, probe-4');
+        const before = listHeartbeats.mock.calls.length;
+        const statusBefore = vi.mocked(deliveryClient.getWatchdogStatus).mock.calls.length;
+
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(TICK_MS);
+        });
+
+        // Both loads come from the one card tick.
+        expect(vi.mocked(deliveryClient.getWatchdogStatus).mock.calls.length).toBe(
+          statusBefore + 1,
+        );
+        expect(listHeartbeats.mock.calls.length).toBe(before + 1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('a rejected reload after a good one keeps the mapped names', async () => {
+      const user = userEvent.setup();
+      // A flag (not call order) so the attention source's own call never takes the failure.
+      let failing = false;
+      const rejected = deferred<void>();
+      const listHeartbeats = vi.fn().mockImplementation(() => {
+        if (failing) {
+          rejected.resolve();
+          return Promise.reject(new Error('down'));
+        }
+        return Promise.resolve(checkNamed('nightly_backup'));
+      });
+      const deliveryClient = renderNamed({ overrides: { listHeartbeats } });
+      await waitFor(() => expect(cardRows()[0]).toBe('urls4irl / nightly_backup, probe-4'));
+      const statusCalls = vi.mocked(deliveryClient.getWatchdogStatus).mock.calls.length;
+
+      failing = true;
+      await user.click(screen.getByRole('button', { name: strings.watchdogRefresh }));
+      await act(async () => {
+        await rejected.promise;
+      });
+      await waitFor(() =>
+        expect(vi.mocked(deliveryClient.getWatchdogStatus).mock.calls.length).toBeGreaterThan(
+          statusCalls,
+        ),
+      );
+      await settle();
+
+      expect(cardRows()[0]).toBe('urls4irl / nightly_backup, probe-4');
+    });
+
+    it('a names load that never settles does not delay the card or stick Refresh busy', async () => {
+      const user = userEvent.setup();
+      const deliveryClient = renderNamed({
+        overrides: { listHeartbeats: vi.fn().mockReturnValue(new Promise(() => undefined)) },
+      });
+
+      await waitFor(() => expect(cardRows()).toEqual(['probe-4', 'ntfy']));
+      const refresh = () => screen.getByRole('button', { name: strings.watchdogRefresh });
+      await waitFor(() => expect(refresh()).not.toHaveAttribute('aria-disabled', 'true'));
+      const statusCalls = vi.mocked(deliveryClient.getWatchdogStatus).mock.calls.length;
+
+      await user.click(refresh());
+      await waitFor(() =>
+        expect(vi.mocked(deliveryClient.getWatchdogStatus).mock.calls.length).toBeGreaterThan(
+          statusCalls,
+        ),
+      );
+      await waitFor(() => expect(refresh()).not.toHaveAttribute('aria-disabled', 'true'));
+      expect(cardRows()).toEqual(['probe-4', 'ntfy']);
+    });
+  });
+
   it('visiting Apps from the Overview landing adds only the Apps identity load, no routing calls until Routing is visited', async () => {
     const user = userEvent.setup();
     const deliveryClient = buildFakeDeliveryClient();
@@ -2233,8 +2404,9 @@ describe('App tabs', () => {
       );
 
       await screen.findByText(strings.deliveryStatusReady);
-      // The Overview attention list makes the first call (down checks); the section the second.
-      await waitFor(() => expect(deliveryClient.listHeartbeats).toHaveBeenCalledTimes(1));
+      // The Overview attention list (down checks) and the watchdog card's names make the first two
+      // calls; the section the third.
+      await waitFor(() => expect(deliveryClient.listHeartbeats).toHaveBeenCalledTimes(2));
 
       await user.click(tab(strings.tabHeartbeats));
       const checker = await screen.findByRole('heading', { name: strings.heartbeatCheckerLabel });
@@ -2244,7 +2416,7 @@ describe('App tabs', () => {
         checker.compareDocumentPosition(heartbeats) & Node.DOCUMENT_POSITION_FOLLOWING,
       ).toBeTruthy();
       expect(await screen.findByText(strings.heartbeatsEmpty)).toBeInTheDocument();
-      expect(deliveryClient.listHeartbeats).toHaveBeenCalledTimes(2);
+      expect(deliveryClient.listHeartbeats).toHaveBeenCalledTimes(3);
       expect(document.querySelectorAll('#heartbeats-heading')).toHaveLength(1);
       expect(document.querySelector('#app-panel-heartbeats #heartbeats-heading')).not.toBeNull();
 
@@ -2252,7 +2424,7 @@ describe('App tabs', () => {
       expect(screen.getByRole('tabpanel', { name: strings.tabRouting })).not.toContainElement(
         screen.getByRole('heading', { name: strings.heartbeatsHeading, hidden: true }),
       );
-      expect(deliveryClient.listHeartbeats).toHaveBeenCalledTimes(2);
+      expect(deliveryClient.listHeartbeats).toHaveBeenCalledTimes(3);
     });
 
     it('has no Heartbeats tab when heartbeatsEnabled is false', () => {
@@ -2640,13 +2812,13 @@ describe('App delivery refresh after Remove App and binding approval', () => {
         listApps: vi.fn().mockImplementation(() => Promise.resolve([{ ...urls4irlApp }])),
       }),
     });
-    expect(deliveryFetchCounts(deliveryClient)).toEqual([2, 1, 2, 2, 1]);
+    expect(deliveryFetchCounts(deliveryClient)).toEqual([2, 1, 3, 2, 1]);
 
     await removeUrls4irl(user);
 
-    await waitFor(() => expect(deliveryFetchCounts(deliveryClient)).toEqual([3, 2, 3, 3, 3]));
+    await waitFor(() => expect(deliveryFetchCounts(deliveryClient)).toEqual([3, 2, 4, 3, 3]));
     await settle();
-    expect(deliveryFetchCounts(deliveryClient)).toEqual([3, 2, 3, 3, 3]);
+    expect(deliveryFetchCounts(deliveryClient)).toEqual([3, 2, 4, 3, 3]);
   });
 
   it.each([400, 502])('re-requests none of the lists after a %i failure', async (status) => {
@@ -2670,7 +2842,7 @@ describe('App delivery refresh after Remove App and binding approval', () => {
       ),
     ).toBeInTheDocument();
     await settle();
-    expect(deliveryFetchCounts(deliveryClient)).toEqual([2, 1, 2, 2, 1]);
+    expect(deliveryFetchCounts(deliveryClient)).toEqual([2, 1, 3, 2, 1]);
   });
 
   it.each([409, 503])('re-requests all four lists after a %i failure', async (status) => {
@@ -2687,9 +2859,9 @@ describe('App delivery refresh after Remove App and binding approval', () => {
 
     await removeUrls4irl(user);
 
-    await waitFor(() => expect(deliveryFetchCounts(deliveryClient)).toEqual([3, 2, 3, 3, 3]));
+    await waitFor(() => expect(deliveryFetchCounts(deliveryClient)).toEqual([3, 2, 4, 3, 3]));
     await settle();
-    expect(deliveryFetchCounts(deliveryClient)).toEqual([3, 2, 3, 3, 3]);
+    expect(deliveryFetchCounts(deliveryClient)).toEqual([3, 2, 4, 3, 3]);
     expect(personClient.listApps).toHaveBeenCalledTimes(2);
     expect(client.listUsers).toHaveBeenCalledTimes(2);
   });
@@ -3940,7 +4112,8 @@ describe('App Overview needs attention', () => {
     render(<App {...allSourcesProps(deliveryClient)} />);
     await settle();
 
-    expect(attentionCounts(deliveryClient)).toEqual([1, 1, 1]);
+    // listHeartbeats: the attention source plus the watchdog card's names.
+    expect(attentionCounts(deliveryClient)).toEqual([2, 1, 1]);
     expect(deliveryClient.listDeliveries).toHaveBeenCalledWith({
       state: 'dead',
       limit: DEFAULT_DELIVERIES_LIMIT,
@@ -3968,7 +4141,8 @@ describe('App Overview needs attention', () => {
     expect(screen.queryByText(strings.deliveryStatusChecking)).toBeNull();
     await settle();
 
-    expect(attentionCounts(deliveryClient)).toEqual([2, 2, 2]);
+    // listHeartbeats: attention and names each load on first landing and on re-activation.
+    expect(attentionCounts(deliveryClient)).toEqual([4, 2, 2]);
     expect(deliveryClient.getReadiness).toHaveBeenCalledTimes(2);
     expect(deliveryClient.getHeldMessages).toHaveBeenCalledTimes(1);
     expect(client.listUsers).toHaveBeenCalledTimes(1);
@@ -3997,7 +4171,8 @@ describe('App Overview needs attention', () => {
     });
     await settle();
 
-    expect(attentionCounts(deliveryClient)).toEqual([2, 2, 2]);
+    // The delivery card's Refresh is not a watchdog edge, so the names load stays at its first call.
+    expect(attentionCounts(deliveryClient)).toEqual([3, 2, 2]);
     expect(deliveryClient.getReadiness).toHaveBeenCalledTimes(2);
     expect(deliveryClient.getHeldMessages).toHaveBeenCalledTimes(2);
   });
@@ -4168,8 +4343,8 @@ describe('App Overview needs attention', () => {
     await user.click(tab(strings.tabOverview));
     await settle();
 
-    // Heartbeats' own list plus the attention source: only the attention sources add one each.
-    expect(attentionCounts(deliveryClient)).toEqual([before[0] + 1, before[1] + 1, before[2] + 1]);
+    // The first Overview visit adds one call per attention source plus the card's names load.
+    expect(attentionCounts(deliveryClient)).toEqual([before[0] + 2, before[1] + 1, before[2] + 1]);
     expect(deliveryClient.getReadiness).toHaveBeenCalledTimes(1);
     expect(
       screen.getByRole('link', { name: 'Open Heartbeats, heartbeat checker stalled' }),
