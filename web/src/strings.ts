@@ -464,6 +464,8 @@ export const strings = {
 
   // Overview tab: external watchdog card.
   watchdogHeading: 'External watchdog',
+  watchdogTargetCheckName: ({ appId, name }: { appId: string; name: string }): string =>
+    `${appId} / ${name}`,
   watchdogRefresh: 'Refresh watchdog status',
   watchdogLastReportLabel: 'Last report',
   watchdogNever: 'never',
