@@ -46,11 +46,16 @@ func (service *Service) URLSuggestions(ctx context.Context, target string) ([]UR
 		if _, usable := copiedURLSecrets(candidate.Type, secrets); !usable {
 			continue
 		}
+		digest, hasDigest := service.secretsDigest(candidate.Type, secrets)
+		if !hasDigest {
+			continue
+		}
 		suggestions = append(suggestions, URLSuggestion{
-			Name:      candidate.Name,
-			Kind:      candidate.Kind,
-			MaskedURL: MaskSecrets(secrets)[urlKey],
-			Enabled:   candidate.Enabled,
+			Name:        candidate.Name,
+			Kind:        candidate.Kind,
+			MaskedURL:   MaskSecrets(secrets)[urlKey],
+			Enabled:     candidate.Enabled,
+			Fingerprint: digest.Display(),
 		})
 	}
 	slices.SortFunc(suggestions, func(left, right URLSuggestion) int { return strings.Compare(left.Name, right.Name) })

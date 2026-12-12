@@ -1419,6 +1419,8 @@ describe('App tabs', () => {
       lastChangedBy: 'app',
       waitingCount: 0,
       oldestWaitingAt: null,
+      fingerprint: null,
+      sharedWith: null,
       lastChangedAt: '2026-10-01T00:00:00Z',
     };
     const deliveryClient = buildFakeDeliveryClient({
@@ -2382,6 +2384,8 @@ describe('App tabs', () => {
         lastChangedBy: 'operator',
         waitingCount: 0,
         oldestWaitingAt: null,
+        fingerprint: null,
+        sharedWith: null,
         lastChangedAt: '2026-10-01T00:00:00Z',
       };
     }

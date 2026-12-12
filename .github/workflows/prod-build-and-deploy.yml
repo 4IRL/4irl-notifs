@@ -57,6 +57,9 @@ jobs:
       # Watchdog Worker report token (required; the deploy aborts before touching the VPS if it is
       # missing, not 64 lowercase hex, or the public local-dev value).
       WATCHDOG_REPORT_TOKEN: ${{ secrets.WATCHDOG_REPORT_TOKEN }}
+      # Key for the keyed fingerprint of destination URLs (required; the deploy aborts before touching
+      # the VPS if it is missing, not 64 lowercase hex, the public local-dev value, or equal to a master key).
+      URL_FINGERPRINT_KEY: ${{ secrets.URL_FINGERPRINT_KEY }}
       # Nightly backup credentials (optional as a group: all five set writes secrets-persistent/backup.env,
       # none set skips it, a partial set aborts the deploy before touching the VPS).
       BACKUP_RESTIC_REPOSITORY: ${{ secrets.BACKUP_RESTIC_REPOSITORY }}

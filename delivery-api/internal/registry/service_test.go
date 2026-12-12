@@ -337,7 +337,8 @@ func newServiceFixture(t *testing.T) serviceFixture {
 	sealer := newTestSealer(t)
 	logs := &bytes.Buffer{}
 	logger := slog.New(slog.NewTextHandler(logs, nil))
-	return serviceFixture{service: NewService(store, sealer, logger), store: store, sealer: sealer, logs: logs}
+	service := NewService(store, sealer, logger, WithURLFingerprintKey(testFingerprintKey(t)))
+	return serviceFixture{service: service, store: store, sealer: sealer, logs: logs}
 }
 
 func (fixture serviceFixture) openSecrets(t *testing.T, name string) map[string]string {

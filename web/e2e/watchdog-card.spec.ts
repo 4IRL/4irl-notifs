@@ -169,10 +169,10 @@ const LONG_CHECK_NAME = 'nightly_backup_verification_of_the_offsite_archive_and_
 
 function namedSeed({
   checkName = 'nightly_backup',
-  heartbeatsListStatus,
+  heartbeatsListError,
 }: {
   checkName?: string;
-  heartbeatsListStatus?: number;
+  heartbeatsListError?: { status: number; message: string };
 }): DeliveryMockSeed {
   return {
     heartbeats: [
@@ -183,7 +183,7 @@ function namedSeed({
         probe: { external: true, lastResult: null },
       }),
     ],
-    heartbeatsListStatus,
+    heartbeatsListError,
     watchdog: {
       reported_at: minutesAgo(1),
       run_at: minutesAgo(1),
@@ -239,7 +239,10 @@ test.describe('watchdog card names on desktop', () => {
   });
 
   test('a failed heartbeats load leaves every row raw and the card healthy', async ({ page }) => {
-    await setup({ page, seed: namedSeed({ heartbeatsListStatus: 500 }) });
+    await setup({
+      page,
+      seed: namedSeed({ heartbeatsListError: { status: 500, message: 'heartbeats unavailable' } }),
+    });
     await gotoAfterFailedHeartbeats(page);
 
     await expect(card(page).getByRole('status')).toHaveText('Reporting');

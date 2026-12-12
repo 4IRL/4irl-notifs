@@ -2,15 +2,23 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from
 import type { FormEvent, JSX, RefObject } from 'react';
 
 import { ApiError } from '../api/client';
-import type { DestinationSummary, UrlSuggestion } from '../api/deliveryClient';
+import type {
+  DestinationSummary,
+  HeartbeatCheck,
+  RouteSummary,
+  UrlSuggestion,
+} from '../api/deliveryClient';
 import { useLatestRequest } from '../hooks/useLatestRequest';
 import { strings } from '../strings';
 import { actorLabel } from './actorLabel';
+import { targetLabelOfUrl } from './destinationTarget';
 import { fieldsFor, generateSigningSecret, validateField } from './destinationFields';
 import { formatDateTimeZone } from './formatLocalTime';
 import { formatRelativePast } from './formatRelative';
 import { OwnerBadge } from './OwnerBadge';
 import { messageOf } from './rowState';
+import { groupKeyOf, groupSuggestions } from './suggestionGroups';
+import './DestinationFingerprint.css';
 import './DestinationForm.css';
 import './visuallyHidden.css';
 
@@ -34,6 +42,14 @@ interface FillUrlFormProps {
   save: (secrets: Record<string, string>) => Promise<DestinationSummary>;
   /** Lists the owning app's saved URLs this destination can reuse. */
   fetchSuggestions: () => Promise<UrlSuggestion[]>;
+  /** Heartbeat checks, to show which alert through a saved URL (admin endpoint). */
+  fetchHeartbeats: () => Promise<HeartbeatCheck[]>;
+  /** Routes, to show which send to a saved URL (admin endpoint). */
+  fetchRoutes: () => Promise<RouteSummary[]>;
+  /** The admin destinations list, to show who else uses a saved URL. */
+  destinations: DestinationSummary[];
+  /** The list failed to reload, so its sharing data may be out of date. */
+  destinationsStale: boolean;
   /** Asks the hub to copy `source`'s saved URL into this destination (server-side). */
   copyFrom: (source: string) => Promise<DestinationSummary>;
   /** The refetch showed a newer `lastChangedAt`: the owner reloads the shared list. */
@@ -57,6 +73,11 @@ function isConflict({ rejection, code }: { rejection: unknown; code: string }): 
 }
 
 type FocusTarget = 'status' | 'error' | 'url';
+
+/** Distinct saved URLs among the suggestions (one card each). */
+function countUrls(suggestions: UrlSuggestion[]): number {
+  return new Set(suggestions.map(groupKeyOf)).size;
+}
 
 function whoChanged(destination: DestinationSummary): string {
   if (destination.lastChangedBy === 'app') {
@@ -85,6 +106,10 @@ export function FillUrlForm({
   fetchLatest,
   save,
   fetchSuggestions,
+  fetchHeartbeats,
+  fetchRoutes,
+  destinations,
+  destinationsStale,
   copyFrom,
   onStale,
   onRowGone,
@@ -160,10 +185,15 @@ export function FillUrlForm({
   const suggestionsAreaRef = useRef<HTMLDivElement | null>(null);
   const statusRef = useRef<HTMLParagraphElement | null>(null);
   const loadErrorRef = useRef<HTMLParagraphElement | null>(null);
+  const [heartbeats, setHeartbeats] = useState<HeartbeatCheck[] | null>(null);
+  const [routes, setRoutes] = useState<RouteSummary[] | null>(null);
+  const [usagePending, setUsagePending] = useState(false);
   const trackSuggestions = useLatestRequest();
-  const latestPropsRef = useRef({ fetchSuggestions, onRowGone });
+  const trackHeartbeats = useLatestRequest();
+  const trackRoutes = useLatestRequest();
+  const latestPropsRef = useRef({ fetchSuggestions, fetchHeartbeats, fetchRoutes, onRowGone });
   useEffect(() => {
-    latestPropsRef.current = { fetchSuggestions, onRowGone };
+    latestPropsRef.current = { fetchSuggestions, fetchHeartbeats, fetchRoutes, onRowGone };
   });
 
   const suggestionsEligible =
@@ -184,6 +214,27 @@ export function FillUrlForm({
       }
       setSuggestionsLoading(true);
       setSuggestionsFailed(false);
+      // The usage lists never decide loading, error or focus: a rejection only marks that list
+      // unknown (null), so the cards still render with an "unavailable" note.
+      // They settle on their own: a slow usage endpoint never holds the cards back.
+      setUsagePending(true);
+      const heartbeatPromise = trackHeartbeats(
+        Promise.resolve().then(() => latestPropsRef.current.fetchHeartbeats()),
+      );
+      const routePromise = trackRoutes(
+        Promise.resolve().then(() => latestPropsRef.current.fetchRoutes()),
+      );
+      Promise.all([heartbeatPromise, routePromise])
+        .then(([heartbeatResult, routeResult]) => {
+          // A stale answer means a newer load is in flight and owns the state.
+          if (suggestionsKeyRef.current !== key || heartbeatResult.stale || routeResult.stale) {
+            return;
+          }
+          setHeartbeats(heartbeatResult.ok ? heartbeatResult.value : null);
+          setRoutes(routeResult.ok ? routeResult.value : null);
+          setUsagePending(false);
+        })
+        .catch(() => undefined);
       const result = await trackSuggestions(
         Promise.resolve().then(() => latestPropsRef.current.fetchSuggestions()),
       );
@@ -204,7 +255,7 @@ export function FillUrlForm({
         setSuggestions(result.value);
         if (result.value.length > 0 && announcedKeyRef.current !== key) {
           announcedKeyRef.current = key;
-          setCountAnnouncement(strings.fillSuggestionsCount({ count: result.value.length }));
+          setCountAnnouncement(strings.fillSuggestionsCount({ count: countUrls(result.value) }));
         }
         target = result.value.length > 0 ? 'status' : 'url';
       }
@@ -218,7 +269,7 @@ export function FillUrlForm({
         setFocusRequest((previous) => ({ target, tick: (previous?.tick ?? 0) + 1 }));
       }
     },
-    [trackSuggestions],
+    [trackSuggestions, trackHeartbeats, trackRoutes],
   );
 
   const baselineKeyName = baseline.name;
@@ -231,6 +282,9 @@ export function FillUrlForm({
   if (seenBaselineKey !== baselineKey) {
     setSeenBaselineKey(baselineKey);
     setSuggestions(null);
+    setHeartbeats(null);
+    setRoutes(null);
+    setUsagePending(false);
     setSuggestionsLoading(false);
     setSuggestionsFailed(false);
     setUnavailable(null);
@@ -486,10 +540,14 @@ export function FillUrlForm({
   }
 
   const suggestionsHeadingId = `${idBase}-suggestions-heading`;
+  const groups =
+    suggestions === null
+      ? []
+      : groupSuggestions({ suggestions, destinations, destinationsStale, heartbeats, routes });
   const suggestionsHidden = stale !== null || gone || !suggestionsEligible || !shownPending;
   let statusText = '';
   if (suggestions !== null && suggestions.length > 0) {
-    statusText = strings.fillSuggestionsCount({ count: suggestions.length });
+    statusText = strings.fillSuggestionsCount({ count: countUrls(suggestions) });
   } else if (suggestionsLoading) {
     statusText = strings.fillSuggestionsLoading;
   }
@@ -736,31 +794,140 @@ export function FillUrlForm({
               <p className="destination-form__hint">{strings.fillSuggestionsWebhookHint}</p>
             )}
             <ul>
-              {suggestions.map((suggestion) => (
-                <li key={suggestion.name} className="fill-form__suggestion">
-                  <div className="fill-form__suggestion-text">
-                    <span className="fill-form__suggestion-name">{suggestion.name}</span>
-                    <span className="destinations__pill destinations__pill--neutral">
-                      {strings.fillKindLabels[suggestion.kind]}
-                    </span>
-                    {!suggestion.enabled && (
-                      <span className="destinations__pill destinations__pill--neutral">
-                        {strings.fillSuggestionDisabled}
+              {groups.map((group) => {
+                const target = targetLabelOfUrl({
+                  type: baseline.type,
+                  maskedUrl: group.pick.maskedUrl,
+                });
+                const titleText = strings.fillSuggestionCardTitle({
+                  target,
+                  fingerprint: group.fingerprint ?? strings.fillSuggestionFingerprintUnavailable,
+                });
+                return (
+                  <li key={group.key} className="fill-form__suggestion">
+                    <div className="fill-form__suggestion-text">
+                      <span className="fill-form__suggestion-name">
+                        {target}
+                        {strings.fillSuggestionTitleSeparator}
+                        {group.fingerprint === null ? (
+                          strings.fillSuggestionFingerprintUnavailable
+                        ) : (
+                          <span className="destinations__fingerprint" translate="no">
+                            <span className="visually-hidden">
+                              {strings.fillSuggestionFingerprintLabel}{' '}
+                            </span>
+                            {group.fingerprint}
+                          </span>
+                        )}
                       </span>
-                    )}
-                    <span className="fill-form__suggestion-url">{suggestion.maskedUrl}</span>
-                  </div>
-                  <button
-                    type="button"
-                    className="destination-form__button"
-                    aria-label={strings.fillSuggestionUseFor({ name: suggestion.name })}
-                    aria-disabled={busy ? 'true' : undefined}
-                    onClick={() => handleUse(suggestion.name)}
-                  >
-                    {strings.fillSuggestionUse}
-                  </button>
-                </li>
-              ))}
+                      {group.allDisabled && (
+                        <span className="destinations__pill destinations__pill--neutral">
+                          {strings.fillSuggestionDisabled}
+                        </span>
+                      )}
+                      <span>{strings.fillSuggestionCopiesFrom({ name: group.pick.name })}</span>
+                      <div className="fill-form__suggestion-section">
+                        <span className="fill-form__suggestion-label">
+                          {strings.fillSuggestionUsedBy}
+                        </span>
+                        <ul className="fill-form__suggestion-uses" role="list">
+                          {group.users.map((user) => (
+                            <li key={`${user.source}:${user.name}`}>
+                              <span>{user.name}</span>
+                              {user.source === 'personal' && (
+                                <span className="destinations__pill destinations__pill--neutral">
+                                  {strings.destinationSharedPersonal}
+                                </span>
+                              )}
+                              {user.count > 1 && (
+                                <span className="destinations__pill destinations__pill--neutral">
+                                  {strings.fillSuggestionSharerCount({ count: user.count })}
+                                </span>
+                              )}
+                              {!user.enabled && (
+                                <span className="destinations__pill destinations__pill--neutral">
+                                  {strings.destinationSharedDisabled}
+                                </span>
+                              )}
+                            </li>
+                          ))}
+                        </ul>
+                        {group.sharingUnavailable && (
+                          <span className="destination-form__hint">
+                            {strings.fillSuggestionSharingUnavailable}
+                          </span>
+                        )}
+                      </div>
+                      <div className="fill-form__suggestion-section">
+                        <span className="fill-form__suggestion-label">
+                          {strings.fillSuggestionHeartbeats}
+                        </span>
+                        {group.heartbeats === null ? (
+                          <span className="destination-form__hint">
+                            {usagePending
+                              ? strings.fillSuggestionUsageLoading
+                              : strings.fillSuggestionHeartbeatsUnavailable}
+                          </span>
+                        ) : group.heartbeats.length === 0 ? (
+                          <span className="destination-form__hint">
+                            {strings.fillSuggestionNoHeartbeats}
+                          </span>
+                        ) : (
+                          <ul className="fill-form__suggestion-heartbeats" role="list">
+                            {group.heartbeats.map((check) => (
+                              <li key={check.id}>
+                                {strings.fillSuggestionHeartbeatLabel({
+                                  appId: check.appId,
+                                  name: check.name,
+                                })}
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                      <div className="fill-form__suggestion-section">
+                        <span className="fill-form__suggestion-label">
+                          {strings.fillSuggestionRoutes}
+                        </span>
+                        {group.routes === null ? (
+                          <span className="destination-form__hint">
+                            {usagePending
+                              ? strings.fillSuggestionUsageLoading
+                              : strings.fillSuggestionRoutesUnavailable}
+                          </span>
+                        ) : group.routes.length === 0 ? (
+                          <span className="destination-form__hint">
+                            {strings.fillSuggestionNoRoutes}
+                          </span>
+                        ) : (
+                          <ul className="fill-form__suggestion-routes" role="list">
+                            {group.routes.map((route) => (
+                              <li key={route.id}>
+                                {strings.fillSuggestionRouteLabel({
+                                  appPattern: route.appPattern,
+                                  channelPattern: route.channelPattern,
+                                })}
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="destination-form__button"
+                      aria-label={strings.fillSuggestionUseGroupFor({
+                        title: titleText,
+                        name: group.pick.name,
+                      })}
+                      aria-disabled={busy ? 'true' : undefined}
+                      onClick={() => handleUse(group.pick.name)}
+                    >
+                      {strings.fillSuggestionUse}
+                    </button>
+                  </li>
+                );
+              })}
             </ul>
           </section>
         )}

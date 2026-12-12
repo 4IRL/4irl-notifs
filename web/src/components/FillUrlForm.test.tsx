@@ -5,7 +5,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Mock } from 'vitest';
 
 import { ApiError } from '../api/client';
-import type { DestinationSummary, UrlSuggestion } from '../api/deliveryClient';
+import type {
+  DestinationSummary,
+  HeartbeatCheck,
+  RouteSummary,
+  UrlSuggestion,
+} from '../api/deliveryClient';
 import { strings } from '../strings';
 import { FillUrlForm } from './FillUrlForm';
 import type { FillSavedOutcome } from './FillUrlForm';
@@ -38,6 +43,8 @@ function buildRow(overrides: Partial<DestinationSummary> = {}): DestinationSumma
     lastChangedBy: 'app',
     waitingCount: 2,
     oldestWaitingAt: '2026-10-02T00:00:00Z',
+    fingerprint: null,
+    sharedWith: null,
     lastChangedAt: '2026-10-01T00:00:00Z',
     ...overrides,
   };
@@ -57,6 +64,8 @@ interface Harness {
   fetchLatest: Mock<() => Promise<DestinationSummary>>;
   save: Mock<(secrets: Record<string, string>) => Promise<DestinationSummary>>;
   fetchSuggestions: Mock<() => Promise<UrlSuggestion[]>>;
+  fetchHeartbeats: Mock<() => Promise<HeartbeatCheck[]>>;
+  fetchRoutes: Mock<() => Promise<RouteSummary[]>>;
   copyFrom: Mock<(source: string) => Promise<DestinationSummary>>;
 }
 
@@ -65,6 +74,7 @@ function buildSuggestion(overrides: Partial<UrlSuggestion> = {}): UrlSuggestion 
     name: 'app_filled',
     kind: 'business',
     maskedUrl: 'https://hooks.example.com/****',
+    fingerprint: null,
     enabled: true,
     ...overrides,
   };
@@ -77,10 +87,22 @@ function renderForm({
   gone = false,
   suggestions = [],
   fetchSuggestions,
+  fetchHeartbeats,
+  fetchRoutes,
+  heartbeats = [],
+  routes = [],
+  destinations = [],
+  destinationsStale = false,
   copyFrom,
   trackBusy = false,
 }: {
   trackBusy?: boolean;
+  fetchHeartbeats?: () => Promise<HeartbeatCheck[]>;
+  fetchRoutes?: () => Promise<RouteSummary[]>;
+  heartbeats?: HeartbeatCheck[];
+  routes?: RouteSummary[];
+  destinations?: DestinationSummary[];
+  destinationsStale?: boolean;
   row: DestinationSummary;
   latest?: DestinationSummary;
   busy?: boolean;
@@ -99,6 +121,8 @@ function renderForm({
     fetchLatest: vi.fn().mockResolvedValue(latest ?? row),
     save: vi.fn().mockImplementation(() => Promise.resolve({ ...row, pending: false })),
     fetchSuggestions: vi.fn(fetchSuggestions ?? (() => Promise.resolve(suggestions))),
+    fetchHeartbeats: vi.fn(fetchHeartbeats ?? (() => Promise.resolve(heartbeats))),
+    fetchRoutes: vi.fn(fetchRoutes ?? (() => Promise.resolve(routes))),
     copyFrom: vi.fn(copyFrom ?? (() => Promise.resolve({ ...row, pending: false }))),
   };
   function Host() {
@@ -123,6 +147,10 @@ function renderForm({
         fetchLatest={harness.fetchLatest}
         save={harness.save}
         fetchSuggestions={harness.fetchSuggestions}
+        fetchHeartbeats={harness.fetchHeartbeats}
+        fetchRoutes={harness.fetchRoutes}
+        destinations={destinations}
+        destinationsStale={destinationsStale}
         copyFrom={harness.copyFrom}
         onStale={harness.onStale}
         onRowGone={harness.onRowGone}
@@ -577,7 +605,35 @@ function hiddenRegion(): Element | null {
 }
 
 function useButton(name: string): HTMLElement {
-  return screen.getByRole('button', { name: strings.fillSuggestionUseFor({ name }) });
+  return screen.getByRole('button', { name: new RegExp(`copied from ${name}$`) });
+}
+
+function buildHeartbeat(overrides: Partial<HeartbeatCheck> = {}): HeartbeatCheck {
+  return {
+    id: 1,
+    appId: 'chores4irl',
+    name: 'nightly',
+    destinations: [{ name: 'app_one', type: 'discord', enabled: true }],
+    ...overrides,
+  } as HeartbeatCheck;
+}
+
+function buildRoute(overrides: Partial<RouteSummary> = {}): RouteSummary {
+  return {
+    id: 1,
+    appPattern: 'chores4irl',
+    channelPattern: 'alerts',
+    destinations: ['app_one'],
+    enabled: true,
+    ...overrides,
+  } as RouteSummary;
+}
+
+function cardTexts(): string[] {
+  return Array.from(
+    document.querySelectorAll('.fill-form__suggestion'),
+    (card) => card.textContent ?? '',
+  );
 }
 
 describe('FillUrlForm suggestions', () => {
@@ -593,12 +649,212 @@ describe('FillUrlForm suggestions', () => {
     expect(screen.getByText(strings.fillSuggestionsHint)).toBeVisible();
     expect(screen.queryByText(strings.fillSuggestionsWebhookHint)).toBeNull();
     expect(screen.getAllByText(strings.fillSuggestionDisabled).length).toBe(1);
-    expect(screen.getAllByText('https://hooks.example.com/****').length).toBe(2);
+    expect(document.body.textContent?.includes('/****')).toBe(false);
+    expect(cardTexts().length).toBe(2);
     expect(useButton('app_filled')).toHaveTextContent(strings.fillSuggestionUse);
     expect(useButton('app_off')).toBeVisible();
     expect(
       screen.getByRole('region', { name: HEADING }).querySelector('h3')?.hasAttribute('tabindex'),
     ).toBe(false);
+  });
+
+  it('shows each suggestion fingerprint with a screen-reader prefix, and none when null', async () => {
+    renderForm({
+      row: buildRow(),
+      suggestions: [
+        buildSuggestion({ name: 'app_filled', fingerprint: 'a1b2c3d4' }),
+        buildSuggestion({ name: 'app_other', fingerprint: null }),
+      ],
+    });
+    await screen.findByText(HEADING);
+    const spans = document.querySelectorAll('.fill-form__suggestion .destinations__fingerprint');
+    expect(spans.length).toBe(1);
+    expect(
+      cardTexts().filter((text) => text.includes(strings.fillSuggestionFingerprintUnavailable))
+        .length,
+    ).toBe(1);
+    expect(spans[0]?.textContent).toBe(`${strings.fillSuggestionFingerprintLabel} a1b2c3d4`);
+    expect(spans[0]?.getAttribute('translate')).toBe('no');
+    expect(spans[0]?.querySelector('.visually-hidden')?.textContent).toBe(
+      `${strings.fillSuggestionFingerprintLabel} `,
+    );
+    expect(useButton('app_filled')).toHaveTextContent(strings.fillSuggestionUse);
+  });
+
+  it('tells same-masked-URL suggestions apart and a pick still sends only the source name', async () => {
+    const user = userEvent.setup();
+    const harness = renderForm({
+      row: buildRow(),
+      suggestions: [
+        buildSuggestion({ name: 'app_one', fingerprint: 'a1b2c3d4' }),
+        buildSuggestion({ name: 'app_two', fingerprint: 'e5f6a7b8' }),
+      ],
+    });
+    await screen.findByText(HEADING);
+    const texts = Array.from(
+      document.querySelectorAll('.fill-form__suggestion .destinations__fingerprint'),
+      (span) => span.textContent,
+    );
+    expect(texts).toEqual([
+      `${strings.fillSuggestionFingerprintLabel} a1b2c3d4`,
+      `${strings.fillSuggestionFingerprintLabel} e5f6a7b8`,
+    ]);
+    await user.click(useButton('app_two'));
+    await waitFor(() => expect(harness.copyFrom).toHaveBeenCalledTimes(1));
+    expect(harness.copyFrom.mock.calls[0][0]).toBe('app_two');
+  });
+
+  it('shows one card per distinct URL with usage, and copies from the first enabled source', async () => {
+    const user = userEvent.setup();
+    const harness = renderForm({
+      row: buildRow(),
+      suggestions: [
+        buildSuggestion({ name: 'app_one', fingerprint: 'a1b2c3d4', enabled: false }),
+        buildSuggestion({ name: 'app_two', fingerprint: 'a1b2c3d4' }),
+        buildSuggestion({ name: 'app_three', fingerprint: 'e5f6a7b8' }),
+      ],
+      heartbeats: [
+        buildHeartbeat({ id: 2, name: 'weekly' }),
+        buildHeartbeat({
+          id: 3,
+          name: 'other',
+          destinations: [{ name: 'app_three', type: 'discord', enabled: true }],
+        }),
+      ],
+      routes: [buildRoute()],
+    });
+    await screen.findByText(HEADING);
+    const cards = cardTexts();
+    expect(cards.length).toBe(2);
+    const shared = cards.find((text) => text.includes('a1b2c3d4')) ?? '';
+    expect(shared.includes(strings.fillSuggestionCopiesFrom({ name: 'app_two' }))).toBe(true);
+    expect(shared.includes('app_one')).toBe(true);
+    expect(
+      shared.includes(
+        strings.fillSuggestionHeartbeatLabel({ appId: 'chores4irl', name: 'weekly' }),
+      ),
+    ).toBe(true);
+    expect(shared.includes('other')).toBe(false);
+    expect(
+      shared.includes(
+        strings.fillSuggestionRouteLabel({ appPattern: 'chores4irl', channelPattern: 'alerts' }),
+      ),
+    ).toBe(true);
+    const unshared = cards.find((text) => text.includes('e5f6a7b8')) ?? '';
+    expect(unshared.includes(strings.fillSuggestionNoRoutes)).toBe(true);
+    expect(document.body.textContent?.includes('/****')).toBe(false);
+    await user.click(useButton('app_two'));
+    await waitFor(() => expect(harness.copyFrom).toHaveBeenCalledTimes(1));
+    expect(harness.copyFrom.mock.calls[0][0]).toBe('app_two');
+  });
+
+  it('shows a count only for personal sharers whose same label collapsed', async () => {
+    renderForm({
+      row: buildRow(),
+      suggestions: [buildSuggestion({ name: 'app_one', fingerprint: 'a1b2c3d4' })],
+      destinations: [
+        buildRow({
+          name: 'app_one',
+          fingerprint: 'a1b2c3d4',
+          sharedWith: [
+            { name: 'Alerts', source: 'personal', enabled: true },
+            { name: 'Alerts', source: 'personal', enabled: true },
+            { name: 'Solo', source: 'personal', enabled: true },
+          ],
+        }),
+      ],
+    });
+    await screen.findByText(HEADING);
+    const items = Array.from(
+      document.querySelectorAll('.fill-form__suggestion-uses li'),
+      (item) => item.textContent ?? '',
+    );
+    const countText = strings.fillSuggestionSharerCount({ count: 2 });
+    expect(items.filter((text) => text.includes(countText)).length).toBe(1);
+    const singleText = strings.fillSuggestionSharerCount({ count: 1 });
+    expect(items.find((text) => text.includes('Alerts'))?.includes(countText)).toBe(true);
+    expect(items.find((text) => text.includes('Solo'))?.includes(singleText)).toBe(false);
+    expect(items.find((text) => text.includes('app_one'))?.includes(singleText)).toBe(false);
+  });
+
+  it('still renders every card when the heartbeat or route fetch fails', async () => {
+    renderForm({
+      row: buildRow(),
+      suggestions: [buildSuggestion({ name: 'app_one', fingerprint: 'a1b2c3d4' })],
+      fetchHeartbeats: () => Promise.reject(new Error('down')),
+      fetchRoutes: () => Promise.reject(new Error('down')),
+    });
+    await screen.findByText(HEADING);
+    expect(cardTexts().length).toBe(1);
+    expect(screen.getByText(strings.fillSuggestionHeartbeatsUnavailable)).toBeVisible();
+    expect(screen.getByText(strings.fillSuggestionRoutesUnavailable)).toBeVisible();
+    expect(screen.queryByText(strings.fillSuggestionsLoadError)).toBeNull();
+  });
+
+  it('keeps routes when only the heartbeat fetch fails', async () => {
+    renderForm({
+      row: buildRow(),
+      suggestions: [buildSuggestion({ name: 'app_one', fingerprint: 'a1b2c3d4' })],
+      fetchHeartbeats: () => Promise.reject(new Error('down')),
+      routes: [buildRoute()],
+    });
+    await screen.findByText(HEADING);
+    expect(screen.getByText(strings.fillSuggestionHeartbeatsUnavailable)).toBeVisible();
+    expect(screen.queryByText(strings.fillSuggestionRoutesUnavailable)).toBeNull();
+  });
+
+  it('shows the cards while the usage lists are still loading, then fills them in', async () => {
+    const pendingHeartbeats = defer<HeartbeatCheck[]>();
+    const pendingRoutes = defer<RouteSummary[]>();
+    renderForm({
+      row: buildRow(),
+      suggestions: [buildSuggestion({ name: 'app_one', fingerprint: 'a1b2c3d4' })],
+      fetchHeartbeats: () => pendingHeartbeats.promise,
+      fetchRoutes: () => pendingRoutes.promise,
+    });
+    await screen.findByText(HEADING);
+    expect(cardTexts().length).toBe(1);
+    expect(screen.getAllByText(strings.fillSuggestionUsageLoading).length).toBe(2);
+    expect(screen.queryByText(strings.fillSuggestionHeartbeatsUnavailable)).toBeNull();
+    await act(async () => {
+      pendingHeartbeats.resolve([buildHeartbeat({ id: 7, name: 'late' })]);
+      pendingRoutes.resolve([buildRoute()]);
+      await Promise.resolve();
+    });
+    await waitFor(() =>
+      expect(
+        cardTexts()[0]?.includes(
+          strings.fillSuggestionHeartbeatLabel({ appId: 'chores4irl', name: 'late' }),
+        ),
+      ).toBe(true),
+    );
+    expect(screen.queryByText(strings.fillSuggestionUsageLoading)).toBeNull();
+  });
+
+  it('keeps heartbeats when only the route fetch fails', async () => {
+    renderForm({
+      row: buildRow(),
+      suggestions: [buildSuggestion({ name: 'app_one', fingerprint: 'a1b2c3d4' })],
+      fetchRoutes: () => Promise.reject(new Error('down')),
+      heartbeats: [buildHeartbeat()],
+    });
+    await screen.findByText(HEADING);
+    expect(screen.getByText(strings.fillSuggestionRoutesUnavailable)).toBeVisible();
+    expect(screen.queryByText(strings.fillSuggestionHeartbeatsUnavailable)).toBeNull();
+    expect(screen.queryByText(strings.fillSuggestionsLoadError)).toBeNull();
+  });
+
+  it('Retry refetches suggestions, heartbeats and routes', async () => {
+    const user = userEvent.setup();
+    const answers: Promise<UrlSuggestion[]>[] = [failing('down')];
+    const harness = renderForm({
+      row: buildRow(),
+      fetchSuggestions: () => answers.shift() ?? Promise.resolve([]),
+    });
+    await user.click(await screen.findByRole('button', { name: strings.fillSuggestionsRetry }));
+    await waitFor(() => expect(harness.fetchSuggestions).toHaveBeenCalledTimes(2));
+    expect(harness.fetchHeartbeats).toHaveBeenCalledTimes(2);
+    expect(harness.fetchRoutes).toHaveBeenCalledTimes(2);
   });
 
   it('shows the signing-secret hint for a webhook row only', async () => {

@@ -206,6 +206,9 @@ services:
       # Bearer token the external watchdog Worker sends on POST /v1/watchdog/report, read from the
       # persistent file secret (written by the deploy pipeline). LOCKSTEP: docker-compose.yml.
       - DELIVERY_WATCHDOG_REPORT_TOKEN_FILE=/run/secrets/WATCHDOG_REPORT_TOKEN
+      # Key for the keyed fingerprint of destination URLs (admin list), read from the persistent file
+      # secret; serve refuses to start without it. LOCKSTEP: docker-compose.yml (dev value inline).
+      - DELIVERY_URL_FINGERPRINT_KEY_FILE=/run/secrets/URL_FINGERPRINT_KEY
       # Per-app cap on scheduled (deliver_at) messages; a new scheduled submit over it is a 429. The
       # default must equal the code default (message.DefaultMaxScheduledPerApp). LOCKSTEP: keep in
       # sync with docker-compose.yml.
@@ -243,6 +246,7 @@ services:
       - DELIVERY_MASTER_KEY_PREVIOUS
       - PROVISIONING_INTERNAL_CREDENTIAL
       - WATCHDOG_REPORT_TOKEN
+      - URL_FINGERPRINT_KEY
       - PERSON_SERVICE_ACCESS_CLIENT_ID
       - PERSON_SERVICE_ACCESS_CLIENT_SECRET
     depends_on:
@@ -296,3 +300,7 @@ secrets:
   # push; the deploy pipeline writes it from the WATCHDOG_REPORT_TOKEN GitHub secret.
   WATCHDOG_REPORT_TOKEN:
     file: ./secrets-persistent/WATCHDOG_REPORT_TOKEN
+  # Persistent: delivery-api reads it on every restart (serve fails fast without it); the deploy
+  # pipeline writes it from the URL_FINGERPRINT_KEY GitHub secret. Not backed up; regenerate freely.
+  URL_FINGERPRINT_KEY:
+    file: ./secrets-persistent/URL_FINGERPRINT_KEY

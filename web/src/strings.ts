@@ -49,6 +49,7 @@ interface ChannelWarningParams {
 }
 
 const broadcastAudience = 'ntfy · all app subscribers';
+const FILL_SUGGESTION_TITLE_SEPARATOR = ' · ';
 
 export const strings = {
   appTitle: '4IRL Notifications Admin',
@@ -548,12 +549,25 @@ export const strings = {
   destinationsEmpty: 'No destinations yet.',
   destinationsLoadError: 'Could not load destinations.',
   columnDestName: 'Name',
+  columnDestKind: 'Kind',
   columnDestType: 'Type',
   columnDestTarget: 'Target',
   columnDestStatus: 'Status',
+  columnDestLastChanged: 'Last changed',
   columnDestActions: 'Actions',
   destinationTypeLabels: { ntfy: 'ntfy', discord: 'Discord', webhook: 'Webhook' },
   destinationTarget: ({ topic }: { topic: string }): string => `topic: ${topic}`,
+  columnDestFingerprint: 'Fingerprint',
+  columnDestSharedWith: 'Shared with',
+  destinationTargetWithDetail: ({ type, detail }: { type: string; detail: string }): string =>
+    `${type} · ${detail}`,
+  destinationNotShared: 'Not shared',
+  destinationSharedUnavailable: 'Unavailable',
+  destinationNoUrl: 'No URL',
+  destinationSharedPersonal: 'personal',
+  destinationSharedDisabled: 'disabled',
+  destinationsFingerprintHint:
+    "A fingerprint is a short code for a destination's URL; destinations with the same code post to the same URL.",
   destinationEnabled: 'Enabled',
   destinationDisabled: 'Disabled',
   destinationDisabledNoReason: 'Disabled by an operator.',
@@ -707,7 +721,38 @@ export const strings = {
   fillSuggestionsLoadError: "Couldn't load saved URLs. You can still paste one above.",
   fillSuggestionsRetry: 'Retry',
   fillSuggestionUse: 'Use this URL',
-  fillSuggestionUseFor: ({ name }: { name: string }): string => `Use this URL, saved for ${name}`,
+  fillSuggestionFingerprintLabel: 'URL fingerprint',
+  fillSuggestionTitleSeparator: FILL_SUGGESTION_TITLE_SEPARATOR,
+  fillSuggestionCardTitle: ({
+    target,
+    fingerprint,
+  }: {
+    target: string;
+    fingerprint: string;
+  }): string => `${target}${FILL_SUGGESTION_TITLE_SEPARATOR}${fingerprint}`,
+  fillSuggestionFingerprintUnavailable: 'fingerprint unavailable',
+  fillSuggestionCopiesFrom: ({ name }: { name: string }): string => `Copies from ${name}`,
+  fillSuggestionUsedBy: 'Used by',
+  fillSuggestionSharerCount: ({ count }: { count: number }): string => `×${count}`,
+  fillSuggestionHeartbeats: 'Heartbeats',
+  fillSuggestionNoHeartbeats: 'No heartbeat checks',
+  fillSuggestionHeartbeatLabel: ({ appId, name }: { appId: string; name: string }): string =>
+    `${appId} · ${name}`,
+  fillSuggestionHeartbeatsUnavailable: 'Heartbeat usage unavailable',
+  fillSuggestionUsageLoading: 'Loading…',
+  fillSuggestionRoutes: 'Routes',
+  fillSuggestionNoRoutes: 'No routes',
+  fillSuggestionRouteLabel: ({
+    appPattern,
+    channelPattern,
+  }: {
+    appPattern: string;
+    channelPattern: string;
+  }): string => `${appPattern} / ${channelPattern}`,
+  fillSuggestionRoutesUnavailable: 'Route usage unavailable',
+  fillSuggestionSharingUnavailable: 'Personal sharing unavailable',
+  fillSuggestionUseGroupFor: ({ title, name }: { title: string; name: string }): string =>
+    `Use the URL ${title}, copied from ${name}`,
   fillSuggestionUnavailable: ({ name }: { name: string }): string =>
     `${name} can no longer be copied. Pick another or paste a URL.`,
   fillSuggestionsCount: ({ count }: { count: number }): string =>
@@ -722,6 +767,7 @@ export const strings = {
 
   // "Waiting for a URL" section and the delete confirmation's waiting-message count.
   waitingHeading: 'Waiting for a URL',
+  allDestinationsHeading: 'All destinations',
   waitingHint:
     'These destinations were declared by an app but have no URL yet. Messages for them are kept for 7 days, then marked failed. You can replay them once a URL is set.',
   waitingTableLabel: 'Destinations waiting for a URL',

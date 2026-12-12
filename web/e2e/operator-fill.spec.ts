@@ -5,9 +5,11 @@ import {
   destinationWire,
   expectDialogInViewport,
   expectTouchTarget,
+  heartbeatWire,
   mockDelivery,
   mockProvisioning,
   openRowMenu,
+  routeWire,
   rowKebab,
 } from './support/adminMocks';
 import type {
@@ -34,6 +36,7 @@ const MIN_SIGNING_SECRET = /^.{32,}$/;
 const DESTINATION_PATH = '/delivery/v1/admin/destinations';
 
 const SOURCE_DISABLED = 'app_off_source';
+const FILLED_FINGERPRINT = 'deadbeef';
 
 async function setup(
   page: Page,
@@ -70,6 +73,7 @@ async function setup(
         type: 'discord',
         kind: 'business',
         secrets: { webhook_url: 'https://discord.com/****' },
+        fingerprint: FILLED_FINGERPRINT,
         filled_by: 'app',
         ownerKind: 'app',
         ownerAppId: 'urls4irl',
@@ -83,8 +87,78 @@ async function setup(
 
 const SUGGESTIONS_HEADING = 'Or reuse a URL urls4irl already has';
 
-function useLabel(name: string): string {
-  return `Use this URL, saved for ${name}`;
+function useLabel(name: string): RegExp {
+  return new RegExp(`^Use the URL .*, copied from ${name}$`);
+}
+
+function cardsOf(dialog: Locator): Locator {
+  return dialog.locator('.fill-form__suggestion');
+}
+
+const SHARED_FINGERPRINT = 'a1b2c3d4';
+const SECOND_SHARED = 'app_shared_two';
+const THIRD_FINGERPRINT = '0f0f0f0f';
+const OTHER_URL_SOURCE = 'app_third';
+
+/** Two urls4irl Discord rows on one fingerprint plus a third on another, a heartbeat and a route. */
+function sharedSeed(): { extra: DestinationWire[]; seed: DeliveryMockSeed } {
+  return {
+    extra: [
+      destinationWire({
+        name: SECOND_SHARED,
+        type: 'discord',
+        kind: 'business',
+        secrets: { webhook_url: 'https://discord.com/****' },
+        fingerprint: SHARED_FINGERPRINT,
+        filled_by: 'app',
+        ownerKind: 'app',
+        ownerAppId: 'urls4irl',
+      }),
+      destinationWire({
+        name: OTHER_URL_SOURCE,
+        type: 'discord',
+        kind: 'business',
+        secrets: { webhook_url: 'https://discord.com/****' },
+        fingerprint: THIRD_FINGERPRINT,
+        filled_by: 'app',
+        ownerKind: 'app',
+        ownerAppId: 'urls4irl',
+      }),
+      destinationWire({
+        name: SOURCE_DISABLED,
+        type: 'discord',
+        kind: 'business',
+        enabled: false,
+        secrets: { webhook_url: 'https://discord.com/****' },
+        fingerprint: SHARED_FINGERPRINT,
+        shared_with: [
+          { name: SECOND_SHARED, source: 'destination', enabled: true },
+          { name: 'Ann laptop', source: 'personal', enabled: true },
+        ],
+        filled_by: 'app',
+        ownerKind: 'app',
+        ownerAppId: 'urls4irl',
+      }),
+    ],
+    seed: {
+      heartbeats: [
+        heartbeatWire({
+          id: 1,
+          appId: 'urls4irl',
+          name: 'nightly',
+          destinations: [{ name: SECOND_SHARED, type: 'discord', enabled: true }],
+        }),
+      ],
+      routes: [
+        routeWire({
+          id: 1,
+          appPattern: 'urls4irl',
+          channelPattern: 'deploys*',
+          destinations: [SECOND_SHARED],
+        }),
+      ],
+    },
+  };
 }
 
 async function openSetUrl({ page, name }: { page: Page; name: string }): Promise<Locator> {
@@ -176,7 +250,8 @@ test.describe('operator fill on desktop', () => {
     const mainTable = page.getByRole('group', { name: 'Destinations', exact: true });
     const tableRow = mainTable.getByRole('row', { name: new RegExp(`^${DISCORD}\\b`) });
     await expect(tableRow).toHaveCount(1);
-    await expect(tableRow).toContainText('Discord****Enabled');
+    await expect(tableRow).toContainText('Discord');
+    await expect(tableRow).not.toContainText('****');
     await expect(tableRow).not.toContainText('123/abc');
     await expect(tableRow).toContainText('Enabled');
     await expect(
@@ -243,6 +318,81 @@ test.describe('operator fill on desktop', () => {
     const deletes = methodRequests({ mock, method: 'DELETE' });
     expect(deletes).toHaveLength(1);
     expect(deletes[0].pathname).toBe(`${DESTINATION_PATH}/${WEBHOOK}`);
+    expect(mock.unmocked).toEqual([]);
+  });
+
+  test('the suggestion card shows the fingerprint and never a masked URL', async ({ page }) => {
+    const mock = await setup(page);
+    const dialog = await openSetUrl({ page, name: DISCORD });
+    const card = cardsOf(dialog);
+    await expect(card).toHaveCount(1);
+    await expect(card.locator('.destinations__fingerprint')).toContainText(FILLED_FINGERPRINT);
+    expect((await dialog.textContent()) ?? '').not.toContain('/****');
+    expect(mock.unmocked).toEqual([]);
+  });
+
+  test('one card per distinct URL lists destinations, personal sharers, heartbeats and routes', async ({
+    page,
+  }) => {
+    const { extra, seed } = sharedSeed();
+    const mock = await setup(page, { extra, seed });
+    const dialog = await openSetUrl({ page, name: DISCORD });
+    await expect(dialog.getByRole('heading', { name: SUGGESTIONS_HEADING })).toBeVisible();
+    await expect(cardsOf(dialog)).toHaveCount(3);
+    const shared = cardsOf(dialog).filter({ hasText: SHARED_FINGERPRINT });
+    await expect(shared).toHaveCount(1);
+    await expect(shared).toContainText(SECOND_SHARED);
+    await expect(shared).toContainText(SOURCE_DISABLED);
+    await expect(shared).toContainText('Ann laptop');
+    await expect(shared.getByText('personal', { exact: true })).toHaveCount(1);
+    await expect(shared).toContainText(`Copies from ${SECOND_SHARED}`);
+    await expect(shared).toContainText('urls4irl · nightly');
+    await expect(shared).toContainText('urls4irl / deploys*');
+    const other = cardsOf(dialog).filter({ hasText: THIRD_FINGERPRINT });
+    await expect(other).toContainText('No heartbeat checks');
+    await expect(other).toContainText('No routes');
+    expect((await dialog.textContent()) ?? '').not.toContain('/****');
+    await shared.getByRole('button', { name: useLabel(SECOND_SHARED) }).click();
+    await expect(dialog).toBeHidden();
+    const posts = methodRequests({ mock, method: 'POST' }).filter((request) =>
+      request.pathname.endsWith('/copy-url'),
+    );
+    expect(posts).toHaveLength(1);
+    expect(posts[0].body).toEqual({ source: SECOND_SHARED });
+    expect(mock.unmocked).toEqual([]);
+  });
+
+  test('a failed heartbeat or route list keeps every card with an unavailable note', async ({
+    page,
+  }) => {
+    const { extra, seed } = sharedSeed();
+    const mock = await setup(page, {
+      extra,
+      seed: { ...seed, heartbeatsListError: { status: 500, message: 'boom' } },
+    });
+    const dialog = await openSetUrl({ page, name: DISCORD });
+    await expect(cardsOf(dialog)).toHaveCount(3);
+    await expect(dialog.getByText('Heartbeat usage unavailable')).toHaveCount(3);
+    await expect(cardsOf(dialog).filter({ hasText: SHARED_FINGERPRINT })).toContainText(
+      'urls4irl / deploys*',
+    );
+    expect(mock.unmocked).toEqual([]);
+  });
+
+  test('a failed route list keeps every card, and its heartbeat list still shows', async ({
+    page,
+  }) => {
+    const { extra, seed } = sharedSeed();
+    const mock = await setup(page, {
+      extra,
+      seed: { ...seed, routesListError: { status: 500, message: 'boom' } },
+    });
+    const dialog = await openSetUrl({ page, name: DISCORD });
+    await expect(cardsOf(dialog)).toHaveCount(3);
+    await expect(dialog.getByText('Route usage unavailable')).toHaveCount(3);
+    await expect(cardsOf(dialog).filter({ hasText: SHARED_FINGERPRINT })).toContainText(
+      'urls4irl · nightly',
+    );
     expect(mock.unmocked).toEqual([]);
   });
 
@@ -368,10 +518,8 @@ test.describe('operator fill on desktop', () => {
       ],
     });
     const dialog = await openSetUrl({ page, name: DISCORD });
-    const disabledItem = dialog.getByRole('listitem').filter({ hasText: SOURCE_DISABLED });
-    const enabledItem = dialog
-      .getByRole('listitem')
-      .filter({ hasText: FILLED, hasNotText: SOURCE_DISABLED });
+    const disabledItem = cardsOf(dialog).filter({ hasText: SOURCE_DISABLED });
+    const enabledItem = cardsOf(dialog).filter({ hasText: FILLED, hasNotText: SOURCE_DISABLED });
     await expect(disabledItem).toHaveCount(1);
     await expect(enabledItem).toHaveCount(1);
     await expect(disabledItem.getByText('Disabled', { exact: true })).toHaveCount(1);
@@ -418,6 +566,49 @@ test.describe('operator fill at 420px', () => {
     expect(mock.unmocked).toEqual([]);
   });
 
+  for (const width of [420, 390]) {
+    test(`the suggestion shows its fingerprint inside the dialog at ${width}px`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await expectSuggestionFingerprintInside(page);
+    });
+  }
+
+  async function expectSuggestionFingerprintInside(page: Page): Promise<void> {
+    const { extra, seed } = sharedSeed();
+    const mock = await setup(page, { extra, seed });
+    const menu = await openRowMenu({ page, row: `${DISCORD} (waiting for a URL)` });
+    await menu.getByRole('menuitem', { name: `Set URL for ${DISCORD}`, exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: `Set URL for ${DISCORD}`, exact: true });
+    await expect(cardsOf(dialog)).toHaveCount(3);
+    const parts = [
+      '.fill-form__suggestion-name',
+      '.fill-form__suggestion-uses',
+      '.fill-form__suggestion-heartbeats',
+      '.fill-form__suggestion-routes',
+      '.destination-form__button',
+    ];
+    const shared = cardsOf(dialog).filter({ hasText: SHARED_FINGERPRINT });
+    for (const selector of parts) {
+      const inside = await shared.locator(selector).evaluate((element) => {
+        const box = element.getBoundingClientRect();
+        const card = (
+          element.closest('.fill-form__suggestion') as HTMLElement
+        ).getBoundingClientRect();
+        return (
+          box.right <= card.right + 1 && box.left >= card.left - 1 && box.right <= window.innerWidth
+        );
+      });
+      expect(inside, selector).toBe(true);
+    }
+    const noSideways = await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    );
+    expect(noSideways).toBe(true);
+    expect(mock.unmocked).toEqual([]);
+  }
+
   test('the Use this URL button is full width with a 44px target and the dialog fits', async ({
     page,
   }) => {
@@ -430,7 +621,7 @@ test.describe('operator fill at 420px', () => {
     const use = dialog.getByRole('button', { name: useLabel(FILLED), exact: true });
     await expect(use).toBeVisible();
     await expectTouchTarget(use);
-    const item = dialog.getByRole('listitem').filter({ hasText: FILLED });
+    const item = cardsOf(dialog).filter({ hasText: FILLED });
     const useBox = await use.boundingBox();
     // The row's content width (inside its padding): the full-width button fills exactly that.
     const contentWidth = await item.evaluate((element) => {

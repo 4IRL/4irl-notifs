@@ -676,6 +676,9 @@ export function DestinationsSection({
           {strings.addDestinationAction}
         </button>
       </div>
+      <p id="destinations-fingerprint-hint" className="destinations__fingerprint-hint">
+        {strings.destinationsFingerprintHint}
+      </p>
       {adding && (
         <AddDestinationForm
           onAdd={handleAdd}
@@ -709,22 +712,26 @@ export function DestinationsSection({
         />
       )}
       {!loading && destinations.length > 0 && (
-        <DestinationsTable
-          destinations={destinations}
-          editingName={editingName}
-          isBusy={isBusy}
-          rowErrors={rowErrors}
-          testResults={testResults}
-          reveals={reveals}
-          now={now}
-          registerControl={registerControl}
-          onEdit={openEditor}
-          onFillUrl={openFill}
-          onSendTest={handleSendTest}
-          onSetEnabled={handleSetEnabled}
-          onDelete={(name) => handleDelete({ name, origin: 'table' })}
-          onDismissReveal={dismissReveal}
-        />
+        <>
+          <h2>{strings.allDestinationsHeading}</h2>
+          <DestinationsTable
+            destinations={destinations}
+            editingName={editingName}
+            isBusy={isBusy}
+            rowErrors={rowErrors}
+            testResults={testResults}
+            reveals={reveals}
+            now={now}
+            registerControl={registerControl}
+            onEdit={openEditor}
+            onFillUrl={openFill}
+            onSendTest={handleSendTest}
+            onSetEnabled={handleSetEnabled}
+            onDelete={(name) => handleDelete({ name, origin: 'table' })}
+            onDismissReveal={dismissReveal}
+            stale={error !== null}
+          />
+        </>
       )}
       <EditModal
         open={editingName !== null}
@@ -813,6 +820,10 @@ export function DestinationsSection({
               fetchLatest={() => client.getDestination({ name: fillSnapshot.name })}
               save={(secrets) => client.updateDestination({ name: fillSnapshot.name, secrets })}
               fetchSuggestions={() => client.listUrlSuggestions({ name: fillSnapshot.name })}
+              fetchHeartbeats={() => client.listHeartbeats()}
+              fetchRoutes={() => client.listRoutes()}
+              destinations={destinations}
+              destinationsStale={error !== null}
               copyFrom={(source) => client.copyDestinationUrl({ name: fillSnapshot.name, source })}
               onStale={() => {
                 reload().catch(() => undefined);

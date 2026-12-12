@@ -228,4 +228,10 @@
     inset-inline-start: auto;
     z-index: 2;
   }
+
+  /* On a narrow screen the table always overflows its wrapper, and a 100% fill column then
+     stretches towards the wrapper's width instead of sizing to its content. */
+  .admin-table .admin-table__fill {
+    width: auto;
+  }
 }

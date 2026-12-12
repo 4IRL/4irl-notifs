@@ -207,6 +207,31 @@ func TestAdminListCapsUnfilteredButNotPersonFiltered(testInstance *testing.T) {
 	}
 }
 
+func TestListAllForURLMatchingIsUncapped(testInstance *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), storeTestBudget)
+	defer cancel()
+	_, pool, _ := newTestStore(ctx, testInstance)
+
+	// Placeholder sealed bytes are fine: the store does not decrypt.
+	const rowCount = AdminListLimit + 5
+	if _, execErr := pool.Exec(ctx,
+		`INSERT INTO personal_destinations (person_hash, registered_by_app_id, label, type, config, sealed_secrets)
+SELECT $1, 'urls4irl', 'bulk' || n, 'discord', '{}'::jsonb, '\x00'::bytea FROM generate_series(1, $2::int) AS n`,
+		personOne, rowCount); execErr != nil {
+		testInstance.Fatalf("bulk insert: %v", execErr)
+	}
+	store := NewPGStore(pool, nil)
+	all, listErr := store.ListAllForURLMatching(ctx)
+	if listErr != nil || len(all) != rowCount {
+		testInstance.Fatalf("ListAllForURLMatching = (%d rows, %v), want %d rows", len(all), listErr, rowCount)
+	}
+	for _, row := range all {
+		if row.Label == "" || row.Type != TypeDiscord || !row.Enabled || len(row.SealedSecrets) == 0 || row.PersonHash != "" {
+			testInstance.Fatalf("row %d = %+v, want only id, label, type, sealed secrets and enabled set", row.ID, row)
+		}
+	}
+}
+
 func TestConcurrentCreatesNeverExceedThePersonCap(testInstance *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), storeTestBudget)
 	defer cancel()
