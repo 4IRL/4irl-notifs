@@ -262,21 +262,28 @@ test.describe('watchdog card names on desktop', () => {
     expect(Math.abs(mappedHeight - rawHeight)).toBeLessThanOrEqual(1);
   });
 
-  test('names arriving do not change the probe-4 row height', async ({ page, context }) => {
-    await setup({ page, seed: namedSeed({ heartbeatsListStatus: 500 }) });
-    await gotoAfterFailedHeartbeats(page);
+  test('names arriving do not change the probe-4 row height', async ({ page }) => {
+    await setup({ page, seed: namedSeed({}) });
+    let releaseHeartbeats: () => void = () => undefined;
+    const heartbeatsGate = new Promise<void>((resolve) => {
+      releaseHeartbeats = resolve;
+    });
+    // Registered after the mock, so it runs first and holds the list until released.
+    await page.route(`**${HEARTBEATS_PATH}`, async (route) => {
+      await heartbeatsGate;
+      await route.fallback();
+    });
+
+    await page.goto('/#overview');
     await expect(card(page).getByRole('status')).toHaveText('Reporting');
     await expect(targetRow({ page, index: 1 }).locator('dt')).toHaveText('probe-4');
     const rawHeight = await rowHeight({ page, index: 1 });
 
-    const namedPage = await context.newPage();
-    await namedPage.setViewportSize({ width: 1280, height: 900 });
-    await setup({ page: namedPage, seed: namedSeed({}) });
-    await namedPage.goto('/#overview');
-    await expect(
-      targetRow({ page: namedPage, index: 1 }).locator('dt .watchdog-card__name'),
-    ).toHaveText('urls4irl / nightly_backup');
-    const namedHeight = await rowHeight({ page: namedPage, index: 1 });
+    releaseHeartbeats();
+    await expect(targetRow({ page, index: 1 }).locator('dt .watchdog-card__name')).toHaveText(
+      'urls4irl / nightly_backup',
+    );
+    const namedHeight = await rowHeight({ page, index: 1 });
 
     expect(Math.abs(namedHeight - rawHeight)).toBeLessThanOrEqual(1);
   });

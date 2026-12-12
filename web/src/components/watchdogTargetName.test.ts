@@ -66,6 +66,22 @@ describe('watchdogTargetDisplay', () => {
     expect(display.primary).toBe('discord / cron');
   });
 
+  it('keeps a mapped "app / " label for a check with an empty name', () => {
+    const display = watchdogTargetDisplay({
+      targetId: 'probe-30',
+      checksByTarget: checksByTargetId([makeCheck({ id: 30, appId: 'urls4irl', name: '' })]),
+    });
+    expect(display).toEqual({ mapped: true, primary: 'urls4irl / ', secondary: 'probe-30' });
+  });
+
+  it('keeps a mapped " / name" label for a check with an empty app id', () => {
+    const display = watchdogTargetDisplay({
+      targetId: 'probe-31',
+      checksByTarget: checksByTargetId([makeCheck({ id: 31, appId: '', name: 'cron' })]),
+    });
+    expect(display).toEqual({ mapped: true, primary: ' / cron', secondary: 'probe-31' });
+  });
+
   it.each([
     ['delivery-api'],
     ['provisioning-api'],
