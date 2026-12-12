@@ -79,6 +79,8 @@ export interface DeliveryMockSeed {
   watchdog?: Json;
   /** When set, the watchdog route answers this status with an `{error}` body. */
   watchdogStatus?: number;
+  /** When set, GET /v1/admin/heartbeats answers this status with an `{error}` body. */
+  heartbeatsListStatus?: number;
 }
 
 /** One target of the watchdog report, as the admin route returns it. */
@@ -1448,6 +1450,14 @@ export async function mockDelivery(
       return;
     }
     if (method === 'GET' && pathname === '/delivery/v1/admin/heartbeats') {
+      if (seed.heartbeatsListStatus !== undefined) {
+        await reply({
+          route,
+          status: seed.heartbeatsListStatus,
+          body: { error: 'heartbeats unavailable' },
+        });
+        return;
+      }
       await reply({ route, body: { checks: heartbeats } });
       return;
     }
