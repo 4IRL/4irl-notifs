@@ -22,6 +22,15 @@
 
 /* The table layout (nowrap cells, scroll wrapper, pinned titles and first column) is
    shared: see adminTable.css. */
+
+/* Eight one-line columns need tighter side padding than the shared 1rem to fit 1280px without
+   sideways scroll: with a wide fallback font (DejaVu Sans, as on the CI runner) the 1rem table
+   was 45px too wide. The kebab and reveal cells keep their own zero padding. */
+.destinations__table th:not(.admin-table__kebab),
+.destinations__table td:not(.admin-table__kebab, .destinations__reveal-cell) {
+  padding-inline: var(--space-2);
+}
+
 .destinations__name,
 .destinations__target {
   font-family: var(--mono);
