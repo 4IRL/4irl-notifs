@@ -14,6 +14,8 @@ backup runs.
 - Not in: anything under `/home/4irl-notifs/secrets-persistent/`. In particular `DELIVERY_MASTER_KEY` and
   `DELIVERY_MASTER_KEY_PREVIOUS` are deliberately kept out of R2. The dump holds sealed secrets (destination
   credentials, app publisher tokens, probe Access credentials) that only open with that key.
+- `URL_FINGERPRINT_KEY` (also under `secrets-persistent/`) is not backed up either, and a restore does not need it:
+  it only keys the display fingerprints, so regenerate it freely (the deploy rewrites it from the GitHub secret).
 - **A restore needs the master key from Infisical** (the same value as the `DELIVERY_MASTER_KEY` GitHub secret). Without
   it the restored rows cannot be opened.
 - Not in: `backup.env` itself, the `ntfy-cache` volume, and the `NOTIFS_OPS_DELIVERY_KEY` file (a fresh one is minted by

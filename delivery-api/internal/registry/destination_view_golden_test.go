@@ -8,9 +8,14 @@ import (
 	"time"
 )
 
-// adminGolden is the operator wire form of an app golden: the same bytes plus the two operator-only keys.
-func adminGolden(appGolden string, waitingCount int, oldestWaitingAt string) string {
-	suffix := `,"waiting_count":` + string(rune('0'+waitingCount)) + `,"oldest_waiting_at":` + oldestWaitingAt + `}`
+// goldenDiscordFingerprint is the fingerprint of testDiscordURL under testFingerprintKeyHex.
+const goldenDiscordFingerprint = `"052467e1"`
+
+// adminGolden is the operator wire form of an app golden: the same bytes plus the operator-only keys.
+// fingerprint is the JSON literal of the fingerprint key; shared_with is always null on a single-row view.
+func adminGolden(appGolden string, waitingCount int, oldestWaitingAt, fingerprint string) string {
+	suffix := `,"waiting_count":` + string(rune('0'+waitingCount)) + `,"oldest_waiting_at":` + oldestWaitingAt +
+		`,"fingerprint":` + fingerprint + `,"shared_with":null}`
 	return strings.TrimSuffix(appGolden, "}") + suffix
 }
 
@@ -81,14 +86,15 @@ func TestDestinationViewGoldenJSON(testInstance *testing.T) {
 	fixture.store.destinations["gone_hook"] = goneRow
 
 	cases := []struct {
-		name  string
-		want  string
-		state string
+		name        string
+		want        string
+		state       string
+		fingerprint string
 	}{
-		{"active_hook", goldenActiveAppWebhook, StateActive},
-		{"pending_hook", goldenPendingBusinessWebhook, StatePending},
-		{"off_pending_hook", goldenDisabledPendingWebhook, StateDisabled},
-		{"gone_hook", goldenSystemDisabledWebhook, StateDisabled},
+		{"active_hook", goldenActiveAppWebhook, StateActive, goldenDiscordFingerprint},
+		{"pending_hook", goldenPendingBusinessWebhook, StatePending, "null"},
+		{"off_pending_hook", goldenDisabledPendingWebhook, StateDisabled, "null"},
+		{"gone_hook", goldenSystemDisabledWebhook, StateDisabled, goldenDiscordFingerprint},
 	}
 	for _, testCase := range cases {
 		view, err := fixture.service.GetDestination(ctx, testCase.name)
@@ -107,7 +113,7 @@ func TestDestinationViewGoldenJSON(testInstance *testing.T) {
 		if adminMarshalErr != nil {
 			testInstance.Fatalf("marshal admin %s: %v", testCase.name, adminMarshalErr)
 		}
-		if wantAdmin := adminGolden(testCase.want, 0, "null"); string(adminEncoded) != wantAdmin {
+		if wantAdmin := adminGolden(testCase.want, 0, "null", testCase.fingerprint); string(adminEncoded) != wantAdmin {
 			testInstance.Errorf("%s admin JSON =\n%s\nwant\n%s", testCase.name, adminEncoded, wantAdmin)
 		}
 		if view.State != testCase.state || view.Enabled != (view.State != StateDisabled) {
@@ -146,7 +152,8 @@ func TestAppDestinationViewCarriesNoWaitingKeys(testInstance *testing.T) {
 		if marshalErr != nil {
 			testInstance.Fatalf("marshal %s: %v", label, marshalErr)
 		}
-		if strings.Contains(string(encoded), "waiting_count") || strings.Contains(string(encoded), "oldest_waiting_at") {
+		if strings.Contains(string(encoded), "waiting_count") || strings.Contains(string(encoded), "oldest_waiting_at") ||
+			strings.Contains(string(encoded), "fingerprint") || strings.Contains(string(encoded), "shared_with") {
 			testInstance.Errorf("app %s JSON carries an operator-only key: %s", label, encoded)
 		}
 	}
@@ -169,7 +176,7 @@ func TestAdminDestinationViewShowsParkedSummary(testInstance *testing.T) {
 	if marshalErr != nil {
 		testInstance.Fatalf("marshal: %v", marshalErr)
 	}
-	if !strings.HasSuffix(string(encoded), `,"waiting_count":2,"oldest_waiting_at":"2026-11-20T01:02:03Z"}`) {
+	if !strings.HasSuffix(string(encoded), `,"waiting_count":2,"oldest_waiting_at":"2026-11-20T01:02:03Z","fingerprint":`+goldenDiscordFingerprint+`,"shared_with":null}`) {
 		testInstance.Errorf("waiting view JSON = %s", encoded)
 	}
 	idle, idleErr := fixture.service.GetDestination(ctx, "idle_hook")
@@ -180,7 +187,7 @@ func TestAdminDestinationViewShowsParkedSummary(testInstance *testing.T) {
 	if idleMarshalErr != nil {
 		testInstance.Fatalf("marshal idle: %v", idleMarshalErr)
 	}
-	if !strings.HasSuffix(string(idleEncoded), `,"waiting_count":0,"oldest_waiting_at":null}`) {
+	if !strings.HasSuffix(string(idleEncoded), `,"waiting_count":0,"oldest_waiting_at":null,"fingerprint":`+goldenDiscordFingerprint+`,"shared_with":null}`) {
 		testInstance.Errorf("idle view JSON = %s", idleEncoded)
 	}
 }

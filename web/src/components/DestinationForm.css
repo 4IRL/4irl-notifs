@@ -218,12 +218,49 @@
   padding-top: var(--space-3);
 }
 
-.fill-form__suggestions ul {
+.fill-form__suggestions > ul {
   list-style: none;
   margin: var(--space-2) 0 0;
   padding: 0;
   display: grid;
   gap: var(--space-2);
+}
+
+.fill-form__suggestion-section {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.fill-form__suggestion-label {
+  font-size: 0.75rem;
+  color: var(--text);
+}
+
+.fill-form__suggestion-uses,
+.fill-form__suggestion-heartbeats,
+.fill-form__suggestion-routes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+
+/* overflow-wrap: anywhere is safe here (unlike the nowrap table chips): these lists wrap inside the dialog. */
+.fill-form__suggestion-uses li,
+.fill-form__suggestion-heartbeats li,
+.fill-form__suggestion-routes li {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .fill-form__suggestion {
@@ -240,8 +277,8 @@
 
 .fill-form__suggestion-text {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+  flex-direction: column;
+  align-items: flex-start;
   gap: var(--space-2);
   min-width: 0;
   overflow-wrap: anywhere;
@@ -249,11 +286,6 @@
 
 .fill-form__suggestion-name {
   font-weight: 600;
-}
-
-.fill-form__suggestion-url {
-  font-family: var(--mono);
-  overflow-wrap: anywhere;
 }
 
 .fill-form__suggestions-area .destination-form__button:focus-visible,

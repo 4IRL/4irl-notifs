@@ -22,6 +22,15 @@
 
 /* The table layout (nowrap cells, scroll wrapper, pinned titles and first column) is
    shared: see adminTable.css. */
+
+/* Eight one-line columns need tighter side padding than the shared 1rem to fit 1280px without
+   sideways scroll: with a wide fallback font (DejaVu Sans, as on the CI runner) the 1rem table
+   was 45px too wide. The kebab and reveal cells keep their own zero padding. */
+.destinations__table th:not(.admin-table__kebab),
+.destinations__table td:not(.admin-table__kebab, .destinations__reveal-cell) {
+  padding-inline: var(--space-2);
+}
+
 .destinations__name,
 .destinations__target {
   font-family: var(--mono);
@@ -107,12 +116,76 @@
 }
 
 /* The result reads under the row's state (the actions live in the kebab): a long reason wraps
-   inside a capped width instead of widening the nowrap table. The cap leaves room for the Kind
-   column so a long result still fits a 1280px viewport without sideways scrolling. */
+   inside a capped width instead of widening the nowrap table. The cap leaves room for the Kind,
+   Target, Fingerprint and Shared with columns so a long result still fits a 1280px viewport
+   without sideways scrolling. The 14rem cap is tuned so the 1280px e2e (actionsFitViolations in
+   web/e2e/admin.spec.ts) has no sideways scroll with the Fingerprint and Shared with columns
+   added.
+
+   No column takes the spare width (Target used to be the `admin-table__fill` column, which left a
+   wide empty gap before Fingerprint and gave the other columns no more than their content), so
+   at 1280px every column, the Status pill included, keeps its content width left of the pinned
+   row menu. */
 .admin-table td .destinations__result {
-  max-width: 20rem;
+  max-width: 14rem;
   white-space: normal;
   overflow-wrap: anywhere;
+}
+
+/* The screen-reader-only reason sits in an absolutely positioned span; anchoring it to the cell
+   keeps it inside the scroll wrapper instead of at a far-right static position that widens the
+   page. */
+.destinations__dash {
+  position: relative;
+}
+
+.destinations__fingerprint-hint {
+  margin: 0 0 var(--space-2);
+  font-size: 0.8125rem;
+  color: var(--text);
+}
+
+/* Shared with: a wrapping row of chips; the cap sits on the inner list, not the nowrap td. */
+.admin-table td .destinations__shared-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  max-width: 20rem;
+  /* Wide enough for a ~12-character name plus the "personal" pill on one line. */
+  min-width: 11rem;
+  white-space: normal;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+/* Break-word (not anywhere) keeps the name's min-content width, so short names never split. */
+.destinations__shared-name {
+  overflow-wrap: break-word;
+  word-break: normal;
+  min-width: 0;
+}
+
+.destinations__shared-item {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  max-width: 100%;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  font-family: var(--mono);
+  font-size: 0.75rem;
+  color: var(--text-h);
+  white-space: normal;
+}
+
+.destinations__shared-item .destinations__pill {
+  font-family: var(--sans);
+  font-size: 0.6875rem;
+  padding: 0 0.4rem;
 }
 
 .destinations__row-error {

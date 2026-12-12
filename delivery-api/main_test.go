@@ -35,7 +35,12 @@ const resultTimeout = 2 * time.Second
 // newTestLogger returns a logger that discards everything, keeping test
 // output clean.
 func newTestLogger() *slog.Logger {
-	return slog.New(slog.NewTextHandler(io.Discard, nil))
+	return newTestLoggerTo(io.Discard)
+}
+
+// newTestLoggerTo returns a logger that writes to the given writer.
+func newTestLoggerTo(writer io.Writer) *slog.Logger {
+	return slog.New(slog.NewTextHandler(writer, nil))
 }
 
 // newTestClient returns an HTTP client that never reuses connections, so a
@@ -132,6 +137,109 @@ func setDatabaseEnv(testInstance *testing.T) {
 	testInstance.Setenv("DELIVERY_DB_NAME", "delivery")
 	testInstance.Setenv("DELIVERY_DB_PASSWORD", "test-password")
 	testInstance.Setenv("DELIVERY_DB_PASSWORD_FILE", "")
+	// Every serve fixture needs a valid fingerprint key; tests of the key itself override these.
+	testInstance.Setenv("DELIVERY_URL_FINGERPRINT_KEY", testFingerprintKey)
+	testInstance.Setenv("DELIVERY_URL_FINGERPRINT_KEY_FILE", "")
+}
+
+// testFingerprintKey differs from the strings.Repeat("ab", 32) master key the serve fixtures use.
+var testFingerprintKey = strings.Repeat("cd", 32)
+
+// TestRunServeFailsFastOnTheFingerprintKey verifies serve rejects a missing,
+// malformed or master-key-equal fingerprint key before binding, never echoing it.
+func TestRunServeFailsFastOnTheFingerprintKey(testInstance *testing.T) {
+	masterKey := strings.Repeat("ab", 32)
+	previousKey := strings.Repeat("ef", 32)
+	testCases := []struct {
+		name        string
+		keyValue    string
+		wantMessage string
+	}{
+		{name: "missing", keyValue: "", wantMessage: "DELIVERY_URL_FINGERPRINT_KEY is required"},
+		{name: "63 chars", keyValue: testFingerprintKey[:63], wantMessage: "must be 64 lowercase hex characters"},
+		{name: "uppercase", keyValue: strings.ToUpper(strings.Repeat("cd", 32)), wantMessage: "must be 64 lowercase hex characters"},
+		{name: "equals master", keyValue: masterKey, wantMessage: "must differ from the master keys"},
+		{name: "equals previous master", keyValue: previousKey, wantMessage: "must differ from the master keys"},
+	}
+	for _, testCase := range testCases {
+		testInstance.Run(testCase.name, func(subTest *testing.T) {
+			setDatabaseEnv(subTest)
+			subTest.Setenv("DELIVERY_MASTER_KEY", masterKey)
+			subTest.Setenv("DELIVERY_MASTER_KEY_FILE", "")
+			subTest.Setenv("DELIVERY_MASTER_KEY_PREVIOUS", previousKey)
+			subTest.Setenv("DELIVERY_MASTER_KEY_PREVIOUS_FILE", "")
+			subTest.Setenv("DELIVERY_URL_FINGERPRINT_KEY", testCase.keyValue)
+			address := reserveFreeAddress(subTest)
+			subTest.Setenv("LISTEN_ADDRESS", address)
+
+			ctx, cancel := context.WithTimeout(context.Background(), resultTimeout)
+			defer cancel()
+			var logOutput bytes.Buffer
+			err := run(ctx, newTestLoggerTo(&logOutput), nil)
+
+			if err == nil {
+				subTest.Fatal("run returned nil, want an error")
+			}
+			if testCase.keyValue != "" && strings.Contains(logOutput.String(), testCase.keyValue) {
+				subTest.Fatal("logger output must not contain the key value")
+			}
+			if !strings.Contains(err.Error(), testCase.wantMessage) {
+				subTest.Fatalf("run error = %q, want it to contain %q", err, testCase.wantMessage)
+			}
+			if testCase.keyValue != "" && strings.Contains(err.Error(), testCase.keyValue) {
+				subTest.Fatalf("run error = %q, must not contain the key value", err)
+			}
+			connection, dialErr := net.Dial("tcp", address)
+			if dialErr == nil {
+				_ = connection.Close()
+				subTest.Fatalf("dial %s succeeded, want connection refused", address)
+			}
+		})
+	}
+}
+
+// TestRunServeReadsTheFingerprintKeyFromFile verifies the _FILE indirection.
+func TestRunServeReadsTheFingerprintKeyFromFile(testInstance *testing.T) {
+	setDatabaseEnv(testInstance)
+	keyPath := filepath.Join(testInstance.TempDir(), "fingerprint-key")
+	if writeErr := os.WriteFile(keyPath, []byte(testFingerprintKey+"\n"), 0o600); writeErr != nil {
+		testInstance.Fatalf("write key file: %v", writeErr)
+	}
+	testInstance.Setenv("DELIVERY_MASTER_KEY", strings.Repeat("ab", 32))
+	testInstance.Setenv("DELIVERY_MASTER_KEY_FILE", "")
+	testInstance.Setenv("DELIVERY_URL_FINGERPRINT_KEY", "")
+	testInstance.Setenv("DELIVERY_URL_FINGERPRINT_KEY_FILE", keyPath)
+
+	occupied, occupyErr := net.Listen("tcp", "127.0.0.1:0")
+	if occupyErr != nil {
+		testInstance.Fatalf("occupy port: %v", occupyErr)
+	}
+	defer func() { _ = occupied.Close() }()
+	testInstance.Setenv("LISTEN_ADDRESS", occupied.Addr().String())
+
+	ctx, cancel := context.WithTimeout(context.Background(), resultTimeout)
+	defer cancel()
+	err := run(ctx, newTestLogger(), nil)
+
+	if err == nil || strings.Contains(err.Error(), "FINGERPRINT") {
+		testInstance.Fatalf("run error = %v, want the key file accepted", err)
+	}
+	if !strings.Contains(err.Error(), "listen on") {
+		testInstance.Fatalf("run error = %q, want it to contain %q", err, "listen on")
+	}
+}
+
+// TestLocalComposeSetsADevFingerprintKeyDifferentFromTheMasterKey pins the local stack.
+func TestLocalComposeSetsADevFingerprintKeyDifferentFromTheMasterKey(testInstance *testing.T) {
+	deliveryLines := composeServiceLines(testInstance, "docker-compose.yml", "delivery-api")
+	fingerprintValue, present := composeEnvValue(deliveryLines, "DELIVERY_URL_FINGERPRINT_KEY")
+	if !present || !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(fingerprintValue) {
+		testInstance.Fatalf("docker-compose.yml delivery-api: DELIVERY_URL_FINGERPRINT_KEY = %q (present=%v), want 64 lowercase hex", fingerprintValue, present)
+	}
+	masterValue, _ := composeEnvValue(deliveryLines, "DELIVERY_MASTER_KEY")
+	if fingerprintValue == masterValue {
+		testInstance.Error("docker-compose.yml delivery-api: the dev fingerprint key equals the dev master key")
+	}
 }
 
 // reserveFreeAddress returns a loopback address that was free a moment ago and
@@ -1017,6 +1125,10 @@ const devInternalCredential = "fedcba98765432100123456789abcdeffedcba98765432100
 // pasted into a workflow still fails the literal check.
 const devWatchdogReportToken = "0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9"
 
+// devURLFingerprintKey is the public, dev-only URL fingerprint key the local compose file carries
+// (prod-deploy.yml rejects it; it differs from the dev master key).
+const devURLFingerprintKey = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+
 // composeServiceLines returns the non-comment lines of one service block in a compose file, each
 // trimmed with any trailing " #" comment removed, so a commented-out line never satisfies a check.
 func composeServiceLines(testInstance *testing.T, composeFile string, service string) []string {
@@ -1428,7 +1540,7 @@ func TestProdDeployWorkflowValidatesTheInternalCredentialFirst(testInstance *tes
 	hexLiteral := regexp.MustCompile(`[0-9a-f]{64}`)
 	for name, contents := range map[string]string{"prod-deploy.yml": deploy, "prod-build-and-deploy.yml": string(buildContents)} {
 		for _, literal := range hexLiteral.FindAllString(contents, -1) {
-			if literal != devInternalCredential && literal != devWatchdogReportToken {
+			if literal != devInternalCredential && literal != devWatchdogReportToken && literal != devURLFingerprintKey {
 				testInstance.Errorf("%s contains a 64-hex literal that is not a public dev value", name)
 			}
 		}
@@ -1470,6 +1582,44 @@ func TestProdComposeMountsThePreviousMasterKeySecret(testInstance *testing.T) {
 	plainValue := regexp.MustCompile(`(?m)(^|[\s"'-])DELIVERY_MASTER_KEY_PREVIOUS[ \t]*[=:][ \t]*[^\s/]`)
 	if plainValue.Match(contents) {
 		testInstance.Error("docker-compose.prod.yml sets a plain DELIVERY_MASTER_KEY_PREVIOUS value; production reads only the _FILE secret")
+	}
+}
+
+// TestProdComposeMountsTheURLFingerprintKeySecret pins production: delivery-api reads the URL
+// fingerprint key only through a _FILE secret mapped to the persistent directory, never a plain
+// value, and delivery-migrate carries no fingerprint key.
+func TestProdComposeMountsTheURLFingerprintKeySecret(testInstance *testing.T) {
+	const secretPath = "/run/secrets/URL_FINGERPRINT_KEY"
+	deliveryLines := composeServiceLines(testInstance, "docker-compose.prod.yml", "delivery-api")
+	migrateLines := composeServiceLines(testInstance, "docker-compose.prod.yml", "delivery-migrate")
+
+	gotValue, present := composeEnvValue(deliveryLines, "DELIVERY_URL_FINGERPRINT_KEY_FILE")
+	if !present || gotValue != secretPath {
+		testInstance.Errorf("docker-compose.prod.yml delivery-api: DELIVERY_URL_FINGERPRINT_KEY_FILE = %q (present=%v), want %q", gotValue, present, secretPath)
+	}
+	if !composeListsSecret(deliveryLines, "URL_FINGERPRINT_KEY") {
+		testInstance.Error("docker-compose.prod.yml delivery-api does not list the URL_FINGERPRINT_KEY secret")
+	}
+	if _, plainPresent := composeEnvValue(deliveryLines, "DELIVERY_URL_FINGERPRINT_KEY"); plainPresent {
+		testInstance.Error("docker-compose.prod.yml delivery-api sets a plain DELIVERY_URL_FINGERPRINT_KEY value; use the _FILE secret")
+	}
+	for _, migrateLine := range migrateLines {
+		if strings.Contains(migrateLine, "URL_FINGERPRINT_KEY") {
+			testInstance.Errorf("docker-compose.prod.yml delivery-migrate must not carry the fingerprint key, found %q", migrateLine)
+		}
+	}
+
+	contents, readErr := os.ReadFile(filepath.Join("..", "docker-compose.prod.yml"))
+	if readErr != nil {
+		testInstance.Fatalf("read docker-compose.prod.yml: %v", readErr)
+	}
+	secretMapping := regexp.MustCompile(`(?m)^  URL_FINGERPRINT_KEY:\n    file: \./secrets-persistent/URL_FINGERPRINT_KEY$`)
+	if !secretMapping.Match(contents) {
+		testInstance.Error("docker-compose.prod.yml does not map URL_FINGERPRINT_KEY to ./secrets-persistent/URL_FINGERPRINT_KEY")
+	}
+	plainValue := regexp.MustCompile(`(?m)(^|[\s"'-])DELIVERY_URL_FINGERPRINT_KEY[ \t]*[=:][ \t]*[^\s/]`)
+	if plainValue.Match(contents) {
+		testInstance.Error("docker-compose.prod.yml sets a plain DELIVERY_URL_FINGERPRINT_KEY value; production reads only the _FILE secret")
 	}
 }
 
@@ -1653,6 +1803,8 @@ func TestRunMigrateDoesNotNeedMasterKey(testInstance *testing.T) {
 	setDatabaseEnv(testInstance)
 	testInstance.Setenv("DELIVERY_MASTER_KEY", "")
 	testInstance.Setenv("DELIVERY_MASTER_KEY_FILE", "")
+	testInstance.Setenv("DELIVERY_URL_FINGERPRINT_KEY", "")
+	testInstance.Setenv("DELIVERY_URL_FINGERPRINT_KEY_FILE", "")
 
 	ctx, cancel := context.WithTimeout(context.Background(), resultTimeout)
 	defer cancel()
@@ -1956,6 +2108,33 @@ func TestRunKeySubcommandsAcceptKeyFiles(testInstance *testing.T) {
 			}
 			if !strings.Contains(err.Error(), "read ") {
 				subTest.Fatalf("run error = %q, want the database read error from the unreachable port", err)
+			}
+		})
+	}
+}
+
+// TestRunKeySubcommandsDoNotNeedTheFingerprintKey verifies rotate-keys and
+// verify-keys never consult the URL fingerprint key.
+func TestRunKeySubcommandsDoNotNeedTheFingerprintKey(testInstance *testing.T) {
+	for _, subcommand := range keyRotationSubcommands {
+		testInstance.Run(subcommand, func(subTest *testing.T) {
+			setDatabaseEnv(subTest)
+			subTest.Setenv("DELIVERY_MASTER_KEY", strings.Repeat("ab", 32))
+			subTest.Setenv("DELIVERY_MASTER_KEY_FILE", "")
+			subTest.Setenv("DELIVERY_MASTER_KEY_PREVIOUS", strings.Repeat("ef", 32))
+			subTest.Setenv("DELIVERY_MASTER_KEY_PREVIOUS_FILE", "")
+			subTest.Setenv("DELIVERY_URL_FINGERPRINT_KEY", "")
+			subTest.Setenv("DELIVERY_URL_FINGERPRINT_KEY_FILE", "")
+
+			ctx, cancel := context.WithTimeout(context.Background(), resultTimeout)
+			defer cancel()
+			err := run(ctx, newTestLogger(), []string{subcommand})
+
+			if err == nil {
+				subTest.Fatal("run returned nil against an unreachable database, want an error")
+			}
+			if strings.Contains(err.Error(), "FINGERPRINT") {
+				subTest.Fatalf("run error = %q, must not mention the fingerprint key", err)
 			}
 		})
 	}

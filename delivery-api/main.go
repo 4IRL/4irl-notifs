@@ -42,6 +42,7 @@ import (
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/secretenv"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/sink"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/transport"
+	"github.com/4IRL/4irl-notifs/delivery-api/internal/urlfingerprint"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/watchdogreport"
 	"github.com/4IRL/4irl-notifs/delivery-api/migrations"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -469,6 +470,12 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 	if sealErr != nil {
 		return sealErr
 	}
+	// Validated here so serve fails fast; handed to the registry service below.
+	fingerprintKey, fingerprintKeyErr := loadFingerprintKey(secretenv.Resolve)
+	if fingerprintKeyErr != nil {
+		logger.Error("url fingerprint key is missing or invalid", "error", fingerprintKeyErr)
+		return fingerprintKeyErr
+	}
 	retention, retentionErr := dispatch.RetentionFromEnv(os.Getenv)
 	if retentionErr != nil {
 		return retentionErr
@@ -523,13 +530,17 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 	// The worker is built after the registry service, so the parked-release wake goes through a variable
 	// assigned right after dispatch.NewWorker; a write that releases nothing never calls it.
 	var wakeWorker func()
+	// Personal destinations share the registry's SSRF registration check. The sealer is mandatory at
+	// startup (seal.FromEnv fails otherwise), so the service is always wired here. It is built first
+	// because it is the registry's source for "shared with" (personal imports registry, not the reverse).
+	personalService := personal.NewService(personal.NewPGStore(pool, sealer), sealer, logger,
+		personal.WithURLChecker(registry.NewURLChecker(nil, logger)),
+		personal.WithURLFingerprintKey(fingerprintKey))
 	registryService := registry.NewService(registry.NewPGStore(pool), sealer, logger,
 		registry.WithURLChecker(registry.NewURLChecker(nil, logger)),
+		registry.WithURLFingerprintKey(fingerprintKey),
+		registry.WithSharedURLSource(personalService),
 		registry.WithParkedReleased(lateWake(&wakeWorker)))
-	// Personal destinations share the registry's SSRF registration check. The sealer is mandatory at
-	// startup (seal.FromEnv fails otherwise), so the service is always wired here.
-	personalService := personal.NewService(personal.NewPGStore(pool, sealer), sealer, logger,
-		personal.WithURLChecker(registry.NewURLChecker(nil, logger)))
 
 	// One transport client per process: it owns the connection pool and the SSRF guard. Production passes
 	// the zero Config, so the address policy and TLS settings are the guarded defaults.
@@ -823,6 +834,28 @@ func (started *backgroundTasks) stop(logger *slog.Logger, timeout time.Duration)
 	case <-timer.C:
 		logger.Error("background workers did not stop in time", "timeout", timeout.String())
 	}
+}
+
+// loadFingerprintKey resolves the URL fingerprint key and refuses one equal to
+// the master key or the previous master key. Only serve calls it.
+func loadFingerprintKey(resolve func(string) (string, error)) (urlfingerprint.Key, error) {
+	forbidden := make([][]byte, 0, 2)
+	for _, name := range []string{seal.EnvMasterKey, seal.EnvMasterKeyPrevious} {
+		value, resolveErr := resolve(name)
+		if resolveErr != nil {
+			return urlfingerprint.Key{}, fmt.Errorf("resolve %s: %w", name, resolveErr)
+		}
+		if value == "" {
+			continue
+		}
+		decoded, parseErr := seal.ParseHexKey(value)
+		if parseErr != nil {
+			// Fail closed; never include the value in the error.
+			return urlfingerprint.Key{}, fmt.Errorf("%s is not a valid hex key", name)
+		}
+		forbidden = append(forbidden, decoded)
+	}
+	return urlfingerprint.FromEnv(resolve, forbidden...)
 }
 
 // runMigrate applies the embedded migrations and returns the error, so the

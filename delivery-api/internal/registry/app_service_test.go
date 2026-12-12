@@ -46,7 +46,7 @@ func newAppFixture(testInstance *testing.T) (serviceFixture, *stubURLChecker) {
 	fixture := newServiceFixture(testInstance)
 	checker := &stubURLChecker{store: fixture.store}
 	fixture.service = NewService(fixture.store, fixture.sealer,
-		slog.New(slog.NewTextHandler(fixture.logs, nil)), WithURLChecker(checker))
+		slog.New(slog.NewTextHandler(fixture.logs, nil)), WithURLChecker(checker), WithURLFingerprintKey(testFingerprintKey(testInstance)))
 	return fixture, checker
 }
 

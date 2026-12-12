@@ -5,6 +5,7 @@
 // assertion throw, so an assertion that can never fail is itself a test failure.
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -1128,5 +1129,261 @@ describe('the watchdog report token is deployed from a GitHub secret', () => {
       BUILD_AND_DEPLOY,
       `${COMPOSE_PROD}\n      - DELIVERY_WATCHDOG_REPORT_TOKEN=inline\n`,
     );
+  });
+});
+
+const FINGERPRINT_DEV_KEY = 'fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210';
+const FINGERPRINT_VALIDATE_NAME = 'Validate URL_FINGERPRINT_KEY secret';
+
+function assertUrlFingerprintKeyDeployRules(deployText, buildText, composeText, devComposeText) {
+  const deploy = stripComments(deployText);
+  assert.ok(
+    /^ {6}URL_FINGERPRINT_KEY:\n {8}required: true/m.test(deployText),
+    'URL_FINGERPRINT_KEY is a required workflow_call secret',
+  );
+  assert.ok(
+    buildText.includes('URL_FINGERPRINT_KEY: ${{ secrets.URL_FINGERPRINT_KEY }}'),
+    'URL_FINGERPRINT_KEY is passed through by prod-build-and-deploy.yml',
+  );
+  const validate = deploy.indexOf(`- name: ${FINGERPRINT_VALIDATE_NAME}`);
+  assert.ok(validate >= 0, 'a runner-side validate step exists');
+  const sshPositions = ['- name: Install SSH key', 'ssh -T', 'scp']
+    .map((marker) => deploy.indexOf(marker))
+    .filter((position) => position >= 0);
+  assert.ok(validate < Math.min(...sshPositions), 'the key is validated before the first ssh step');
+  const run = stepByName(deployText, 'ProdDeploy', FINGERPRINT_VALIDATE_NAME).run;
+  assert.ok(run.includes('"${URL_FINGERPRINT_KEY}" =~ ^[0-9a-f]{64}$'), 'format is checked');
+  assert.ok(
+    run.includes(`"\${URL_FINGERPRINT_KEY}" == "${FINGERPRINT_DEV_KEY}"`),
+    'the public local-dev value is rejected',
+  );
+  assert.ok(
+    run.includes('"${URL_FINGERPRINT_KEY}" == "${DELIVERY_MASTER_KEY}"'),
+    'a value equal to the master key is rejected',
+  );
+  assert.ok(
+    run.includes('"${URL_FINGERPRINT_KEY}" == "${DELIVERY_MASTER_KEY_PREVIOUS}"'),
+    'a value equal to the previous master key is rejected',
+  );
+  assert.ok(
+    deploy.includes('URL_FINGERPRINT_KEY_VALUE="${{ secrets.URL_FINGERPRINT_KEY }}"'),
+    'the key is interpolated into the ssh script',
+  );
+  assert.ok(
+    deploy.includes(
+      'printf "%s" "${URL_FINGERPRINT_KEY_VALUE}" > ./secrets-persistent/URL_FINGERPRINT_KEY;',
+    ),
+    'the key file is written with printf',
+  );
+  assert.ok(
+    deploy.includes('[ -s ./secrets-persistent/URL_FINGERPRINT_KEY ]'),
+    'an empty key file aborts the deploy',
+  );
+  assert.ok(
+    deploy.includes('chmod 644 ./secrets-persistent/URL_FINGERPRINT_KEY;'),
+    'the key file gets the same mode as the other secrets',
+  );
+  assert.ok(
+    composeText.includes('DELIVERY_URL_FINGERPRINT_KEY_FILE=/run/secrets/URL_FINGERPRINT_KEY') &&
+      !/DELIVERY_URL_FINGERPRINT_KEY\s*[=:]/.test(composeText),
+    'prod compose reads the key only as a file secret',
+  );
+  assert.ok(
+    /^ {6}- URL_FINGERPRINT_KEY$/m.test(composeText),
+    'delivery-api lists URL_FINGERPRINT_KEY in its secrets',
+  );
+  assert.ok(
+    /^ {2}URL_FINGERPRINT_KEY:\n {4}file: \.\/secrets-persistent\/URL_FINGERPRINT_KEY$/m.test(
+      composeText,
+    ),
+    'the top-level secret reads ./secrets-persistent/URL_FINGERPRINT_KEY',
+  );
+  assert.ok(
+    devComposeText.includes(FINGERPRINT_DEV_KEY),
+    'the local compose uses the public dev key the deploy rejects',
+  );
+}
+
+describe('the URL fingerprint key is deployed from a GitHub secret', () => {
+  const COMPOSE_PROD = readRepo('docker-compose.prod.yml');
+  const COMPOSE_DEV = readRepo('docker-compose.yml');
+  const assertFingerprintDeploy = (
+    deployText,
+    buildText,
+    composeText,
+    devComposeText = COMPOSE_DEV,
+  ) => assertUrlFingerprintKeyDeployRules(deployText, buildText, composeText, devComposeText);
+
+  it('is passed through, validated before ssh, and written to a persistent file', () => {
+    assertFingerprintDeploy(DEPLOY, BUILD_AND_DEPLOY, COMPOSE_PROD);
+  });
+
+  it('control: the rules fail when any link of the chain is removed', () => {
+    assertFails(assertFingerprintDeploy, DEPLOY, BUILD_AND_DEPLOY, COMPOSE_PROD, '');
+    assertFails(
+      assertFingerprintDeploy,
+      DEPLOY,
+      mutate(BUILD_AND_DEPLOY, 'URL_FINGERPRINT_KEY: ${{ secrets.URL_FINGERPRINT_KEY }}', ''),
+      COMPOSE_PROD,
+    );
+    assertFails(
+      assertFingerprintDeploy,
+      mutate(
+        DEPLOY,
+        'URL_FINGERPRINT_KEY:\n        required: true',
+        'URL_FINGERPRINT_KEY:\n        required: false',
+      ),
+      BUILD_AND_DEPLOY,
+      COMPOSE_PROD,
+    );
+    assertFails(
+      assertFingerprintDeploy,
+      mutate(DEPLOY, `- name: ${FINGERPRINT_VALIDATE_NAME}`, '- name: Check fingerprint key'),
+      BUILD_AND_DEPLOY,
+      COMPOSE_PROD,
+    );
+    assertFails(
+      assertFingerprintDeploy,
+      mutate(
+        DEPLOY,
+        '"${URL_FINGERPRINT_KEY}" =~ ^[0-9a-f]{64}$',
+        '"${URL_FINGERPRINT_KEY}" =~ ^.*$',
+      ),
+      BUILD_AND_DEPLOY,
+      COMPOSE_PROD,
+    );
+    assertFails(
+      assertFingerprintDeploy,
+      mutate(DEPLOY, `== "${FINGERPRINT_DEV_KEY}"`, '== "x"'),
+      BUILD_AND_DEPLOY,
+      COMPOSE_PROD,
+    );
+    assertFails(
+      assertFingerprintDeploy,
+      mutate(DEPLOY, '"${URL_FINGERPRINT_KEY}" == "${DELIVERY_MASTER_KEY}"', 'false'),
+      BUILD_AND_DEPLOY,
+      COMPOSE_PROD,
+    );
+    assertFails(
+      assertFingerprintDeploy,
+      mutate(DEPLOY, '"${URL_FINGERPRINT_KEY}" == "${DELIVERY_MASTER_KEY_PREVIOUS}"', 'false'),
+      BUILD_AND_DEPLOY,
+      COMPOSE_PROD,
+    );
+    assertFails(
+      assertFingerprintDeploy,
+      mutate(
+        DEPLOY,
+        'printf "%s" "${URL_FINGERPRINT_KEY_VALUE}" > ./secrets-persistent/URL_FINGERPRINT_KEY;',
+        'true;',
+      ),
+      BUILD_AND_DEPLOY,
+      COMPOSE_PROD,
+    );
+    assertFails(
+      assertFingerprintDeploy,
+      mutate(DEPLOY, '[ -s ./secrets-persistent/URL_FINGERPRINT_KEY ]', 'true'),
+      BUILD_AND_DEPLOY,
+      COMPOSE_PROD,
+    );
+    assertFails(
+      assertFingerprintDeploy,
+      mutate(DEPLOY, 'chmod 644 ./secrets-persistent/URL_FINGERPRINT_KEY;', 'true;'),
+      BUILD_AND_DEPLOY,
+      COMPOSE_PROD,
+    );
+    assertFails(
+      assertFingerprintDeploy,
+      mutate(
+        DEPLOY,
+        'URL_FINGERPRINT_KEY_VALUE="${{ secrets.URL_FINGERPRINT_KEY }}"',
+        'URL_FINGERPRINT_KEY_VALUE=""',
+      ),
+      BUILD_AND_DEPLOY,
+      COMPOSE_PROD,
+    );
+    const fpValidateStart = DEPLOY.indexOf(`      - name: ${FINGERPRINT_VALIDATE_NAME}`);
+    const fpSshStart = DEPLOY.indexOf('      - name: Install SSH key');
+    const fpBlock = DEPLOY.slice(fpValidateStart, fpSshStart);
+    const fpReordered =
+      DEPLOY.slice(0, fpValidateStart) +
+      DEPLOY.slice(fpSshStart).replace(
+        '      - name: Deploy Docker Compose Stack',
+        `${fpBlock}      - name: Deploy Docker Compose Stack`,
+      );
+    assertFails(assertFingerprintDeploy, fpReordered, BUILD_AND_DEPLOY, COMPOSE_PROD);
+    assertFails(
+      assertFingerprintDeploy,
+      DEPLOY,
+      BUILD_AND_DEPLOY,
+      mutate(
+        COMPOSE_PROD,
+        '      - DELIVERY_URL_FINGERPRINT_KEY_FILE=/run/secrets/URL_FINGERPRINT_KEY\n',
+        '',
+      ),
+    );
+    assertFails(
+      assertFingerprintDeploy,
+      DEPLOY,
+      BUILD_AND_DEPLOY,
+      mutate(COMPOSE_PROD, '      - URL_FINGERPRINT_KEY\n', ''),
+    );
+    assertFails(
+      assertFingerprintDeploy,
+      DEPLOY,
+      BUILD_AND_DEPLOY,
+      mutate(COMPOSE_PROD, 'file: ./secrets-persistent/URL_FINGERPRINT_KEY', 'file: ./x'),
+    );
+    assertFails(
+      assertFingerprintDeploy,
+      DEPLOY,
+      BUILD_AND_DEPLOY,
+      `${COMPOSE_PROD}\n      - DELIVERY_URL_FINGERPRINT_KEY=inline\n`,
+    );
+  });
+
+  describe('the real Validate step script', () => {
+    const script = stepByName(DEPLOY, 'ProdDeploy', FINGERPRINT_VALIDATE_NAME).run;
+    const validKey = 'a1'.repeat(32);
+    const masterKey = 'b2'.repeat(32);
+    const previousKey = 'c3'.repeat(32);
+
+    const runValidate = ({ key, master = masterKey, previous = '' }) => {
+      const result = spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', script], {
+        env: {
+          PATH: process.env.PATH,
+          URL_FINGERPRINT_KEY: key,
+          DELIVERY_MASTER_KEY: master,
+          DELIVERY_MASTER_KEY_PREVIOUS: previous,
+        },
+        encoding: 'utf8',
+      });
+      assert.equal(result.error, undefined, 'bash spawned');
+      return { status: result.status, output: `${result.stdout}${result.stderr}` };
+    };
+
+    const badCases = {
+      empty: { key: '' },
+      'too short (63 chars)': { key: validKey.slice(0, 63) },
+      uppercase: { key: validKey.toUpperCase() },
+      'the public dev value': { key: FINGERPRINT_DEV_KEY },
+      'equal to the master key': { key: masterKey },
+      'equal to the previous master key': { key: previousKey, previous: previousKey },
+    };
+
+    for (const [label, input] of Object.entries(badCases)) {
+      it(`rejects ${label} without printing the value`, () => {
+        const { status, output } = runValidate(input);
+        assert.equal(status, 1, 'exits with the script failure code');
+        if (input.key !== '') {
+          assert.ok(!output.includes(input.key), 'the value is never printed');
+        }
+      });
+    }
+
+    it('accepts a valid value, with or without a previous key', () => {
+      assert.equal(runValidate({ key: validKey }).status, 0);
+      assert.equal(runValidate({ key: validKey, previous: previousKey }).status, 0);
+    });
   });
 });

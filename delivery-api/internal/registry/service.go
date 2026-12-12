@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/seal"
+	"github.com/4IRL/4irl-notifs/delivery-api/internal/urlfingerprint"
 )
 
 const (
@@ -95,6 +96,12 @@ type Service struct {
 	// onParkedReleased wakes the delivery worker after a destination write released parked deliveries. Nil
 	// is a no-op.
 	onParkedReleased func()
+	// fingerprintKey is the URL fingerprint key; nil means none is configured, and then no fingerprint,
+	// sharing or URL suggestion is produced.
+	fingerprintKey *urlfingerprint.Key
+	// sharedSource lists non-registry destinations for the admin list's shared_with; nil means shared_with
+	// is null on every row.
+	sharedSource SharedURLSource
 }
 
 // WithParkedReleased sets the callback run after a destination write commits and released at least one
@@ -150,7 +157,7 @@ func (service *Service) CreateDestination(
 		return AdminDestinationView{}, storeErr
 	}
 	// A new destination has no deliveries, so no summary query is needed.
-	return AdminDestinationView{DestinationView: service.destinationView(ctx, stored)}, nil
+	return service.adminViewOf(ctx, stored, ParkedSummary{}), nil
 }
 
 // preparedCreate is the validated, defaulted form of a create request.
@@ -233,10 +240,30 @@ func (service *Service) ListDestinations(ctx context.Context) ([]AdminDestinatio
 		return nil, summaryErr
 	}
 	views := make([]AdminDestinationView, 0, len(stored))
+	digests := make([]*urlfingerprint.Digest, 0, len(stored))
 	for _, destination := range stored {
-		views = append(views, adminView(service.destinationView(ctx, destination), summaries[destination.ID]))
+		view, digest := service.openedView(ctx, destination)
+		views = append(views, adminView(view, digest, summaries[destination.ID]))
+		digests = append(digests, digest)
 	}
+	service.attachSharedWith(ctx, views, digests)
 	return views, nil
+}
+
+// attachSharedWith fills shared_with on the list rows with a fingerprint. It leaves every row's value null
+// when no key or no source is configured, or when the source fails (logged without any URL).
+func (service *Service) attachSharedWith(
+	ctx context.Context, views []AdminDestinationView, digests []*urlfingerprint.Digest,
+) {
+	if service.fingerprintKey == nil || service.sharedSource == nil {
+		return
+	}
+	external, sourceErr := service.sharedSource.SharedURLEntries(ctx)
+	if sourceErr != nil {
+		service.logger.ErrorContext(ctx, "shared url lookup failed", "error", sourceErr)
+		return
+	}
+	fillSharedWith(views, digests, external)
 }
 
 // GetDestination returns the named destination with masked secrets, or
@@ -769,7 +796,17 @@ func (service *Service) openSecrets(name string, sealed []byte) (map[string]stri
 // destinationView builds the public view of stored: masked secrets, and an
 // error-masked map (plus a logged error) when the blob cannot be opened.
 func (service *Service) destinationView(ctx context.Context, stored StoredDestination) DestinationView {
+	view, _ := service.openedView(ctx, stored)
+	return view
+}
+
+// openedView is destinationView plus the digest of the stored URL (nil when there is none to fingerprint).
+// One decrypt yields both; the plaintext does not outlive this call.
+func (service *Service) openedView(
+	ctx context.Context, stored StoredDestination,
+) (DestinationView, *urlfingerprint.Digest) {
 	maskedSecrets := map[string]string{}
+	var digest *urlfingerprint.Digest
 	if !stored.Pending() {
 		secrets, openErr := service.openSecrets(stored.Name, stored.SealedSecrets)
 		if openErr != nil {
@@ -778,6 +815,9 @@ func (service *Service) destinationView(ctx context.Context, stored StoredDestin
 				"destination", stored.Name, "error", openErr)
 		} else {
 			maskedSecrets = MaskSecrets(secrets)
+			if computed, ok := service.secretsDigest(stored.Type, secrets); ok {
+				digest = &computed
+			}
 		}
 	}
 	state := StateActive
@@ -787,7 +827,7 @@ func (service *Service) destinationView(ctx context.Context, stored StoredDestin
 	case stored.Pending():
 		state = StatePending
 	}
-	return DestinationView{
+	view := DestinationView{
 		ID:               stored.ID,
 		Name:             stored.Name,
 		Type:             stored.Type,
@@ -808,15 +848,26 @@ func (service *Service) destinationView(ctx context.Context, stored StoredDestin
 		CreatedAt:        stored.CreatedAt,
 		UpdatedAt:        stored.UpdatedAt,
 	}
+	return view, digest
 }
 
-// adminView attaches a parked summary to a public view.
-func adminView(view DestinationView, summary ParkedSummary) AdminDestinationView {
+// adminView attaches a parked summary and the URL fingerprint to a public view. SharedWith stays nil
+// (null): only the list computes it.
+func adminView(view DestinationView, digest *urlfingerprint.Digest, summary ParkedSummary) AdminDestinationView {
 	return AdminDestinationView{
 		DestinationView: view,
 		WaitingCount:    summary.WaitingCount,
 		OldestWaitingAt: summary.OldestWaitingAt,
+		Fingerprint:     fingerprintString(digest),
 	}
+}
+
+// adminViewOf builds the operator view of stored with the given summary.
+func (service *Service) adminViewOf(
+	ctx context.Context, stored StoredDestination, summary ParkedSummary,
+) AdminDestinationView {
+	view, digest := service.openedView(ctx, stored)
+	return adminView(view, digest, summary)
 }
 
 // committedAdminView builds the operator view after a write has committed. The summary is best effort: a
@@ -827,7 +878,7 @@ func (service *Service) committedAdminView(ctx context.Context, stored StoredDes
 	if viewErr != nil {
 		service.logger.ErrorContext(ctx, "parked summary unavailable after destination write",
 			"destination", stored.Name, "error", viewErr)
-		return adminView(service.destinationView(ctx, stored), ParkedSummary{})
+		return service.adminViewOf(ctx, stored, ParkedSummary{})
 	}
 	return view
 }
@@ -840,7 +891,7 @@ func (service *Service) adminDestinationView(
 	if summaryErr != nil {
 		return AdminDestinationView{}, summaryErr
 	}
-	return adminView(service.destinationView(ctx, stored), summaries[stored.ID]), nil
+	return service.adminViewOf(ctx, stored, summaries[stored.ID]), nil
 }
 
 // routeView builds the public view of a stored route, never with nil

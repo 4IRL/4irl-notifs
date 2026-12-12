@@ -46,6 +46,8 @@ function buildDestination(name: string, enabled = true): DestinationSummary {
     lastChangedBy: 'operator',
     waitingCount: 0,
     oldestWaitingAt: null,
+    fingerprint: null,
+    sharedWith: null,
     lastChangedAt: '2026-10-01T00:00:00Z',
   };
 }

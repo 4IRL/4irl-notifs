@@ -892,7 +892,7 @@ run_data() {
 }
 hb_calls() { grep -c 'heartbeats' "$CALL_LOG" || true; }
 # refs_secret_path <text>: true when the text names the secrets directory or a master key
-refs_secret_path() { grep -qE 'secrets-persistent|DELIVERY_MASTER_KEY' <<< "$1"; }
+refs_secret_path() { grep -qE 'secrets-persistent|DELIVERY_MASTER_KEY|URL_FINGERPRINT_KEY' <<< "$1"; }
 
 # happy path
 new_case
@@ -919,7 +919,7 @@ expect_eq "staged tree has the dump and auth.db only" "$(sort "$C/staged.txt" | 
 expect_absent "staging deleted after the run" "$C/root/staging"
 # secrets-persistent: scoped to the restic backup argv and the staged tree, with positive controls
 if refs_secret_path "$(grep '^restic backup' "$CALL_LOG")" || refs_secret_path "$(cat "$C/staged.txt")"; then
-  _fail "no restic backup argument or staged path names secrets-persistent or DELIVERY_MASTER_KEY"
+  _fail "no restic backup argument or staged path names secrets-persistent, DELIVERY_MASTER_KEY or URL_FINGERPRINT_KEY"
 else _pass; fi
 if refs_secret_path "$NOTIFS_BACKUP_HEARTBEAT_KEY_FILE" && refs_secret_path "restic backup /x/DELIVERY_MASTER_KEY"; then _pass; else _fail "positive control: the scan detects both secret names"; fi
 expect_text_lacks "the key file path never reaches a restic call" "$(grep '^restic' "$CALL_LOG")" "NOTIFS_OPS_DELIVERY_KEY"

@@ -140,6 +140,8 @@ type URLSuggestion struct {
 	Kind      string `json:"kind"`
 	MaskedURL string `json:"masked_url"`
 	Enabled   bool   `json:"enabled"`
+	// Fingerprint is 8 lowercase hex characters of the keyed digest of the stored URL.
+	Fingerprint string `json:"fingerprint"`
 }
 
 // ValidationError reports a request field that failed validation. Message is
@@ -226,14 +228,37 @@ type DestinationView struct {
 	UpdatedAt        time.Time `json:"updated_at"`
 }
 
+// Sources of a SharedDestination entry.
+const (
+	// SharedSourceDestination is a registry destination.
+	SharedSourceDestination = "destination"
+	// SharedSourcePersonal is a personal destination (shown by label only).
+	SharedSourcePersonal = "personal"
+)
+
+// SharedDestination is another destination that stores the same URL as a listed row. It carries nothing
+// beyond a name, a source tag and the enabled flag: never an owner, a person or an id.
+type SharedDestination struct {
+	Name    string `json:"name"`
+	Source  string `json:"source"`
+	Enabled bool   `json:"enabled"`
+}
+
 // AdminDestinationView is the operator-only representation of a destination: the public view plus how
-// many deliveries wait on it. Apps never receive these two fields; the app methods return DestinationView.
+// many deliveries wait on it, a URL fingerprint and the destinations sharing that URL. Apps never receive
+// these fields; the app methods return DestinationView.
 type AdminDestinationView struct {
 	DestinationView
 	// WaitingCount is the number of parked deliveries; always present, 0 when none.
 	WaitingCount int `json:"waiting_count"`
 	// OldestWaitingAt is the oldest parked_at among them; null when none.
 	OldestWaitingAt *time.Time `json:"oldest_waiting_at"`
+	// Fingerprint is 8 lowercase hex characters of the keyed digest of the stored URL; null when the row has
+	// no readable URL or no fingerprint key is configured.
+	Fingerprint *string `json:"fingerprint"`
+	// SharedWith lists the other destinations with the same URL: only computed by the admin list, an empty
+	// (non-nil) slice when none, null when unknown (never computed, or the lookup failed).
+	SharedWith []SharedDestination `json:"shared_with"`
 }
 
 // ParkedSummary is one destination's parked-delivery summary.

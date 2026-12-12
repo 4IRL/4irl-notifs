@@ -28,6 +28,9 @@ import {
 } from './support/adminMocks';
 import type { DeliveryMockSeed } from './support/adminMocks';
 
+const SHARED_LIST_MAX_REM = 20;
+const hookSecrets = { url: 'https://hooks.example.com/****', signing_secret: '****' };
+
 const NO_DESTINATION_WARNING = "No enabled destination is selected; this check's alerts will wait.";
 
 // The real provisioning API is Cloudflare Access-gated, so these critical-flow
@@ -1517,6 +1520,36 @@ async function expectPinnedTable({ wrapper }: { wrapper: Locator }): Promise<voi
 }
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/**
+ * Seed a `chip_hook` webhook destination (plus any other destinations), show the Routing view
+ * at 1280px wide and return the mock. The three 1280px layout tests share this setup.
+ */
+async function openChipHookAt1280({
+  page,
+  sharedWith,
+  otherDestinations = [],
+}: {
+  page: Page;
+  sharedWith: ReturnType<typeof destinationWire>['shared_with'];
+  otherDestinations?: ReturnType<typeof destinationWire>[];
+}): ReturnType<typeof mockDelivery> {
+  const mock = await mockDelivery(page, {
+    destinations: [
+      destinationWire({
+        name: 'chip_hook',
+        type: 'webhook',
+        secrets: hookSecrets,
+        fingerprint: 'bbbb2222',
+        shared_with: sharedWith,
+      }),
+      ...otherDestinations,
+    ],
+  });
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto('/#routing');
+  return mock;
+}
 
 /**
  * Every way an admin table's Actions column does not fit its wrapper without sideways
@@ -3716,7 +3749,7 @@ test.describe('admin UI task tabs', () => {
     // Each table's columns on the phone: the Owner column is gone (its badge moved under the
     // first cell's value), the Actions column (the kebab) stays.
     const tables = [
-      { table: '.destinations__table', scroll: '.destinations__scroll', columns: 7 },
+      { table: '.destinations__table', scroll: '.destinations__scroll', columns: 8 },
       { table: '.routes__table', scroll: '.routes__scroll', columns: 5 },
       { table: '.heartbeats__table', scroll: '.heartbeats__scroll', columns: 6 },
     ];
@@ -3817,7 +3850,7 @@ test.describe('admin UI task tabs', () => {
         editName: 'Edit chores4irl_hook',
         dialogName: 'Edit destination chores4irl_hook',
         table: '.destinations__table',
-        columns: 7,
+        columns: 8,
       },
       {
         row: 'route 2',
@@ -4461,7 +4494,7 @@ test.describe('admin UI task tabs', () => {
     expect(mock.unmocked).toEqual([]);
   });
 
-  test('destinations kind at 390px: Kind is its own column after Name and the table keeps seven headers (Last changed too)', async ({
+  test('destinations kind at 390px: Kind is its own column after Name and the table keeps eight headers (Last changed too)', async ({
     page,
   }) => {
     const mock = await mockDelivery(page, {
@@ -4475,14 +4508,14 @@ test.describe('admin UI task tabs', () => {
     );
     await expect(page.getByRole('heading', { name: 'All destinations' })).toBeVisible();
     const headers = page.locator('.destinations__table thead th');
-    await expect(headers).toHaveCount(7);
+    await expect(headers).toHaveCount(8);
     expect(await headers.allTextContents()).toContain('Kind');
     expect(await headers.allTextContents()).toContain('Last changed');
     const kindCell = page.locator('.destinations__table tbody tr').first().locator('td').nth(1);
     await expect(kindCell).toHaveText('Health');
     await expect(nameCell).not.toContainText('Last changed');
     await expect(
-      page.locator('.destinations__table tbody tr').first().locator('td').nth(3),
+      page.locator('.destinations__table tbody tr').first().locator('td').nth(4),
     ).toContainText('Last changed');
     // The table may now overflow its scroller sideways; the page itself must not.
     expect(
@@ -4495,6 +4528,283 @@ test.describe('admin UI task tabs', () => {
     await rowKebab({ page, row: 'hook1' }).click();
     await expect(page.getByRole('menu')).toBeVisible();
     expect(await scroller.evaluate((element) => element.scrollWidth)).toBe(widthBefore);
+    expect(mock.unmocked).toEqual([]);
+  });
+
+  test('destinations at 1280px: sharing rows show equal fingerprints and each other, personal sharers are tagged, a lone URL reads Not shared', async ({
+    page,
+  }) => {
+    const mock = await mockDelivery(page, {
+      destinations: [
+        destinationWire({
+          name: 'share_a',
+          type: 'webhook',
+          secrets: hookSecrets,
+          fingerprint: 'aaaa1111',
+        }),
+        destinationWire({
+          name: 'share_b',
+          type: 'webhook',
+          secrets: hookSecrets,
+          fingerprint: 'aaaa1111',
+        }),
+        destinationWire({
+          name: 'share_c',
+          type: 'webhook',
+          enabled: false,
+          secrets: hookSecrets,
+          fingerprint: 'aaaa1111',
+        }),
+        destinationWire({
+          name: 'solo_hook',
+          type: 'webhook',
+          secrets: hookSecrets,
+          fingerprint: 'cccc3333',
+        }),
+        destinationWire({
+          name: 'pers_hook',
+          type: 'webhook',
+          secrets: hookSecrets,
+          fingerprint: 'bbbb2222',
+          shared_with: [{ name: 'Ana phone', source: 'personal', enabled: true }],
+        }),
+      ],
+    });
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto('/#routing');
+    const rowOf = (name: string) =>
+      page
+        .locator('.destinations__table tbody tr')
+        .filter({ has: page.locator('td:first-child', { hasText: new RegExp(`^${name}\\b`) }) });
+    await expect(rowOf('share_a')).toHaveCount(1);
+    const fingerprintOf = async (name: string) =>
+      await rowOf(name).locator('.destinations__fingerprint').first().innerText();
+    expect(await fingerprintOf('share_a')).toBe('aaaa1111');
+    expect(await fingerprintOf('share_b')).toBe('aaaa1111');
+    expect(await fingerprintOf('share_c')).toBe('aaaa1111');
+    const sharedText = async (name: string) =>
+      await rowOf(name).locator('td.destinations__shared').innerText();
+    const sharedA = await sharedText('share_a');
+    expect(sharedA.includes('share_b')).toBe(true);
+    expect(sharedA.includes('share_c')).toBe(true);
+    expect(sharedA.includes('share_a')).toBe(false);
+    const sharedB = await sharedText('share_b');
+    expect(sharedB.includes('share_a')).toBe(true);
+    expect(sharedB.includes('share_c')).toBe(true);
+    expect(await rowOf('share_a').locator('.destinations__shared-item').count()).toBe(2);
+    expect(
+      await rowOf('share_a')
+        .locator('.destinations__shared-item', { hasText: 'share_c' })
+        .locator('.destinations__pill')
+        .allInnerTexts(),
+    ).toHaveLength(1);
+    const personalItem = rowOf('pers_hook').locator('.destinations__shared-item');
+    expect(await personalItem.locator('.destinations__pill').allInnerTexts()).toEqual(['personal']);
+    expect((await personalItem.innerText()).includes('Ana phone')).toBe(true);
+    expect((await sharedText('solo_hook')).trim()).toBe('Not shared');
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= document.documentElement.clientWidth,
+      ),
+    ).toBe(true);
+    expect(mock.unmocked).toEqual([]);
+  });
+
+  test('destinations at 1280px: a short personal sharer reads on one line, the chip is not a circle and a 64-character name stays inside 20rem', async ({
+    page,
+  }) => {
+    const longName = 'x'.repeat(64);
+    const mock = await openChipHookAt1280({
+      page,
+      sharedWith: [
+        { name: 'personal_12', source: 'personal', enabled: true },
+        { name: longName, source: 'destination', enabled: true },
+      ],
+    });
+    const row = page
+      .locator('.destinations__table tbody tr')
+      .filter({ has: page.locator('td:first-child', { hasText: /^chip_hook\b/ }) });
+    await expect(row).toHaveCount(1);
+    const chip = row.locator('.destinations__shared-item', { hasText: 'personal_12' });
+    const measured = await chip.locator('.destinations__shared-name').evaluate((element) => {
+      const box = element.getBoundingClientRect();
+      // One line is at most ~1.5 x the font size; two wrapped lines are over 2 x.
+      const fontSize = parseFloat(getComputedStyle(element).fontSize);
+      const chipElement = element.closest('li') as HTMLElement;
+      const chipBox = chipElement.getBoundingClientRect();
+      return {
+        nameHeight: box.height,
+        oneLineLimit: fontSize * 2,
+        chipWidth: chipBox.width,
+        chipHeight: chipBox.height,
+        radius: getComputedStyle(chipElement).borderTopLeftRadius,
+      };
+    });
+    expect(measured.nameHeight).toBeLessThan(measured.oneLineLimit);
+    expect(measured.chipWidth).toBeGreaterThan(measured.chipHeight);
+    expect(measured.radius).not.toBe('999px');
+    const listRem = await row.locator('ul.destinations__shared-list').evaluate((element) => {
+      const rootFontSize = parseFloat(getComputedStyle(document.documentElement).fontSize);
+      return element.getBoundingClientRect().width / rootFontSize;
+    });
+    expect(listRem).toBeLessThanOrEqual(SHARED_LIST_MAX_REM + 0.05);
+    expect(listRem).toBeGreaterThanOrEqual(11 - 0.05);
+    expect(mock.unmocked).toEqual([]);
+  });
+
+  test('destinations at 1280px: a short personal sharer fits the table without sideways scroll', async ({
+    page,
+  }) => {
+    const mock = await openChipHookAt1280({
+      page,
+      sharedWith: [{ name: 'personal_12', source: 'personal', enabled: true }],
+    });
+    await expect(page.locator('.destinations__shared-name')).toHaveCount(1);
+    await expect
+      .poll(
+        () =>
+          actionsFitViolations({
+            wrapper: page.locator('.destinations__scroll'),
+            extraLines: '.destinations__sub, .destinations__result, .destinations__row-error',
+          }),
+        { message: 'destinations with the chip fix' },
+      )
+      .toEqual([]);
+    expect(mock.unmocked).toEqual([]);
+  });
+
+  test('destinations at 1280px: with short names the Status pill is fully visible left of the row menu and the table box does not scroll', async ({
+    page,
+  }) => {
+    const mock = await openChipHookAt1280({
+      page,
+      sharedWith: [{ name: 'personal_12', source: 'personal', enabled: true }],
+      otherDestinations: [
+        destinationWire({
+          name: 'other_hook',
+          type: 'webhook',
+          secrets: hookSecrets,
+          fingerprint: 'bbbb2222',
+          shared_with: [{ name: 'chip_hook', source: 'destination', enabled: true }],
+        }),
+      ],
+    });
+    await expect(page.locator('.destinations__shared-name').first()).toBeVisible();
+    const measureFit = () =>
+      page.locator('.destinations__scroll').evaluate((scroller) => {
+        const menuLefts = [...scroller.querySelectorAll('td.admin-table__kebab')].map(
+          (cell) => cell.getBoundingClientRect().left,
+        );
+        const pillRights = [
+          ...scroller.querySelectorAll('td.destinations__state .destinations__pill'),
+        ].map((pill) => pill.getBoundingClientRect().right);
+        return {
+          menus: menuLefts.length,
+          pills: pillRights.length,
+          subs: scroller.querySelectorAll('td.destinations__state .destinations__sub').length,
+          gap: Math.min(...menuLefts) - Math.max(...pillRights),
+          overflow: scroller.scrollWidth - scroller.clientWidth,
+        };
+      });
+    await expect
+      .poll(async () => {
+        const fit = await measureFit();
+        return (
+          fit.menus === 2 && fit.pills === 2 && fit.subs === 2 && fit.gap >= 1 && fit.overflow <= 0
+        );
+      })
+      .toBe(true);
+    expect(mock.unmocked).toEqual([]);
+  });
+
+  test('destinations at 1280px: a list with shared_with null on fingerprinted rows reads Unavailable', async ({
+    page,
+  }) => {
+    const mock = await mockDelivery(page, {
+      sharingFailed: true,
+      destinations: [
+        destinationWire({
+          name: 'share_a',
+          type: 'webhook',
+          secrets: hookSecrets,
+          fingerprint: 'aaaa1111',
+        }),
+        destinationWire({
+          name: 'share_b',
+          type: 'webhook',
+          secrets: hookSecrets,
+          fingerprint: 'aaaa1111',
+        }),
+      ],
+    });
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto('/#routing');
+    const row = page
+      .locator('.destinations__table tbody tr')
+      .filter({ has: page.locator('td:first-child', { hasText: /^share_a\b/ }) });
+    await expect(row).toHaveCount(1);
+    expect((await row.locator('td.destinations__shared').innerText()).trim()).toBe('Unavailable');
+    expect(await row.locator('.destinations__fingerprint').first().innerText()).toBe('aaaa1111');
+    expect(mock.unmocked).toEqual([]);
+  });
+
+  test('destinations at 390px: Fingerprint follows Status, a long Shared-with list wraps inside 20rem and the page never scrolls sideways', async ({
+    page,
+  }) => {
+    const sharers = Array.from({ length: 8 }, (_unused, index) => ({
+      name: `a_rather_long_sharing_destination_${index}`,
+      source: 'destination' as const,
+      enabled: true,
+    }));
+    const mock = await mockDelivery(page, {
+      destinations: [
+        destinationWire({
+          name: 'wide_share',
+          type: 'webhook',
+          secrets: hookSecrets,
+          fingerprint: 'aaaa1111',
+          shared_with: sharers,
+        }),
+      ],
+    });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/#routing');
+    const headers = page.locator('.destinations__table thead th');
+    await expect(headers).toHaveCount(8);
+    const titles = (await headers.allTextContents()).map((text) => text.trim());
+    expect(titles.indexOf('Status')).toBeGreaterThan(-1);
+    expect(titles.indexOf('Fingerprint')).toBe(titles.indexOf('Status') + 1);
+    expect(titles.includes('Shared with')).toBe(true);
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= document.documentElement.clientWidth,
+      ),
+    ).toBe(true);
+    // Only the table's own scroller overflows sideways.
+    expect(
+      await page
+        .locator('.destinations__scroll')
+        .evaluate((element) => element.scrollWidth > element.clientWidth),
+    ).toBe(true);
+    const list = page
+      .locator('tr', { hasText: 'wide_share' })
+      .locator('ul.destinations__shared-list');
+    await expect(list).toHaveCount(1);
+    const measured = await list.evaluate((element) => {
+      const rootFontSize = parseFloat(getComputedStyle(document.documentElement).fontSize);
+      const tops = new Set(
+        Array.from(element.querySelectorAll('li')).map((item) =>
+          Math.round(item.getBoundingClientRect().top),
+        ),
+      );
+      return {
+        rem: element.getBoundingClientRect().width / rootFontSize,
+        lines: tops.size,
+      };
+    });
+    expect(measured.rem).toBeLessThanOrEqual(SHARED_LIST_MAX_REM + 0.05);
+    expect(measured.lines).toBeGreaterThan(1);
+    expect(await list.locator('li').count()).toBe(8);
     expect(mock.unmocked).toEqual([]);
   });
 

@@ -49,6 +49,17 @@ export interface DestinationSummary extends OwnerFields {
   secrets: Record<string, string>;
   createdAt: string;
   updatedAt: string;
+  /** 8-hex keyed URL digest; null when the row has no readable URL (admin list only). */
+  fingerprint: string | null;
+  /** Other destinations on the same URL; null when unknown (list only, never from a mutation). */
+  sharedWith: SharedDestination[] | null;
+}
+
+/** Another destination whose URL equals this one's. */
+export interface SharedDestination {
+  name: string;
+  source: 'destination' | 'personal';
+  enabled: boolean;
 }
 
 /** A routing rule mapping an app/channel pattern to destinations. */
@@ -186,6 +197,8 @@ export interface UrlSuggestion {
   name: string;
   kind: DestinationKind;
   maskedUrl: string;
+  /** 8 lowercase hex characters of the keyed URL digest; null when absent or malformed. */
+  fingerprint: string | null;
   enabled: boolean;
 }
 
@@ -732,6 +745,14 @@ export interface DestinationWire extends OwnerWire {
   updated_at: string;
   waiting_count: number;
   oldest_waiting_at: string | null;
+  fingerprint?: string | null;
+  shared_with?: SharedDestinationWire[] | null;
+}
+
+interface SharedDestinationWire {
+  name: string;
+  source: string;
+  enabled: boolean;
 }
 
 interface RouteWire extends OwnerWire {
@@ -1113,7 +1134,38 @@ function mapDestination(wire: DestinationWire): DestinationSummary {
     lastChangedAt: wire.last_changed_at,
     waitingCount: wire.waiting_count ?? 0,
     oldestWaitingAt: wire.oldest_waiting_at ?? null,
+    fingerprint: mapFingerprint(wire.fingerprint),
+    sharedWith: mapSharedWith(wire.shared_with),
   };
+}
+
+const FINGERPRINT_PATTERN = /^[0-9a-f]{8}$/;
+
+/** Fail closed: anything but exactly 8 lowercase hex characters is no fingerprint. */
+function mapFingerprint(value: unknown): string | null {
+  return typeof value === 'string' && FINGERPRINT_PATTERN.test(value) ? value : null;
+}
+
+/** Fail closed: one malformed entry or unknown source makes the whole list unavailable. */
+function mapSharedWith(
+  entries: SharedDestinationWire[] | null | undefined,
+): SharedDestination[] | null {
+  if (!Array.isArray(entries)) {
+    return null;
+  }
+  const mapped: SharedDestination[] = [];
+  for (const entry of entries) {
+    if (
+      entry === null ||
+      typeof entry !== 'object' ||
+      typeof entry.name !== 'string' ||
+      (entry.source !== 'destination' && entry.source !== 'personal')
+    ) {
+      return null;
+    }
+    mapped.push({ name: entry.name, source: entry.source, enabled: entry.enabled === true });
+  }
+  return mapped;
 }
 
 /** Fail closed: a state this build does not know is derived, never read as `active`. */
@@ -1604,12 +1656,20 @@ export function createDeliveryApiClient({
         method: 'GET',
       })) as {
         suggestions:
-          { name: string; kind: DestinationKind; masked_url: string; enabled: boolean }[] | null;
+          | {
+              name: string;
+              kind: DestinationKind;
+              masked_url: string;
+              fingerprint?: string | null;
+              enabled: boolean;
+            }[]
+          | null;
       };
       return (wire.suggestions ?? []).map((suggestion) => ({
         name: suggestion.name,
         kind: suggestion.kind,
         maskedUrl: suggestion.masked_url,
+        fingerprint: mapFingerprint(suggestion.fingerprint),
         enabled: suggestion.enabled,
       }));
     },
