@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"reflect"
 	"regexp"
 	"sort"
@@ -21,6 +23,95 @@ func getWatchdogTargets(token string, beats Heartbeats, authorization string) *h
 	return serveWatchdog(nil, token, beats, nil, watchdogRequest{
 		method: http.MethodGet, path: watchdogTargetsPath, authorization: authorization,
 	})
+}
+
+func getWatchdogTargetsWithHosts(beats Heartbeats, hosts AccessHosts, logger *slog.Logger) *httptest.ResponseRecorder {
+	return serveWatchdog(nil, watchdogTestToken, beats, logger, watchdogRequest{
+		method: http.MethodGet, path: watchdogTargetsPath, authorization: "Bearer " + watchdogTestToken, accessHosts: hosts,
+	})
+}
+
+func TestWatchdogTargetsMatchesGoldenFixture(testInstance *testing.T) {
+	beats := &fakeHeartbeats{externalResult: []heartbeat.ExternalProbe{
+		{CheckID: 7, AppID: "app", Name: "site", URL: "https://app.example.com/health", ExpectedStatuses: []int{200}, TimeoutSeconds: 5},
+		{CheckID: 9, AppID: "app", Name: "other", URL: "https://other.example.com/", ExpectedStatuses: []int{200}, TimeoutSeconds: 5},
+	}}
+	recorder := getWatchdogTargetsWithHosts(beats, &fakeAccessHosts{setHosts: []string{"app.example.com"}}, nil)
+	if recorder.Code != http.StatusOK {
+		testInstance.Fatalf("status = %d, want 200", recorder.Code)
+	}
+	want, readErr := os.ReadFile("testdata/watchdog-targets.golden.json")
+	if readErr != nil {
+		testInstance.Fatalf("read golden: %v", readErr)
+	}
+	if recorder.Body.String() != string(want) {
+		testInstance.Fatalf("targets body differs from testdata/watchdog-targets.golden.json: edit the fixture by hand "+
+			"if the shape change is intended, and P4's copy of the fixture must change with it.\n got: %q\nwant: %q",
+			recorder.Body.String(), string(want))
+	}
+}
+
+func TestWatchdogTargetsSendAccessToken(testInstance *testing.T) {
+	testCases := []struct {
+		name     string
+		url      string
+		hasToken bool
+		want     bool
+	}{
+		{name: "registered host", url: "https://app.example.com/x", want: true},
+		{name: "registered host explicit 443", url: "https://app.example.com:443/x", want: true},
+		{name: "own token on registered host", url: "https://app.example.com/x", hasToken: true, want: false},
+		{name: "subdomain", url: "https://sub.app.example.com/x", want: false},
+		{name: "port 8443", url: "https://app.example.com:8443/x", want: false},
+		{name: "parent domain", url: "https://example.com/x", want: false},
+	}
+	for _, testCase := range testCases {
+		testInstance.Run(testCase.name, func(subTest *testing.T) {
+			beats := &fakeHeartbeats{externalResult: []heartbeat.ExternalProbe{
+				{CheckID: 1, AppID: "a", Name: "b", URL: testCase.url, TimeoutSeconds: 5, HasAccessToken: testCase.hasToken},
+			}}
+			recorder := getWatchdogTargetsWithHosts(beats, &fakeAccessHosts{setHosts: []string{"app.example.com"}}, nil)
+			if recorder.Code != http.StatusOK {
+				subTest.Fatalf("status = %d", recorder.Code)
+			}
+			var decoded struct {
+				Targets []struct {
+					SendAccessToken *bool `json:"send_access_token"`
+				} `json:"targets"`
+			}
+			if decodeErr := json.Unmarshal(recorder.Body.Bytes(), &decoded); decodeErr != nil || len(decoded.Targets) != 1 {
+				subTest.Fatalf("decode: %v body %s", decodeErr, recorder.Body.String())
+			}
+			if decoded.Targets[0].SendAccessToken == nil || *decoded.Targets[0].SendAccessToken != testCase.want {
+				subTest.Fatalf("send_access_token = %v, want %v", decoded.Targets[0].SendAccessToken, testCase.want)
+			}
+		})
+	}
+}
+
+func TestWatchdogTargetsNilAccessHostsAllFalse(testInstance *testing.T) {
+	beats := &fakeHeartbeats{externalResult: []heartbeat.ExternalProbe{
+		{CheckID: 1, AppID: "a", Name: "b", URL: "https://app.example.com/", TimeoutSeconds: 5},
+	}}
+	recorder := getWatchdogTargetsWithHosts(beats, nil, nil)
+	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), `"send_access_token":false`) {
+		testInstance.Fatalf("status %d body %s, want 200 with send_access_token false", recorder.Code, recorder.Body.String())
+	}
+}
+
+func TestWatchdogTargetsAllowlistReadErrorIs500(testInstance *testing.T) {
+	var logs bytes.Buffer
+	beats := &fakeHeartbeats{externalResult: []heartbeat.ExternalProbe{
+		{CheckID: 1, AppID: "a", Name: "b", URL: "https://app.example.com/", TimeoutSeconds: 5},
+	}}
+	recorder := getWatchdogTargetsWithHosts(beats, &fakeAccessHosts{setErr: errors.New("pq: allow-secret")}, jsonLogger(&logs))
+	assertResponse(testInstance, recorder, http.StatusInternalServerError, `{"error":"internal error"}`+"\n")
+	if strings.Contains(recorder.Body.String(), "allow-secret") {
+		testInstance.Fatalf("error text leaked: %s", recorder.Body.String())
+	}
+	if !strings.Contains(logs.String(), "watchdog targets read failed") || !strings.Contains(logs.String(), "allow-secret") {
+		testInstance.Fatalf("log missing line: %s", logs.String())
+	}
 }
 
 func TestWatchdogTargetsShapeAndOrdering(testInstance *testing.T) {
@@ -54,7 +145,7 @@ func TestWatchdogTargetsShapeAndOrdering(testInstance *testing.T) {
 	if len(decoded.Targets) != 2 {
 		testInstance.Fatalf("targets = %d, want 2", len(decoded.Targets))
 	}
-	wantKeys := []string{"body_match", "expected_statuses", "id", "label", "timeout_seconds", "url"}
+	wantKeys := []string{"body_match", "expected_statuses", "id", "label", "send_access_token", "timeout_seconds", "url"}
 	for index, target := range decoded.Targets {
 		gotKeys := make([]string, 0, len(target))
 		for key := range target {

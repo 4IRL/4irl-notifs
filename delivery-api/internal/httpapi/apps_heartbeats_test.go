@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -709,8 +710,37 @@ func TestAppCheckResponsesNeverCarryTheOperatorLabel(testInstance *testing.T) {
 			if strings.Contains(recorder.Body.String(), `"label"`) || strings.Contains(recorder.Body.String(), label) {
 				subTest.Fatalf("app body carries the operator label: %s", recorder.Body.String())
 			}
+			var decoded map[string]any
+			if decodeErr := json.Unmarshal(recorder.Body.Bytes(), &decoded); decodeErr != nil {
+				subTest.Fatalf("decode: %v", decodeErr)
+			}
+			if containsKey(decoded, "access_host_allowlisted") {
+				subTest.Fatalf("app body carries access_host_allowlisted: %s", recorder.Body.String())
+			}
 		})
 	}
+}
+
+// containsKey reports whether any object nested in value has key.
+func containsKey(value any, key string) bool {
+	switch typed := value.(type) {
+	case map[string]any:
+		if _, found := typed[key]; found {
+			return true
+		}
+		for _, child := range typed {
+			if containsKey(child, key) {
+				return true
+			}
+		}
+	case []any:
+		for _, child := range typed {
+			if containsKey(child, key) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func TestAppCheckListIsNeverNull(testInstance *testing.T) {

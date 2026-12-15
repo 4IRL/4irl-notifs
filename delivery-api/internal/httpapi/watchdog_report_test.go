@@ -55,6 +55,7 @@ type watchdogRequest struct {
 	path          string
 	body          string
 	authorization string
+	accessHosts   AccessHosts
 }
 
 // serveWatchdog builds a Server on a fixed clock and sends one request. A nil store stays an untyped nil.
@@ -65,6 +66,7 @@ func serveWatchdog(
 		WatchdogReports:     store,
 		WatchdogReportToken: token,
 		Heartbeats:          beats,
+		AccessHosts:         request.accessHosts,
 		Logger:              logger,
 		Now:                 func() time.Time { return watchdogNow },
 	})

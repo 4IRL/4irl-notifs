@@ -307,6 +307,9 @@ type checkView struct {
 type adminCheckView struct {
 	checkView
 	Label *string `json:"label"`
+	// AccessHostAllowlisted is the host-level fact that the check's probe host is a registered
+	// Access host (ignores external, scheme and own token). Operator-only, like Label.
+	AccessHostAllowlisted bool `json:"access_host_allowlisted"`
 }
 
 // adminCheckResponseBody wraps one admin check view.
@@ -411,9 +414,10 @@ func (server *Server) handleListChecks(responseWriter http.ResponseWriter, reque
 		return
 	}
 	now := server.now()
+	hosts := server.adminAccessHostSet(request)
 	views := make([]adminCheckView, 0, len(checks))
 	for _, check := range checks {
-		views = append(views, newAdminCheckView(check, now))
+		views = append(views, newAdminCheckView(check, now, hosts))
 	}
 	writeJSON(responseWriter, http.StatusOK, adminChecksResponseBody{Checks: views})
 }
@@ -460,7 +464,8 @@ func (server *Server) handleCreateCheck(responseWriter http.ResponseWriter, requ
 		server.writeHeartbeatError(responseWriter, request, err)
 		return
 	}
-	writeJSON(responseWriter, http.StatusCreated, adminCheckResponseBody{Check: newAdminCheckView(check, server.now())})
+	hosts := server.adminAccessHostSet(request)
+	writeJSON(responseWriter, http.StatusCreated, adminCheckResponseBody{Check: newAdminCheckView(check, server.now(), hosts)})
 }
 
 // handleGetCheck serves GET /v1/admin/heartbeats/{id}.
@@ -577,7 +582,8 @@ func (server *Server) writeAdminCheckOutcome(
 		server.writeHeartbeatError(responseWriter, request, err)
 		return
 	}
-	writeJSON(responseWriter, http.StatusOK, adminCheckResponseBody{Check: newAdminCheckView(check, server.now())})
+	hosts := server.adminAccessHostSet(request)
+	writeJSON(responseWriter, http.StatusOK, adminCheckResponseBody{Check: newAdminCheckView(check, server.now(), hosts)})
 }
 
 // writeAppCheckOutcome is the app-scoped variant: the body never carries the label.
@@ -591,9 +597,27 @@ func (server *Server) writeAppCheckOutcome(
 	writeJSON(responseWriter, http.StatusOK, checkResponseBody{Check: newCheckView(check, server.now())})
 }
 
-// newAdminCheckView is newCheckView plus the operator label.
-func newAdminCheckView(check heartbeat.StoredCheck, now time.Time) adminCheckView {
-	return adminCheckView{checkView: newCheckView(check, now), Label: check.Label}
+// newAdminCheckView is newCheckView plus the operator label and the host-level allowlist fact.
+func newAdminCheckView(check heartbeat.StoredCheck, now time.Time, hosts heartbeat.AccessHostSet) adminCheckView {
+	return adminCheckView{
+		checkView:             newCheckView(check, now),
+		Label:                 check.Label,
+		AccessHostAllowlisted: check.Probe != nil && hosts.Matches(check.Probe.Config.URL),
+	}
+}
+
+// adminAccessHostSet loads the registered Access hosts once for an admin response. A read
+// error is logged and answered with an empty set (the field reports false), never failing
+// the request.
+func (server *Server) adminAccessHostSet(request *http.Request) heartbeat.AccessHostSet {
+	ctx, cancel := context.WithTimeout(request.Context(), heartbeat.AccessHostReadTimeout)
+	defer cancel()
+	hosts, err := server.loadAccessHostSet(ctx)
+	if err != nil {
+		server.logger.Error("access host allowlist read failed", "path", request.URL.Path, "error", err)
+		return heartbeat.NewAccessHostSet(nil)
+	}
+	return hosts
 }
 
 // parseCheckID reads the {id} path value as a canonical positive integer (no

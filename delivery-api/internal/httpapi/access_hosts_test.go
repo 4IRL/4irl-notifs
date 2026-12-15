@@ -21,9 +21,12 @@ type fakeAccessHosts struct {
 	listErr        error
 	removeResult   int
 	removeErr      error
+	setHosts       []string
+	setErr         error
 
 	registered []string
 	removed    []string
+	setCalls   int
 }
 
 func (fake *fakeAccessHosts) RegisterAccessHost(_ context.Context, raw string) (heartbeat.AccessHostSummary, error) {
@@ -41,7 +44,11 @@ func (fake *fakeAccessHosts) RemoveAccessHost(_ context.Context, raw string) (in
 }
 
 func (fake *fakeAccessHosts) AccessHostSet(context.Context) (heartbeat.AccessHostSet, error) {
-	return heartbeat.NewAccessHostSet(nil), nil
+	fake.setCalls++
+	if fake.setErr != nil {
+		return nil, fake.setErr
+	}
+	return heartbeat.NewAccessHostSet(fake.setHosts), nil
 }
 
 func serveAccessHosts(fake AccessHosts, logger *slog.Logger, method, path, body string) *httptest.ResponseRecorder {

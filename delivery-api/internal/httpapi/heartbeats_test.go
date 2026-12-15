@@ -26,7 +26,7 @@ const validCreateCheckBody = `{"app_id":"urls4irl","name":"nightly_backup","peri
 const sampleCheckJSON = `{"id":7,"app_id":"urls4irl","name":"nightly_backup","period_seconds":86400,"grace_seconds":7200,` +
 	`"paused":false,"state":"up","last_ping_at":"2026-10-16T12:00:00Z","last_ping_kind":"success","down_since":null,"down_reason":null,` +
 	`"deadline_at":"2026-10-17T14:00:00Z","destinations":[{"name":"ops_discord","type":"discord","enabled":true}],` +
-	`"owner_kind":"operator","owner_app_id":null,"created_at":"2026-10-14T12:00:00Z","updated_at":"2026-10-16T12:00:00Z","label":null}`
+	`"owner_kind":"operator","owner_app_id":null,"created_at":"2026-10-14T12:00:00Z","updated_at":"2026-10-16T12:00:00Z","label":null,"access_host_allowlisted":false}`
 
 // sampleProbeCheckJSON is sampleProbeCheck at sampleNow: a probe check with one
 // failure so far, its last result a 503, and a stored access token.
@@ -36,7 +36,7 @@ const sampleProbeCheckJSON = `{"id":9,"app_id":"_probe","name":"site_home","peri
 	`"owner_kind":"operator","owner_app_id":null,"created_at":"2026-10-14T12:00:00Z","updated_at":"2026-10-16T12:00:00Z",` +
 	`"probe":{"url":"https://host.example/path?q=1","expected_statuses":[200,204],"body_match":"ok","timeout_seconds":5,` +
 	`"interval_seconds":300,"consecutive_failures":1,"failure_threshold":3,"has_access_token":true,"external":false,` +
-	`"last_result":{"at":"2026-10-16T12:00:00Z","status":503,"reason":"http_status"}},"label":null}`
+	`"last_result":{"at":"2026-10-16T12:00:00Z","status":503,"reason":"http_status"}},"label":null,"access_host_allowlisted":false}`
 
 // sampleTokenlessProbeCheck is sampleProbeCheck with no stored token and the given external opt-in,
 // the only shape an external check can have.
