@@ -331,6 +331,48 @@ describe('Waiting list rows', () => {
     expect(screen.queryByRole('menuitem', { name: /^Enable / })).toBeNull();
   });
 
+  it('tones the row-menu note by manifest form: neutral for runtime only', async () => {
+    setCompactViewport(true);
+    const forms = [
+      {
+        name: 'env_hook',
+        manifestForm: 'env',
+        text: strings.ownerManagedEnvInlineNote,
+        neutral: false,
+      },
+      {
+        name: 'runtime_hook',
+        manifestForm: 'runtime',
+        text: strings.ownerManagedRuntimeInlineNote,
+        neutral: true,
+      },
+      {
+        name: 'plain_hook',
+        manifestForm: null,
+        text: strings.ownerManagedInlineNote,
+        neutral: false,
+      },
+    ] as const;
+    const client = buildClient({
+      listDestinations: vi
+        .fn()
+        .mockResolvedValue(
+          forms.map(({ name, manifestForm }) => buildPending(name, { manifestForm })),
+        ),
+    });
+    const user = userEvent.setup();
+    await renderSection(client);
+    await findWaitingRegion();
+
+    for (const { name, text, neutral } of forms) {
+      const menu = await openRowMenu({ user, row: waitingKebabName(name) });
+      const note = menu.children[0];
+      expect(note.textContent).toBe(text);
+      expect(note.classList.contains('row-menu__note--neutral')).toBe(neutral);
+      await user.keyboard('{Escape}');
+    }
+  });
+
   it('uses the narrow kebab column only in the compact layout', async () => {
     const client = buildClient({
       listDestinations: vi.fn().mockResolvedValue([buildPending('ops_discord')]),

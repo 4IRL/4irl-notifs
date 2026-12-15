@@ -3,6 +3,9 @@
 # the hub that understands the manifest form is the one serving (a deploy may still be rolling). A hub that
 # returns only `manifest_declared` predates manifest_form and keeps the gate closed.
 # An empty destination list has no row to carry the field, so it counts as current (nothing to mis-mark).
+# Known gap: an app with no destinations yet (first onboarding) has no row to carry `manifest_form`, so the
+# gate passes against an old hub too; the following apply then fails with the onboard client's "deploy the
+# hub first" hint (HUB_PREDATES_FORM_HINT).
 # usage: wait-hub-current.sh <destinations-url> <timeout-secs> [interval-secs]   (interval defaults to 10)
 # Env: NOTIFS_OPS_ACCESS_CLIENT_ID, NOTIFS_OPS_ACCESS_CLIENT_SECRET (Cloudflare Access service token),
 #      NOTIFS_OPS_KEY (the app delivery key, sent as a Bearer header through a curl config, never argv).

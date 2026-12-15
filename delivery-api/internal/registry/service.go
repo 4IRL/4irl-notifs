@@ -927,8 +927,7 @@ func routeView(stored StoredRoute) RouteView {
 	}
 }
 
-// cloneMap copies values into a new non-nil map, so a nil input never marshals
-// as JSON null and callers never share a map with the service.
+// cloneStringPtr returns a copy of the pointed-to string, or nil.
 func cloneStringPtr(value *string) *string {
 	if value == nil {
 		return nil
@@ -937,6 +936,8 @@ func cloneStringPtr(value *string) *string {
 	return &copied
 }
 
+// cloneMap copies values into a new non-nil map, so a nil input never marshals
+// as JSON null and callers never share a map with the service.
 func cloneMap(values map[string]string) map[string]string {
 	cloned := make(map[string]string, len(values))
 	maps.Copy(cloned, values)

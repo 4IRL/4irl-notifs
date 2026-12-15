@@ -2208,6 +2208,40 @@ describe('onboard.mjs apply: manifest_form', () => {
     assert.ok(!stderr.includes('refused the manifest value'), stderr);
   });
 
+  it('does not name the hub-first hint for a 400 invalid JSON body on a request without manifest_form', async () => {
+    const dir = tmpDir();
+    writeManifest(dir, 'myapp.json', appManifest());
+    const fake = createFakeApi();
+    fake.failNextCreateDestination(
+      'myapp_ops',
+      new ApiError({
+        status: 400,
+        method: 'POST',
+        path: '(fake)',
+        message: 'invalid JSON body',
+      }),
+    );
+    const deps = buildDeps(fake, { env: { MYAPP_OPS_WEBHOOK: 'wh-secret-value' } });
+    const out = await captureOutput(() => main(['apply', path.join(dir, 'myapp.json')], deps));
+    const stderr = out.stderr.join('\n');
+    assert.equal(process.exitCode, 1);
+    assert.ok(stderr.includes('failed: create-destination myapp_ops: 400'), stderr);
+    assert.ok(!stderr.includes(HINT), stderr);
+  });
+
+  it('leaves a row whose marker and form were both silently dropped unhinted', async () => {
+    const { manifestPath } = appRepoManifest(runtimeManifest());
+    const fake = createFakeApi({ createOwnerKind: 'app' });
+    seedRuntimeRow(fake);
+    fake.dropNextDestinationPatch();
+    const out = await captureOutput(() => main(appApplyArgs(manifestPath), buildDeps(fake)));
+    const stderr = out.stderr.join('\n');
+    assert.equal(process.exitCode, 1);
+    assert.ok(stderr.includes('apply did not converge'), stderr);
+    assert.ok(!stderr.includes('the hub predates manifest_declared'), stderr);
+    assert.ok(!stderr.includes(HINT), stderr);
+  });
+
   it('never sends manifest_form or manifest_declared on the operator target, even against an old hub', async () => {
     const dir = tmpDir();
     writeManifest(dir, 'myapp.json', {
