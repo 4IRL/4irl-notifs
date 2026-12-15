@@ -144,6 +144,29 @@ const (
 	MessageExternalProbeUnavailable = "probe.external is unavailable: the outside-probe check is not configured"
 )
 
+// Limits for a registered Access host name (DNS rules).
+const (
+	maxDNSLabelLength = 63
+	maxDNSNameLength  = 253
+)
+
+// Messages for an invalid Access host registration. None echoes the input.
+const (
+	MessageAccessHostRequired     = "host is required"
+	MessageAccessHostControlChars = "host must not contain spaces or control characters"
+	MessageAccessHostHostnameOnly = "enter the hostname only"
+	MessageAccessHostUserinfo     = "host must not include a username or password"
+	MessageAccessHostPath         = "host must not include a path"
+	MessageAccessHostWildcard     = "wildcard hosts are not allowed"
+	MessageAccessHostIPAddress    = "host must be a hostname, not an IP address"
+	MessageAccessHostPort         = "host must not include a port"
+	MessageAccessHostEmptyLabel   = "host must not start with a dot or contain empty labels"
+	MessageAccessHostLocalhost    = "localhost hosts are not allowed"
+	MessageAccessHostCharacters   = "host may contain only letters, digits, hyphens and dots"
+	MessageAccessHostLength       = "host labels must be at most 63 characters and the host at most 253"
+	MessageAccessHostSingleLabel  = "host must be a full domain name with at least one dot"
+)
+
 // MessageExternalProbeLimit refuses the opt-in over MaxExternalProbes.
 var MessageExternalProbeLimit = fmt.Sprintf("at most %d probe checks can be probed from outside", MaxExternalProbes)
 

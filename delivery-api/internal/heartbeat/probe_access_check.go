@@ -82,7 +82,7 @@ func isAccessRedirect(response *http.Response) bool {
 	if parseErr != nil {
 		return false
 	}
-	host := strings.TrimSuffix(strings.ToLower(location.Hostname()), ".")
+	host := NormalizeHostname(location.Hostname())
 	return host == accessHost || strings.HasSuffix(host, "."+accessHost)
 }
 

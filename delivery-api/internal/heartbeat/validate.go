@@ -304,11 +304,23 @@ func validProbeURL(raw string) bool {
 	if len(raw) > MaxProbeURLBytes || !strings.HasPrefix(raw, "https://") || strings.Contains(raw, "#") {
 		return false
 	}
+	// Reject what a browser-style parser reads differently from net/url: backslashes,
+	// control characters and an authority-level "@".
+	if strings.Contains(raw, `\`) || strings.IndexFunc(raw, isControlRune) >= 0 {
+		return false
+	}
+	authority := strings.TrimPrefix(raw, "https://")
+	if end := strings.IndexAny(authority, "/?"); end >= 0 {
+		authority = authority[:end]
+	}
+	if strings.Contains(authority, "@") {
+		return false
+	}
 	parsed, err := url.Parse(raw)
 	if err != nil || parsed.Scheme != "https" || parsed.User != nil || parsed.Fragment != "" {
 		return false
 	}
-	host := strings.ToLower(strings.TrimSuffix(parsed.Hostname(), "."))
+	host := NormalizeHostname(parsed.Hostname())
 	if host == "" || host == "localhost" || strings.HasSuffix(host, ".localhost") {
 		return false
 	}
