@@ -363,6 +363,10 @@ const (
 	AccessTokenClear
 )
 
+// AccessHostReadTimeout bounds each read of the Access host allowlist made on the prober, service
+// carve-out and admin-view paths.
+const AccessHostReadTimeout = 2 * time.Second
+
 // AccessTokenPatch is the token part of a patch.
 type AccessTokenPatch struct {
 	Action AccessTokenAction

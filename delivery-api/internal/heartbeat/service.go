@@ -73,6 +73,9 @@ type ServiceConfig struct {
 	// Apps decides whether an app is known when an operator creates a check. Nil denies every
 	// admin create with ErrAppLookupUnavailable (fail closed).
 	Apps AppLookup
+	// AccessHosts is the Access host allowlist store. Nil turns the feature off: the admin methods
+	// return ErrAccessHostsUnavailable and no host is carved out of the Access refusal.
+	AccessHosts AccessHostStore
 }
 
 // AppLookup reports whether an app is known (registered or approved).
@@ -98,6 +101,8 @@ type Service struct {
 	probeClient *http.Client
 	// apps is ServiceConfig.Apps; nil denies admin creates.
 	apps AppLookup
+	// accessHosts is ServiceConfig.AccessHosts; nil means the allowlist feature is off.
+	accessHosts AccessHostStore
 }
 
 // Deliverable reports whether destination can deliver under this service's
@@ -125,6 +130,7 @@ func NewService(config ServiceConfig) *Service {
 		logThrottle:    logthrottle.New(heldAlertWarnInterval),
 		probeClient:    config.ProbeClient,
 		apps:           config.Apps,
+		accessHosts:    config.AccessHosts,
 	}
 	for destinationType, supported := range config.SupportedTypes {
 		service.supportedTypes[destinationType] = supported
@@ -154,7 +160,8 @@ func (service *Service) Create(ctx context.Context, check NewCheck) (StoredCheck
 	if knownErr := service.requireKnownApp(ctx, check.AppID); knownErr != nil {
 		return StoredCheck{}, knownErr
 	}
-	if check.Probe != nil && check.Probe.External {
+	if check.Probe != nil && check.Probe.External &&
+		!service.carvesOutAccessRefusal(ctx, check.Probe.URL, "app_id", check.AppID) {
 		if refuseErr := service.refuseAccessGatedURL(
 			ctx, check.Probe.URL, check.Probe.TimeoutSeconds, "app_id", check.AppID); refuseErr != nil {
 			return StoredCheck{}, refuseErr

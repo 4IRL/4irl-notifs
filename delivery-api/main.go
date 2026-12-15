@@ -344,6 +344,8 @@ func buildHeartbeat(
 		ProbeClient: probeClient,
 		// Apps decides which apps an operator may create a check for; nil would deny every admin create.
 		Apps: apps,
+		// AccessHosts is the operator's Cloudflare Access host allowlist (the DD-25 carve-out).
+		AccessHosts: store,
 	})
 	return store, service
 }
