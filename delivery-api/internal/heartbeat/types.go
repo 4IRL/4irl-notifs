@@ -191,6 +191,12 @@ var (
 	ErrUnknownApp = errors.New("heartbeat: unknown app")
 	// ErrAppLookupUnavailable means the known-app lookup is missing or failed, so the create is refused.
 	ErrAppLookupUnavailable = errors.New("heartbeat: app lookup unavailable")
+	// ErrAccessHostExists means the Access host is already registered.
+	ErrAccessHostExists = errors.New("heartbeat: access host already registered")
+	// ErrAccessHostNotFound means the Access host is not registered.
+	ErrAccessHostNotFound = errors.New("heartbeat: access host not found")
+	// ErrAccessHostsUnavailable means no Access host store is configured.
+	ErrAccessHostsUnavailable = errors.New("heartbeat: access hosts unavailable")
 )
 
 // ValidationError reports a request field that failed validation. Message is

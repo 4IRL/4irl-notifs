@@ -263,7 +263,7 @@ func (store *PGStore) ClaimDueProbes(ctx context.Context, now time.Time, limit i
 }
 
 // ExternalProbe is one opted-in, unpaused probe check the outside watchdog should probe. It never carries
-// the sealed access token or any has-credentials flag.
+// the sealed access token, only a has-token boolean.
 type ExternalProbe struct {
 	CheckID          int64
 	AppID            string
@@ -272,11 +272,12 @@ type ExternalProbe struct {
 	ExpectedStatuses []int
 	BodyMatch        *string
 	TimeoutSeconds   int
+	HasAccessToken   bool
 }
 
-// listExternalProbesSQL never selects sealed_access_headers.
+// listExternalProbesSQL selects only whether sealed_access_headers is set, never its value.
 const listExternalProbesSQL = `SELECT p.check_id, c.app_id, c.name, p.url, p.expected_statuses, p.body_match,
-	p.timeout_seconds
+	p.timeout_seconds, p.sealed_access_headers IS NOT NULL
 FROM heartbeat_check_probes p
 JOIN heartbeat_checks c ON c.id = p.check_id
 WHERE p.external AND NOT c.paused
@@ -297,7 +298,7 @@ func (store *PGStore) ListExternalProbes(ctx context.Context) ([]ExternalProbe, 
 		var probe ExternalProbe
 		if scanErr := rows.Scan(
 			&probe.CheckID, &probe.AppID, &probe.Name, &probe.URL, &probe.ExpectedStatuses, &probe.BodyMatch,
-			&probe.TimeoutSeconds); scanErr != nil {
+			&probe.TimeoutSeconds, &probe.HasAccessToken); scanErr != nil {
 			return nil, pgutil.WrapDBError("list external heartbeat probes", scanErr)
 		}
 		probes = append(probes, probe)
