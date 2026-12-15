@@ -183,6 +183,7 @@ export function destinationWire({
   oldest_waiting_at = null,
   fingerprint,
   shared_with = null,
+  manifest_form = null,
   ...owner
 }: {
   name: string;
@@ -206,6 +207,8 @@ export function destinationWire({
   fingerprint?: string | null;
   /** Explicit list value; null (default) lets the mock's list compute it from equal fingerprints. */
   shared_with?: DestinationWire['shared_with'];
+  /** The manifest form the hub reports: `env`, `runtime` or null (unknown). */
+  manifest_form?: string | null;
 } & OwnerWireSeed): DestinationWire {
   nextDestinationId += 1;
   let state = 'active';
@@ -220,6 +223,7 @@ export function destinationWire({
     pending,
     kind,
     manifest_declared: false,
+    manifest_form,
     filled_by: filled_by === undefined ? (pending ? null : 'operator') : filled_by,
     disabled_by: disabled_by === undefined ? (enabled ? null : 'operator') : disabled_by,
     last_changed_by,
