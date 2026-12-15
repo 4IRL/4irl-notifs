@@ -11,6 +11,7 @@ import (
 const (
 	pendingErrBody          = `{"error":"destination has no URL yet","code":"destination_pending"}` + "\n"
 	manifestAppOnlyBody     = `{"error":"manifest_declared is set by app keys only"}` + "\n"
+	manifestFormAppOnlyBody = `{"error":"manifest_form is set by app keys only"}` + "\n"
 	manifestOnlyTrueBody    = `{"error":"manifest_declared can only be set to true"}` + "\n"
 	adminDestinationsPath   = "/v1/admin/destinations"
 	adminDestinationPath    = "/v1/admin/destinations/hook"
@@ -50,6 +51,60 @@ func TestAdminRefusesManifestDeclaredBeforeTheService(testInstance *testing.T) {
 	assertResponse(testInstance, patchRecorder, http.StatusBadRequest, manifestAppOnlyBody)
 	if len(fake.createDestinationCalls) != 0 || len(fake.updateDestinationCalls) != 0 {
 		testInstance.Fatal("a refused manifest_declared reached the service")
+	}
+}
+
+func TestAdminRefusesManifestFormBeforeTheService(testInstance *testing.T) {
+	fake := &fakeRegistry{createDestinationResult: sampleDestinationView(), updateDestinationResult: sampleDestinationView()}
+
+	createRecorder := serveAdmin(fake, nil, http.MethodPost, adminDestinationsPath, `{"name":"hook","type":"webhook","manifest_form":"env"}`)
+	patchRecorder := serveAdmin(fake, nil, http.MethodPatch, adminDestinationPath, `{"manifest_form":"runtime"}`)
+
+	assertResponse(testInstance, createRecorder, http.StatusBadRequest, manifestFormAppOnlyBody)
+	assertResponse(testInstance, patchRecorder, http.StatusBadRequest, manifestFormAppOnlyBody)
+	if len(fake.createDestinationCalls) != 0 || len(fake.updateDestinationCalls) != 0 {
+		testInstance.Fatal("a refused manifest_form reached the service")
+	}
+}
+
+func TestAppRoutesDecodeManifestForm(testInstance *testing.T) {
+	apps := &fakeAppRegistry{createResult: sampleAppDestinationView(), updateResult: sampleAppDestinationView()}
+	rig := newAppRig(apps)
+
+	rig.serve(http.MethodPost, appDestinationsPath, `{"name":"urls4irl_hook","type":"webhook","manifest_form":"runtime"}`, bearerKey)
+	rig.serve(http.MethodPatch, appDestinationPath, `{"manifest_form":"env"}`, bearerKey)
+
+	runtimeForm, envForm := "runtime", "env"
+	wantCreate := []appCreateCall{{appID: keyApp, input: registry.DestinationInput{
+		Name: "urls4irl_hook", Type: "webhook", ManifestForm: &runtimeForm,
+	}}}
+	if !reflect.DeepEqual(apps.createCalls, wantCreate) {
+		testInstance.Fatalf("create calls = %+v, want %+v", apps.createCalls, wantCreate)
+	}
+	if len(apps.updateCalls) != 1 || !reflect.DeepEqual(apps.updateCalls[0].patch, registry.DestinationPatch{ManifestForm: &envForm}) {
+		testInstance.Fatalf("update calls = %+v, want a form-only patch", apps.updateCalls)
+	}
+}
+
+func TestAppRoutesAnswer400ForAnInvalidManifestForm(testInstance *testing.T) {
+	apps := failingAppRegistry(&registry.ValidationError{Message: "invalid manifest_form"})
+	rig := newAppRig(apps)
+
+	createRecorder := rig.serve(http.MethodPost, appDestinationsPath,
+		`{"name":"urls4irl_hook","type":"webhook","manifest_form":"bogus"}`, bearerKey)
+	patchRecorder := rig.serve(http.MethodPatch, appDestinationPath, `{"manifest_form":"bogus"}`, bearerKey)
+
+	assertResponse(testInstance, createRecorder, http.StatusBadRequest, `{"error":"invalid manifest_form"}`+"\n")
+	assertResponse(testInstance, patchRecorder, http.StatusBadRequest, `{"error":"invalid manifest_form"}`+"\n")
+}
+
+func TestAppPatchOfAForeignRowStill404sWithAManifestForm(testInstance *testing.T) {
+	rig := newAppRig(failingAppRegistry(registry.ErrDestinationNotFound))
+
+	recorder := rig.serve(http.MethodPatch, appDestinationPath, `{"manifest_form":"bogus"}`, bearerKey)
+
+	if recorder.Code != http.StatusNotFound {
+		testInstance.Fatalf("status = %d, want 404: %s", recorder.Code, recorder.Body.String())
 	}
 }
 

@@ -147,6 +147,63 @@ func TestPendingCreateValidationAndKind(testInstance *testing.T) {
 	requireStatus(testInstance, "operator manifest_declared", status, http.StatusBadRequest, body)
 }
 
+func TestManifestFormIsAppOnlyAndReadsBackOnBothSurfaces(testInstance *testing.T) {
+	rig := newAppDestinationsRig(testInstance)
+
+	// An operator create carrying manifest_form is refused before the service.
+	status, body := adminRequest(testInstance, http.MethodPost, "/destinations", map[string]any{
+		"name": "itest_" + randomSuffix(testInstance), "type": registry.TypeWebhook, "manifest_form": registry.ManifestFormEnv})
+	requireStatus(testInstance, "operator manifest_form", status, http.StatusBadRequest, body)
+	requireErrorMessage(testInstance, "operator manifest_form", body, "manifest_form is set by app keys only")
+
+	name := rig.appA + "_form"
+	status, body = rig.as(rig.appA, http.MethodPost, "", map[string]any{
+		"name": name, "type": registry.TypeWebhook, "kind": registry.KindBusiness, "manifest_form": registry.ManifestFormRuntime})
+	if status == http.StatusCreated {
+		cleanupDestination(testInstance, name)
+	}
+	requireStatus(testInstance, "app create with runtime", status, http.StatusCreated, body)
+	requireManifestForm(testInstance, "app create", decodeDestination(testInstance, "app create", body), registry.ManifestFormRuntime)
+
+	status, body = rig.as(rig.appA, http.MethodGet, "/"+name, nil)
+	requireStatus(testInstance, "app GET", status, http.StatusOK, body)
+	requireManifestForm(testInstance, "app GET", decodeDestination(testInstance, "app GET", body), registry.ManifestFormRuntime)
+	status, body = adminRequest(testInstance, http.MethodGet, "/destinations/"+name, nil)
+	requireStatus(testInstance, "admin GET", status, http.StatusOK, body)
+	requireManifestForm(testInstance, "admin GET", decodeDestination(testInstance, "admin GET", body), registry.ManifestFormRuntime)
+	status, body = adminRequest(testInstance, http.MethodGet, "/destinations", nil)
+	requireStatus(testInstance, "admin list", status, http.StatusOK, body)
+	var envelope adminDestinationsEnvelope
+	decodeBody(testInstance, "admin list", body, &envelope)
+	listed, found := findListed(envelope.Destinations, name)
+	if !found {
+		testInstance.Fatalf("admin list is missing %s", name)
+	}
+	requireManifestForm(testInstance, "admin list", listed.DestinationView, registry.ManifestFormRuntime)
+
+	// An invalid form is a 400 and stores nothing.
+	status, body = rig.as(rig.appA, http.MethodPatch, "/"+name, map[string]any{"manifest_form": "bogus"})
+	requireStatus(testInstance, "app invalid form", status, http.StatusBadRequest, body)
+	requireErrorMessage(testInstance, "app invalid form", body, "invalid manifest_form")
+
+	// A form-only PATCH converges the form and leaves the last-changed bookkeeping alone.
+	changedBefore := psql(testInstance, "select last_changed_by || '/' || last_changed_at from destinations where name = '"+name+"'")
+	status, body = rig.as(rig.appA, http.MethodPatch, "/"+name, map[string]any{"manifest_form": registry.ManifestFormEnv})
+	requireStatus(testInstance, "app PATCH to env", status, http.StatusOK, body)
+	requireManifestForm(testInstance, "app PATCH", decodeDestination(testInstance, "app PATCH", body), registry.ManifestFormEnv)
+	changedAfter := psql(testInstance, "select last_changed_by || '/' || last_changed_at from destinations where name = '"+name+"'")
+	if changedAfter != changedBefore {
+		testInstance.Fatalf("last_changed after a form-only PATCH = %q, want unchanged %q", changedAfter, changedBefore)
+	}
+}
+
+func requireManifestForm(testInstance *testing.T, label string, view registry.DestinationView, want string) {
+	testInstance.Helper()
+	if view.ManifestForm == nil || *view.ManifestForm != want {
+		testInstance.Fatalf("%s manifest_form = %v, want %q", label, view.ManifestForm, want)
+	}
+}
+
 func TestCreateDisabledRecordsTheCreatingActorOnBothPaths(testInstance *testing.T) {
 	rig := newAppDestinationsRig(testInstance)
 	operatorName := operatorPendingWebhook(testInstance, map[string]any{"enabled": false})

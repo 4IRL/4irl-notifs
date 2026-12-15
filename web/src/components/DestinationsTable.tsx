@@ -10,7 +10,7 @@ import { targetLabelOf } from './destinationTarget';
 import { formatDateTimeZone } from './formatLocalTime';
 import { formatRelativePast } from './formatRelative';
 import { OwnerBadge } from './OwnerBadge';
-import { ownerInlineNoteOf, ownerNoteOf } from './ownership';
+import { ownerInlineNoteOf, ownerInlineNoteToneOf, ownerNoteOf } from './ownership';
 import { RowActionsMenu } from './RowActionsMenu';
 import type { RowMenuItem } from './RowActionsMenu';
 import { destinationActionLabels } from './rowActionLabels';
@@ -591,6 +591,7 @@ export function DestinationsTable({
                       rowLabel={name}
                       items={menuItems}
                       note={ownerInlineNote}
+                      noteTone={ownerInlineNoteToneOf(destination)}
                       busy={testBusy || toggleBusy || deleteBusy}
                       errors={rowError === undefined ? undefined : [rowError]}
                       focusKeys={[`first:${name}`, `edit:${name}`, `url:${name}`, `enable:${name}`]}

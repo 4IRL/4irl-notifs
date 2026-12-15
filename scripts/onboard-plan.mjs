@@ -102,7 +102,10 @@ function createDestinationAction(want, { declare }) {
         secrets: { ...want.secrets },
       };
   if (!want.runtime && want.kind != null) body.kind = want.kind;
-  if (declare) body.manifest_declared = true;
+  if (declare) {
+    body.manifest_declared = true;
+    body.manifest_form = manifestFormOf(want);
+  }
   return { type: 'create-destination', target: want.name, body };
 }
 
@@ -114,20 +117,37 @@ function kindMismatchReason(want, existing, target) {
   return `declared kind ${want.kind} but the hub row is ${stored}; apply does not reclassify, change the kind in the hub admin UI (admin PATCH of kind) before applying`;
 }
 
-/** Adds the `manifest_declared` marker to (or creates) the update action for an existing row. */
-function withDeclaredMarker(update, existing, declare) {
-  if (!declare || existing.manifest_declared === true) return update;
-  const marker = { field: 'manifest_declared', before: undefined, after: 'set' };
+/** The form a manifest entry declares: `{env:}` entries are 'env', `registered: runtime` ones 'runtime'. */
+function manifestFormOf(want) {
+  return want.runtime ? 'runtime' : 'env';
+}
+
+/**
+ * Adds the `manifest_declared` marker and the `manifest_form` to (or creates) the update action for
+ * an existing row. App target only (`declare`): a missing marker, or a stored form that differs from
+ * `form` (`undefined` from an old hub counts as differing), plans the bookkeeping.
+ */
+function withManifestBookkeeping(update, existing, { declare, form }) {
+  if (!declare) return update;
+  const needsMarker = existing.manifest_declared !== true;
+  const needsForm = existing.manifest_form !== form;
+  if (!needsMarker && !needsForm) return update;
+  const changes = [];
+  if (needsMarker) changes.push({ field: 'manifest_declared', before: undefined, after: 'set' });
+  if (needsForm) {
+    changes.push({ field: 'manifest_form', before: existing.manifest_form ?? null, after: form });
+  }
+  const bookkeeping = { manifest_declared: true, manifest_form: form };
   if (update) {
-    update.body.manifest_declared = true;
-    update.changes.push(marker);
+    Object.assign(update.body, bookkeeping);
+    update.changes.push(...changes);
     return update;
   }
   return {
     type: 'update-destination',
     target: existing.name,
-    body: { manifest_declared: true },
-    changes: [marker],
+    body: bookkeeping,
+    changes,
   };
 }
 
@@ -362,10 +382,10 @@ export function computePlan(
       actions.push({ type: 'replace-required', target: want.name, reason });
       continue;
     }
-    const update = withDeclaredMarker(
+    const update = withManifestBookkeeping(
       want.runtime ? null : updateDestinationAction(want, existing, { resendSecrets }),
       existing,
-      declare,
+      { declare, form: manifestFormOf(want) },
     );
     if (update) actions.push(update);
   }

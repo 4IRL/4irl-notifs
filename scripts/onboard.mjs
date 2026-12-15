@@ -452,7 +452,23 @@ const SERVER_AUTH_MESSAGES = new Set([
 const APP_TARGET_NEUTRAL_AUTH_HINT =
   'the app key or the Cloudflare Access token (ONBOARD_APP_ACCESS_ID/SECRET) was refused';
 
+// A hub that predates `manifest_form` decodes request bodies with DisallowUnknownFields, so a body
+// naming the field is a 400 `invalid JSON body`. The hub deploys first; the consumer bumps its pin after.
+const HUB_PREDATES_FORM_HINT =
+  "the hub predates manifest_form; deploy the hub before bumping this app's notifs-app pin";
+
+/** True for the old-hub refusal: a 400 `invalid JSON body` on a request whose body held `manifest_form`.
+ * `err.sentBody` is attached where the request was made (`executeAction` / `runAction`). */
+function isHubPredatesFormRefusal(err) {
+  return (
+    err.status === 400 &&
+    err.message === 'invalid JSON body' &&
+    err.sentBody?.manifest_form !== undefined
+  );
+}
+
 function appTargetHint(err) {
+  if (isHubPredatesFormRefusal(err)) return HUB_PREDATES_FORM_HINT;
   // A coded refusal (for example 403 operator_disabled) carries its own remedy in the server message.
   if (err.code) return undefined;
   if (err.status === 409 && err.method === 'DELETE') return APP_TARGET_DELETE_CONFLICT_HINT;
@@ -531,6 +547,8 @@ async function executeAction(action, adminApi, server, target = TARGET_OPERATOR)
   try {
     await runAction(action, adminApi, server);
   } catch (err) {
+    // Remember what was sent (a recovery patch already set its own) so the hint can tell an old hub.
+    if (err instanceof ApiError && err.sentBody === undefined) err.sentBody = action.body;
     // App target only: DELETE of an absent own row is a 404 there (the operator DELETE is
     // idempotent), so an object another deploy removed first counts as already deleted. The
     // post-apply re-list still proves convergence.
@@ -547,19 +565,25 @@ async function executeAction(action, adminApi, server, target = TARGET_OPERATOR)
 /**
  * The PATCH that recovers a 409 destination create, or `null` when nothing is to be sent. A runtime
  * create body carries no `secrets` (the URL holder owns config, secrets and state), so its recovery
- * sends only the `manifest_declared` marker, and nothing at all on the operator target (where the
- * body has no marker). An `{env:}` body keeps the full manifest values, plus the marker when set.
+ * sends only the `manifest_declared` marker and `manifest_form`, and nothing at all on the operator
+ * target (where the body has neither). An `{env:}` body keeps the full manifest values, plus the marker when set.
  */
 function recoveryDestinationPatch(body) {
   // Invariant: a runtime create body never carries `secrets` (the URL holder owns them).
   const isRuntime = body.secrets === undefined;
-  if (isRuntime) return body.manifest_declared === true ? { manifest_declared: true } : null;
+  if (isRuntime) {
+    if (body.manifest_declared !== true) return null;
+    const runtimePatch = { manifest_declared: true };
+    if (body.manifest_form !== undefined) runtimePatch.manifest_form = body.manifest_form;
+    return runtimePatch;
+  }
   const patch = {
     enabled: body.enabled,
     config: { ...body.config },
     secrets: { ...body.secrets },
   };
   if (body.manifest_declared === true) patch.manifest_declared = true;
+  if (body.manifest_form !== undefined) patch.manifest_form = body.manifest_form;
   return patch;
 }
 
@@ -575,7 +599,14 @@ async function runAction(action, adminApi, server) {
           );
           if (!existing) throw err;
           const patch = recoveryDestinationPatch(action.body);
-          if (patch !== null) await adminApi.patchDestination(action.target, patch);
+          if (patch !== null) {
+            try {
+              await adminApi.patchDestination(action.target, patch);
+            } catch (patchErr) {
+              if (patchErr instanceof ApiError) patchErr.sentBody = patch;
+              throw patchErr;
+            }
+          }
           return;
         }
         throw err;

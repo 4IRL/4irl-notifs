@@ -21,11 +21,14 @@ const GUIDE_NEEDLES = [
   'unmanaged',
   'notifs-app',
   'manifest_declared',
+  'manifest_form',
   'operator_disabled',
   'health_delete_operator_only',
 ];
 const ARCHITECTURE_NEEDLES = [
   'manifest_declared',
+  'manifest_form',
+  '0022',
   'fail closed',
   'kind-mismatch',
   'reclassify',

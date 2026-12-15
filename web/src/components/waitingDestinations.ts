@@ -1,7 +1,7 @@
 import type { DestinationSummary } from '../api/deliveryClient';
 import { strings } from '../strings';
 import { hasUnreadableSecrets } from './destinationFields';
-import { ownerNoteOf } from './ownership';
+import { ownerDeleteNoteOf } from './ownership';
 
 export const WAITING_HEADING_KEY = 'waiting-heading';
 export const WAITING_URL_PREFIX = 'waiting-url:';
@@ -49,7 +49,7 @@ export function waitingDestinationsOf(destinations: DestinationSummary[]): Desti
  */
 export function deleteConfirmNotice(destination: DestinationSummary): string | undefined {
   const parts: string[] = [];
-  const ownerNote = ownerNoteOf(destination);
+  const ownerNote = ownerDeleteNoteOf(destination);
   if (ownerNote !== null) {
     parts.push(ownerNote);
   }

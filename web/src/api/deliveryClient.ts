@@ -24,6 +24,9 @@ export interface OwnerFields {
 
 export type DestinationState = 'pending' | 'active' | 'disabled';
 export type DestinationKind = 'business' | 'health';
+/** How an app's manifest declares a destination: `env` (the deploy supplies the
+ *  URL) or `runtime` (the operator fills it in the hub). */
+export type ManifestForm = 'env' | 'runtime';
 export type DestinationActor = 'app' | 'operator';
 export type DestinationDisabledBy = 'app' | 'operator' | 'system';
 
@@ -54,6 +57,8 @@ export interface DestinationSummary extends OwnerFields {
   fingerprint: string | null;
   /** Other destinations on the same URL; null when unknown (list only, never from a mutation). */
   sharedWith: SharedDestination[] | null;
+  /** The manifest form an app's deploy reported; null when unknown or not app-declared. */
+  manifestForm: ManifestForm | null;
 }
 
 /** Another destination whose URL equals this one's. */
@@ -738,6 +743,7 @@ export interface DestinationWire extends OwnerWire {
   pending: boolean;
   kind: string;
   manifest_declared: boolean;
+  manifest_form?: string | null;
   filled_by: string | null;
   disabled_by: string | null;
   last_changed_by: string;
@@ -1154,7 +1160,13 @@ function mapDestination(wire: DestinationWire): DestinationSummary {
     oldestWaitingAt: wire.oldest_waiting_at ?? null,
     fingerprint: mapFingerprint(wire.fingerprint),
     sharedWith: mapSharedWith(wire.shared_with),
+    manifestForm: mapManifestForm(wire.manifest_form),
   };
+}
+
+/** Fail closed: only the exact strings `env` and `runtime` are a known form. */
+function mapManifestForm(value: unknown): ManifestForm | null {
+  return value === 'env' || value === 'runtime' ? value : null;
 }
 
 const FINGERPRINT_PATTERN = /^[0-9a-f]{8}$/;

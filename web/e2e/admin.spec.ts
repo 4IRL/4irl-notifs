@@ -4237,6 +4237,63 @@ test.describe('admin UI task tabs', () => {
     expect(mock.unmocked).toEqual([]);
   });
 
+  test('destinations at 390px: a runtime and an env row show their form-specific menu note and confirm notice', async ({
+    page,
+  }) => {
+    const mock = await mockDelivery(page, {
+      destinations: [
+        destinationWire({
+          name: 'runtime_hook',
+          type: 'webhook',
+          ownerKind: 'app',
+          ownerAppId: 'chores4irl',
+          manifest_form: 'runtime',
+        }),
+        destinationWire({
+          name: 'env_hook',
+          type: 'webhook',
+          ownerKind: 'app',
+          ownerAppId: 'chores4irl',
+          manifest_form: 'env',
+        }),
+      ],
+    });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/#routing');
+
+    // Runtime row: neutral menu note, then the Delete notice.
+    let menu = await openRowMenu({ page, row: 'runtime_hook' });
+    const runtimeNote = menu.locator('.row-menu__note');
+    await expect(runtimeNote).toHaveText('Deploys keep the URL and settings here');
+    await expect(runtimeNote).toHaveClass(/row-menu__note--neutral/);
+    await menu.getByRole('menuitem', { name: 'Delete runtime_hook', exact: true }).click();
+    const deleteDialog = page.getByRole('dialog', { name: 'Delete destination?', exact: true });
+    await expect(deleteDialog).toContainText(
+      "Declared by chores4irl's deploy — its next deploy re-creates it with no URL, waiting to be filled in again.",
+    );
+    await page.getByRole('button', { name: 'Cancel Delete runtime_hook', exact: true }).click();
+    await expect(deleteDialog).toBeHidden();
+
+    // Env row: accent menu note, then the Disable notice, fully inside the viewport.
+    menu = await openRowMenu({ page, row: 'env_hook' });
+    const envNote = menu.locator('.row-menu__note');
+    await expect(envNote).toHaveText('Deploys reset config to the manifest');
+    await expect(envNote).not.toHaveClass(/row-menu__note--neutral/);
+    await menu.getByRole('menuitem', { name: 'Disable env_hook', exact: true }).click();
+    const disableDialog = page.getByRole('dialog', { name: 'Disable destination?', exact: true });
+    const notice = disableDialog.locator('.modal__notice');
+    await expect(notice).toContainText('A disable made here holds; deploys skip it.');
+    await expect(notice).toBeVisible();
+    const box = await notice.boundingBox();
+    expect(box?.x ?? -1).toBeGreaterThanOrEqual(0);
+    expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(390);
+    const scroll = await notice.evaluate((element) => element.scrollWidth <= element.clientWidth);
+    expect(scroll).toBe(true);
+    await page.getByRole('button', { name: 'Cancel Disable env_hook', exact: true }).click();
+    expect(mock.mutations).toEqual([]);
+    expect(mock.unmocked).toEqual([]);
+  });
+
   test('destinations and routes at 390px: Disable and Delete ask inside the menu, Escape and Cancel back out, and focus lands on a kebab', async ({
     page,
   }) => {

@@ -26,24 +26,24 @@ const (
 		`"kind":"business","enabled":true,"disabled_reason":null,"filled_by":"app","disabled_by":null,` +
 		`"last_changed_by":"app","last_changed_at":"2026-11-02T08:30:00Z","config":{},` +
 		`"secrets":{"webhook_url":"https://discord.com/****"},"owner_kind":"app","owner_app_id":"billing",` +
-		`"manifest_declared":true,` +
+		`"manifest_declared":true,"manifest_form":"runtime",` +
 		`"created_at":"2026-10-16T12:00:00Z","updated_at":"2026-10-16T12:00:00Z"}`
 	goldenPendingBusinessWebhook = `{"id":2,"name":"pending_hook","type":"webhook","state":"pending","pending":true,` +
 		`"kind":"business","enabled":true,"disabled_reason":null,"filled_by":null,"disabled_by":null,` +
 		`"last_changed_by":"operator","last_changed_at":"2026-11-03T09:00:00Z","config":{},"secrets":{},` +
-		`"owner_kind":"operator","owner_app_id":null,"manifest_declared":false,` +
+		`"owner_kind":"operator","owner_app_id":null,"manifest_declared":false,"manifest_form":null,` +
 		`"created_at":"2026-10-16T12:00:00Z","updated_at":"2026-10-16T12:00:00Z"}`
 	goldenDisabledPendingWebhook = `{"id":3,"name":"off_pending_hook","type":"webhook","state":"disabled","pending":true,` +
 		`"kind":"health","enabled":false,"disabled_reason":null,"filled_by":null,"disabled_by":"operator",` +
 		`"last_changed_by":"operator","last_changed_at":"2026-11-03T09:00:00Z","config":{},"secrets":{},` +
-		`"owner_kind":"operator","owner_app_id":null,"manifest_declared":false,` +
+		`"owner_kind":"operator","owner_app_id":null,"manifest_declared":false,"manifest_form":null,` +
 		`"created_at":"2026-10-16T12:00:00Z","updated_at":"2026-10-16T12:00:00Z"}`
 	goldenSystemDisabledWebhook = `{"id":4,"name":"gone_hook","type":"discord","state":"disabled","pending":false,` +
 		`"kind":"health","enabled":false,"disabled_reason":"destination reported gone (410 or equivalent)",` +
 		`"filled_by":"operator","disabled_by":"system","last_changed_by":"operator",` +
 		`"last_changed_at":"2026-11-03T09:00:00Z","config":{},` +
 		`"secrets":{"webhook_url":"https://discord.com/****"},"owner_kind":"operator","owner_app_id":null,` +
-		`"manifest_declared":false,"created_at":"2026-10-16T12:00:00Z","updated_at":"2026-10-16T12:00:00Z"}`
+		`"manifest_declared":false,"manifest_form":null,"created_at":"2026-10-16T12:00:00Z","updated_at":"2026-10-16T12:00:00Z"}`
 )
 
 func TestDestinationViewGoldenJSON(testInstance *testing.T) {
@@ -58,7 +58,7 @@ func TestDestinationViewGoldenJSON(testInstance *testing.T) {
 	activeRow := fixture.store.destinations["active_hook"]
 	activeRow.Kind, activeRow.FilledBy = KindBusiness, strPtr(ActorApp)
 	activeRow.OwnerKind, activeRow.OwnerAppID = OwnerApp, strPtr("billing")
-	activeRow.ManifestDeclared = true
+	activeRow.ManifestDeclared, activeRow.ManifestForm = true, strPtr(ManifestFormRuntime)
 	activeRow.LastChangedBy, activeRow.LastChangedAt = ActorApp, appChange
 	fixture.store.destinations["active_hook"] = activeRow
 

@@ -393,6 +393,35 @@ describe('RowActionsMenu dismissal', () => {
   });
 });
 
+describe('RowActionsMenu note tone', () => {
+  function Tone({ tone }: { tone?: 'accent' | 'neutral' }) {
+    return (
+      <RowActionsMenu
+        rowLabel="x"
+        items={[{ id: 'a', label: 'A', onSelect: () => undefined }]}
+        note="Some note"
+        noteTone={tone}
+        focusKeys={[]}
+        registerControl={() => undefined}
+      />
+    );
+  }
+
+  it.each<['accent' | 'neutral' | undefined, boolean]>([
+    [undefined, false],
+    ['accent', false],
+    ['neutral', true],
+  ])('tone %s has the neutral class: %s', async (tone, neutral) => {
+    const user = userEvent.setup();
+    render(<Tone tone={tone} />);
+    await user.click(screen.getByRole('button', { name: /actions for x/i }));
+
+    const note = screen.getByRole('menu').children[0];
+    expect(note.textContent).toBe('Some note');
+    expect(note.classList.contains('row-menu__note--neutral')).toBe(neutral);
+  });
+});
+
 describe('RowActionsMenu content', () => {
   it('shows the owner note first, as plain text, and the row error with a hidden alert', async () => {
     const user = userEvent.setup();
