@@ -22,6 +22,7 @@ type watchdogTargetListJSON struct {
 		ExpectedStatuses []int   `json:"expected_statuses"`
 		BodyMatch        *string `json:"body_match"`
 		TimeoutSeconds   int     `json:"timeout_seconds"`
+		SendAccessToken  bool    `json:"send_access_token"`
 	} `json:"targets"`
 }
 
