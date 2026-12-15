@@ -27,6 +27,7 @@
 .watchdog-card__name {
   display: block;
   line-height: 1.45;
+  overflow-wrap: anywhere;
 }
 
 .watchdog-card__name--raw {

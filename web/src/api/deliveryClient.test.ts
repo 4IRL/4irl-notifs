@@ -1396,6 +1396,7 @@ describe('delivery api client', () => {
       id: 12,
       appId: 'minecrafting',
       name: 'daily_report',
+      label: null,
       periodSeconds: 86400,
       graceSeconds: 7200,
       paused: false,
@@ -1486,6 +1487,69 @@ describe('delivery api client', () => {
         grace_seconds: 120,
         destinations: ['a', 'b'],
       });
+    });
+
+    it.each([
+      ['an absent key', undefined, null],
+      ['null', null, null],
+      ['whitespace only', '   ', null],
+      ['a padded string', '  Billing site  ', 'Billing site'],
+    ])('listHeartbeats maps a label of %s', async (_name, wireLabel, expected) => {
+      const wire = wireLabel === undefined ? checkWire : { ...checkWire, label: wireLabel };
+      fetchMock.mockResolvedValue(jsonResponse({ body: { checks: [wire] } }));
+
+      const [check] = await makeClient().listHeartbeats();
+
+      expect(check.label).toBe(expected);
+    });
+
+    it('createHeartbeat sends label only when its trimmed value is non-empty', async () => {
+      fetchMock.mockImplementation(() =>
+        Promise.resolve(jsonResponse({ status: 201, body: { check: checkWire } })),
+      );
+      const base = {
+        appId: 'minecrafting',
+        name: 'daily_report',
+        destinations: ['ops_discord'],
+      };
+      const push = { kind: 'push' as const, periodSeconds: 60, graceSeconds: 120, ...base };
+      const probe = {
+        kind: 'probe' as const,
+        ...base,
+        probe: {
+          url: 'https://example.com/',
+          expectedStatuses: [200],
+          bodyMatch: null,
+          timeoutSeconds: 10,
+          intervalSeconds: 60,
+        },
+      };
+
+      for (const params of [push, probe]) {
+        await makeClient().createHeartbeat({ ...params, label: '  Billing site ' });
+        expect(JSON.parse(lastCall().init.body as string).label).toBe('Billing site');
+
+        await makeClient().createHeartbeat({ ...params, label: '   ' });
+        expect('label' in JSON.parse(lastCall().init.body as string)).toBe(false);
+
+        await makeClient().createHeartbeat(params);
+        expect('label' in JSON.parse(lastCall().init.body as string)).toBe(false);
+      }
+    });
+
+    it('updateHeartbeat omits label on undefined, sends null to clear and sends a string as-is', async () => {
+      fetchMock.mockImplementation(() =>
+        Promise.resolve(jsonResponse({ body: { check: checkWire } })),
+      );
+
+      await makeClient().updateHeartbeat({ id: 12, graceSeconds: 3600 });
+      expect('label' in JSON.parse(lastCall().init.body as string)).toBe(false);
+
+      await makeClient().updateHeartbeat({ id: 12, label: null });
+      expect(JSON.parse(lastCall().init.body as string)).toEqual({ label: null });
+
+      await makeClient().updateHeartbeat({ id: 12, label: 'Billing site' });
+      expect(JSON.parse(lastCall().init.body as string)).toEqual({ label: 'Billing site' });
     });
 
     it('deleteHeartbeat DELETEs by id', async () => {

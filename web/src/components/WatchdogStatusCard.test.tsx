@@ -282,6 +282,29 @@ describe('WatchdogStatusCard names', () => {
     ]);
   });
 
+  it('shows the label first with app / name and the id on the second line', () => {
+    const labelled = [
+      { id: 4, appId: 'urls4irl', name: 'nightly_backup', label: 'Nightly database backup' },
+    ] as unknown as readonly HeartbeatCheck[];
+    const { container } = renderNamed(labelled);
+
+    expect(rowTexts(container)[1]).toBe(
+      'Nightly database backup, urls4irl / nightly_backup · probe-4',
+    );
+    const rows = Array.from(container.querySelectorAll('.watchdog-card__target dt'));
+    expect(rows.map((row) => row.querySelectorAll('.watchdog-card__id').length)).toEqual([1, 1, 1]);
+  });
+
+  it('renders a markup-like label as literal text', () => {
+    const hostile = [
+      { id: 4, appId: 'urls4irl', name: 'nightly_backup', label: '<img src=x onerror=alert(1)>' },
+    ] as unknown as readonly HeartbeatCheck[];
+    const { container } = renderNamed(hostile);
+
+    expect(container.querySelectorAll('img').length).toBe(0);
+    expect(rowTexts(container)[1]).toContain('<img src=x onerror=alert(1)>');
+  });
+
   it('each row has exactly one id element; unmapped is empty and aria-hidden', () => {
     const { container } = renderNamed(checks);
     const rows = Array.from(container.querySelectorAll('.watchdog-card__target dt'));

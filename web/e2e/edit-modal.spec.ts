@@ -112,7 +112,7 @@ const HEARTBEAT_CASE: FormCase = {
     rowTrigger({ page, compact, row: HEARTBEAT_ROW, editName: `Edit ${HEARTBEAT_ROW}` }),
   open: ({ page, compact }) =>
     openFromRow({ page, compact, row: HEARTBEAT_ROW, editName: `Edit ${HEARTBEAT_ROW}` }),
-  initialFocus: (dialog) => dialog.getByLabel('Period', { exact: true }),
+  initialFocus: (dialog) => dialog.getByLabel('Display label', { exact: true }),
   edit: async (dialog) => {
     await dialog.getByLabel('Grace', { exact: true }).fill('3');
   },

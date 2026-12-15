@@ -217,6 +217,22 @@ describe('groupSuggestions', () => {
     expect(unknown.heartbeats).toBeNull();
   });
 
+  it('projects a labelled heartbeat as app and name only (the label is not a suggestion context)', () => {
+    const labelled = {
+      ...check({ id: 1, appId: 'alpha', name: 'job', destination: 'a' }),
+      label: 'Nightly backup',
+    } as HeartbeatCheck;
+    const [group] = groupSuggestions({
+      ...base,
+      suggestions: [suggestion({ name: 'a', fingerprint: 'aaaaaaaa' })],
+      heartbeats: [labelled],
+    });
+    expect(JSON.stringify(group.heartbeats?.map((entry) => `${entry.appId}/${entry.name}`))).toBe(
+      '["alpha/job"]',
+    );
+    expect(JSON.stringify(group.heartbeats).includes('Nightly backup')).toBe(false);
+  });
+
   it('matches routes by destination name, deduped within a card and ordered', () => {
     const suggestions = [
       suggestion({ name: 'a', fingerprint: 'aaaaaaaa' }),

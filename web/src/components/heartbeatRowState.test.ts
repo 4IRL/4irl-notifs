@@ -22,6 +22,7 @@ function pushCheck(overrides: Partial<HeartbeatCheck> = {}): HeartbeatCheck {
     id: 1,
     appId: 'app',
     name: 'job',
+    label: null,
     periodSeconds: 600,
     graceSeconds: 60,
     paused: false,

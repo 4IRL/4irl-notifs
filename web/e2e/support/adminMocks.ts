@@ -447,6 +447,12 @@ export function probeWire({
   };
 }
 
+/** A label the mock stores: trimmed, with absent, null and blank all meaning no label. */
+function mockLabel(label: string | null | undefined): string | undefined {
+  const trimmed = label?.trim();
+  return trimmed === undefined || trimmed === '' ? undefined : trimmed;
+}
+
 export function heartbeatWire({
   id,
   appId = 'urls4irl',
@@ -462,11 +468,14 @@ export function heartbeatWire({
   deadlineAt = '2099-01-02T08:00:00Z',
   destinations = [{ name: 'hook1', type: 'webhook', enabled: true }],
   probe,
+  displayLabel = null,
   ...owner
 }: {
   id: number;
   appId?: string;
   name: string;
+  /** The operator display label; null on the wire when unset. */
+  displayLabel?: string | null;
   state?: string;
   paused?: boolean;
   lastPingAt?: string | null;
@@ -484,6 +493,7 @@ export function heartbeatWire({
     id,
     app_id: appId,
     name,
+    label: displayLabel,
     period_seconds: periodSeconds,
     grace_seconds: graceSeconds,
     paused,
@@ -1533,6 +1543,7 @@ export async function mockDelivery(
       const body = recorded.body as {
         app_id: string;
         name: string;
+        label?: string | null;
         period_seconds: number;
         grace_seconds: number;
         destinations: string[];
@@ -1590,6 +1601,7 @@ export async function mockDelivery(
         id: nextHeartbeatId,
         appId: body.app_id,
         name: body.name,
+        displayLabel: mockLabel(body.label) ?? null,
         state: 'new',
         lastPingAt: null,
         lastPingKind: null,
@@ -1636,6 +1648,7 @@ export async function mockDelivery(
         const body = recorded.body as {
           app_id?: string;
           name?: string;
+          label?: string | null;
           period_seconds?: number;
           grace_seconds?: number;
           destinations?: string[];
@@ -1708,6 +1721,7 @@ export async function mockDelivery(
         // An omitted field is left unchanged, as on the real endpoint.
         const updated: Json = {
           ...existing,
+          ...(body.label === undefined ? {} : { label: mockLabel(body.label) ?? null }),
           ...(body.period_seconds === undefined ? {} : { period_seconds: body.period_seconds }),
           ...(body.grace_seconds === undefined ? {} : { grace_seconds: body.grace_seconds }),
           ...(embedded === undefined ? {} : { destinations: embedded }),

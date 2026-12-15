@@ -180,6 +180,7 @@ export function groupSuggestions({
         : matchedSorted({
             items: heartbeats,
             matches: (check) => check.destinations.some((dest) => registryNames.has(dest.name)),
+            // Deliberately unlabelled: suggestions are identity contexts ("appId · name").
             project: (check) => ({ id: check.id, appId: check.appId, name: check.name }),
             compare: (left, right) =>
               compareText({ left: left.appId, right: right.appId }) ||

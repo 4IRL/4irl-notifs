@@ -349,6 +349,70 @@ describe('add form: https scheme', () => {
   });
 });
 
+describe('add form: display label', () => {
+  it('has a visible label, maxLength, and hint and count in its description', async () => {
+    const { user, form } = await openAddForm(buildClient());
+    const input = field(form, strings.heartbeatLabelLabel);
+    expect(input.maxLength).toBe(80);
+    await user.type(input, 'abcdefghijklmnopqrstuvw');
+    const described = (input.getAttribute('aria-describedby') ?? '')
+      .split(' ')
+      .map((id) => document.getElementById(id)?.textContent ?? '');
+    expect(described).toContain(strings.heartbeatLabelHint);
+    expect(described).toContain('23 / 80');
+  });
+
+  it.each(['push', 'probe'] as const)('%s: a padded label is sent trimmed', async (kind) => {
+    const client = buildClient();
+    const { user, form } = await openAddForm(client);
+    if (kind === 'probe') {
+      await chooseProbe({ user, form });
+      await fillProbe({ user, form });
+    }
+    await fillCommon({ user, form });
+    await user.type(field(form, strings.heartbeatLabelLabel), '  Nightly backup  ');
+    await user.click(submit(form));
+    await waitFor(() => expect(client.createHeartbeat).toHaveBeenCalledTimes(1));
+    expect(lastCreate(client).label).toBe('Nightly backup');
+  });
+
+  it.each(['push', 'probe'] as const)('%s: spaces only sends no label key', async (kind) => {
+    const client = buildClient();
+    const { user, form } = await openAddForm(client);
+    if (kind === 'probe') {
+      await chooseProbe({ user, form });
+      await fillProbe({ user, form });
+    }
+    await fillCommon({ user, form });
+    await user.type(field(form, strings.heartbeatLabelLabel), '   ');
+    await user.click(submit(form));
+    await waitFor(() => expect(client.createHeartbeat).toHaveBeenCalledTimes(1));
+    expect('label' in lastCreate(client)).toBe(false);
+  });
+
+  it('an invalid label shows the field error, focuses it and sends nothing', async () => {
+    const client = buildClient();
+    const { user, form } = await openAddForm(client);
+    await fillCommon({ user, form });
+    const input = field(form, strings.heartbeatLabelLabel);
+    fireEvent.change(input, { target: { value: 'a\tb' } });
+    await user.click(submit(form));
+    expect(client.createHeartbeat).not.toHaveBeenCalled();
+    expect(within(form).getByText(strings.invalidHeartbeatLabel({ max: 80 }))).toBeInTheDocument();
+    expect(input).toHaveAttribute('aria-invalid', 'true');
+    expect(input).toHaveFocus();
+  });
+
+  it('sits directly after Check name', async () => {
+    const { form } = await openAddForm(buildClient());
+    const inputs = within(form)
+      .getAllByRole('textbox')
+      .map((element) => element.id);
+    const name = field(form, strings.heartbeatNameLabel).id;
+    expect(inputs[inputs.indexOf(name) + 1]).toBe(field(form, strings.heartbeatLabelLabel).id);
+  });
+});
+
 describe('add form: validation', () => {
   it('shows each invalid probe field error wired to its input and focuses the first', async () => {
     const client = buildClient();

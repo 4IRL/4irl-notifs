@@ -28,6 +28,7 @@ function check(overrides: Partial<HeartbeatCheck> = {}): HeartbeatCheck {
     id: 1,
     appId: 'app',
     name: 'job',
+    label: null,
     periodSeconds: 600,
     graceSeconds: 60,
     paused: false,
@@ -96,6 +97,14 @@ describe('downCheckCount', () => {
       check({ id: 3, state: 'weird' as HeartbeatCheck['state'] }),
       check({ id: 4, deadlineAt: new Date(NOW - 1 * MS).toISOString() }),
       check({ id: 5 }),
+    ];
+    expect(downCheckCount({ checks, now: NOW })).toBe(2);
+  });
+
+  it('counts a labelled check like an unlabelled one (the label is display-only)', () => {
+    const checks = [
+      check({ id: 1, state: 'down', label: 'Nightly backup' }),
+      check({ id: 2, state: 'down' }),
     ];
     expect(downCheckCount({ checks, now: NOW })).toBe(2);
   });
