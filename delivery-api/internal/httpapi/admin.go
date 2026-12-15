@@ -39,6 +39,7 @@ const (
 
 	errMsgManifestDeclaredAppOnly = "manifest_declared is set by app keys only"
 	errMsgManifestDeclaredOnlyOn  = "manifest_declared can only be set to true"
+	errMsgManifestFormAppOnly     = "manifest_form is set by app keys only"
 	errMsgDestinationPending      = "destination has no URL yet"
 
 	errMsgKindImmutable            = "destination kind cannot be changed by an app key; ask the operator to change it"
@@ -131,6 +132,8 @@ type createDestinationRequestBody struct {
 	Kind *string `json:"kind"`
 	// ManifestDeclared is accepted from app keys only.
 	ManifestDeclared *bool `json:"manifest_declared"`
+	// ManifestForm is accepted from app keys only (env or runtime).
+	ManifestForm *string `json:"manifest_form"`
 }
 
 // patchDestinationRequestBody is the PATCH /v1/admin/destinations/{name} body.
@@ -143,9 +146,11 @@ type patchDestinationRequestBody struct {
 	Kind    *string           `json:"kind"`
 	// ManifestDeclared is accepted from app keys only, and only as true.
 	ManifestDeclared *bool `json:"manifest_declared"`
+	// ManifestForm is accepted from app keys only (env or runtime).
+	ManifestForm *string `json:"manifest_form"`
 }
 
-// kindOrEmpty returns the kind a create body names, or "" (the service defaults it to health).
+//kindOrEmpty returns the kind a create body names, or "" (the service defaults it to health).
 func kindOrEmpty(kind *string) string {
 	if kind == nil {
 		return ""
@@ -218,6 +223,10 @@ func (server *Server) handleCreateDestination(responseWriter http.ResponseWriter
 		writeError(responseWriter, http.StatusBadRequest, errMsgManifestDeclaredAppOnly)
 		return
 	}
+	if body.ManifestForm != nil {
+		writeError(responseWriter, http.StatusBadRequest, errMsgManifestFormAppOnly)
+		return
+	}
 
 	view, err := server.registry.CreateDestination(request.Context(), registry.DestinationInput{
 		Name:    body.Name,
@@ -275,6 +284,10 @@ func (server *Server) handleUpdateDestination(responseWriter http.ResponseWriter
 	}
 	if body.ManifestDeclared != nil {
 		writeError(responseWriter, http.StatusBadRequest, errMsgManifestDeclaredAppOnly)
+		return
+	}
+	if body.ManifestForm != nil {
+		writeError(responseWriter, http.StatusBadRequest, errMsgManifestFormAppOnly)
 		return
 	}
 
