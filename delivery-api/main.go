@@ -593,7 +593,7 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 	heartbeatFreshness := heartbeat.NewFreshness(time.Now)
 	heartbeatStore, heartbeatService := buildHeartbeat(pool, sealer, supportedTypes, messageService, guardedClient,
 		knownApps{bindings: appIdentityService, registry: personRegistry}, logger)
-	prober := newProberWiring(heartbeatStore, heartbeatService.HoldOffUntil, guardedClient, sealer, logger)
+	prober := newProberWiring(heartbeatStore, heartbeatService.HoldOffUntil, guardedClient, sealer, heartbeatStore, logger)
 	// See ServerConfig.Messages and ServerConfig.Publishers for why they are set only here.
 	handler := httpapi.NewServer(httpapi.ServerConfig{
 		Logger:               logger,
@@ -774,6 +774,7 @@ func newProberWiring(
 	holdOffUntil func() time.Time,
 	client *http.Client,
 	sealer *seal.Sealer,
+	accessHosts heartbeat.AccessHostLookup,
 	logger *slog.Logger,
 ) proberWiring {
 	freshness := heartbeat.NewFreshness(time.Now)
@@ -782,6 +783,7 @@ func newProberWiring(
 		HoldOffUntil: holdOffUntil,
 		Client:       client,
 		Sealer:       sealer,
+		AccessHosts:  accessHosts,
 		Interval:     heartbeat.DefaultProberInterval,
 		Concurrency:  heartbeat.DefaultProberConcurrency,
 		Logger:       logger,

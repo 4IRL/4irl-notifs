@@ -1952,8 +1952,8 @@ func TestServeReturnsListenerError(testInstance *testing.T) {
 func TestNewProberWiringUsesItsOwnFreshnessAndProductionDefaults(testInstance *testing.T) {
 	client := newTestClient()
 	holdOffUntil := func() time.Time { return time.Time{} }
-	wiring := newProberWiring(nil, holdOffUntil, client, nil, newTestLogger())
-	other := newProberWiring(nil, holdOffUntil, client, nil, newTestLogger())
+	wiring := newProberWiring(nil, holdOffUntil, client, nil, nil, newTestLogger())
+	other := newProberWiring(nil, holdOffUntil, client, nil, nil, newTestLogger())
 
 	if wiring.freshness == nil {
 		testInstance.Fatal("freshness is nil, want a prober tracker for /readyz")

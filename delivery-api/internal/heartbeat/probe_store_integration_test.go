@@ -912,6 +912,39 @@ func TestProbeClaimContents(testInstance *testing.T) {
 	}
 }
 
+func TestProbeClaimCarriesExternalAndAdvancesSchedule(testInstance *testing.T) {
+	stack := newFixture(testInstance)
+	plain, plainErr := stack.externalCheck(testInstance, "plain", false)
+	outside, outsideErr := stack.externalCheck(testInstance, "outside", true)
+	if plainErr != nil || outsideErr != nil {
+		testInstance.Fatalf("create: %v, %v", plainErr, outsideErr)
+	}
+
+	claims := stack.claim(testInstance, dueAt, 10)
+	if len(claims) != 2 {
+		testInstance.Fatalf("claims = %v, want 2", claimIDs(claims))
+	}
+	for _, claim := range claims {
+		switch claim.CheckID {
+		case plain.ID:
+			if claim.Config.External {
+				testInstance.Fatalf("plain claim External = true, want false")
+			}
+		case outside.ID:
+			if !claim.Config.External {
+				testInstance.Fatalf("external claim External = false, want true")
+			}
+		default:
+			testInstance.Fatalf("unexpected claim %d", claim.CheckID)
+		}
+	}
+	// A claim the prober then skips is never recorded; the claim itself already advanced next_probe_at.
+	wantNext := dueAt.Add(probeTestIntervalSeconds * time.Second)
+	if next := stack.get(testInstance, outside.ID).Probe.NextProbeAt; !next.Equal(wantNext) {
+		testInstance.Fatalf("next_probe_at = %v, want %v", next, wantNext)
+	}
+}
+
 func TestProbeFirstProbeTimingAfterCreateResumeAndEdit(testInstance *testing.T) {
 	stack := newFixture(testInstance)
 	probe := stack.probeCheck(testInstance, "site", nil)
