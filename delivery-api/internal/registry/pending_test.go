@@ -3,6 +3,8 @@ package registry
 import (
 	"context"
 	"errors"
+	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
@@ -329,6 +331,170 @@ func TestMarkerOnlyAppPatchTurnsManifestDeclaredOnAndKeepsLastChange(testInstanc
 		testInstance.Fatalf("last change = %q at %v, want unchanged %q at %v",
 			stored.LastChangedBy, stored.LastChangedAt, before.LastChangedBy, before.LastChangedAt)
 	}
+}
+
+func TestAppCreateStoresManifestFormAndDeclaresTheRow(testInstance *testing.T) {
+	envForm, runtimeForm := ManifestFormEnv, ManifestFormRuntime
+	cases := []struct {
+		name         string
+		form         *string
+		declared     bool
+		wantForm     *string
+		wantDeclared bool
+	}{
+		{"env", &envForm, true, &envForm, true},
+		{"runtime", &runtimeForm, true, &runtimeForm, true},
+		{"nil stays nil", nil, false, nil, false},
+		{"form wins over declared false", &runtimeForm, false, &runtimeForm, true},
+	}
+	for _, testCase := range cases {
+		testInstance.Run(testCase.name, func(testInstance *testing.T) {
+			fixture, _ := newAppFixture(testInstance)
+			input := webhookInput("app_a_hook")
+			input.ManifestForm = testCase.form
+			input.ManifestDeclared = testCase.declared
+
+			view, err := fixture.service.CreateAppDestination(context.Background(), appA, input)
+
+			if err != nil {
+				testInstance.Fatalf("create: %v", err)
+			}
+			stored := fixture.store.destinations["app_a_hook"]
+			if !reflect.DeepEqual(stored.ManifestForm, testCase.wantForm) || !reflect.DeepEqual(view.ManifestForm, testCase.wantForm) {
+				testInstance.Fatalf("stored form = %v view form = %v, want %v", stored.ManifestForm, view.ManifestForm, testCase.wantForm)
+			}
+			if stored.ManifestDeclared != testCase.wantDeclared {
+				testInstance.Fatalf("manifest_declared = %v, want %v", stored.ManifestDeclared, testCase.wantDeclared)
+			}
+		})
+	}
+}
+
+func TestAppCreateWithInvalidManifestFormInsertsNothing(testInstance *testing.T) {
+	fixture, _ := newAppFixture(testInstance)
+	input := webhookInput("app_a_hook")
+	input.ManifestForm = strPtr("sneaky")
+
+	_, err := fixture.service.CreateAppDestination(context.Background(), appA, input)
+
+	requireValidationError(testInstance, "invalid form on create", err, "invalid manifest_form")
+	if strings.Contains(err.Error(), "sneaky") {
+		testInstance.Fatalf("error echoes the value: %v", err)
+	}
+	if len(fixture.store.destinations) != 0 {
+		testInstance.Fatalf("a destination was inserted: %v", fixture.store.destinations)
+	}
+}
+
+func TestValidateManifestForm(testInstance *testing.T) {
+	for _, valid := range []string{"env", "runtime"} {
+		if err := ValidateManifestForm(valid); err != nil {
+			testInstance.Fatalf("%q: %v", valid, err)
+		}
+	}
+	for _, invalid := range []string{"", "Env", "other"} {
+		requireValidationError(testInstance, "form "+invalid, ValidateManifestForm(invalid), "invalid manifest_form")
+	}
+}
+
+func TestOperatorCreateNeverStoresManifestForm(testInstance *testing.T) {
+	fixture, _ := newPendingFixture(testInstance)
+	input := webhookInput("op_hook")
+	input.ManifestForm = strPtr(ManifestFormRuntime)
+
+	view, err := fixture.service.CreateDestination(context.Background(), input)
+
+	if err != nil || view.ManifestForm != nil || fixture.store.destinations["op_hook"].ManifestForm != nil {
+		testInstance.Fatalf("form = %v stored %v err %v, want nil", view.ManifestForm,
+			fixture.store.destinations["op_hook"].ManifestForm, err)
+	}
+}
+
+func TestFormOnlyAppPatchSetsFormAndMarkerAndKeepsLastChange(testInstance *testing.T) {
+	fixture, _ := newPendingFixture(testInstance)
+	fixture.createAppWebhook(testInstance, appA, "app_a_hook")
+	before := fixture.store.destinations["app_a_hook"]
+	fixture.service.now = func() time.Time { return pendingFixtureClock.Add(time.Hour) }
+
+	view, err := fixture.service.UpdateAppDestination(context.Background(), appA, "app_a_hook",
+		DestinationPatch{ManifestForm: strPtr(ManifestFormRuntime)})
+
+	if err != nil || view.ManifestForm == nil || *view.ManifestForm != ManifestFormRuntime || !view.ManifestDeclared {
+		testInstance.Fatalf("view form = %v declared = %v err %v", view.ManifestForm, view.ManifestDeclared, err)
+	}
+	stored := fixture.store.destinations["app_a_hook"]
+	if stored.LastChangedBy != before.LastChangedBy || !stored.LastChangedAt.Equal(before.LastChangedAt) {
+		testInstance.Fatalf("last change = %q at %v, want unchanged", stored.LastChangedBy, stored.LastChangedAt)
+	}
+}
+
+func TestAppPatchChangesFormBothWays(testInstance *testing.T) {
+	fixture, _ := newPendingFixture(testInstance)
+	fixture.createAppWebhook(testInstance, appA, "app_a_hook")
+	for _, form := range []string{ManifestFormEnv, ManifestFormRuntime, ManifestFormEnv} {
+		view, err := fixture.service.UpdateAppDestination(context.Background(), appA, "app_a_hook",
+			DestinationPatch{ManifestForm: strPtr(form)})
+		if err != nil || view.ManifestForm == nil || *view.ManifestForm != form {
+			testInstance.Fatalf("form %s: view = %v err %v", form, view.ManifestForm, err)
+		}
+	}
+}
+
+func TestFormWithConfigPatchRecordsAppAsLastChanger(testInstance *testing.T) {
+	fixture, _ := newPendingFixture(testInstance)
+	fixture.createAppWebhook(testInstance, appA, "app_a_hook")
+	changeTime := pendingFixtureClock.Add(time.Hour)
+	fixture.service.now = func() time.Time { return changeTime }
+
+	view, err := fixture.service.UpdateAppDestination(context.Background(), appA, "app_a_hook",
+		DestinationPatch{ManifestForm: strPtr(ManifestFormEnv), Enabled: boolPtr(false)})
+
+	if err != nil || view.LastChangedBy != ActorApp || !view.LastChangedAt.Equal(changeTime) {
+		testInstance.Fatalf("last change = %q at %v err %v, want app at %v", view.LastChangedBy, view.LastChangedAt, err, changeTime)
+	}
+}
+
+func TestOperatorPatchIgnoresManifestForm(testInstance *testing.T) {
+	fixture, _ := newPendingFixture(testInstance)
+	fixture.createAppWebhook(testInstance, appA, "app_a_hook")
+	if _, err := fixture.service.UpdateAppDestination(context.Background(), appA, "app_a_hook",
+		DestinationPatch{ManifestForm: strPtr(ManifestFormEnv)}); err != nil {
+		testInstance.Fatalf("app patch: %v", err)
+	}
+
+	view, err := fixture.service.UpdateDestination(context.Background(), "app_a_hook",
+		DestinationPatch{ManifestForm: strPtr(ManifestFormRuntime)})
+
+	if err != nil || view.ManifestForm == nil || *view.ManifestForm != ManifestFormEnv {
+		testInstance.Fatalf("form = %v err %v, want env unchanged", view.ManifestForm, err)
+	}
+}
+
+func TestInvalidManifestFormOnAppPatchRanksAfter404BeforeThe403(testInstance *testing.T) {
+	invalid := DestinationPatch{ManifestForm: strPtr("bogus")}
+
+	fixture, _ := newPendingFixture(testInstance)
+	fixture.createAppWebhook(testInstance, appA, "app_a_hook")
+	before := fixture.store.destinations["app_a_hook"]
+	_, err := fixture.service.UpdateAppDestination(context.Background(), appA, "app_a_hook", invalid)
+	requireValidationError(testInstance, "invalid form", err, "invalid manifest_form")
+	if !reflect.DeepEqual(before, fixture.store.destinations["app_a_hook"]) {
+		testInstance.Fatal("an invalid form changed the row")
+	}
+
+	_, foreignErr := fixture.service.UpdateAppDestination(context.Background(), appB, "app_a_hook", invalid)
+	if !errors.Is(foreignErr, ErrDestinationNotFound) {
+		testInstance.Fatalf("foreign row err = %v, want not found", foreignErr)
+	}
+	_, absentErr := fixture.service.UpdateAppDestination(context.Background(), appA, "app_a_missing", invalid)
+	if !errors.Is(absentErr, ErrDestinationNotFound) {
+		testInstance.Fatalf("absent row err = %v, want not found", absentErr)
+	}
+
+	disabledFixture, checker := newAppFixture(testInstance)
+	seedMatrixRow(testInstance, disabledFixture, checker, disabledBusiness(strPtr(ActorOperator)))
+	_, disabledErr := disabledFixture.service.UpdateAppDestination(context.Background(), appA, "app_a_hook", invalid)
+	requireValidationError(testInstance, "operator-disabled row", disabledErr, "invalid manifest_form")
 }
 
 func TestAppPatchWithAnotherFieldRecordsAppAsLastChanger(testInstance *testing.T) {

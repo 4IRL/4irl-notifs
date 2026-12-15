@@ -39,6 +39,25 @@ const (
 	KindHealth = "health"
 )
 
+// Manifest forms: how an app's manifest declared a destination.
+const (
+	// ManifestFormEnv is a destination whose URL the manifest supplies on every deploy.
+	ManifestFormEnv = "env"
+	// ManifestFormRuntime is a destination whose URL is filled in the hub; deploys leave it alone.
+	ManifestFormRuntime = "runtime"
+)
+
+// ValidateManifestForm returns a ValidationError unless value is a known manifest form. The message never
+// echoes the value.
+func ValidateManifestForm(value string) error {
+	switch value {
+	case ManifestFormEnv, ManifestFormRuntime:
+		return nil
+	default:
+		return &ValidationError{Message: "invalid manifest_form"}
+	}
+}
+
 // Actors recorded in disabled_by, filled_by and last_changed_by.
 const (
 	// ActorApp is a change made with an app key.
@@ -178,6 +197,9 @@ type StoredDestination struct {
 	FilledBy *string
 	// ManifestDeclared is true for rows an app manifest declared.
 	ManifestDeclared bool
+	// ManifestForm is how the manifest declared the row (ManifestFormEnv or ManifestFormRuntime); nil is
+	// unknown: an operator row, or an app row whose deploy has not reported yet.
+	ManifestForm *string
 	// LastChangedBy is ActorApp or ActorOperator; an empty value is stored as ActorOperator.
 	LastChangedBy string
 	LastChangedAt time.Time
@@ -224,6 +246,7 @@ type DestinationView struct {
 	OwnerAppID     *string           `json:"owner_app_id"`
 	// ManifestDeclared is true for a row an app manifest declared.
 	ManifestDeclared bool      `json:"manifest_declared"`
+	ManifestForm     *string   `json:"manifest_form"`
 	CreatedAt        time.Time `json:"created_at"`
 	UpdatedAt        time.Time `json:"updated_at"`
 }

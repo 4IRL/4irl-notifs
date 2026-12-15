@@ -34,7 +34,7 @@ func CheckViolationError(operation string, err error) error {
 // underscores when comparing.
 const (
 	destinationColumns = `id, name, type, config, sealed_secrets, enabled, disabled_reason, created_at, updated_at,
-	owner_kind, owner_app_id, kind, disabled_by, filled_by, manifest_declared, last_changed_by, last_changed_at`
+	owner_kind, owner_app_id, kind, disabled_by, filled_by, manifest_declared, manifest_form, last_changed_by, last_changed_at`
 
 	// routeSelect and routeGroup bracket a WHERE clause: one row per route with its
 	// destination ids and names aggregated in name order, so the two slices line up.
@@ -76,13 +76,13 @@ func (store *PGStore) InsertDestination(
 ) (StoredDestination, error) {
 	row := store.pool.QueryRow(ctx,
 		`INSERT INTO destinations (name, type, config, sealed_secrets, enabled, disabled_reason, owner_kind, owner_app_id,
-	kind, disabled_by, filled_by, manifest_declared, last_changed_by, last_changed_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, COALESCE($14, now())) RETURNING `+destinationColumns,
+	kind, disabled_by, filled_by, manifest_declared, manifest_form, last_changed_by, last_changed_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, COALESCE($15, now())) RETURNING `+destinationColumns,
 		destination.Name, destination.Type, configOrEmpty(destination.Config),
 		destination.SealedSecrets, destination.Enabled, destination.DisabledReason,
 		ownerKindOrOperator(destination.OwnerKind), destination.OwnerAppID,
 		kindOrHealth(destination.Kind), destination.DisabledBy, filledByOrOwner(destination),
-		destination.ManifestDeclared, lastChangedByOrOperator(destination.LastChangedBy),
+		destination.ManifestDeclared, destination.ManifestForm, lastChangedByOrOperator(destination.LastChangedBy),
 		timeOrNil(destination.LastChangedAt))
 	inserted, scanErr := scanDestination(row)
 	if scanErr != nil {
@@ -240,11 +240,11 @@ func (store *PGStore) UpdateDestination(
 		saved, saveErr := scanDestination(tx.QueryRow(ctx,
 			`UPDATE destinations
 SET config = $2, sealed_secrets = $3, enabled = $4, disabled_reason = $5, kind = $6, disabled_by = $7,
-	filled_by = $8, manifest_declared = $9, last_changed_by = $10, last_changed_at = COALESCE($11, now()), updated_at = now()
+	filled_by = $8, manifest_declared = $9, manifest_form = $10, last_changed_by = $11, last_changed_at = COALESCE($12, now()), updated_at = now()
 WHERE id = $1 RETURNING `+destinationColumns,
 			current.ID, configOrEmpty(mutated.Config), mutated.SealedSecrets,
 			mutated.Enabled, mutated.DisabledReason, kindOrHealth(mutated.Kind), mutated.DisabledBy,
-			mutated.FilledBy, mutated.ManifestDeclared, lastChangedByOrOperator(mutated.LastChangedBy),
+			mutated.FilledBy, mutated.ManifestDeclared, mutated.ManifestForm, lastChangedByOrOperator(mutated.LastChangedBy),
 			timeOrNil(mutated.LastChangedAt)))
 		if saveErr != nil {
 			if pgutil.ErrorCode(saveErr) == pgutil.SQLStateCheckViolation {
@@ -648,6 +648,7 @@ func scanDestination(row pgutil.RowScanner) (StoredDestination, error) {
 		&destination.CreatedAt, &destination.UpdatedAt,
 		&destination.OwnerKind, &destination.OwnerAppID,
 		&destination.Kind, &destination.DisabledBy, &destination.FilledBy, &destination.ManifestDeclared,
+		&destination.ManifestForm,
 		&destination.LastChangedBy, &destination.LastChangedAt,
 	); scanErr != nil {
 		return StoredDestination{}, scanErr

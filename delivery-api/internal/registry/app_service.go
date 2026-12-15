@@ -53,6 +53,11 @@ func (service *Service) CreateAppDestination(
 	if err := validateAppDestinationName(appID, input.Name); err != nil {
 		return DestinationView{}, err
 	}
+	if input.ManifestForm != nil {
+		if err := ValidateManifestForm(*input.ManifestForm); err != nil {
+			return DestinationView{}, err
+		}
+	}
 	prepared, prepareErr := prepareCreate(input)
 	if prepareErr != nil {
 		return DestinationView{}, prepareErr
@@ -130,6 +135,12 @@ func (service *Service) UpdateAppDestination(
 	if patch.Kind != nil {
 		// An unknown kind is the usual 400, before any 403.
 		if err := ValidateDestinationKind(*patch.Kind); err != nil {
+			return DestinationView{}, err
+		}
+	}
+	if patch.ManifestForm != nil {
+		// An unknown form is a 400 too, after the 404 and before any 403.
+		if err := ValidateManifestForm(*patch.ManifestForm); err != nil {
 			return DestinationView{}, err
 		}
 	}

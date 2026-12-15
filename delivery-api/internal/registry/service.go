@@ -45,6 +45,9 @@ type DestinationInput struct {
 	Kind string
 	// ManifestDeclared marks a row an app manifest declared (app creates only; the operator path ignores it).
 	ManifestDeclared bool
+	// ManifestForm is the form an app manifest declared the row in (app creates only; nil is not sent). A
+	// non-nil form also marks the row manifest-declared.
+	ManifestForm *string
 }
 
 // DestinationPatch is a partial update of a destination. A nil field is kept:
@@ -60,6 +63,9 @@ type DestinationPatch struct {
 	Kind *string
 	// ManifestDeclared only ever turns the flag on (app patches only; the operator path ignores it).
 	ManifestDeclared *bool
+	// ManifestForm changes the declared form when non-nil (app patches only; the operator path ignores it).
+	// Applying it also turns the manifest_declared marker on.
+	ManifestForm *string
 }
 
 // RouteInput is the request to create a route. Enabled nil means enabled.
@@ -150,6 +156,7 @@ func (service *Service) CreateDestination(
 		return AdminDestinationView{}, sealErr
 	}
 	input.ManifestDeclared = false
+	input.ManifestForm = nil
 	destination := service.newStoredDestination(input, prepared, sealed, ActorOperator)
 	destination.OwnerKind = OwnerOperator
 	stored, storeErr := service.store.InsertDestination(ctx, destination)
@@ -208,7 +215,8 @@ func (service *Service) newStoredDestination(
 		SealedSecrets:    sealed,
 		Enabled:          enabled,
 		Kind:             prepared.kind,
-		ManifestDeclared: input.ManifestDeclared,
+		ManifestDeclared: input.ManifestDeclared || input.ManifestForm != nil,
+		ManifestForm:     cloneStringPtr(input.ManifestForm),
 		LastChangedBy:    actor,
 		LastChangedAt:    service.now(),
 	}
@@ -686,13 +694,20 @@ func (service *Service) applyDestinationPatch(
 	if actor == ActorApp && patch.ManifestDeclared != nil && *patch.ManifestDeclared {
 		current.ManifestDeclared = true
 	}
+	if actor == ActorApp && patch.ManifestForm != nil {
+		if err := ValidateManifestForm(*patch.ManifestForm); err != nil {
+			return StoredDestination{}, err
+		}
+		current.ManifestForm = cloneStringPtr(patch.ManifestForm)
+		current.ManifestDeclared = true
+	}
 	applyEnabledPatch(&current, patch.Enabled, actor)
 	if patch.Config != nil || patch.Secrets != nil {
 		if err := service.applyFieldsPatch(&current, patch, actor); err != nil {
 			return StoredDestination{}, err
 		}
 	}
-	markerOnly := patch.ManifestDeclared != nil && patch.Kind == nil && patch.Enabled == nil &&
+	markerOnly := (patch.ManifestDeclared != nil || patch.ManifestForm != nil) && patch.Kind == nil && patch.Enabled == nil &&
 		patch.Config == nil && patch.Secrets == nil
 	if markerOnly {
 		// A marker-only patch is bookkeeping, not a change to the row's content.
@@ -845,6 +860,7 @@ func (service *Service) openedView(
 		OwnerKind:        stored.OwnerKind,
 		OwnerAppID:       stored.OwnerAppID,
 		ManifestDeclared: stored.ManifestDeclared,
+		ManifestForm:     cloneStringPtr(stored.ManifestForm),
 		CreatedAt:        stored.CreatedAt,
 		UpdatedAt:        stored.UpdatedAt,
 	}
@@ -913,6 +929,14 @@ func routeView(stored StoredRoute) RouteView {
 
 // cloneMap copies values into a new non-nil map, so a nil input never marshals
 // as JSON null and callers never share a map with the service.
+func cloneStringPtr(value *string) *string {
+	if value == nil {
+		return nil
+	}
+	copied := *value
+	return &copied
+}
+
 func cloneMap(values map[string]string) map[string]string {
 	cloned := make(map[string]string, len(values))
 	maps.Copy(cloned, values)
