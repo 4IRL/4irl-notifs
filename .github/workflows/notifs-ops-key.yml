@@ -116,9 +116,9 @@ jobs:
           access_client_id: ${{ secrets.NOTIFS_OPS_ACCESS_CLIENT_ID }}
           access_client_secret: ${{ secrets.NOTIFS_OPS_ACCESS_CLIENT_SECRET }}
 
-      # The apply below marks rows with manifest_declared; an older hub would drop that field and never
-      # converge, so wait until the destination list shows the field (bounded, names this step on failure).
-      - name: Wait for the hub that returns manifest_declared
+      # The apply below sends manifest_declared and manifest_form; an older hub answers 400 invalid JSON body
+      # to manifest_form, so wait until the destination list shows that field (bounded, names this step on failure).
+      - name: Wait for the hub that returns manifest_form
         env:
           NOTIFS_OPS_ACCESS_CLIENT_ID: ${{ secrets.NOTIFS_OPS_ACCESS_CLIENT_ID }}
           NOTIFS_OPS_ACCESS_CLIENT_SECRET: ${{ secrets.NOTIFS_OPS_ACCESS_CLIENT_SECRET }}

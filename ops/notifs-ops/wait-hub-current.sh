@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Polls the app's destination list until the hub returns the `manifest_declared` field, i.e. until
-# the hub that understands the manifest marker is the one serving (a deploy may still be rolling).
+# Polls the app's destination list until the hub returns the `manifest_form` field (null counts), i.e. until
+# the hub that understands the manifest form is the one serving (a deploy may still be rolling). A hub that
+# returns only `manifest_declared` predates manifest_form and keeps the gate closed.
 # An empty destination list has no row to carry the field, so it counts as current (nothing to mis-mark).
 # usage: wait-hub-current.sh <destinations-url> <timeout-secs> [interval-secs]   (interval defaults to 10)
 # Env: NOTIFS_OPS_ACCESS_CLIENT_ID, NOTIFS_OPS_ACCESS_CLIENT_SECRET (Cloudflare Access service token),
@@ -41,15 +42,15 @@ while true; do
   if code="$(curl -sS -K "$config" --max-time 15 -o "$body" -w '%{http_code}' "$url" 2>/dev/null)"; then
     case "$code" in
       200)
-        if grep -q '"manifest_declared"' "$body"; then
-          echo "wait-hub-current: hub returns manifest_declared after ${attempt} attempt(s)"
+        if grep -q '"manifest_form"' "$body"; then
+          echo "wait-hub-current: hub returns manifest_form after ${attempt} attempt(s)"
           exit 0
         fi
         if grep -Eq '"destinations"[[:space:]]*:[[:space:]]*(\[[[:space:]]*\]|null)' "$body"; then
           echo "wait-hub-current: no destinations yet, nothing to check after ${attempt} attempt(s)"
           exit 0
         fi
-        echo "wait-hub-current: attempt ${attempt}: HTTP 200 but no manifest_declared field (hub not yet the new version)"
+        echo "wait-hub-current: attempt ${attempt}: HTTP 200 but no manifest_form field (hub not yet the new version)"
         ;;
       3??|401|403)
         echo "wait-hub-current: attempt ${attempt}: HTTP ${code} (access or key refused); not retrying" >&2
@@ -64,7 +65,7 @@ while true; do
   fi
   now="$(date +%s)"
   if [ $((now - start)) -ge "$timeout_secs" ]; then
-    echo "wait-hub-current: hub still does not return manifest_declared after ${timeout_secs}s; deploy the hub that adds it first, then re-run" >&2
+    echo "wait-hub-current: hub still does not return manifest_form after ${timeout_secs}s; deploy the hub that adds it first, then re-run" >&2
     exit 1
   fi
   sleep "$interval"

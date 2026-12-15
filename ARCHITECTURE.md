@@ -303,7 +303,7 @@ the VPS; person-service + admin UI are Cloudflare-native.
   `failed` split (logged only when at least one message was released; a batch that only terminal-fails
   logs just `held message release failed`). "No route yet" pairs log at Debug only, so a quiet log with
   held messages means no route, not a stuck releaser.
-  Rollback note: rolling the delivery-api image back past any migration (0019 is the current highest,
+  Rollback note: rolling the delivery-api image back past any migration (0022 is the current highest,
   0012 is the held-message one) needs a paired schema rollback, or acceptance of `/readyz` `503 schema_mismatch` until rolled forward, because the version check fails
   in both directions. Migration 0017 makes an image-only rollback unsafe: pending destination rows
   (`sealed_secrets IS NULL`) and the `disabled_by` pair CHECK (`enabled = (disabled_by IS NULL)`) are not
@@ -315,7 +315,18 @@ the VPS; person-service + admin UI are Cloudflare-native.
   **App-registered destination wire contract (0017).** A `DestinationView` (admin and app routes) carries
   `state` (`pending` | `active` | `disabled`), `pending`, `kind` (`business` | `health`), `filled_by`,
   `disabled_by` (`app` | `operator` | `system`, null while enabled), `last_changed_by`, `last_changed_at` and
-  `manifest_declared` (true for a row an app manifest declared; always false for an operator-created row).
+  `manifest_declared` (true for a row an app manifest declared; always false for an operator-created row)
+  and `manifest_form` (`null` | `"env"` | `"runtime"`, migration 0022: the form the declaring manifest
+  entry takes, where `env` means the manifest supplies the URL and `runtime` means the operator or app fills
+  it in the hub; NULL is an operator row or an app row whose deploy has not reported yet, and the admin UI
+  then keeps its conservative note). `manifest_form` is set by app keys only: an admin create or PATCH that
+  carries it is 400 `manifest_form is set by app keys only`, and an invalid value on an app route is 400
+  `invalid manifest_form` with nothing stored. An app PATCH may change it between env and runtime (not
+  monotonic), and applying a form also sets `manifest_declared`. A PATCH carrying only `manifest_declared`
+  and/or `manifest_form` is bookkeeping and does not bump `last_changed_by` or `last_changed_at`. The
+  app PATCH refusal order is 404 not owned, 400 invalid `kind`, 400 invalid `manifest_form`, then 403 from
+  the permission checks (`kind_immutable`, `operator_disabled`, ...), so a bad form never reveals a foreign
+  row and a refused PATCH leaves the form unchanged.
   Admin routes add the operator-only `waiting_count` (parked deliveries, 0 when none) and `oldest_waiting_at`
   (null when none), and `fingerprint` (8 lowercase hex characters of an HMAC of the stored URL under
   `DELIVERY_URL_FINGERPRINT_KEY`; null for a pending, ntfy or unreadable row, or with no key) and
@@ -339,8 +350,10 @@ the VPS; person-service + admin UI are Cloudflare-native.
   fills), and apply with prune deletes an app-owned row only when `manifest_declared` is true (a missing
   field reads as false, fail closed). A declared kind that differs from the stored kind blocks the plan
   (`kind-mismatch`; a stored-business, declared-health row needs an operator reclassify first, from the
-  Edit dialog's Kind control). Deploy the hub that returns `manifest_declared` before bumping a
-  consumer's `notifs-app` pin, or the marker never converges and apply exits 1.
+  Edit dialog's Kind control). The client also reports `manifest_form` (`runtime` for the runtime form, else `env`)
+  on create and converges it on existing rows. Deploy the hub that returns `manifest_form` before bumping a
+  consumer's `notifs-app` pin: an older hub answers 400 `invalid JSON body` to the new client (the request
+  decoder rejects unknown fields), and apply exits 1 with a hint that the hub predates `manifest_form`.
 
 **Exposure and authentication.** delivery-api stays bound to `127.0.0.1:8300` and has two layers.
 Cloudflare Access is the network gate: it only says "some allowed service token", never which app. It is

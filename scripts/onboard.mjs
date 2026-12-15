@@ -565,8 +565,8 @@ async function executeAction(action, adminApi, server, target = TARGET_OPERATOR)
 /**
  * The PATCH that recovers a 409 destination create, or `null` when nothing is to be sent. A runtime
  * create body carries no `secrets` (the URL holder owns config, secrets and state), so its recovery
- * sends only the `manifest_declared` marker, and nothing at all on the operator target (where the
- * body has no marker). An `{env:}` body keeps the full manifest values, plus the marker when set.
+ * sends only the `manifest_declared` marker and `manifest_form`, and nothing at all on the operator
+ * target (where the body has neither). An `{env:}` body keeps the full manifest values, plus the marker when set.
  */
 function recoveryDestinationPatch(body) {
   // Invariant: a runtime create body never carries `secrets` (the URL holder owns them).
