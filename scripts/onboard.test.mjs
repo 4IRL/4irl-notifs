@@ -2209,23 +2209,20 @@ describe('onboard.mjs apply: manifest_form', () => {
   });
 
   it('does not name the hub-first hint for a 400 invalid JSON body on a request without manifest_form', async () => {
-    const dir = tmpDir();
-    writeManifest(dir, 'myapp.json', appManifest());
-    const fake = createFakeApi();
-    fake.failNextCreateDestination(
-      'myapp_ops',
-      new ApiError({
-        status: 400,
-        method: 'POST',
-        path: '(fake)',
-        message: 'invalid JSON body',
-      }),
-    );
-    const deps = buildDeps(fake, { env: { MYAPP_OPS_WEBHOOK: 'wh-secret-value' } });
-    const out = await captureOutput(() => main(['apply', path.join(dir, 'myapp.json')], deps));
+    // App target, so appTargetHint runs. Every app-target destination body carries manifest_form, so
+    // the 400 message is what separates this from the old-hub refusal: the predicate must be false.
+    const { manifestPath } = appRepoManifest();
+    const fake = createFakeApi({ createOwnerKind: 'app' });
+    fake.failNextCreateDestination('myapp_ops', fake.apiError(400, 'invalid destination name'));
+    const deps = buildDeps(fake, { env: APP_ENV });
+    const out = await captureOutput(() => main(appApplyArgs(manifestPath), deps));
     const stderr = out.stderr.join('\n');
     assert.equal(process.exitCode, 1);
-    assert.ok(stderr.includes('failed: create-destination myapp_ops: 400'), stderr);
+    assert.ok(
+      stderr.includes('failed: create-destination myapp_ops: 400 invalid destination name'),
+      stderr,
+    );
+    assert.ok(stderr.includes('refused the manifest value'), stderr);
     assert.ok(!stderr.includes(HINT), stderr);
   });
 
