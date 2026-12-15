@@ -46,7 +46,7 @@ func TestWatchdogTargetsMatchesGoldenFixture(testInstance *testing.T) {
 	}
 	if recorder.Body.String() != string(want) {
 		testInstance.Fatalf("targets body differs from testdata/watchdog-targets.golden.json: edit the fixture by hand "+
-			"if the shape change is intended, and P4's copy of the fixture must change with it.\n got: %q\nwant: %q",
+			"if the shape change is intended, and the watchdog's copy of the fixture must change with it.\n got: %q\nwant: %q",
 			recorder.Body.String(), string(want))
 	}
 }

@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-func TestNormalizeHostname(t *testing.T) {
+func TestNormalizeHostname(testInstance *testing.T) {
 	cases := []struct{ name, in, want string }{
 		{"lowercases", "A.Example", "a.example"},
 		{"strips one trailing dot", "a.example.", "a.example"},
@@ -14,15 +14,15 @@ func TestNormalizeHostname(t *testing.T) {
 		{"plain", "a.example", "a.example"},
 	}
 	for _, testCase := range cases {
-		t.Run(testCase.name, func(t *testing.T) {
+		testInstance.Run(testCase.name, func(subTest *testing.T) {
 			if got := NormalizeHostname(testCase.in); got != testCase.want {
-				t.Fatalf("NormalizeHostname(%q) = %q, want %q", testCase.in, got, testCase.want)
+				subTest.Fatalf("NormalizeHostname(%q) = %q, want %q", testCase.in, got, testCase.want)
 			}
 		})
 	}
 }
 
-func TestNormalizeAccessHost(t *testing.T) {
+func TestNormalizeAccessHost(testInstance *testing.T) {
 	cases := []struct {
 		name    string
 		in      string
@@ -54,6 +54,9 @@ func TestNormalizeAccessHost(t *testing.T) {
 		{"port", "a.example:8443", "", MessageAccessHostPort},
 		{"leading dot", ".a.example", "", MessageAccessHostEmptyLabel},
 		{"empty label", "a..example", "", MessageAccessHostEmptyLabel},
+		{"double trailing dot", "a.example..", "", MessageAccessHostEmptyLabel},
+		{"kelvin sign", "aK.example", "", MessageAccessHostCharacters},
+		{"non ascii letter", "café.example", "", MessageAccessHostCharacters},
 		{"localhost", "localhost", "", MessageAccessHostLocalhost},
 		{"sub localhost", "x.localhost", "", MessageAccessHostLocalhost},
 		{"underscore", "a_b.example", "", MessageAccessHostCharacters},
@@ -64,36 +67,52 @@ func TestNormalizeAccessHost(t *testing.T) {
 		{"single label", "intranet", "", MessageAccessHostSingleLabel},
 	}
 	for _, testCase := range cases {
-		t.Run(testCase.name, func(t *testing.T) {
+		testInstance.Run(testCase.name, func(subTest *testing.T) {
 			got, err := NormalizeAccessHost(testCase.in)
 			if testCase.wantMsg == "" {
 				if err != nil || got != testCase.want {
-					t.Fatalf("got (%q, %v), want (%q, nil)", got, err, testCase.want)
+					subTest.Fatalf("got (%q, %v), want (%q, nil)", got, err, testCase.want)
 				}
 				return
 			}
 			var validationErr *ValidationError
 			if !errors.As(err, &validationErr) || validationErr.Message != testCase.wantMsg {
-				t.Fatalf("got err %v, want message %q", err, testCase.wantMsg)
-			}
-			if trimmed := strings.TrimSpace(testCase.in); len(trimmed) > len("localhost") && strings.Contains(validationErr.Message, trimmed) {
-				t.Fatalf("message %q echoes the input", validationErr.Message)
+				subTest.Fatalf("got err %v, want message %q", err, testCase.wantMsg)
 			}
 		})
 	}
 }
 
-func TestNormalizeAccessHostLongNameLength(t *testing.T) {
-	name := strings.Repeat("a.", 127) + "bc"
-	if len(name) != 256 {
-		t.Fatalf("fixture length %d, want 256", len(name))
+func TestNormalizeAccessHostLongNameLength(testInstance *testing.T) {
+	cases := []struct {
+		name    string
+		in      string
+		wantMsg string
+	}{
+		{"253 chars ok", strings.Repeat("a.", 125) + "bcd", ""},
+		{"254 chars", strings.Repeat("a.", 125) + "bcde", MessageAccessHostLength},
+		{"255 chars", strings.Repeat("a.", 125) + "bcdef", MessageAccessHostLength},
+		{"63 char label ok", strings.Repeat("a", 63) + ".example", ""},
+		{"64 char label", strings.Repeat("a", 64) + ".example", MessageAccessHostLength},
 	}
-	if _, err := NormalizeAccessHost(strings.Repeat("a.", 125) + "bcd"); err != nil {
-		t.Fatalf("253-char name refused: %v", err)
+	for _, testCase := range cases {
+		testInstance.Run(testCase.name, func(subTest *testing.T) {
+			_, err := NormalizeAccessHost(testCase.in)
+			if testCase.wantMsg == "" {
+				if err != nil {
+					subTest.Fatalf("refused: %v", err)
+				}
+				return
+			}
+			var validationErr *ValidationError
+			if !errors.As(err, &validationErr) || validationErr.Message != testCase.wantMsg {
+				subTest.Fatalf("got err %v, want message %q", err, testCase.wantMsg)
+			}
+		})
 	}
 }
 
-func TestAccessHostSetMatches(t *testing.T) {
+func TestAccessHostSetMatches(testInstance *testing.T) {
 	set := NewAccessHostSet([]string{"App.Example."})
 	cases := []struct {
 		name string
@@ -109,19 +128,20 @@ func TestAccessHostSetMatches(t *testing.T) {
 		{"subdomain", set, "https://x.app.example/", false},
 		{"parent", set, "https://example/", false},
 		{"unparseable", set, "https://app.example:xx/", false},
+		{"non ascii host", NewAccessHostSet([]string{"ak.example"}), "https://aK.example/", false},
 		{"nil set", nil, "https://app.example/", false},
 		{"http scheme still matches", set, "http://app.example/", true},
 	}
 	for _, testCase := range cases {
-		t.Run(testCase.name, func(t *testing.T) {
+		testInstance.Run(testCase.name, func(subTest *testing.T) {
 			if got := testCase.set.Matches(testCase.url); got != testCase.want {
-				t.Fatalf("Matches(%q) = %v, want %v", testCase.url, got, testCase.want)
+				subTest.Fatalf("Matches(%q) = %v, want %v", testCase.url, got, testCase.want)
 			}
 		})
 	}
 }
 
-func TestAccessHostSetSendsAndCarves(t *testing.T) {
+func TestAccessHostSetSendsAndCarves(testInstance *testing.T) {
 	set := NewAccessHostSet([]string{"app.example"})
 	cases := []struct {
 		name        string
@@ -140,12 +160,12 @@ func TestAccessHostSetSendsAndCarves(t *testing.T) {
 		{"unregistered", "https://other.example/", true, false, false, false},
 	}
 	for _, testCase := range cases {
-		t.Run(testCase.name, func(t *testing.T) {
+		testInstance.Run(testCase.name, func(subTest *testing.T) {
 			if got := set.SendsAccessToken(testCase.url, testCase.external, testCase.hasToken); got != testCase.wantSend {
-				t.Fatalf("SendsAccessToken = %v, want %v", got, testCase.wantSend)
+				subTest.Fatalf("SendsAccessToken = %v, want %v", got, testCase.wantSend)
 			}
 			if got := set.CarvesOut(testCase.url); got != testCase.wantCarveIn {
-				t.Fatalf("CarvesOut = %v, want %v", got, testCase.wantCarveIn)
+				subTest.Fatalf("CarvesOut = %v, want %v", got, testCase.wantCarveIn)
 			}
 		})
 	}

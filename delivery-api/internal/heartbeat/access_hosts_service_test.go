@@ -16,13 +16,13 @@ import (
 type fakeAccessHostStore struct {
 	mutex sync.Mutex
 
-	hosts    []string
-	external []ExternalCheckRef
-	addErr   error
-	listErr  error
-	extErr   error
-	removeEr error
-	calls    []string
+	hosts     []string
+	external  []ExternalCheckRef
+	addErr    error
+	listErr   error
+	extErr    error
+	removeErr error
+	calls     []string
 }
 
 func (store *fakeAccessHostStore) record(call string) {
@@ -50,8 +50,8 @@ func (store *fakeAccessHostStore) AddAccessHost(_ context.Context, host string, 
 
 func (store *fakeAccessHostStore) RemoveAccessHost(_ context.Context, host string) (bool, error) {
 	store.record("remove:" + host)
-	if store.removeEr != nil {
-		return false, store.removeEr
+	if store.removeErr != nil {
+		return false, store.removeErr
 	}
 	for index, existing := range store.hosts {
 		if existing == host {

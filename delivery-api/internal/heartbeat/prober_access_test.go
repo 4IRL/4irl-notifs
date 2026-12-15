@@ -121,6 +121,7 @@ func TestProberStillProbesWhenNotSuppressed(testInstance *testing.T) {
 		{"subdomain of host", accessClaim(1, "https://sub.app.example.com/x", true), &fakeAccessHostLookup{hosts: []string{"app.example.com"}}},
 		{"nil lookup", accessClaim(1, accessProbeURL, true), nil},
 		{"lookup error", accessClaim(1, accessProbeURL, true), &fakeAccessHostLookup{hosts: []string{"app.example.com"}, err: errors.New("db down")}},
+		{"lookup canceled", accessClaim(1, accessProbeURL, true), &fakeAccessHostLookup{hosts: []string{"app.example.com"}, err: context.Canceled}},
 		{"http scheme", accessClaim(1, "http://app.example.com/x", true), &fakeAccessHostLookup{hosts: []string{"app.example.com"}}},
 		{"non-443 port", accessClaim(1, "https://app.example.com:8443/x", true), &fakeAccessHostLookup{hosts: []string{"app.example.com"}}},
 		{"empty allowlist", accessClaim(1, accessProbeURL, true), &fakeAccessHostLookup{hosts: []string{}}},
@@ -145,6 +146,9 @@ func TestProberStillProbesWhenNotSuppressed(testInstance *testing.T) {
 			}
 			if records := store.recorded(); len(records) != 1 {
 				testInstance.Fatalf("records = %d, want 1", len(records))
+			}
+			if testCase.name == "lookup canceled" && strings.Contains(fixture.logs.String(), "allowlist read failed") {
+				testInstance.Fatalf("canceled read must not log a failure: %s", fixture.logs.String())
 			}
 			if strings.Contains(fixture.logs.String(), "probe skipped") {
 				testInstance.Fatalf("unexpected skip log: %s", fixture.logs.String())

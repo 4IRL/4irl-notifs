@@ -47,6 +47,8 @@ func TestValidateProbeConfigURL(t *testing.T) {
 		{"tab", "https://a.example/\tx", "invalid probe.url"},
 		{"carriage return", "https://a.example/\rx", "invalid probe.url"},
 		{"line feed", "https://a.example/\nx", "invalid probe.url"},
+		{"DEL", "https://a.example/\x7fx", "invalid probe.url"},
+		{"NUL", "https://a.example/\x00x", "invalid probe.url"},
 		{"authority at sign", "https://a.example@b.example/", "invalid probe.url"},
 		{"at sign in path ok", "https://a.example/p@q", ""},
 		{"at sign in query ok", "https://a.example?u=a@b", ""},

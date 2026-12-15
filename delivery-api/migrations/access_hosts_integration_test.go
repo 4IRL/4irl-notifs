@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -106,6 +107,8 @@ func TestAccessHostsConstraint(testInstance *testing.T) {
 		{"underscore", "my_app.example.com"},
 		{"leading hyphen label", "-app.example.com"},
 		{"empty label", "app..example.com"},
+		{"254 chars", strings.Repeat("a.", 125) + "bcde"},
+		{"trailing hyphen label", "app-.example.com"},
 	}
 	for _, testCase := range rejected {
 		execErr := insert(testCase.host)
@@ -118,4 +121,6 @@ func TestAccessHostsConstraint(testInstance *testing.T) {
 
 	expectSQLState(testInstance, "valid host", insert("app.example.com"), "")
 	expectSQLState(testInstance, "valid hyphenated host", insert("my-app.sub.example.co.uk"), "")
+	expectSQLState(testInstance, "253 chars", insert(strings.Repeat("a.", 125)+"bcd"), "")
+	expectSQLState(testInstance, "shortest valid host", insert("a.b"), "")
 }

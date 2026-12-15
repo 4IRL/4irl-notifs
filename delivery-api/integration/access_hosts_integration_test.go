@@ -3,7 +3,7 @@
 package integration
 
 // End-to-end tests of the Access-host allowlist (/v1/admin/access-hosts) against the live compose stack:
-// registration and its validation, per-host external check counts, the DD-25 carve-out on create and
+// registration and its validation, per-host external check counts, the Access carve-out for registered hosts on create and
 // patch, the watchdog targets' send_access_token flag, the admin view's access_host_allowlisted fact and
 // the absence of both the fact and the label from app-scoped responses. Every test registers its own
 // unique .invalid host and removes it in a cleanup (the DB is shared and packages run with -p 1).
@@ -200,6 +200,7 @@ func TestAccessHostInvalidFormsAreRefused(testInstance *testing.T) {
 		{"port", "p3-x.invalid:8443", messageHostPort},
 		{"leading dot", ".p3-x.invalid", messageHostEmptyLabel},
 		{"empty label", "p3-x..invalid", messageHostEmptyLabel},
+		{"double trailing dot", "p3-x.invalid..", messageHostEmptyLabel},
 		{"localhost", "app.localhost", messageHostLocalhost},
 		{"non-LDH", "p3_x.invalid", messageHostCharacters},
 		{"label too long", strings.Repeat("a", 64) + ".invalid", messageHostLength},

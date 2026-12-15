@@ -4,6 +4,7 @@ import (
 	"net/netip"
 	"net/url"
 	"strings"
+	"unicode"
 )
 
 // NormalizeHostname lowercases host and strips exactly one trailing dot.
@@ -29,6 +30,8 @@ func NormalizeAccessHost(raw string) (string, error) {
 		return "", accessHostError(MessageAccessHostPath)
 	case strings.Contains(trimmed, "*"):
 		return "", accessHostError(MessageAccessHostWildcard)
+	case !isASCII(trimmed):
+		return "", accessHostError(MessageAccessHostCharacters)
 	}
 
 	host := NormalizeHostname(trimmed)
@@ -37,7 +40,7 @@ func NormalizeAccessHost(raw string) (string, error) {
 		return "", accessHostError(MessageAccessHostIPAddress)
 	case strings.Contains(host, ":"):
 		return "", accessHostError(MessageAccessHostPort)
-	case host == "" || strings.HasPrefix(host, ".") || strings.Contains(host, ".."):
+	case host == "" || strings.HasPrefix(host, ".") || strings.HasSuffix(host, ".") || strings.Contains(host, ".."):
 		return "", accessHostError(MessageAccessHostEmptyLabel)
 	case host == "localhost" || strings.HasSuffix(host, ".localhost"):
 		return "", accessHostError(MessageAccessHostLocalhost)
@@ -57,6 +60,15 @@ func accessHostError(message string) error {
 
 func isSpaceOrControl(char rune) bool {
 	return char <= 0x20 || char == 0x7f
+}
+
+func isASCII(text string) bool {
+	for _, char := range text {
+		if char > unicode.MaxASCII {
+			return false
+		}
+	}
+	return true
 }
 
 func isControlRune(char rune) bool {
@@ -134,6 +146,9 @@ func (set AccessHostSet) Matches(rawURL string) bool {
 		return false
 	}
 	if port := parsed.Port(); port != "" && port != "443" {
+		return false
+	}
+	if !isASCII(parsed.Hostname()) {
 		return false
 	}
 	host := NormalizeHostname(parsed.Hostname())

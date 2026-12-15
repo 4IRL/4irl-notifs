@@ -208,7 +208,7 @@ func probeWriteError(operation string, err error) error {
 
 // ProbeClaim is one due probe handed to the prober by ClaimDueProbes. ConfigVersion is the version
 // the result must be recorded with; SealedAccessToken is nil when the check has no token. Config.External
-// carries the outside-probe opt-in (the master's "ProbeClaim gains External"), so the prober can suppress
+// carries the outside-probe opt-in, so the prober can suppress
 // checks the outside watchdog authenticates.
 type ProbeClaim struct {
 	CheckID           int64
