@@ -76,12 +76,22 @@ function harness(answers, { args, env } = {}) {
   }
 }
 
-const NEW_HUB = '200|{"destinations":[{"name":"a","manifest_declared":false}]}';
+const NEW_HUB =
+  '200|{"destinations":[{"name":"a","manifest_declared":false,"manifest_form":null}]}';
 const OLD_HUB = '200|{"destinations":[{"name":"a"}]}';
+// A hub from before manifest_form: it returns the marker but not the form, so the gate stays closed.
+const MARKER_ONLY_HUB = '200|{"destinations":[{"name":"a","manifest_declared":true}]}';
 const EMPTY = '200|{"destinations":[]}';
 
 describe('wait-hub-current.sh', () => {
-  it('exits 0 at once when a row carries manifest_declared', () => {
+  it('keeps the gate closed against a hub that returns manifest_declared but not manifest_form', () => {
+    const result = harness([MARKER_ONLY_HUB]);
+    assert.equal(result.status, 1);
+    assert.ok(result.calls > 1);
+    assert.ok(result.stderr.includes('manifest_form'));
+  });
+
+  it('exits 0 at once when a row carries manifest_form (even null)', () => {
     const result = harness([NEW_HUB]);
     assert.equal(result.status, 0);
     assert.equal(result.calls, 1);
@@ -101,7 +111,7 @@ describe('wait-hub-current.sh', () => {
     const result = harness([OLD_HUB]);
     assert.equal(result.status, 1);
     assert.ok(result.calls > 1);
-    assert.ok(result.stderr.includes('manifest_declared'));
+    assert.ok(result.stderr.includes('manifest_form'));
   });
 
   it('exits 2 at once on 302, 401 and 403', () => {

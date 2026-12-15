@@ -437,6 +437,7 @@ describe(
       assert.equal(createdCheck?.owner_app_id, APP_ID);
       assert.equal(created?.kind, 'business');
       assert.equal(created?.manifest_declared, true);
+      assert.equal(created?.manifest_form, 'env');
 
       // The runtime entries are pending rows the manifest declared, with no URL secret sent.
       for (const [name, kind] of [
@@ -448,6 +449,7 @@ describe(
         assert.equal(runtimeRow?.state, 'pending', name);
         assert.equal(runtimeRow?.kind, kind, name);
         assert.equal(runtimeRow?.manifest_declared, true, name);
+        assert.equal(runtimeRow?.manifest_form, 'runtime', name);
         assert.equal(runtimeRow?.owner_kind, 'app', name);
         assert.deepEqual(Object.keys(runtimeRow?.secrets ?? {}), [], name);
       }
@@ -522,7 +524,9 @@ describe(
         });
         assert.equal(direct.status, 201, JSON.stringify(direct.payload));
         assert.equal((await rowNamed(DIRECT_NAME))?.manifest_declared, false);
+        assert.equal((await rowNamed(DIRECT_NAME))?.manifest_form, null);
         assert.equal((await rowNamed(RUNTIME_BUSINESS_NAME))?.manifest_declared, true);
+        assert.equal((await rowNamed(RUNTIME_BUSINESS_NAME))?.manifest_form, 'runtime');
 
         // Dropping the declared row from the manifest prunes it; the direct row is left alone.
         process.exitCode = undefined;
@@ -586,12 +590,14 @@ describe(
         assert.equal(switched?.id, before.id);
         assert.equal(switched?.pending, false);
         assert.equal(switched?.manifest_declared, false);
+        assert.equal(switched?.manifest_form, null);
         assert.deepEqual(switched?.secrets, before.secrets);
         const created = (await adminList('destinations')).find(
           (entry) => entry.name === newRuntimeName,
         );
         assert.equal(created?.pending, true);
         assert.equal(created?.manifest_declared, false);
+        assert.equal(created?.manifest_form, null);
 
         process.exitCode = undefined;
         const reapply = await captureOutput(() => main(['apply', manifestPath], deps));

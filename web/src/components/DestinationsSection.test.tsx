@@ -49,6 +49,7 @@ function buildDestination(
     oldestWaitingAt: null,
     fingerprint: null,
     sharedWith: null,
+    manifestForm: null,
     lastChangedAt: '2026-10-01T00:00:00Z',
     ...overrides,
   };
@@ -955,6 +956,102 @@ describe('owner column', () => {
     expect(within(rowOf('ops')).getAllByRole('cell')[0]).toHaveClass('admin-table__lead');
     expect(headers[headers.length - 1]).not.toHaveClass('admin-table__lead');
     expect(screen.getByRole('table')).toHaveClass('admin-table');
+  });
+});
+
+describe('owner notes by manifest form', () => {
+  const APP = 'chores4irl';
+
+  async function renderForms() {
+    const client = buildClient({
+      listDestinations: vi.fn().mockResolvedValue([
+        buildDestination({
+          name: 'env_hook',
+          ownerKind: 'app',
+          ownerAppId: APP,
+          manifestForm: 'env',
+        }),
+        buildDestination({
+          name: 'runtime_hook',
+          ownerKind: 'app',
+          ownerAppId: APP,
+          manifestForm: 'runtime',
+        }),
+        buildDestination({
+          name: 'plain_hook',
+          ownerKind: 'app',
+          ownerAppId: APP,
+          manifestForm: null,
+        }),
+      ]),
+    });
+    renderSection(client);
+    await screen.findByText('env_hook');
+  }
+
+  it('shows the form note first in the menu, with the neutral tone on runtime only', async () => {
+    const user = userEvent.setup();
+    await renderForms();
+
+    const cases = [
+      { row: 'env_hook', text: strings.ownerManagedEnvInlineNote, neutral: false },
+      { row: 'runtime_hook', text: strings.ownerManagedRuntimeInlineNote, neutral: true },
+      { row: 'plain_hook', text: strings.ownerManagedInlineNote, neutral: false },
+    ];
+    for (const { row, text, neutral } of cases) {
+      const menu = await openRowMenu({ user, row });
+      const first = menu.children[0];
+      expect(first.textContent).toBe(text);
+      expect(first.classList.contains('row-menu__note--neutral')).toBe(neutral);
+      expect(first.classList.contains('row-menu__note')).toBe(true);
+      await user.keyboard('{Escape}');
+    }
+  });
+
+  it('shows the form-specific Disable and Delete notices exactly once', async () => {
+    const user = userEvent.setup();
+    await renderForms();
+
+    const cases = [
+      {
+        trigger: 'Disable env_hook',
+        row: 'env_hook',
+        note: strings.ownerManagedEnvNote({ appId: APP }),
+      },
+      {
+        trigger: 'Disable runtime_hook',
+        row: 'runtime_hook',
+        note: strings.ownerManagedRuntimeNote({ appId: APP }),
+      },
+      {
+        trigger: 'Delete env_hook',
+        row: 'env_hook',
+        note: strings.ownerManagedEnvDeleteNote({ appId: APP }),
+      },
+      {
+        trigger: 'Delete runtime_hook',
+        row: 'runtime_hook',
+        note: strings.ownerManagedRuntimeDeleteNote({ appId: APP }),
+      },
+      {
+        trigger: 'Disable plain_hook',
+        row: 'plain_hook',
+        note: strings.ownerManagedNote({ appId: APP }),
+      },
+      {
+        trigger: 'Delete plain_hook',
+        row: 'plain_hook',
+        note: strings.ownerManagedNote({ appId: APP }),
+      },
+    ];
+    for (const { row, trigger, note } of cases) {
+      await chooseRowAction({ user, row, name: trigger });
+      expect(within(screen.getByRole('dialog')).getAllByText(note)).toHaveLength(1);
+      await user.click(button(strings.cancelActionNamed({ subject: trigger })));
+    }
+    expect(strings.ownerManagedRuntimeNote({ appId: APP })).toContain(
+      'A disable made here holds; deploys skip it.',
+    );
   });
 });
 

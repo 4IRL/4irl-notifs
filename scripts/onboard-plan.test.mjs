@@ -13,6 +13,7 @@ function destinationView(overrides = {}) {
     pending: false,
     state: 'ok',
     manifest_declared: true,
+    manifest_form: 'env',
     owner_kind: 'app',
     owner_app_id: 'myapp',
     disabled_reason: null,
@@ -620,7 +621,7 @@ function serverWith(...views) {
 describe('computePlan — runtime destinations, marker, kind, gated prune', () => {
   const empty = serverWith();
   const contactRow = (overrides = {}) =>
-    destinationView({ name: 'myapp_contact', secrets: {}, ...overrides });
+    destinationView({ name: 'myapp_contact', secrets: {}, manifest_form: 'runtime', ...overrides });
 
   it('creates a missing runtime destination with only name/type/kind (+ marker under app)', () => {
     const d = destinationsOnly([runtimeWant()]);
@@ -632,6 +633,7 @@ describe('computePlan — runtime destinations, marker, kind, gated prune', () =
       type: 'discord',
       kind: 'business',
       manifest_declared: true,
+      manifest_form: 'runtime',
     });
     const operator = computePlan(d, empty, appScope, { target: 'operator' });
     assert.deepEqual(operator[0].body, {
@@ -671,7 +673,7 @@ describe('computePlan — runtime destinations, marker, kind, gated prune', () =
     );
     assert.equal(unmarked.length, 1);
     assert.equal(unmarked[0].type, 'update-destination');
-    assert.deepEqual(unmarked[0].body, { manifest_declared: true });
+    assert.deepEqual(unmarked[0].body, { manifest_declared: true, manifest_form: 'runtime' });
     assert.ok(!JSON.stringify(unmarked).includes('secrets'));
     assert.match(formatPlan(unmarked), /manifest_declared: set/);
     const marked = computePlan(
@@ -803,7 +805,11 @@ describe('computePlan — runtime destinations, marker, kind, gated prune', () =
       { target: 'app' },
     );
     assert.equal(actions.length, 1);
-    assert.deepEqual(actions[0].body, { enabled: false, manifest_declared: true });
+    assert.deepEqual(actions[0].body, {
+      enabled: false,
+      manifest_declared: true,
+      manifest_form: 'env',
+    });
   });
 
   it('prune gates app-owned rows on manifest_declared and leaves operator-owned rows alone', () => {
@@ -846,6 +852,104 @@ describe('computePlan — runtime destinations, marker, kind, gated prune', () =
     assert.ok(!app.some((a) => a.type === 'delete-destination'));
     const platform = computePlan(d, serverWith(ownerless), platformScope, { prune: true });
     assert.ok(!platform.some((a) => a.type === 'delete-destination'));
+  });
+});
+
+describe('computePlan — manifest_form', () => {
+  const contactRow = (overrides = {}) =>
+    destinationView({ name: 'myapp_contact', secrets: {}, ...overrides });
+  const envOnly = () => desired({ destinations: [desiredDestination()], routes: [], checks: [] });
+
+  it('(a) app-target create bodies carry the form per entry; the operator target never sends it', () => {
+    const wants = [runtimeWant(), desiredDestination({ name: 'myapp_env' })];
+    const app = computePlan(destinationsOnly(wants), serverWith(), appScope, { target: 'app' });
+    assert.equal(app[0].body.manifest_form, 'runtime');
+    assert.equal(app[1].body.manifest_form, 'env');
+    const operator = computePlan(destinationsOnly(wants), serverWith(), appScope, {
+      target: 'operator',
+    });
+    assert.ok(operator.length > 0);
+    for (const action of operator) {
+      assert.ok(!('manifest_form' in action.body));
+      assert.ok(!('manifest_declared' in action.body));
+    }
+  });
+
+  for (const stored of [null, undefined]) {
+    it(`(b) a declared runtime row with manifest_form ${stored} plans the form update`, () => {
+      const actions = computePlan(
+        destinationsOnly([runtimeWant()]),
+        serverWith(contactRow({ manifest_form: stored })),
+        appScope,
+        { target: 'app' },
+      );
+      assert.equal(actions.length, 1);
+      assert.deepEqual(actions[0].body, { manifest_declared: true, manifest_form: 'runtime' });
+      assert.deepEqual(actions[0].changes, [
+        { field: 'manifest_form', before: null, after: 'runtime' },
+      ]);
+    });
+  }
+
+  it('(c) a row stored with the other form plans the switch', () => {
+    const actions = computePlan(
+      destinationsOnly([runtimeWant()]),
+      serverWith(contactRow({ manifest_form: 'env' })),
+      appScope,
+      { target: 'app' },
+    );
+    assert.deepEqual(actions[0].body, { manifest_declared: true, manifest_form: 'runtime' });
+    assert.deepEqual(actions[0].changes, [
+      { field: 'manifest_form', before: 'env', after: 'runtime' },
+    ]);
+  });
+
+  it('(d) a converged row plans nothing, and the operator target ignores the form', () => {
+    const d = destinationsOnly([runtimeWant()]);
+    const row = contactRow({ manifest_form: 'runtime' });
+    assert.deepEqual(computePlan(d, serverWith(row), appScope, { target: 'app' }), []);
+    const unreported = contactRow({ manifest_form: null });
+    assert.deepEqual(computePlan(d, serverWith(unreported), appScope, { target: 'operator' }), []);
+  });
+
+  it('(e) an env row with a config change merges both into one update body', () => {
+    const actions = computePlan(
+      desired({
+        destinations: [desiredDestination({ enabled: false })],
+        routes: [],
+        checks: [],
+      }),
+      serverWith(destinationView({ manifest_form: null })),
+      appScope,
+      { target: 'app' },
+    );
+    assert.equal(actions.length, 1);
+    assert.deepEqual(actions[0].body, {
+      enabled: false,
+      manifest_declared: true,
+      manifest_form: 'env',
+    });
+    assert.ok(actions[0].changes.some((c) => c.field === 'manifest_form' && c.after === 'env'));
+  });
+
+  it('(f) formatPlan renders the arrow', () => {
+    const actions = computePlan(
+      destinationsOnly([runtimeWant()]),
+      serverWith(contactRow({ manifest_form: null })),
+      appScope,
+      { target: 'app' },
+    );
+    assert.match(formatPlan(actions), /manifest_form: null → runtime/);
+  });
+
+  it('keeps an env-only plan empty once converged', () => {
+    const actions = computePlan(
+      envOnly(),
+      serverWith(destinationView({ manifest_form: 'env' })),
+      appScope,
+      { target: 'app' },
+    );
+    assert.deepEqual(actions, []);
   });
 });
 

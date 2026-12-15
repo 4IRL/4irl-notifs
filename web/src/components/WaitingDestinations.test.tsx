@@ -50,6 +50,7 @@ function buildDestination(
     oldestWaitingAt: null,
     fingerprint: null,
     sharedWith: null,
+    manifestForm: null,
     lastChangedAt: '2026-10-01T00:00:00Z',
     ...overrides,
   };
@@ -330,6 +331,48 @@ describe('Waiting list rows', () => {
     expect(screen.queryByRole('menuitem', { name: /^Enable / })).toBeNull();
   });
 
+  it('tones the row-menu note by manifest form: neutral for runtime only', async () => {
+    setCompactViewport(true);
+    const forms = [
+      {
+        name: 'env_hook',
+        manifestForm: 'env',
+        text: strings.ownerManagedEnvInlineNote,
+        neutral: false,
+      },
+      {
+        name: 'runtime_hook',
+        manifestForm: 'runtime',
+        text: strings.ownerManagedRuntimeInlineNote,
+        neutral: true,
+      },
+      {
+        name: 'plain_hook',
+        manifestForm: null,
+        text: strings.ownerManagedInlineNote,
+        neutral: false,
+      },
+    ] as const;
+    const client = buildClient({
+      listDestinations: vi
+        .fn()
+        .mockResolvedValue(
+          forms.map(({ name, manifestForm }) => buildPending(name, { manifestForm })),
+        ),
+    });
+    const user = userEvent.setup();
+    await renderSection(client);
+    await findWaitingRegion();
+
+    for (const { name, text, neutral } of forms) {
+      const menu = await openRowMenu({ user, row: waitingKebabName(name) });
+      const note = menu.children[0];
+      expect(note.textContent).toBe(text);
+      expect(note.classList.contains('row-menu__note--neutral')).toBe(neutral);
+      await user.keyboard('{Escape}');
+    }
+  });
+
   it('uses the narrow kebab column only in the compact layout', async () => {
     const client = buildClient({
       listDestinations: vi.fn().mockResolvedValue([buildPending('ops_discord')]),
@@ -538,6 +581,38 @@ describe('delete confirmation', () => {
     expect(deleteConfirmNotice(row)).toBe(
       `${strings.ownerManagedNote({ appId: 'chores' })} ${strings.deleteWaitingNotice({ count: 5 })}`,
     );
+  });
+
+  it('leads with the form-specific delete note, then the waiting notice, on both surfaces', async () => {
+    const user = userEvent.setup();
+    const row = buildPending('ops_discord', {
+      waitingCount: 3,
+      ownerKind: 'app',
+      ownerAppId: 'chores',
+      manifestForm: 'runtime',
+    });
+    const client = buildClient({ listDestinations: vi.fn().mockResolvedValue([row]) });
+    await renderSection(client);
+    await findWaitingRegion();
+
+    const expected = `${strings.ownerManagedRuntimeDeleteNote({ appId: 'chores' })} ${strings.deleteWaitingNotice({ count: 3 })}`;
+    expect(deleteConfirmNotice(row)).toBe(expected);
+
+    await user.click(waitingButton({ name: 'Delete ops_discord' }));
+    expect(screen.getByRole('dialog').textContent).toContain(expected);
+    await user.click(screen.getByRole('button', { name: cancelNamed('Delete ops_discord') }));
+    await chooseRowAction({ user, row: 'ops_discord', name: 'Delete ops_discord' });
+    expect(screen.getByRole('dialog').textContent).toContain(expected);
+  });
+
+  it('keeps today delete note for an app row with an unknown form', () => {
+    const row = buildPending('ops_discord', {
+      waitingCount: 0,
+      ownerKind: 'app',
+      ownerAppId: 'chores',
+      manifestForm: null,
+    });
+    expect(deleteConfirmNotice(row)).toBe(strings.ownerManagedNote({ appId: 'chores' }));
   });
 
   it('omits the About text and the status count when nothing is waiting', async () => {
