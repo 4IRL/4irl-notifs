@@ -150,7 +150,7 @@ type patchDestinationRequestBody struct {
 	ManifestForm *string `json:"manifest_form"`
 }
 
-//kindOrEmpty returns the kind a create body names, or "" (the service defaults it to health).
+// kindOrEmpty returns the kind a create body names, or "" (the service defaults it to health).
 func kindOrEmpty(kind *string) string {
 	if kind == nil {
 		return ""

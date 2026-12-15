@@ -12,7 +12,7 @@ const (
 	pendingErrBody          = `{"error":"destination has no URL yet","code":"destination_pending"}` + "\n"
 	manifestAppOnlyBody     = `{"error":"manifest_declared is set by app keys only"}` + "\n"
 	manifestFormAppOnlyBody = `{"error":"manifest_form is set by app keys only"}` + "\n"
-	manifestOnlyTrueBody    =`{"error":"manifest_declared can only be set to true"}` + "\n"
+	manifestOnlyTrueBody    = `{"error":"manifest_declared can only be set to true"}` + "\n"
 	adminDestinationsPath   = "/v1/admin/destinations"
 	adminDestinationPath    = "/v1/admin/destinations/hook"
 	adminPendingCreateBody  = `{"name":"hook","type":"webhook","kind":"business"}`
