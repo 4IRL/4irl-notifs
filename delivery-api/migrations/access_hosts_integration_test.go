@@ -22,7 +22,7 @@ const (
 )
 
 // TestAccessHostsAppliesOverExistingChecks loads the 0021 schema with a push check and an external probe
-// check, applies 0022 and checks both rows are unchanged and the new table is empty.
+// check, applies 0023 and checks both rows are unchanged and the new table is empty.
 func TestAccessHostsAppliesOverExistingChecks(testInstance *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), registryTestBudget)
 	defer cancel()
@@ -71,18 +71,18 @@ FROM heartbeat_checks c LEFT JOIN heartbeat_check_probes p ON p.check_id = c.id 
 		testInstance.Fatalf("load migrations: %v", loadErr)
 	}
 	if _, runErr := migrate.Run(ctx, migrate.NewPGStore(pool), loaded, slog.New(slog.DiscardHandler)); runErr != nil {
-		testInstance.Fatalf("apply 0022 over existing rows: %v", runErr)
+		testInstance.Fatalf("apply 0023 over existing rows: %v", runErr)
 	}
 
 	if !equal(read(pushID), pushBefore) || !equal(read(probeID), probeBefore) {
-		testInstance.Fatal("existing check rows changed across 0022")
+		testInstance.Fatal("existing check rows changed across 0023")
 	}
 	var count int
 	if scanErr := pool.QueryRow(ctx, `SELECT count(*) FROM access_hosts`).Scan(&count); scanErr != nil {
 		testInstance.Fatalf("count access_hosts: %v", scanErr)
 	}
 	if count != 0 {
-		testInstance.Fatalf("access_hosts has %d rows after 0022, want 0", count)
+		testInstance.Fatalf("access_hosts has %d rows after 0023, want 0", count)
 	}
 }
 
