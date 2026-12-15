@@ -82,6 +82,28 @@ describe('watchdogTargetDisplay', () => {
     expect(display).toEqual({ mapped: true, primary: ' / cron', secondary: 'probe-31' });
   });
 
+  it('leads with the label and puts app / name with the id beneath for a labelled check', () => {
+    const labelled = { ...makeCheck({ id: 4, appId: 'urls4irl', name: 'nightly_backup' }) };
+    labelled.label = 'Nightly database backup';
+    const display = watchdogTargetDisplay({
+      targetId: 'probe-4',
+      checksByTarget: checksByTargetId([labelled]),
+    });
+    expect(display).toEqual({
+      mapped: true,
+      primary: 'Nightly database backup',
+      secondary: 'urls4irl / nightly_backup · probe-4',
+    });
+  });
+
+  it.each([[null], ['  ']])('gives the unlabelled output for label %j', (label) => {
+    const check = makeCheck({ id: 4, appId: 'urls4irl', name: 'nightly_backup' });
+    check.label = label;
+    expect(
+      watchdogTargetDisplay({ targetId: 'probe-4', checksByTarget: checksByTargetId([check]) }),
+    ).toEqual({ mapped: true, primary: 'urls4irl / nightly_backup', secondary: 'probe-4' });
+  });
+
   it.each([
     ['delivery-api'],
     ['provisioning-api'],

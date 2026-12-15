@@ -17,6 +17,7 @@ import { LocalTime } from './LocalTime';
 import { EditModal } from './EditModal';
 import { HeartbeatForm } from './HeartbeatForm';
 import type { HeartbeatAddSubmission, HeartbeatEditSubmission } from './HeartbeatForm';
+import { displayLabelOf } from './heartbeatLabel';
 import { probeResultCopy, reasonCopy } from './heartbeatReasonCopy';
 import {
   TICK_MS,
@@ -67,6 +68,8 @@ const HEADING_KEY = 'heading';
 const ADD_KEY = 'add';
 const ADD_HINT_ID = 'heartbeats-add-hint';
 
+// Deliberately app/name only, never the operator display label: this feeds accessible names,
+// dialog items, toasts and the edit title, which the operator matches to the "app / name" line.
 function labelOf(check: HeartbeatCheck): string {
   return `${check.appId}/${check.name}`;
 }
@@ -727,6 +730,7 @@ export function Heartbeats({
       work: async () => {
         const updated = await client.updateHeartbeat({
           id,
+          label: changes.label,
           periodSeconds: changes.periodSeconds,
           graceSeconds: changes.graceSeconds,
           destinations: changes.destinations,
@@ -941,6 +945,7 @@ export function Heartbeats({
               {checks.map((check) => {
                 const { id } = check;
                 const label = labelOf(check);
+                const displayLabel = displayLabelOf(check);
                 const state = rowStateOf({ check, now });
                 const rowError = rowErrors[id];
                 const toggleBusy = isBusy(`toggle:${id}`);
@@ -954,13 +959,26 @@ export function Heartbeats({
                       className="admin-table__lead heartbeats__check"
                       title={`${check.appId}${strings.heartbeatCheckSeparator}${check.name}`}
                     >
-                      <AppLabel appId={check.appId} />
-                      {strings.heartbeatCheckSeparator}
-                      <span
-                        className={`heartbeats__name${compact ? ' heartbeats__name--own-line' : ''}`}
-                      >
-                        {check.name}
-                      </span>
+                      {displayLabel === null ? (
+                        <>
+                          <AppLabel appId={check.appId} />
+                          {strings.heartbeatCheckSeparator}
+                          <span
+                            className={`heartbeats__name${compact ? ' heartbeats__name--own-line' : ''}`}
+                          >
+                            {check.name}
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <span className="heartbeats__label">{displayLabel}</span>
+                          <span className="heartbeats__ident">
+                            <AppLabel appId={check.appId} />
+                            {strings.heartbeatCheckSeparator}
+                            <span className="heartbeats__name">{check.name}</span>
+                          </span>
+                        </>
+                      )}
                       {check.probe !== null && (
                         <span className="heartbeats__sub heartbeats__url">
                           {displayProbeUrl(check.probe.url)}

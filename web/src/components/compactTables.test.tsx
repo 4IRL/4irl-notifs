@@ -677,6 +677,7 @@ function buildCheck(overrides: Partial<HeartbeatCheck> & { id: number }): Heartb
   return {
     appId: 'urls4irl',
     name: `check_${overrides.id}`,
+    label: null,
     periodSeconds: 86400,
     graceSeconds: 7200,
     paused: false,

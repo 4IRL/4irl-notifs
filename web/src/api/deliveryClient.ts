@@ -4,6 +4,7 @@
 // personClient.ts.
 
 import { strings } from '../strings';
+import { trimHeartbeatLabel } from '../validation';
 import { ApiError } from './client';
 
 export type DestinationType = 'ntfy' | 'discord' | 'webhook';
@@ -408,6 +409,8 @@ export interface HeartbeatCheck extends OwnerFields {
   id: number;
   appId: string;
   name: string;
+  /** Operator-set display label (trimmed, non-empty) or null; never part of the ping identity. */
+  label: string | null;
   periodSeconds: number;
   graceSeconds: number;
   paused: boolean;
@@ -467,6 +470,7 @@ export type CreateHeartbeatParams =
       kind: 'push';
       appId: string;
       name: string;
+      label?: string;
       destinations: string[];
       periodSeconds: number;
       graceSeconds: number;
@@ -475,6 +479,7 @@ export type CreateHeartbeatParams =
       kind: 'probe';
       appId: string;
       name: string;
+      label?: string;
       destinations: string[];
       probe: ProbeConfigInput;
       accessToken?: AccessTokenInput;
@@ -483,9 +488,11 @@ export type CreateHeartbeatParams =
 /**
  * An omitted field is left unchanged server-side; app_id and name are immutable and never sent.
  * `accessToken`: undefined omits the key, null clears the stored credentials, an object replaces them.
+ * `label`: undefined omits the key, null clears the display label, a string is sent as-is.
  */
 export interface UpdateHeartbeatParams {
   id: number;
+  label?: string | null;
   periodSeconds?: number;
   graceSeconds?: number;
   destinations?: string[];
@@ -835,6 +842,7 @@ interface HeartbeatWire extends OwnerWire {
   id: number;
   app_id: string;
   name: string;
+  label?: string | null;
   period_seconds: number;
   grace_seconds: number;
   paused: boolean;
@@ -984,12 +992,22 @@ function mapHeartbeatProbe(wire: HeartbeatProbeWire): HeartbeatProbe {
   };
 }
 
+/** Absent, null and whitespace-only labels are no label; anything else is trimmed. */
+function normalizeHeartbeatLabel(label: string | null | undefined): string | null {
+  if (label == null) {
+    return null;
+  }
+  const trimmed = trimHeartbeatLabel(label);
+  return trimmed === '' ? null : trimmed;
+}
+
 function mapHeartbeat(wire: HeartbeatWire): HeartbeatCheck {
   return {
     ...mapOwner(wire),
     id: wire.id,
     appId: wire.app_id,
     name: wire.name,
+    label: normalizeHeartbeatLabel(wire.label),
     periodSeconds: wire.period_seconds,
     graceSeconds: wire.grace_seconds,
     paused: wire.paused,
@@ -1891,6 +1909,10 @@ export function createDeliveryApiClient({
           probe: probeBody,
         };
       }
+      const label = normalizeHeartbeatLabel(params.label);
+      if (label !== null) {
+        body.label = label;
+      }
       const wire = (await request({
         path: '/v1/admin/heartbeats',
         method: 'POST',
@@ -1901,6 +1923,7 @@ export function createDeliveryApiClient({
 
     async updateHeartbeat({
       id,
+      label,
       periodSeconds,
       graceSeconds,
       destinations,
@@ -1908,6 +1931,9 @@ export function createDeliveryApiClient({
       accessToken,
     }: UpdateHeartbeatParams): Promise<HeartbeatCheck> {
       const body: Record<string, unknown> = {};
+      if (label !== undefined) {
+        body.label = label;
+      }
       const probeBody: Record<string, unknown> = {};
       if (probe?.url !== undefined) {
         probeBody.url = probe.url;

@@ -1,5 +1,6 @@
 import type { HeartbeatCheck } from '../api/deliveryClient';
 import { strings } from '../strings';
+import { displayLabelOf } from './heartbeatLabel';
 import { probeTargetId } from './probeUrl';
 
 export type WatchdogTargetDisplay =
@@ -30,6 +31,17 @@ export function watchdogTargetDisplay({
 }): WatchdogTargetDisplay {
   const check = checksByTarget.get(targetId);
   if (check !== undefined) {
+    const label = displayLabelOf(check);
+    if (label !== null) {
+      return {
+        mapped: true,
+        primary: label,
+        secondary: strings.watchdogTargetIdentWithId({
+          ident: strings.watchdogTargetCheckName({ appId: check.appId, name: check.name }),
+          targetId,
+        }),
+      };
+    }
     return {
       mapped: true,
       primary: strings.watchdogTargetCheckName({ appId: check.appId, name: check.name }),

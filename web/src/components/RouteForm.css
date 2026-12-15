@@ -47,6 +47,17 @@
   grid-column: 1 / -1;
 }
 
+.heartbeat-form__label-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.heartbeat-form__label-count {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
 .heartbeat-form__external {
   display: flex;
   flex-direction: column;

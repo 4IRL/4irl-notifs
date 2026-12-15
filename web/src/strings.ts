@@ -468,6 +468,8 @@ export const strings = {
   watchdogHeading: 'External watchdog',
   watchdogTargetCheckName: ({ appId, name }: { appId: string; name: string }): string =>
     `${appId} / ${name}`,
+  watchdogTargetIdentWithId: ({ ident, targetId }: { ident: string; targetId: string }): string =>
+    `${ident} · ${targetId}`,
   watchdogRefresh: 'Refresh watchdog status',
   watchdogLastReportLabel: 'Last report',
   watchdogNever: 'never',
@@ -1107,6 +1109,13 @@ export const strings = {
     `Editing ${check}. The app ID and name cannot change.`,
   heartbeatAppIdLabel: 'App ID',
   heartbeatNameLabel: 'Check name',
+  heartbeatLabelLabel: 'Display label',
+  heartbeatLabelHint:
+    'Optional. Shown first in lists, with app / name beneath it. Apps still ping by app ID and name. Leave empty (or only spaces) for no label.',
+  heartbeatLabelCount: ({ count, max }: { count: number; max: number }): string =>
+    `${count} / ${max}`,
+  invalidHeartbeatLabel: ({ max }: { max: number }): string =>
+    `Use at most ${max} characters, with no tabs, line breaks or invisible characters.`,
   heartbeatPeriodLabel: 'Period',
   heartbeatGraceLabel: 'Grace',
   heartbeatPeriodUnitLabel: 'Period unit',

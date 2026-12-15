@@ -34,6 +34,7 @@ function buildCheck(overrides: Partial<HeartbeatCheck> & { id: number }): Heartb
   return {
     appId: 'urls4irl',
     name: `check_${overrides.id}`,
+    label: null,
     periodSeconds: 86400,
     graceSeconds: 7200,
     paused: false,
@@ -555,6 +556,103 @@ describe('Heartbeats app display names', () => {
     const cell = within(rowOf(21)).getAllByRole('cell')[0];
     expect(cell.querySelector('.heartbeats__name--own-line')).toHaveTextContent('daily');
     expect(cell.querySelector('.app-label__id')?.textContent).toBe('chores4irl');
+  });
+});
+
+describe('Heartbeats display label', () => {
+  const LABELLED = buildCheck({
+    id: 31,
+    appId: 'urls4irl',
+    name: 'nightly_backup',
+    label: 'Nightly database backup',
+  });
+  const PLAIN = buildCheck({ id: 32, appId: 'urls4irl', name: 'plain_check' });
+  const SAME_LABEL = buildCheck({
+    id: 33,
+    appId: 'chores4irl',
+    name: 'other',
+    label: 'Nightly database backup',
+  });
+
+  async function renderChecks(checks: HeartbeatCheck[]) {
+    renderSection(buildClient({ listHeartbeats: vi.fn().mockResolvedValue(checks) }));
+    await screen.findByRole('table');
+  }
+
+  function leadCell(id: number): HTMLElement {
+    return within(rowOf(id)).getAllByRole('cell')[0];
+  }
+
+  it('shows the label first with app / name beneath; an unlabelled row has neither element', async () => {
+    await renderChecks([LABELLED, PLAIN]);
+
+    const cell = leadCell(31);
+    expect(cell.querySelector('.heartbeats__label')?.textContent).toBe('Nightly database backup');
+    expect(cell.querySelector('.heartbeats__ident')?.textContent).toContain(
+      'urls4irl / nightly_backup',
+    );
+    expect(cell.textContent?.startsWith('Nightly database backup')).toBe(true);
+    const plain = leadCell(32);
+    expect(plain.querySelectorAll('.heartbeats__label').length).toBe(0);
+    expect(plain.querySelectorAll('.heartbeats__ident').length).toBe(0);
+  });
+
+  it('treats a blank label as unlabelled', async () => {
+    await renderChecks([buildCheck({ id: 34, label: '   ' })]);
+
+    expect(leadCell(34).querySelectorAll('.heartbeats__label, .heartbeats__ident').length).toBe(0);
+  });
+
+  it('keeps accessible names, the dialog item and the cell title on app/name only', async () => {
+    const user = userEvent.setup({ delay: null });
+    await renderChecks([LABELLED, SAME_LABEL]);
+
+    expect(leadCell(31)).toHaveAttribute('title', 'urls4irl / nightly_backup');
+    const names = within(rowOf(31))
+      .getAllByRole('button')
+      .map((control) => control.getAttribute('aria-label') ?? '');
+    expect(names.length).toBeGreaterThan(0);
+    expect(names.filter((name) => name.includes('Nightly')).length).toBe(0);
+    for (const expected of [
+      'Edit urls4irl/nightly_backup',
+      'Pause urls4irl/nightly_backup',
+      'Delete urls4irl/nightly_backup',
+    ]) {
+      expect(names).toContain(expected);
+    }
+    // Two checks sharing a label still have distinct, singly-resolving names.
+    expect(screen.getAllByRole('button', { name: 'Edit urls4irl/nightly_backup' }).length).toBe(1);
+    expect(screen.getAllByRole('button', { name: 'Edit chores4irl/other' }).length).toBe(1);
+
+    await user.click(button('Delete urls4irl/nightly_backup'));
+    expect(button('Confirm delete urls4irl/nightly_backup')).toBeInTheDocument();
+    expect(screen.queryAllByRole('button', { name: /Nightly/ }).length).toBe(0);
+  });
+
+  it('names the compact kebab by app/name, never the label', async () => {
+    setCompactViewport(true);
+    await renderChecks([LABELLED]);
+
+    expect(button('Actions for urls4irl/nightly_backup')).toBeInTheDocument();
+    expect(screen.queryAllByRole('button', { name: /Nightly/ }).length).toBe(0);
+  });
+
+  it('keeps the name inline on a compact labelled row but on its own line when unlabelled', async () => {
+    setCompactViewport(true);
+    await renderChecks([LABELLED, PLAIN]);
+
+    expect(leadCell(31).querySelectorAll('.heartbeats__name--own-line').length).toBe(0);
+    expect(leadCell(32).querySelectorAll('.heartbeats__name--own-line').length).toBe(1);
+  });
+
+  it('renders a markup-like label as literal text', async () => {
+    await renderChecks([buildCheck({ id: 35, label: '<img src=x onerror=alert(1)>' })]);
+
+    const cell = leadCell(35);
+    expect(cell.querySelectorAll('img').length).toBe(0);
+    expect(cell.querySelector('.heartbeats__label')?.textContent).toBe(
+      '<img src=x onerror=alert(1)>',
+    );
   });
 });
 
@@ -1886,7 +1984,8 @@ describe('Heartbeats add check', () => {
     });
 
     it('blocks more than 20 destinations', async () => {
-      const user = userEvent.setup();
+      // 25 sequential clicks: skip userEvent's per-action timer so host load cannot push it past 5s.
+      const user = userEvent.setup({ delay: null });
       const createHeartbeat = vi.fn();
       const many: DestinationsLoadState = {
         status: 'ready',
@@ -2114,14 +2213,14 @@ describe('Heartbeats edit check', () => {
     return found;
   }
 
-  it('opens one dialog focused on Period, with read-only ids and pre-selected units, and no editor row', async () => {
+  it('opens one dialog focused on the Display label, with read-only ids and pre-selected units, and no editor row', async () => {
     await openEditor();
 
     const form = editForm();
     expect(screen.getAllByRole('dialog')).toHaveLength(1);
     // No editor row is rendered in the table any more: the columns are the row's own.
     expect(form.closest('tr')).toBeNull();
-    expect(document.activeElement).toBe(screen.getByLabelText(strings.heartbeatPeriodLabel));
+    expect(document.activeElement).toBe(screen.getByLabelText(strings.heartbeatLabelLabel));
     // 86400 s is shown as 24 hours (days start at two), and 24 hours converts back to 86400 s.
     expect(screen.getByLabelText(strings.heartbeatPeriodLabel)).toHaveValue(24);
     expect(screen.getByLabelText(strings.heartbeatPeriodUnitLabel)).toHaveValue('hours');
@@ -2280,6 +2379,38 @@ describe('Heartbeats edit check', () => {
 
     expect(editDialog()).toBeNull();
     await waitFor(() => expect(button(`Edit ${label(EDITED)}`)).toHaveFocus());
+  });
+
+  it('forwards only the new label to updateHeartbeat and keeps the title on app/name', async () => {
+    const updateHeartbeat = vi.fn().mockResolvedValue({ ...EDITED, label: 'Backup' });
+    const { user } = await openEditor({ client: { updateHeartbeat } });
+
+    await user.type(screen.getByLabelText(strings.heartbeatLabelLabel), 'Backup');
+    expect(editForm()).toBeInTheDocument();
+    await user.click(button(strings.saveHeartbeat));
+
+    await waitFor(() => expect(updateHeartbeat).toHaveBeenCalledTimes(1));
+    const body = updateHeartbeat.mock.calls[0][0] as Record<string, unknown>;
+    expect(body.label).toBe('Backup');
+    expect(body.graceSeconds).toBeUndefined();
+    await waitFor(() => expect(resultLine()).toHaveTextContent(`Saved ${label(EDITED)}.`));
+  });
+
+  it('keeps the dialog title on app/name when the check has a label', async () => {
+    const labelled = { ...EDITED, label: 'Nightly database backup' };
+    await openEditor({ checks: [labelled], target: labelled });
+
+    expect(editForm(labelled)).toHaveAccessibleName(`Edit ${label(EDITED)}`);
+    expect(screen.queryByRole('dialog', { name: /Nightly/ })).toBeNull();
+  });
+
+  it('shows the discard guard after typing only a label', async () => {
+    const { user } = await openEditor();
+
+    await user.type(screen.getByLabelText(strings.heartbeatLabelLabel), 'x');
+    await user.click(formClose());
+
+    expect(screen.getByText(strings.discardChangesMessage)).toBeInTheDocument();
   });
 
   it.each([

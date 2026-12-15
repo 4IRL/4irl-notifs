@@ -228,12 +228,12 @@ describe('probe edit form: layout', () => {
     expect(field(form, strings.heartbeatProbeTimeoutLabel).value).toBe('4');
   });
 
-  it('focuses the URL on a probe edit and Period on a push edit', async () => {
+  it('focuses the Display label on both a probe edit and a push edit', async () => {
     const probe = await openEditor();
-    expect(field(probe.form, strings.heartbeatProbeUrlLabel)).toHaveFocus();
+    expect(field(probe.form, strings.heartbeatLabelLabel)).toHaveFocus();
     cleanup();
     const push = await openEditor({ check: pushCheck() });
-    expect(field(push.form, strings.heartbeatPeriodLabel)).toHaveFocus();
+    expect(field(push.form, strings.heartbeatLabelLabel)).toHaveFocus();
   });
 
   it('shows the restart note on a probe edit only once a restarting field changed', async () => {
@@ -1063,5 +1063,117 @@ describe('probe edit form: outside probing toggle', () => {
     expect(updateHeartbeat).toHaveBeenCalledTimes(1);
     release(probeCheck({ probe: { external: true } }));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: `Edit ${LABEL}` })).toBeNull());
+  });
+});
+
+describe('edit form: display label', () => {
+  const kinds = [
+    { kind: 'push', make: (label?: string) => ({ ...pushCheck(), label: label ?? null }) },
+    { kind: 'probe', make: (label?: string) => ({ ...probeCheck(), label: label ?? null }) },
+  ] as const;
+
+  it.each(kinds)('$kind: pre-filled, focused, with hint and count described', async ({ make }) => {
+    const { form } = await openEditor({ check: make('Nightly backup') });
+    const input = field(form, strings.heartbeatLabelLabel);
+    expect(input.value).toBe('Nightly backup');
+    expect(input).toHaveFocus();
+    expect(input.maxLength).toBe(80);
+    const described = (input.getAttribute('aria-describedby') ?? '')
+      .split(' ')
+      .map((id) => document.getElementById(id)?.textContent ?? '');
+    expect(described).toContain(strings.heartbeatLabelHint);
+    expect(described).toContain('14 / 80');
+  });
+
+  it.each(kinds)('$kind: a label-only change sends only the label', async ({ make }) => {
+    const { user, form, api } = await openEditor({ check: make('old') });
+    await replaceText({
+      user,
+      input: field(form, strings.heartbeatLabelLabel),
+      text: '  Nightly backup  ',
+    });
+    await save(user, form);
+    await waitFor(() => expect(api.updateHeartbeat).toHaveBeenCalledTimes(1));
+    expect(JSON.stringify(lastUpdate(api))).toBe('{"id":7,"label":"Nightly backup"}');
+  });
+
+  it.each(kinds)('$kind: clearing sends label null', async ({ make }) => {
+    const { user, form, api } = await openEditor({ check: make('old') });
+    await replaceText({ user, input: field(form, strings.heartbeatLabelLabel), text: '' });
+    await save(user, form);
+    await waitFor(() => expect(api.updateHeartbeat).toHaveBeenCalledTimes(1));
+    expect(JSON.stringify(lastUpdate(api))).toBe('{"id":7,"label":null}');
+  });
+
+  it.each(kinds)('$kind: spaces-only sends label null', async ({ make }) => {
+    const { user, form, api } = await openEditor({ check: make('old') });
+    await replaceText({ user, input: field(form, strings.heartbeatLabelLabel), text: '   ' });
+    await save(user, form);
+    await waitFor(() => expect(api.updateHeartbeat).toHaveBeenCalledTimes(1));
+    expect(JSON.stringify(lastUpdate(api))).toBe('{"id":7,"label":null}');
+  });
+
+  it.each(kinds)('$kind: a trim-equal label sends no request', async ({ make }) => {
+    const { user, form, api } = await openEditor({ check: make('x') });
+    fireEvent.change(field(form, strings.heartbeatLabelLabel), { target: { value: '\u0085x' } });
+    await save(user, form);
+    expect(api.updateHeartbeat).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: `Edit ${LABEL}` })).toBeNull());
+  });
+
+  it.each(kinds)('$kind: spaces typed on an unlabelled check send nothing', async ({ make }) => {
+    const { user, form, api } = await openEditor({ check: make() });
+    await replaceText({ user, input: field(form, strings.heartbeatLabelLabel), text: '   ' });
+    await save(user, form);
+    expect(api.updateHeartbeat).not.toHaveBeenCalled();
+  });
+
+  it('sends the label beside other changed fields', async () => {
+    const { user, form, api } = await openEditor({ check: probeCheck() });
+    await replaceText({ user, input: field(form, strings.heartbeatLabelLabel), text: 'Site' });
+    await replaceText({ user, input: field(form, strings.heartbeatProbeTimeoutLabel), text: '4' });
+    await save(user, form);
+    await waitFor(() => expect(api.updateHeartbeat).toHaveBeenCalledTimes(1));
+    expect(JSON.stringify(lastUpdate(api))).toBe(
+      '{"id":7,"label":"Site","probe":{"timeoutSeconds":4}}',
+    );
+  });
+
+  it.each([
+    ['an interior tab', 'a\tb'],
+    ['a zero-width space', 'a\u200Bb'],
+  ])('%s shows the field error, focuses it and sends nothing', async (_name, value) => {
+    const { user, form, api } = await openEditor({ check: pushCheck() });
+    const input = field(form, strings.heartbeatLabelLabel);
+    fireEvent.change(input, { target: { value } });
+    await save(user, form);
+    expect(api.updateHeartbeat).not.toHaveBeenCalled();
+    expect(form).toHaveTextContent(strings.invalidHeartbeatLabel({ max: 80 }));
+    expect(input.getAttribute('aria-invalid')).toBe('true');
+    expect(input).toHaveFocus();
+  });
+
+  it('shows a server invalid label 400 in the form alert', async () => {
+    const updateHeartbeat = vi
+      .fn()
+      .mockRejectedValue(new ApiError({ status: 400, message: 'invalid label' }));
+    const { user, form } = await openEditor({ check: pushCheck(), client: { updateHeartbeat } });
+    await replaceText({ user, input: field(form, strings.heartbeatLabelLabel), text: 'ok' });
+    await save(user, form);
+    expect(await within(form).findByRole('alert')).toHaveTextContent('invalid label');
+  });
+
+  it('round-trips markup as literal text with no editable app or name', async () => {
+    const { form } = await openEditor({ check: { ...pushCheck(), label: '<b>x</b>' } });
+    expect(field(form, strings.heartbeatLabelLabel).value).toBe('<b>x</b>');
+    expect(within(form).queryByLabelText(strings.heartbeatNameLabel)).toBeNull();
+    expect(within(form).queryByLabelText(strings.heartbeatAppIdLabel)).toBeNull();
+  });
+
+  it('Period still takes focus on its own validation error', async () => {
+    const { user, form } = await openEditor({ check: pushCheck() });
+    await replaceText({ user, input: field(form, strings.heartbeatPeriodLabel), text: '0' });
+    await save(user, form);
+    expect(field(form, strings.heartbeatPeriodLabel)).toHaveFocus();
   });
 });

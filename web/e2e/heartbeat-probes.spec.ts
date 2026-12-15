@@ -317,9 +317,9 @@ test.describe('website probe checks', () => {
     const clear = form.getByRole('button', { name: 'Clear', exact: true });
     const patches = () => mock.mutations.filter((request) => request.method === 'PATCH');
 
-    // A probe edit has no Period/Grace, focuses the URL, and shows credentials as set only.
+    // A probe edit has no Period/Grace, focuses the Display label, and shows credentials as set only.
     await edit.click();
-    await expect(form.getByLabel('URL')).toBeFocused();
+    await expect(form.getByLabel('Display label', { exact: true })).toBeFocused();
     await expect(form.getByLabel('Period', { exact: true })).toHaveCount(0);
     await expect(form.getByText('Access credentials set')).toBeVisible();
     await expect(form.getByLabel('Client secret')).toHaveCount(0);

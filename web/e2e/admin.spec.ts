@@ -2334,7 +2334,7 @@ test.describe('admin UI task tabs', () => {
     const form = page
       .getByRole('dialog', { name: 'Edit urls4irl/nightly_backup', exact: true })
       .locator('form');
-    await expect(form.getByLabel('Period', { exact: true })).toBeFocused();
+    await expect(form.getByLabel('Display label', { exact: true })).toBeFocused();
     await expect(form.getByLabel('Period', { exact: true })).toHaveValue('24');
     await expect(form.getByLabel('Period unit')).toHaveValue('hours');
     await expect(form.getByLabel('Grace', { exact: true })).toHaveValue('1');

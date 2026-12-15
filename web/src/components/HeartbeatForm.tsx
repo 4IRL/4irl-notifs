@@ -17,15 +17,18 @@ import type { KnownApps } from '../knownApps';
 import { strings } from '../strings';
 import {
   HEARTBEAT_GRACE_RANGE_SECONDS,
+  HEARTBEAT_LABEL_MAX_CHARS,
   HEARTBEAT_PERIOD_RANGE_SECONDS,
   MAX_HEARTBEAT_DESTINATIONS,
   accessCredentialProblem,
   bodyMatchProblem,
+  heartbeatLabelProblem,
   isValidHeartbeatName,
   parseExpectedStatuses,
   probeIntervalProblem,
   probeTimeoutProblem,
   probeUrlProblem,
+  trimHeartbeatLabel,
 } from '../validation';
 import type { ProbeUrlProblem } from '../validation';
 import { DurationField } from './DurationField';
@@ -109,6 +112,7 @@ type CheckKind = 'push' | 'probe';
 type FormField =
   | 'appId'
   | 'name'
+  | 'label'
   | 'period'
   | 'grace'
   | 'url'
@@ -221,6 +225,7 @@ export function HeartbeatForm({
   const isEdit = check !== undefined;
   const idSuffix = isEdit ? String(check.id) : 'new';
   const [baseline] = useState(() => ({
+    label: check?.label ?? '',
     periodSeconds: check?.periodSeconds,
     graceSeconds: check?.graceSeconds,
     destinations: check?.destinations.map((destination) => destination.name) ?? [],
@@ -233,6 +238,8 @@ export function HeartbeatForm({
   const [staged, setStaged] = useState<CredentialsStaged>('untouched');
   const [appId, setAppId] = useState('');
   const [name, setName] = useState('');
+  const [label, setLabel] = useState(check?.label ?? '');
+  const trimmedLabel = trimHeartbeatLabel(label);
   // Add mode only renders this input, so edit mode never lowercases anything.
   const nameInput = useLowercaseInput({
     setValue: (value) => updateField({ field: 'name', setter: setName, value }),
@@ -271,13 +278,12 @@ export function HeartbeatForm({
   const [selectionCleared, setSelectionCleared] = useState(false);
   const firstFieldRef = useRef<HTMLSelectElement | null>(null);
   const appHintId = useId();
-  const localPeriodRef = useRef<HTMLInputElement | null>(null);
-  const localUrlRef = useRef<HTMLInputElement | null>(null);
-  const isProbeEditForm = baselineProbe !== null;
-  // The supplied ref marks the field the owner focuses: Period on a push edit, URL on a probe
-  // edit. The add form's App ID select is focused through the private `firstFieldRef`.
-  const periodRef = (isEdit && !isProbeEditForm ? firstFieldRefProp : undefined) ?? localPeriodRef;
-  const urlRef = (isEdit && isProbeEditForm ? firstFieldRefProp : undefined) ?? localUrlRef;
+  const periodRef = useRef<HTMLInputElement | null>(null);
+  const urlRef = useRef<HTMLInputElement | null>(null);
+  // The supplied ref marks the field the owner focuses on an edit: the Display label.
+  // The add form's App ID select is focused through the private `firstFieldRef`.
+  const localLabelRef = useRef<HTMLInputElement | null>(null);
+  const labelRef = (isEdit ? firstFieldRefProp : undefined) ?? localLabelRef;
   const nameRef = useRef<HTMLInputElement | null>(null);
   const graceRef = useRef<HTMLInputElement | null>(null);
   const statusesRef = useRef<HTMLInputElement | null>(null);
@@ -385,7 +391,10 @@ export function HeartbeatForm({
       dirty =
         toSeconds(period) !== baseline.periodSeconds || toSeconds(grace) !== baseline.graceSeconds;
     }
-    dirty = dirty || !sameSet({ left: selected, right: baseline.destinations });
+    dirty =
+      dirty ||
+      trimmedLabel !== baseline.label ||
+      !sameSet({ left: selected, right: baseline.destinations });
   }
   const onDirtyChangeRef = useRef(onDirtyChange);
   useEffect(() => {
@@ -644,6 +653,12 @@ export function HeartbeatForm({
     if (!isEdit && !isValidHeartbeatName(submitName.trim())) {
       errors.name = strings.invalidHeartbeatName;
     }
+    // An edit that leaves the label as stored is not re-validated, so a label the server accepts
+    // but the stricter UTF-16 client cap rejects never blocks an unrelated change.
+    const labelUnchanged = isEdit && trimmedLabel === baseline.label;
+    if (!labelUnchanged && heartbeatLabelProblem(label) !== null) {
+      errors.label = strings.invalidHeartbeatLabel({ max: HEARTBEAT_LABEL_MAX_CHARS });
+    }
     Object.assign(
       errors,
       isProbe
@@ -657,11 +672,18 @@ export function HeartbeatForm({
     if (Object.keys(errors).length > 0) {
       setError(null);
       focusFirstInvalid({
-        order: ['appId', 'name', ...(isProbe ? PROBE_FIELDS : PUSH_FIELDS), 'destinations'],
+        order: [
+          'appId',
+          'name',
+          'label',
+          ...(isProbe ? PROBE_FIELDS : PUSH_FIELDS),
+          'destinations',
+        ],
         errors,
         refs: {
           appId: firstFieldRef,
           name: nameRef,
+          label: labelRef,
           period: periodRef,
           grace: graceRef,
           url: urlRef,
@@ -682,6 +704,10 @@ export function HeartbeatForm({
       setError(strings.heartbeatExternalUnavailable);
       return;
     }
+
+    // Edit: undefined = unchanged (no key), null = cleared, string = the new trimmed label.
+    const labelChange =
+      isEdit && trimmedLabel !== baseline.label ? trimmedLabel || null : undefined;
 
     // Selected names in the display order, so the sent set is stable.
     const orderedSelected = options
@@ -709,6 +735,7 @@ export function HeartbeatForm({
           ...(external ? { external: true } : {}),
         },
         ...(clientId !== '' ? { accessToken: { clientId, clientSecret } } : {}),
+        ...(trimmedLabel !== '' ? { label: trimmedLabel } : {}),
       });
     } else if (check === undefined) {
       if (periodSeconds === null || graceSeconds === null) {
@@ -722,10 +749,14 @@ export function HeartbeatForm({
         periodSeconds,
         graceSeconds,
         destinations: orderedSelected,
+        ...(trimmedLabel !== '' ? { label: trimmedLabel } : {}),
       });
     } else if (baselineProbe !== null) {
       const changes: HeartbeatEditSubmission = {};
       const probeChanges: Partial<ProbeConfigInput> = {};
+      if (labelChange !== undefined) {
+        changes.label = labelChange;
+      }
       const statuses = parseExpectedStatuses(probe.statuses);
       if (submitUrl !== baselineProbe.url) {
         probeChanges.url = submitUrl;
@@ -774,6 +805,9 @@ export function HeartbeatForm({
       return;
     } else {
       const changes: HeartbeatEditSubmission = {};
+      if (labelChange !== undefined) {
+        changes.label = labelChange;
+      }
       if (periodSeconds !== baseline.periodSeconds) {
         changes.periodSeconds = periodSeconds;
       }
@@ -826,6 +860,50 @@ export function HeartbeatForm({
         : strings.heartbeatProbeIntervalHintEdit;
   }
 
+  const labelFieldId = `heartbeat-label-${idSuffix}`;
+  const labelHintId = `${labelFieldId}-hint`;
+  const labelCountId = `${labelFieldId}-count`;
+  const labelField = (
+    <div className="destination-form__field heartbeat-form__full">
+      <label htmlFor={labelFieldId}>{strings.heartbeatLabelLabel}</label>
+      <input
+        ref={labelRef}
+        id={labelFieldId}
+        type="text"
+        autoComplete="off"
+        maxLength={HEARTBEAT_LABEL_MAX_CHARS}
+        value={label}
+        aria-invalid={fieldErrors.label ? 'true' : undefined}
+        aria-describedby={describedBy({
+          fieldId: labelFieldId,
+          hasHint: true,
+          hintId: labelHintId,
+          extraIds: [labelCountId],
+          error: fieldErrors.label,
+        })}
+        onChange={(event) =>
+          updateField({ field: 'label', setter: setLabel, value: event.target.value })
+        }
+      />
+      <div className="heartbeat-form__label-meta">
+        <span id={labelHintId} className="destination-form__hint">
+          {strings.heartbeatLabelHint}
+        </span>
+        <span id={labelCountId} className="destination-form__hint heartbeat-form__label-count">
+          {strings.heartbeatLabelCount({ count: label.length, max: HEARTBEAT_LABEL_MAX_CHARS })}
+        </span>
+      </div>
+      {fieldErrors.label && (
+        <span
+          id={fieldErrorId({ fieldId: labelFieldId })}
+          className="destination-form__field-error"
+        >
+          {fieldErrors.label}
+        </span>
+      )}
+    </div>
+  );
+
   const form = (
     <form
       aria-label={isEdit ? undefined : strings.addHeartbeatHeading}
@@ -865,6 +943,7 @@ export function HeartbeatForm({
         </fieldset>
       )}
       <div className="destination-form__grid">
+        {isEdit && labelField}
         {!isEdit && (
           <>
             <div className="destination-form__field">
@@ -947,6 +1026,7 @@ export function HeartbeatForm({
             </div>
           </>
         )}
+        {!isEdit && labelField}
         {!isProbe && (
           <>
             <DurationField

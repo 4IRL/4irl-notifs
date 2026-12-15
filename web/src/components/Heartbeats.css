@@ -97,6 +97,22 @@
   overflow-wrap: anywhere;
 }
 
+/* A labelled check: the label leads, "app / name" sits beneath it. */
+.heartbeats__label {
+  display: block;
+  color: var(--text-h);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.heartbeats__ident {
+  display: block;
+  color: var(--text);
+  font-size: 0.8125rem;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .heartbeats__sub {
   display: block;
   color: var(--text);

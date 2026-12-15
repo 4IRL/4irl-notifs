@@ -276,3 +276,33 @@ export function isValidEmail(email: string): boolean {
   const [localPart, domainPart] = parts;
   return localPart !== '' && domainPart !== '';
 }
+
+/** Mirrors delivery-api's MaxCheckLabelChars; scripts/heartbeat-label-cap.test.mjs pins the two. */
+export const HEARTBEAT_LABEL_MAX_CHARS = 80;
+
+// Go's strings.TrimSpace removes what JS `\s` does, plus U+0085, but not U+FEFF (JS `\s` includes it).
+const LABEL_EDGE_SPACE = '(?:[^\\S\\uFEFF]|\\u0085)+';
+const LABEL_LEADING_SPACE = new RegExp(`^${LABEL_EDGE_SPACE}`, 'u');
+const LABEL_TRAILING_SPACE = new RegExp(`${LABEL_EDGE_SPACE}$`, 'u');
+const LABEL_FORBIDDEN_CHAR = /[\p{Cc}\p{Cf}]/u;
+
+/** Trims exactly what delivery-api's NormalizeLabel trims (Go strings.TrimSpace semantics). */
+export function trimHeartbeatLabel(value: string): string {
+  return value.replace(LABEL_LEADING_SPACE, '').replace(LABEL_TRAILING_SPACE, '');
+}
+
+/**
+ * Reports whether a heartbeat display label would be refused by the server: any control (Cc) or
+ * format (Cf) character after the trim, or more than the cap. The length counts UTF-16 units, never
+ * looser than the server's code-point count. Empty after the trim is valid (it clears the label).
+ */
+export function heartbeatLabelProblem(value: string): 'invalid' | null {
+  const trimmed = trimHeartbeatLabel(value);
+  if (trimmed === '') {
+    return null;
+  }
+  if (LABEL_FORBIDDEN_CHAR.test(trimmed) || trimmed.length > HEARTBEAT_LABEL_MAX_CHARS) {
+    return 'invalid';
+  }
+  return null;
+}

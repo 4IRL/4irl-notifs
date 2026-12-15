@@ -57,6 +57,7 @@ function buildCheck(overrides: Partial<HeartbeatCheck> & { id: number }): Heartb
   return {
     appId: APP_ID,
     name: `zq${overrides.id}`,
+    label: null,
     periodSeconds: 86400,
     graceSeconds: 7200,
     paused: false,
