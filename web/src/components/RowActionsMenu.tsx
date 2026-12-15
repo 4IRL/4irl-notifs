@@ -48,6 +48,8 @@ interface RowActionsMenuProps {
   items: RowMenuItem[];
   /** Non-interactive first line of the menu (the owner note). */
   note?: string | null;
+  /** Colour of the note: accent (default, a caution) or neutral (reassurance). */
+  noteTone?: 'accent' | 'neutral';
   /**
    * The row's server errors: flagged on the kebab, shown in the menu, and announced through
    * a visually hidden alert each (an error already shown is not announced again).
@@ -100,6 +102,7 @@ export function RowActionsMenu({
   rowLabel,
   items,
   note = null,
+  noteTone = 'accent',
   errors = NO_ERRORS,
   focusKeys,
   registerControl,
@@ -446,7 +449,15 @@ export function RowActionsMenu({
             onKeyDown={onMenuKeyDown}
           >
             {note !== null && (
-              <div id={noteId} role="presentation" className="row-menu__note">
+              <div
+                id={noteId}
+                role="presentation"
+                className={
+                  noteTone === 'neutral'
+                    ? 'row-menu__note row-menu__note--neutral'
+                    : 'row-menu__note'
+                }
+              >
                 {note}
               </div>
             )}

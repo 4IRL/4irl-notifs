@@ -59,6 +59,7 @@ func (server *Server) handleAppCreateDestination(responseWriter http.ResponseWri
 		Secrets:          body.Secrets,
 		Kind:             kindOrEmpty(body.Kind),
 		ManifestDeclared: body.ManifestDeclared != nil && *body.ManifestDeclared,
+		ManifestForm:     body.ManifestForm,
 	})
 	if err != nil {
 		server.writeServiceError(responseWriter, request, err)
@@ -122,6 +123,7 @@ func (server *Server) handleAppUpdateDestination(responseWriter http.ResponseWri
 		Secrets:          body.Secrets,
 		Kind:             body.Kind,
 		ManifestDeclared: body.ManifestDeclared,
+		ManifestForm:     body.ManifestForm,
 	})
 	if err != nil {
 		server.writeServiceError(responseWriter, request, err)

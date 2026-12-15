@@ -48,6 +48,7 @@ function buildDestination(name: string, enabled = true): DestinationSummary {
     oldestWaitingAt: null,
     fingerprint: null,
     sharedWith: null,
+    manifestForm: null,
     lastChangedAt: '2026-10-01T00:00:00Z',
   };
 }

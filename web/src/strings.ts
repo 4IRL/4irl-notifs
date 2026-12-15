@@ -544,6 +544,18 @@ export const strings = {
   // beside it names the app). The long forms above stay in the confirm notices and the row menu.
   ownerManagedInlineNote: 'Edits are overridden on next deploy',
   ownerUnknownInlineNote: 'Owner unknown — edits may be overridden',
+  // Form-specific notes (manifest_form): an env row is reset to the manifest by each deploy; a
+  // runtime row's URL and settings are the operator's, and a deploy only declares it.
+  ownerManagedEnvInlineNote: 'Deploys reset config to the manifest',
+  ownerManagedRuntimeInlineNote: 'Deploys keep the URL and settings here',
+  ownerManagedEnvNote: ({ appId }: { appId: string }): string =>
+    `Managed by ${appId}'s deploy — each deploy resets its config to the manifest. A disable made here holds; deploys skip it.`,
+  ownerManagedRuntimeNote: ({ appId }: { appId: string }): string =>
+    `Declared by ${appId}'s deploy — its URL and settings are managed here, and deploys leave them alone. A disable made here holds; deploys skip it.`,
+  ownerManagedEnvDeleteNote: ({ appId }: { appId: string }): string =>
+    `Managed by ${appId}'s deploy — its next deploy re-creates this destination from the manifest.`,
+  ownerManagedRuntimeDeleteNote: ({ appId }: { appId: string }): string =>
+    `Declared by ${appId}'s deploy — its next deploy re-creates it with no URL, waiting to be filled in again.`,
 
   // Destinations section.
   destinationsHeading: 'Destinations',

@@ -118,8 +118,26 @@ describe('delivery api client', () => {
         oldestWaitingAt: null,
         fingerprint: null,
         sharedWith: null,
+        manifestForm: null,
       },
     ]);
+  });
+
+  it('maps manifest_form to env/runtime only, failing closed on anything else', async () => {
+    const mapForm = async (extra: Record<string, unknown>) => {
+      fetchMock.mockResolvedValueOnce(
+        jsonResponse({ body: { destinations: [{ ...destinationWire, ...extra }] } }),
+      );
+      const [row] = await makeClient().listDestinations();
+      return row.manifestForm;
+    };
+    expect(await mapForm({ manifest_form: 'env' })).toBe('env');
+    expect(await mapForm({ manifest_form: 'runtime' })).toBe('runtime');
+    expect(await mapForm({ manifest_form: null })).toBeNull();
+    expect(await mapForm({})).toBeNull();
+    expect(await mapForm({ manifest_form: '' })).toBeNull();
+    expect(await mapForm({ manifest_form: 'ENV' })).toBeNull();
+    expect(await mapForm({ manifest_form: 42 })).toBeNull();
   });
 
   it('maps fingerprint and shared_with, failing closed on malformed values', async () => {

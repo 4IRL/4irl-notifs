@@ -256,6 +256,8 @@ func TestUpdateDestinationPersistsMutationAndBumpsUpdatedAt(testInstance *testin
 			current.Kind = registry.KindBusiness
 			current.FilledBy = &filledBy
 			current.ManifestDeclared = true
+			runtimeForm := registry.ManifestFormRuntime
+			current.ManifestForm = &runtimeForm
 			current.LastChangedBy = registry.ActorApp
 			current.LastChangedAt = changedAt
 			return current, nil
@@ -280,6 +282,7 @@ func TestUpdateDestinationPersistsMutationAndBumpsUpdatedAt(testInstance *testin
 	}
 	if got.Kind != registry.KindBusiness || got.DisabledBy == nil || *got.DisabledBy != registry.ActorSystem ||
 		got.FilledBy == nil || *got.FilledBy != registry.ActorApp || !got.ManifestDeclared ||
+		got.ManifestForm == nil || *got.ManifestForm != registry.ManifestFormRuntime ||
 		got.LastChangedBy != registry.ActorApp || !got.LastChangedAt.Equal(changedAt) {
 		testInstance.Fatalf("new columns not persisted by update: %+v", got)
 	}
@@ -295,7 +298,7 @@ func TestInsertDestinationDefaultsAndRoundTripsNewColumns(testInstance *testing.
 	ctx, store, _ := newTestStore(testInstance)
 
 	defaulted := mustInsertDestination(ctx, testInstance, store, "defaulted")
-	if defaulted.Kind != registry.KindHealth || defaulted.DisabledBy != nil || defaulted.ManifestDeclared ||
+	if defaulted.Kind != registry.KindHealth || defaulted.DisabledBy != nil || defaulted.ManifestDeclared || defaulted.ManifestForm != nil ||
 		defaulted.FilledBy == nil || *defaulted.FilledBy != registry.ActorOperator ||
 		defaulted.LastChangedBy != registry.ActorOperator || defaulted.LastChangedAt.IsZero() {
 		testInstance.Fatalf("defaults = %+v, want health/operator-filled/operator-changed", defaulted)
@@ -311,6 +314,8 @@ func TestInsertDestinationDefaultsAndRoundTripsNewColumns(testInstance *testing.
 	full.DisabledBy = &disabledBy
 	full.FilledBy = &filledBy
 	full.ManifestDeclared = true
+	envForm := registry.ManifestFormEnv
+	full.ManifestForm = &envForm
 	full.LastChangedBy = registry.ActorApp
 	full.LastChangedAt = changedAt
 	full.OwnerKind = registry.OwnerApp
@@ -324,6 +329,7 @@ func TestInsertDestinationDefaultsAndRoundTripsNewColumns(testInstance *testing.
 	}
 	if got.Kind != registry.KindBusiness || got.DisabledBy == nil || *got.DisabledBy != registry.ActorApp ||
 		got.FilledBy == nil || *got.FilledBy != registry.ActorApp || !got.ManifestDeclared ||
+		got.ManifestForm == nil || *got.ManifestForm != registry.ManifestFormEnv ||
 		got.LastChangedBy != registry.ActorApp || !got.LastChangedAt.Equal(changedAt) {
 		testInstance.Fatalf("round trip = %+v", got)
 	}
