@@ -44,7 +44,7 @@ async function captureOutput(fn) {
  * (never a wholesale replace), auto-incrementing ids for routes/checks on create, and masked
  * secret values on list.
  */
-function createFakeApi({ createOwnerKind = 'operator' } = {}) {
+function createFakeApi({ createOwnerKind = 'operator', oldHub = false } = {}) {
   const destinations = new Map();
   const routes = new Map();
   const checks = new Map();
@@ -91,7 +91,13 @@ function createFakeApi({ createOwnerKind = 'operator' } = {}) {
       owner_kind: d.owner_kind,
       owner_app_id: d.owner_app_id,
       manifest_declared: d.manifest_declared === true,
+      manifest_form: d.manifest_form ?? null,
     };
+  }
+
+  // An old hub decodes with DisallowUnknownFields, so a body naming manifest_form is a 400.
+  function assertHubKnowsForm(body) {
+    if (oldHub && body.manifest_form !== undefined) throw apiError(400, 'invalid JSON body');
   }
 
   function routeView(r) {
@@ -150,6 +156,7 @@ function createFakeApi({ createOwnerKind = 'operator' } = {}) {
     },
     async createDestination(body) {
       calls.push({ method: 'createDestination', body });
+      assertHubKnowsForm(body);
       if (failCreateDestination && failCreateDestination.name === body.name) {
         const err = failCreateDestination.error;
         failCreateDestination = null;
@@ -168,12 +175,14 @@ function createFakeApi({ createOwnerKind = 'operator' } = {}) {
         kind: body.kind ?? 'health',
         owner_kind: createOwnerKind,
         owner_app_id: createOwnerKind === 'app' ? 'myapp' : undefined,
-        manifest_declared: body.manifest_declared === true,
+        manifest_declared: body.manifest_declared === true || body.manifest_form !== undefined,
+        manifest_form: body.manifest_form ?? null,
       });
       return destinationView(destinations.get(body.name));
     },
     async patchDestination(name, body) {
       calls.push({ method: 'patchDestination', name, body });
+      assertHubKnowsForm(body);
       const existing = destinations.get(name);
       if (!existing) throw apiError(404, `destination not found: ${name}`);
       if (dropPatch.destination > 0) {
@@ -182,6 +191,10 @@ function createFakeApi({ createOwnerKind = 'operator' } = {}) {
       }
       if (body.enabled !== undefined) existing.enabled = body.enabled;
       if (body.manifest_declared === true) existing.manifest_declared = true;
+      if (body.manifest_form !== undefined) {
+        existing.manifest_form = body.manifest_form;
+        existing.manifest_declared = true;
+      }
       if (body.config !== undefined) existing.config = { ...existing.config, ...body.config };
       if (body.secrets !== undefined) existing.secrets = { ...existing.secrets, ...body.secrets };
       return destinationView(existing);
@@ -582,6 +595,7 @@ describe('onboard.mjs apply: 409 recovery', () => {
     );
     assert.ok(patchCall, 'expected a recovery PATCH after the 409');
     assert.equal(patchCall.body.manifest_declared, true);
+    assert.equal(patchCall.body.manifest_form, 'env');
     assert.equal(patchCall.body.enabled, true);
     assert.deepEqual(patchCall.body.config, {});
     assert.deepEqual(patchCall.body.secrets, { webhook_url: 'wh-secret-value' });
@@ -676,6 +690,7 @@ describe('onboard.mjs blocking actions', () => {
       type: 'discord',
       kind: 'health',
       manifest_declared: true,
+      manifest_form: 'runtime',
     });
     assert.equal(fake.calls.filter((c) => c.method === 'deleteDestination').length, 0);
   });
@@ -915,7 +930,8 @@ describe('onboard.mjs apply failure handling', () => {
   it('prints the hub-predates-manifest_declared hint when only the marker never lands', async () => {
     const { manifestPath } = appRepoManifest(runtimeManifest());
     const fake = createFakeApi({ createOwnerKind: 'app' });
-    seedRuntimeRow(fake);
+    // The form is already stored, so only the marker is missing (isOnlyMissingDeclaredMarker).
+    seedRuntimeRow(fake, { manifest_form: 'runtime' });
     fake.dropNextDestinationPatch();
     const deps = buildDeps(fake);
 
@@ -2100,6 +2116,146 @@ function appApplyArgs(manifestPath, ...extra) {
   return ['apply', '--manifest', manifestPath, '--target', 'app', ...extra];
 }
 
+describe('onboard.mjs apply: manifest_form', () => {
+  const HINT = 'the hub predates manifest_form; deploy the hub before bumping this app';
+  const stdoutHasFormUpdate = (out) =>
+    out.stdout.join('\n').includes('manifest_form: null → runtime');
+  // Note: a row missing BOTH marker and form that a hub silently drops is intentionally unhinted by
+  // isOnlyMissingDeclaredMarker (a hub that old 400s on manifest_form and gets the form hint instead).
+
+  it('reports the form on create and converges an unreported declared row; a second apply is empty', async () => {
+    const { manifestPath } = appRepoManifest(runtimeManifest());
+    const fake = createFakeApi({ createOwnerKind: 'app' });
+    seedRuntimeRow(fake, { manifest_declared: true });
+    const deps = buildDeps(fake);
+
+    await captureOutput(() => main(appApplyArgs(manifestPath), deps));
+    assert.equal(process.exitCode, undefined);
+    assert.deepEqual(
+      fake.calls.filter((c) => c.method === 'patchDestination').map((c) => c.body),
+      [{ manifest_declared: true, manifest_form: 'runtime' }],
+    );
+    assert.equal((await fake.adminApi.listDestinations())[0].manifest_form, 'runtime');
+
+    fake.calls.length = 0;
+    const second = await captureOutput(() => main(appApplyArgs(manifestPath), deps));
+    assert.ok(second.stdout.includes('No changes.'));
+  });
+
+  it('(g) warns, exits 0 and leaves the form unchanged when the form PATCH is refused operator_disabled', async () => {
+    const { manifestPath } = appRepoManifest(runtimeManifest());
+    const fake = createFakeApi({ createOwnerKind: 'app' });
+    seedRuntimeRow(fake, { manifest_declared: true, manifest_form: null });
+    const deps = buildDeps(fake);
+    deps.createAppScopedApi = withOverrides(fake, {
+      patchDestination: async () => {
+        throw refusal({ status: 403, method: 'PATCH', code: 'operator_disabled' });
+      },
+    });
+
+    const out = await captureOutput(() => main(appApplyArgs(manifestPath), deps));
+    const stderr = out.stderr.join('\n');
+    assert.equal(process.exitCode, undefined, stderr);
+    assert.ok(stderr.includes('warning: update-destination myapp_contact: 403 refused'), stderr);
+    assert.ok(stdoutHasFormUpdate(out), 'expected the plan to include the form update');
+    assert.equal((await fake.adminApi.listDestinations())[0].manifest_form, null);
+  });
+
+  it('(h) names the hub-first hint when an old hub 400s a create', async () => {
+    const { manifestPath } = appRepoManifest(runtimeManifest());
+    const fake = createFakeApi({ createOwnerKind: 'app', oldHub: true });
+    const out = await captureOutput(() => main(appApplyArgs(manifestPath), buildDeps(fake)));
+    const stderr = out.stderr.join('\n');
+    assert.equal(process.exitCode, 1);
+    assert.ok(stderr.includes('failed: create-destination myapp_contact: 400'), stderr);
+    assert.ok(stderr.includes(HINT), stderr);
+    assert.ok(!stderr.includes('refused the manifest value'), stderr);
+  });
+
+  it('(h) names the hub-first hint when an old hub 400s an update', async () => {
+    const { manifestPath } = appRepoManifest(runtimeManifest());
+    const fake = createFakeApi({ createOwnerKind: 'app', oldHub: true });
+    seedRuntimeRow(fake, { manifest_declared: true });
+    const out = await captureOutput(() => main(appApplyArgs(manifestPath), buildDeps(fake)));
+    const stderr = out.stderr.join('\n');
+    assert.equal(process.exitCode, 1);
+    assert.ok(stderr.includes('failed: update-destination myapp_contact: 400'), stderr);
+    assert.ok(stderr.includes(HINT), stderr);
+    assert.ok(!stderr.includes('refused the manifest value'), stderr);
+  });
+
+  it('(h) names the hub-first hint when the 409 recovery patch is the request that 400s', async () => {
+    const { manifestPath } = appRepoManifest(runtimeManifest());
+    const fake = createFakeApi({ createOwnerKind: 'app', oldHub: true });
+    fake.seedAfterNextList({
+      name: 'myapp_contact',
+      type: 'discord',
+      kind: 'business',
+      secrets: { webhook_url: 'filled-in-the-hub' },
+      owner_kind: 'app',
+    });
+    const deps = buildDeps(fake);
+    deps.createAppScopedApi = withOverrides(fake, {
+      createDestination: async () => {
+        throw refusal({ status: 409, method: 'POST', message: 'destination already exists' });
+      },
+    });
+    const out = await captureOutput(() => main(appApplyArgs(manifestPath), deps));
+    const stderr = out.stderr.join('\n');
+    assert.equal(process.exitCode, 1);
+    assert.ok(stderr.includes('failed: create-destination myapp_contact: 400'), stderr);
+    assert.ok(stderr.includes(HINT), stderr);
+    assert.ok(!stderr.includes('refused the manifest value'), stderr);
+  });
+
+  it('never sends manifest_form or manifest_declared on the operator target, even against an old hub', async () => {
+    const dir = tmpDir();
+    writeManifest(dir, 'myapp.json', {
+      ...runtimeManifest(),
+      destinations: [
+        ...runtimeManifest().destinations,
+        {
+          name: 'myapp_ops',
+          type: 'discord',
+          secrets: { webhook_url: { env: 'MYAPP_OPS_WEBHOOK' } },
+        },
+      ],
+    });
+    const fake = createFakeApi({ oldHub: true });
+    const deps = buildDeps(fake, { env: { MYAPP_OPS_WEBHOOK: 'https://discord.com/x' } });
+    const out = await captureOutput(() => main(['apply', path.join(dir, 'myapp.json')], deps));
+    const stderr = out.stderr.join('\n');
+    assert.equal(process.exitCode, undefined, stderr);
+    const bodies = fake.calls
+      .filter((c) => c.method === 'createDestination' || c.method === 'patchDestination')
+      .map((c) => c.body);
+    assert.ok(bodies.length >= 2, 'expected both destinations to be created');
+    for (const body of bodies) {
+      assert.ok(!('manifest_form' in body), JSON.stringify(body));
+      assert.ok(!('manifest_declared' in body), JSON.stringify(body));
+    }
+    assert.ok(!stderr.includes(HINT), stderr);
+  });
+
+  it('the operator-target 409 recovery patch carries no manifest_form', async () => {
+    const dir = tmpDir();
+    writeManifest(dir, 'myapp.json', appManifest());
+    const fake = createFakeApi();
+    fake.seedAfterNextList({
+      name: 'myapp_ops',
+      type: 'discord',
+      enabled: true,
+      config: {},
+      secrets: { webhook_url: 'stale' },
+    });
+    const deps = buildDeps(fake, { env: { MYAPP_OPS_WEBHOOK: 'wh-secret-value' } });
+    await captureOutput(() => main(['apply', path.join(dir, 'myapp.json')], deps));
+    const patches = fake.calls.filter((c) => c.method === 'patchDestination');
+    assert.ok(patches.length >= 1, 'expected a recovery PATCH');
+    for (const call of patches) assert.ok(!('manifest_form' in call.body));
+  });
+});
+
 describe('onboard.mjs runtime destinations: apply', () => {
   it('creates a runtime entry with no secrets, and a second apply prints No changes.', async () => {
     const { manifestPath } = appRepoManifest(runtimeManifest());
@@ -2111,7 +2267,15 @@ describe('onboard.mjs runtime destinations: apply', () => {
     const creates = fake.calls.filter((c) => c.method === 'createDestination');
     assert.deepEqual(
       creates.map((c) => c.body),
-      [{ name: 'myapp_contact', type: 'discord', kind: 'business', manifest_declared: true }],
+      [
+        {
+          name: 'myapp_contact',
+          type: 'discord',
+          kind: 'business',
+          manifest_declared: true,
+          manifest_form: 'runtime',
+        },
+      ],
     );
 
     fake.calls.length = 0;
@@ -2121,7 +2285,7 @@ describe('onboard.mjs runtime destinations: apply', () => {
     assert.equal(fake.calls.filter((c) => /^(create|patch|delete)/.test(c.method)).length, 0);
   });
 
-  it('switches an existing filled row by PATCHing only manifest_declared and keeps the row', async () => {
+  it('switches an existing filled row by PATCHing only the bookkeeping fields and keeps the row', async () => {
     const { manifestPath } = appRepoManifest(runtimeManifest());
     const fake = createFakeApi({ createOwnerKind: 'app' });
     seedRuntimeRow(fake);
@@ -2133,7 +2297,7 @@ describe('onboard.mjs runtime destinations: apply', () => {
     assert.equal(process.exitCode, undefined);
     assert.deepEqual(
       fake.calls.filter((c) => c.method === 'patchDestination').map((c) => c.body),
-      [{ manifest_declared: true }],
+      [{ manifest_declared: true, manifest_form: 'runtime' }],
     );
     assert.equal(fake.calls.filter((c) => c.method === 'createDestination').length, 0);
     const rows = await fake.adminApi.listDestinations();
@@ -2219,7 +2383,7 @@ describe('onboard.mjs runtime destinations: apply', () => {
     assert.equal(process.exitCode, undefined);
     assert.deepEqual(
       fake.calls.filter((c) => c.method === 'patchDestination').map((c) => c.body),
-      [{ manifest_declared: true }],
+      [{ manifest_declared: true, manifest_form: 'runtime' }],
     );
   });
 
