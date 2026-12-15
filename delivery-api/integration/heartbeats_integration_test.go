@@ -68,6 +68,8 @@ type checkJSON struct {
 	Probe         *checkProbeJSON        `json:"probe"`
 	// Label is the operator display label; admin responses carry it (null when unset).
 	Label *string `json:"label"`
+	// AccessHostAllowlisted is the admin-only host-level fact that the probe host is registered.
+	AccessHostAllowlisted bool `json:"access_host_allowlisted"`
 }
 
 type checkProbeJSON struct {

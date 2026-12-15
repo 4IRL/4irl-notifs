@@ -19,6 +19,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/appidentity"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/broadcastlimit"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/dispatch"
@@ -664,14 +666,27 @@ func TestBuildHeartbeatWiresTheProbeClient(testInstance *testing.T) {
 		}
 	}
 
-	_, wired := buildHeartbeat(nil, nil, supportedTypes, stubHeartbeatMessages{}, probeClient, knownEverything{}, newTestLogger())
+	// The allowlist read goes through the pool; an unreachable lazy pool makes it fail, which keeps the
+	// refusal (fail closed), so the test also covers that path.
+	deadPool, poolErr := pgxpool.New(context.Background(), "postgres://nobody@127.0.0.1:1/none?connect_timeout=1")
+	if poolErr != nil {
+		testInstance.Fatalf("pgxpool.New: %v", poolErr)
+	}
+	testInstance.Cleanup(deadPool.Close)
+
+	var wiredLogs bytes.Buffer
+	_, wired := buildHeartbeat(deadPool, nil, supportedTypes, stubHeartbeatMessages{}, probeClient, knownEverything{}, newTestLoggerTo(&wiredLogs))
 	_, wiredErr := wired.Create(context.Background(), newExternalCheck())
+	// This line is logged only when the service holds the allowlist store, so it proves the wiring.
+	if !strings.Contains(wiredLogs.String(), "access host allowlist read failed; keeping refusal") {
+		testInstance.Errorf("allowlist store not wired into the heartbeat service; logs: %s", wiredLogs.String())
+	}
 	var wiredValidation *heartbeat.ValidationError
 	if !errors.As(wiredErr, &wiredValidation) || wiredValidation.Message != heartbeat.MessageExternalAccessGated {
 		testInstance.Errorf("wired create error = %v, want validation %q", wiredErr, heartbeat.MessageExternalAccessGated)
 	}
 
-	_, unwired := buildHeartbeat(nil, nil, supportedTypes, stubHeartbeatMessages{}, nil, knownEverything{}, newTestLogger())
+	_, unwired := buildHeartbeat(deadPool, nil, supportedTypes, stubHeartbeatMessages{}, nil, knownEverything{}, newTestLogger())
 	_, unwiredErr := unwired.Create(context.Background(), newExternalCheck())
 	var unwiredValidation *heartbeat.ValidationError
 	if !errors.As(unwiredErr, &unwiredValidation) || unwiredValidation.Message != heartbeat.MessageExternalProbeUnavailable {
@@ -1937,8 +1952,8 @@ func TestServeReturnsListenerError(testInstance *testing.T) {
 func TestNewProberWiringUsesItsOwnFreshnessAndProductionDefaults(testInstance *testing.T) {
 	client := newTestClient()
 	holdOffUntil := func() time.Time { return time.Time{} }
-	wiring := newProberWiring(nil, holdOffUntil, client, nil, newTestLogger())
-	other := newProberWiring(nil, holdOffUntil, client, nil, newTestLogger())
+	wiring := newProberWiring(nil, holdOffUntil, client, nil, nil, newTestLogger())
+	other := newProberWiring(nil, holdOffUntil, client, nil, nil, newTestLogger())
 
 	if wiring.freshness == nil {
 		testInstance.Fatal("freshness is nil, want a prober tracker for /readyz")

@@ -207,7 +207,9 @@ func probeWriteError(operation string, err error) error {
 }
 
 // ProbeClaim is one due probe handed to the prober by ClaimDueProbes. ConfigVersion is the version
-// the result must be recorded with; SealedAccessToken is nil when the check has no token.
+// the result must be recorded with; SealedAccessToken is nil when the check has no token. Config.External
+// carries the outside-probe opt-in, so the prober can suppress
+// checks the outside watchdog authenticates.
 type ProbeClaim struct {
 	CheckID           int64
 	AppID             string
@@ -232,7 +234,7 @@ SET next_probe_at = $1::timestamptz + p.interval_seconds * interval '1 second'
 FROM due, heartbeat_checks c
 WHERE p.check_id = due.check_id AND c.id = p.check_id
 RETURNING p.check_id, c.app_id, c.name, p.config_version, p.url, p.expected_statuses, p.body_match,
-	p.timeout_seconds, p.interval_seconds, p.sealed_access_headers`
+	p.timeout_seconds, p.interval_seconds, p.sealed_access_headers, p.external`
 
 // ClaimDueProbes implements Store.
 func (store *PGStore) ClaimDueProbes(ctx context.Context, now time.Time, limit int) ([]ProbeClaim, error) {
@@ -251,7 +253,7 @@ func (store *PGStore) ClaimDueProbes(ctx context.Context, now time.Time, limit i
 		if scanErr := rows.Scan(
 			&claim.CheckID, &claim.AppID, &claim.Name, &claim.ConfigVersion, &claim.Config.URL,
 			&claim.Config.ExpectedStatuses, &claim.Config.BodyMatch, &claim.Config.TimeoutSeconds,
-			&claim.Config.IntervalSeconds, &claim.SealedAccessToken); scanErr != nil {
+			&claim.Config.IntervalSeconds, &claim.SealedAccessToken, &claim.Config.External); scanErr != nil {
 			return nil, pgutil.WrapDBError("claim due heartbeat probes", scanErr)
 		}
 		claims = append(claims, claim)
@@ -263,7 +265,7 @@ func (store *PGStore) ClaimDueProbes(ctx context.Context, now time.Time, limit i
 }
 
 // ExternalProbe is one opted-in, unpaused probe check the outside watchdog should probe. It never carries
-// the sealed access token or any has-credentials flag.
+// the sealed access token, only a has-token boolean.
 type ExternalProbe struct {
 	CheckID          int64
 	AppID            string
@@ -272,11 +274,12 @@ type ExternalProbe struct {
 	ExpectedStatuses []int
 	BodyMatch        *string
 	TimeoutSeconds   int
+	HasAccessToken   bool
 }
 
-// listExternalProbesSQL never selects sealed_access_headers.
+// listExternalProbesSQL selects only whether sealed_access_headers is set, never its value.
 const listExternalProbesSQL = `SELECT p.check_id, c.app_id, c.name, p.url, p.expected_statuses, p.body_match,
-	p.timeout_seconds
+	p.timeout_seconds, p.sealed_access_headers IS NOT NULL
 FROM heartbeat_check_probes p
 JOIN heartbeat_checks c ON c.id = p.check_id
 WHERE p.external AND NOT c.paused
@@ -297,7 +300,7 @@ func (store *PGStore) ListExternalProbes(ctx context.Context) ([]ExternalProbe, 
 		var probe ExternalProbe
 		if scanErr := rows.Scan(
 			&probe.CheckID, &probe.AppID, &probe.Name, &probe.URL, &probe.ExpectedStatuses, &probe.BodyMatch,
-			&probe.TimeoutSeconds); scanErr != nil {
+			&probe.TimeoutSeconds, &probe.HasAccessToken); scanErr != nil {
 			return nil, pgutil.WrapDBError("list external heartbeat probes", scanErr)
 		}
 		probes = append(probes, probe)

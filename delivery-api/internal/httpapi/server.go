@@ -121,6 +121,10 @@ type ServerConfig struct {
 	// service exists: a typed-nil pointer stored here is a non-nil interface
 	// and would bypass that guard.
 	Registry Registry
+	// AccessHosts backs the /v1/admin/access-hosts endpoints and the allowlist
+	// reads. When nil, those routes answer 503 and the allowlist is empty. Callers
+	// must leave this an untyped nil when no service exists.
+	AccessHosts AccessHosts
 	// AppRegistry backs the app-scoped /v1/apps/{app_id}/destinations endpoints. When
 	// nil, every one of those routes answers 503 (fail closed). The same typed-nil
 	// caveat as Registry applies.
@@ -204,6 +208,7 @@ type Server struct {
 	checker     CheckerFreshness
 	prober      CheckerFreshness
 	registry    Registry
+	accessHosts AccessHosts
 	appRegistry AppRegistry
 	// appHeartbeats backs the app-scoped heartbeat check endpoints.
 	appHeartbeats AppHeartbeats
@@ -294,6 +299,7 @@ func NewServer(config ServerConfig) *Server {
 		checker:              config.HeartbeatChecker,
 		prober:               config.HeartbeatProber,
 		registry:             config.Registry,
+		accessHosts:          config.AccessHosts,
 		appRegistry:          config.AppRegistry,
 		appHeartbeats:        config.AppHeartbeats,
 		personalDestinations: config.PersonalDestinations,
@@ -346,6 +352,9 @@ func (server *Server) routes() {
 	server.mux.HandleFunc("POST /v1/admin/destinations/{name}/rotate-secret", server.requireRegistry(server.handleRotateSecret))
 	server.mux.HandleFunc("GET /v1/admin/destinations/{name}/url-suggestions", server.requireRegistry(server.handleURLSuggestions))
 	server.mux.HandleFunc("POST /v1/admin/destinations/{name}/copy-url", server.requireRegistry(server.handleCopyURL))
+	server.mux.HandleFunc("POST /v1/admin/access-hosts", server.requireAccessHosts(server.handleRegisterAccessHost))
+	server.mux.HandleFunc("GET /v1/admin/access-hosts", server.requireAccessHosts(server.handleListAccessHosts))
+	server.mux.HandleFunc("DELETE /v1/admin/access-hosts/{host}", server.requireAccessHosts(server.handleRemoveAccessHost))
 	server.mux.HandleFunc("POST /v1/admin/routes", server.requireRegistry(server.handleCreateRoute))
 	server.mux.HandleFunc("GET /v1/admin/routes", server.requireRegistry(server.handleListRoutes))
 	server.mux.HandleFunc("GET /v1/admin/routes/{id}", server.requireRegistry(server.handleGetRoute))

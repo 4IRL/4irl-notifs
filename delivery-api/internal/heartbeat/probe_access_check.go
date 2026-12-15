@@ -82,7 +82,7 @@ func isAccessRedirect(response *http.Response) bool {
 	if parseErr != nil {
 		return false
 	}
-	host := strings.TrimSuffix(strings.ToLower(location.Hostname()), ".")
+	host := NormalizeHostname(location.Hostname())
 	return host == accessHost || strings.HasSuffix(host, "."+accessHost)
 }
 
@@ -138,6 +138,9 @@ func (service *Service) checkExternalOptIn(ctx context.Context, id int64, patch 
 	}
 	if validateErr := ValidateProbeConfig(merged); validateErr != nil {
 		return validateErr
+	}
+	if service.carvesOutAccessRefusal(ctx, merged.URL, "check_id", id) {
+		return nil
 	}
 	return service.refuseAccessGatedURL(ctx, merged.URL, merged.TimeoutSeconds, "check_id", id)
 }

@@ -55,6 +55,8 @@ type ProberConfig struct {
 	Concurrency  int
 	Now          func() time.Time
 	Logger       *slog.Logger
+	// AccessHosts reads the registered Access hostnames; nil never suppresses a probe.
+	AccessHosts AccessHostLookup
 	// Freshness receives Now() after every scan pass that claimed successfully.
 	Freshness *Freshness
 }
@@ -114,10 +116,11 @@ func (prober *Prober) Scan(ctx context.Context) (scanErr error) {
 	}
 	// Recorded before the detached probes start, so it precedes any of their results.
 	prober.config.Freshness.Record(prober.config.Now())
+	hosts := prober.loadAccessHosts(ctx, len(claims))
 	for _, claim := range claims {
 		prober.inFlight.Add(1)
 		prober.probes.Add(1)
-		go prober.runClaim(ctx, claim)
+		go prober.runClaim(ctx, claim, hosts)
 	}
 	return nil
 }
@@ -127,8 +130,34 @@ func (prober *Prober) Wait() {
 	prober.probes.Wait()
 }
 
-// runClaim probes one claim and writes the result. It holds a concurrency slot until done.
-func (prober *Prober) runClaim(ctx context.Context, claim ProbeClaim) {
+// loadAccessHosts reads the allowlist once per scan when there are claims. A nil lookup or a read
+// error yields an empty set, so nothing is suppressed.
+func (prober *Prober) loadAccessHosts(ctx context.Context, claimCount int) (set AccessHostSet) {
+	if claimCount == 0 || prober.config.AccessHosts == nil {
+		return nil
+	}
+	// A panic in the lookup must not drop the already-claimed batch: probe normally instead.
+	defer func() {
+		if recover() != nil {
+			prober.config.Logger.Error("heartbeat probe allowlist read failed; probing normally", "error", "panic")
+			set = nil
+		}
+	}()
+	readCtx, cancel := context.WithTimeout(ctx, AccessHostReadTimeout)
+	defer cancel()
+	hosts, readErr := prober.config.AccessHosts.ListAccessHosts(readCtx)
+	if readErr != nil {
+		if !errors.Is(readErr, context.Canceled) {
+			prober.config.Logger.Error("heartbeat probe allowlist read failed; probing normally", "error", readErr)
+		}
+		return nil
+	}
+	return NewAccessHostSet(hosts)
+}
+
+// runClaim probes one claim and writes the result. It holds a concurrency slot until done. A claim
+// the outside watchdog authenticates (hosts.SendsAccessToken) is skipped with no result.
+func (prober *Prober) runClaim(ctx context.Context, claim ProbeClaim, hosts AccessHostSet) {
 	logger := prober.config.Logger
 	defer prober.probes.Done()
 	defer prober.inFlight.Add(-1)
@@ -137,6 +166,12 @@ func (prober *Prober) runClaim(ctx context.Context, claim ProbeClaim) {
 			logger.Error("heartbeat probe panicked", "check_id", claim.CheckID)
 		}
 	}()
+
+	if hosts.SendsAccessToken(claim.Config.URL, claim.Config.External, claim.SealedAccessToken != nil) {
+		logger.Info("heartbeat probe skipped; outside watchdog is the verdict",
+			"check_id", claim.CheckID, "app_id", claim.AppID, "check", claim.Name)
+		return
+	}
 
 	logger.Debug("heartbeat probe started",
 		"check_id", claim.CheckID, "app_id", claim.AppID, "check", claim.Name,

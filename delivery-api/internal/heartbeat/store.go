@@ -5,6 +5,34 @@ import (
 	"time"
 )
 
+// ExternalCheckRef is one outside-probed check as the allowlist counts see it: its URL, whether it is
+// paused and whether it holds its own sealed Access token (a boolean only; the token is never read).
+type ExternalCheckRef struct {
+	CheckID        int64
+	URL            string
+	Paused         bool
+	HasAccessToken bool
+}
+
+// AccessHostLookup reads the registered Access hostnames.
+type AccessHostLookup interface {
+	// ListAccessHosts returns every registered host ordered by host, never nil.
+	ListAccessHosts(ctx context.Context) ([]string, error)
+}
+
+// AccessHostStore persists the Access host allowlist. It is not part of Store, so existing fakes of
+// Store are untouched.
+type AccessHostStore interface {
+	AccessHostLookup
+	// AddAccessHost registers a normalised host at now; a duplicate returns ErrAccessHostExists.
+	AddAccessHost(ctx context.Context, host string, now time.Time) error
+	// RemoveAccessHost deletes the host and reports whether a row existed.
+	RemoveAccessHost(ctx context.Context, host string) (bool, error)
+	// ListExternalChecks returns every outside-probed check (paused ones included, uncapped) ordered by
+	// check id, never nil.
+	ListExternalChecks(ctx context.Context) ([]ExternalCheckRef, error)
+}
+
 // Store is the persistence surface for heartbeat checks. Every method that takes
 // a `now` uses it for the check's timestamps, so callers (and tests) own the
 // clock. State-changing methods apply the pure state machine under a row lock
@@ -67,7 +95,8 @@ type Store interface {
 	// claimed once per interval. A limit below 1 is a *ValidationError.
 	ClaimDueProbes(ctx context.Context, now time.Time, limit int) ([]ProbeClaim, error)
 	// ListExternalProbes returns the unpaused probe checks opted in to outside probing, ordered by
-	// check id, at most MaxExternalProbes, never nil. It never reads sealed credentials.
+	// check id, at most MaxExternalProbes, never nil. It never reads the sealed token value, only
+	// whether one is present.
 	ListExternalProbes(ctx context.Context) ([]ExternalProbe, error)
 
 	// The *OwnedBy methods below confine a write to the checks the app appID owns

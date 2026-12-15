@@ -344,6 +344,8 @@ func buildHeartbeat(
 		ProbeClient: probeClient,
 		// Apps decides which apps an operator may create a check for; nil would deny every admin create.
 		Apps: apps,
+		// AccessHosts is the operator's Cloudflare Access host allowlist (external checks on these hosts skip the Access refusal).
+		AccessHosts: store,
 	})
 	return store, service
 }
@@ -591,7 +593,7 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 	heartbeatFreshness := heartbeat.NewFreshness(time.Now)
 	heartbeatStore, heartbeatService := buildHeartbeat(pool, sealer, supportedTypes, messageService, guardedClient,
 		knownApps{bindings: appIdentityService, registry: personRegistry}, logger)
-	prober := newProberWiring(heartbeatStore, heartbeatService.HoldOffUntil, guardedClient, sealer, logger)
+	prober := newProberWiring(heartbeatStore, heartbeatService.HoldOffUntil, guardedClient, sealer, heartbeatStore, logger)
 	// See ServerConfig.Messages and ServerConfig.Publishers for why they are set only here.
 	handler := httpapi.NewServer(httpapi.ServerConfig{
 		Logger:               logger,
@@ -605,6 +607,7 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 		Messages:             messageService,
 		Publishers:           publisherService,
 		Heartbeats:           heartbeatService,
+		AccessHosts:          heartbeatService,
 		AppHeartbeats:        heartbeatService,
 		PersonalDestinations: personalService,
 		AppProvisioning:      appProvisioning,
@@ -772,6 +775,7 @@ func newProberWiring(
 	holdOffUntil func() time.Time,
 	client *http.Client,
 	sealer *seal.Sealer,
+	accessHosts heartbeat.AccessHostLookup,
 	logger *slog.Logger,
 ) proberWiring {
 	freshness := heartbeat.NewFreshness(time.Now)
@@ -780,6 +784,7 @@ func newProberWiring(
 		HoldOffUntil: holdOffUntil,
 		Client:       client,
 		Sealer:       sealer,
+		AccessHosts:  accessHosts,
 		Interval:     heartbeat.DefaultProberInterval,
 		Concurrency:  heartbeat.DefaultProberConcurrency,
 		Logger:       logger,
