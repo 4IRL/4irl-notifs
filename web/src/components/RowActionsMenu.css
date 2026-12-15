@@ -119,6 +119,10 @@
   color: var(--accent);
 }
 
+.row-menu__note--neutral {
+  color: var(--text);
+}
+
 .row-menu__error {
   color: var(--danger);
   background: var(--danger-bg);

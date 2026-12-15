@@ -10,7 +10,7 @@ import type { DestinationAction } from './DestinationsTable';
 import { formatDateTimeZone } from './formatLocalTime';
 import { formatRelativePast } from './formatRelative';
 import { OwnerBadge } from './OwnerBadge';
-import { ownerInlineNoteOf } from './ownership';
+import { ownerInlineNoteOf, ownerInlineNoteToneOf } from './ownership';
 import { RowActionsMenu } from './RowActionsMenu';
 import type { RowMenuItem } from './RowActionsMenu';
 import { destinationActionLabels } from './rowActionLabels';
@@ -238,6 +238,7 @@ export function WaitingDestinations({
                           rowLabel={strings.waitingRowLabel({ name })}
                           items={menuItems}
                           note={ownerInlineNoteOf(destination)}
+                          noteTone={ownerInlineNoteToneOf(destination)}
                           busy={deleteBusy}
                           errors={rowError === undefined ? undefined : [rowError]}
                           focusKeys={[urlKey, deleteKey]}
