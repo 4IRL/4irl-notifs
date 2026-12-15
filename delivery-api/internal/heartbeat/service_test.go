@@ -1012,6 +1012,22 @@ func TestPatchUsesTheServiceClockAndLeavesAnEmptyPatchAsARead(t *testing.T) {
 	}
 }
 
+func TestLabelOnlyPatchReachesTheStore(t *testing.T) {
+	store := &fakeStore{}
+	service, _ := newTestService(t, store, &fakeMessages{})
+	label := "Billing site"
+
+	if _, err := service.Patch(context.Background(), 4, CheckPatch{Label: &label}); err != nil {
+		t.Fatalf("label Patch: %v", err)
+	}
+	if _, err := service.Patch(context.Background(), 4, CheckPatch{ClearLabel: true}); err != nil {
+		t.Fatalf("clear Patch: %v", err)
+	}
+	if len(store.lifecycleCalls) != 2 {
+		t.Fatalf("store patch calls = %d, want 2 (a label-only patch is not a read)", len(store.lifecycleCalls))
+	}
+}
+
 func TestApplyPatchKeepsEveryFieldThePatchLeavesNil(t *testing.T) {
 	current := StoredCheck{
 		PeriodSeconds: 3600, GraceSeconds: 300,

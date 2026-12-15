@@ -66,6 +66,8 @@ type checkJSON struct {
 	DeadlineAt    string                 `json:"deadline_at"`
 	Destinations  []checkDestinationJSON `json:"destinations"`
 	Probe         *checkProbeJSON        `json:"probe"`
+	// Label is the operator display label; admin responses carry it (null when unset).
+	Label *string `json:"label"`
 }
 
 type checkProbeJSON struct {
@@ -351,6 +353,125 @@ func TestHeartbeatCheckAcceptsZeroDestinations(testInstance *testing.T) {
 	requireStatus(testInstance, "PATCH destinations []", status, http.StatusOK, body)
 	if got := getCheck(testInstance, created.Check.ID); got.Destinations == nil || len(got.Destinations) != 0 {
 		testInstance.Fatalf("destinations after PATCH [] = %#v, want an empty array", got.Destinations)
+	}
+}
+
+// storedCheckLabel is the check's label column, or "<null>" for NULL.
+func storedCheckLabel(testInstance *testing.T, checkID int64) string {
+	testInstance.Helper()
+	return psql(testInstance, fmt.Sprintf("select coalesce(label, '<null>') from heartbeat_checks where id = %d", checkID))
+}
+
+// TestHeartbeatAdminLabelLifecycle: the operator sets, keeps, changes and clears a display label;
+// an invalid one is a 400 that changes nothing, and the ping URL is untouched by it.
+func TestHeartbeatAdminLabelLifecycle(testInstance *testing.T) {
+	waitForReady(testInstance)
+
+	appID := heartbeatAppPrefix + randomSuffix(testInstance)
+	registerHeartbeatMessagesCleanup(testInstance, appID)
+	status, body := adminRequest(testInstance, http.MethodPost, heartbeatsAdminPath, map[string]any{
+		"app_id": appID, "name": heartbeatCheckName, "period_seconds": 3600, "grace_seconds": 3600,
+		"destinations": []string{}, "label": "  Nightly backup  ",
+	})
+	var created checkEnvelope
+	if status == http.StatusCreated {
+		decodeBody(testInstance, "created labelled check", body, &created)
+		cleanupHeartbeatCheck(testInstance, created.Check.ID)
+	}
+	requireStatus(testInstance, "POST labelled check", status, http.StatusCreated, body)
+	if created.Check.Label == nil || *created.Check.Label != "Nightly backup" {
+		testInstance.Fatalf("created label = %v, want the trimmed %q", created.Check.Label, "Nightly backup")
+	}
+	if got := storedCheckLabel(testInstance, created.Check.ID); got != "Nightly backup" {
+		testInstance.Fatalf("stored label = %q, want %q", got, "Nightly backup")
+	}
+	checkPath := fmt.Sprintf("%s/%d", heartbeatsAdminPath, created.Check.ID)
+
+	// A patch without a label keeps it.
+	status, body = adminRequest(testInstance, http.MethodPatch, checkPath, map[string]any{"grace_seconds": 1800})
+	requireStatus(testInstance, "PATCH without label", status, http.StatusOK, body)
+	if got := storedCheckLabel(testInstance, created.Check.ID); got != "Nightly backup" {
+		testInstance.Fatalf("label after a patch without it = %q, want it kept", got)
+	}
+
+	// A label-only patch leaves the deadline alone.
+	deadlineBefore := getCheck(testInstance, created.Check.ID).DeadlineAt
+	status, body = adminRequest(testInstance, http.MethodPatch, checkPath, map[string]any{"label": "Nightly DB backup"})
+	requireStatus(testInstance, "PATCH label only", status, http.StatusOK, body)
+	if got := getCheck(testInstance, created.Check.ID); got.DeadlineAt != deadlineBefore || got.Label == nil || *got.Label != "Nightly DB backup" {
+		testInstance.Fatalf("after a label-only patch: deadline %s (was %s), label %v", got.DeadlineAt, deadlineBefore, got.Label)
+	}
+
+	// An invalid label is a 400 and the row is unchanged.
+	status, body = adminRequest(testInstance, http.MethodPatch, checkPath, map[string]any{"label": strings.Repeat("a", 81)})
+	requireStatus(testInstance, "PATCH 81-character label", status, http.StatusBadRequest, body)
+	requireErrorMessage(testInstance, "invalid label", body, "invalid label")
+	if got := storedCheckLabel(testInstance, created.Check.ID); got != "Nightly DB backup" {
+		testInstance.Fatalf("label after a rejected patch = %q, want it unchanged", got)
+	}
+
+	// The ping URL keeps working for a labelled check.
+	if ping := postPing(testInstance, appID, heartbeatCheckName, ""); ping.AppID != appID || ping.Name != heartbeatCheckName {
+		testInstance.Fatalf("ping = %+v, want the labelled check keyed on app_id and name", ping)
+	}
+
+	// "", whitespace and null each clear it (the response carries label null).
+	for _, clearing := range []any{"", "   ", nil} {
+		status, body = adminRequest(testInstance, http.MethodPatch, checkPath, map[string]any{"label": "Again"})
+		requireStatus(testInstance, "PATCH label to set", status, http.StatusOK, body)
+		status, body = adminRequest(testInstance, http.MethodPatch, checkPath, map[string]any{"label": clearing})
+		requireStatus(testInstance, fmt.Sprintf("PATCH label %#v", clearing), status, http.StatusOK, body)
+		if !strings.Contains(string(body), `"label":null`) {
+			testInstance.Fatalf("PATCH label %#v response = %s, want label null", clearing, body)
+		}
+		if got := storedCheckLabel(testInstance, created.Check.ID); got != "<null>" {
+			testInstance.Fatalf("stored label after clearing with %#v = %q, want NULL", clearing, got)
+		}
+	}
+
+	// A probe check takes a label on create too.
+	probeStatus, probeBody := adminRequest(testInstance, http.MethodPost, heartbeatsAdminPath, map[string]any{
+		"app_id": appID, "name": "labelprobe", "destinations": []string{}, "label": " Site probe ",
+		"probe": map[string]any{
+			"url": "https://probe.invalid/health?token=" + randomSuffix(testInstance), "expected_statuses": []int{200},
+			"timeout_seconds": 5, "interval_seconds": 300, "external": true,
+		},
+	})
+	var probeCreated checkEnvelope
+	if probeStatus == http.StatusCreated {
+		decodeBody(testInstance, "created labelled probe check", probeBody, &probeCreated)
+		cleanupHeartbeatCheck(testInstance, probeCreated.Check.ID)
+	}
+	requireStatus(testInstance, "POST labelled probe check", probeStatus, http.StatusCreated, probeBody)
+	if got := storedCheckLabel(testInstance, probeCreated.Check.ID); got != "Site probe" {
+		testInstance.Fatalf("stored probe label = %q, want the trimmed %q", got, "Site probe")
+	}
+
+	// Exactly 80 characters is accepted on create.
+	maxLabel := strings.Repeat("a", 80)
+	maxStatus, maxBody := adminRequest(testInstance, http.MethodPost, heartbeatsAdminPath, map[string]any{
+		"app_id": appID, "name": "labelmax", "period_seconds": 3600, "grace_seconds": 3600,
+		"destinations": []string{}, "label": maxLabel,
+	})
+	var maxCreated checkEnvelope
+	if maxStatus == http.StatusCreated {
+		decodeBody(testInstance, "created 80-character label check", maxBody, &maxCreated)
+		cleanupHeartbeatCheck(testInstance, maxCreated.Check.ID)
+	}
+	requireStatus(testInstance, "POST 80-character label", maxStatus, http.StatusCreated, maxBody)
+	if got := storedCheckLabel(testInstance, maxCreated.Check.ID); got != maxLabel {
+		testInstance.Fatalf("stored 80-character label = %q, want it kept whole", got)
+	}
+
+	// An invalid label on create is a 400 and leaves no row.
+	badStatus, badBody := adminRequest(testInstance, http.MethodPost, heartbeatsAdminPath, map[string]any{
+		"app_id": appID, "name": "labelbad", "period_seconds": 3600, "grace_seconds": 3600,
+		"destinations": []string{}, "label": strings.Repeat("a", 81),
+	})
+	requireStatus(testInstance, "POST 81-character label", badStatus, http.StatusBadRequest, badBody)
+	requireErrorMessage(testInstance, "invalid label on create", badBody, "invalid label")
+	if rows := psql(testInstance, fmt.Sprintf("select count(*) from heartbeat_checks where app_id = '%s' and name = 'labelbad'", appID)); rows != "0" {
+		testInstance.Fatalf("rows after a rejected labelled create = %s, want 0", rows)
 	}
 }
 

@@ -23,6 +23,12 @@ const (
 	// MessageProbeOnAppOwned is the 400 message for probe config on an app-owned
 	// check: only the operator may create or change a probe check.
 	MessageProbeOnAppOwned = "probe config is not allowed on an app-owned check"
+	// MessageLabelOnAppRoute is the 400 message for any label key on an app-scoped
+	// create or patch: only the operator may write the display label.
+	MessageLabelOnAppRoute = "label can only be set by the operator"
+	// MessageInvalidLabel is the 400 message for a label that is not a string or
+	// fails NormalizeLabel; it never echoes the value.
+	MessageInvalidLabel = "invalid label"
 )
 
 // namePattern matches a check name: lowercase letters, digits and underscores,
@@ -105,6 +111,36 @@ func ValidatePingKind(kind string) error {
 	}
 }
 
+// NormalizeLabel trims raw and returns the label to store: nil (clear) when nothing is left.
+// It rejects invalid UTF-8, control characters (Cc), Unicode format characters (Cf) and more than
+// MaxCheckLabelChars code points. The trim removes what strings.TrimSpace removes (including U+0085
+// and U+00A0 at the ends); U+FEFF is a format character, so it is rejected, never trimmed.
+func NormalizeLabel(raw string) (*string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil, nil
+	}
+	if !validLabel(trimmed) {
+		return nil, &ValidationError{Message: MessageInvalidLabel}
+	}
+	return &trimmed, nil
+}
+
+// validLabel reports whether label is already normalised: trimmed, non-empty, valid UTF-8, within
+// the cap and free of control and format characters.
+func validLabel(label string) bool {
+	if label == "" || label != strings.TrimSpace(label) || !utf8.ValidString(label) ||
+		utf8.RuneCountInString(label) > MaxCheckLabelChars {
+		return false
+	}
+	for _, char := range label {
+		if unicode.IsControl(char) || unicode.Is(unicode.Cf, char) {
+			return false
+		}
+	}
+	return true
+}
+
 // ValidateNewCheck validates every field of a new check, returning the first
 // failure in field order.
 func ValidateNewCheck(check NewCheck) error {
@@ -113,6 +149,9 @@ func ValidateNewCheck(check NewCheck) error {
 	}
 	if err := ValidateName(check.Name); err != nil {
 		return err
+	}
+	if check.Label != nil && !validLabel(*check.Label) {
+		return &ValidationError{Message: MessageInvalidLabel}
 	}
 	if check.Probe != nil || check.AccessToken != nil {
 		// Fail closed: only an empty or operator owner may carry probe config.
@@ -149,6 +188,9 @@ func ValidateNewCheck(check NewCheck) error {
 // ValidateCheckUpdate validates the mutable fields of a check, including the
 // merged probe config and a replacement Access token.
 func ValidateCheckUpdate(update CheckUpdate) error {
+	if update.Label != nil && !validLabel(*update.Label) {
+		return &ValidationError{Message: MessageInvalidLabel}
+	}
 	if update.Probe != nil {
 		if err := ValidateProbeConfig(*update.Probe); err != nil {
 			return err
@@ -171,6 +213,10 @@ func ValidateCheckUpdate(update CheckUpdate) error {
 // a push check. It also makes the kind immutable. Callers run it under the
 // store lock, once the current check is known.
 func ValidateCheckPatchForKind(current StoredCheck, patch CheckPatch) error {
+	// First, before the probe early return: set and clear together is a caller bug for any kind.
+	if patch.Label != nil && patch.ClearLabel {
+		return &ValidationError{Message: MessageInvalidLabel}
+	}
 	if current.Kind() == KindProbe {
 		if patch.PeriodSeconds != nil || patch.GraceSeconds != nil {
 			return &ValidationError{Message: messageDerivedSchedule}

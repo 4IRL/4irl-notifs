@@ -164,6 +164,79 @@ func tooManyDestinationNames() []string {
 	return names
 }
 
+// TestNormalizeLabel: the edge-rule rows (tab/newline, NUL, FEFF, 200B, 00A0, 0085) are the same list,
+// in the same order, with the same expectations as the validation.ts label table in web/src; change
+// one table and the other must change with it.
+func TestNormalizeLabel(t *testing.T) {
+	cases := []struct {
+		name  string
+		raw   string
+		want  string // the stored label when valid and non-clearing
+		clear bool   // valid, normalises to nil
+		bad   bool   // rejected with "invalid label"
+	}{
+		{name: "plain", raw: "Billing site", want: "Billing site"},
+		{name: "trimmed", raw: "  Billing site  ", want: "Billing site"},
+		{name: "empty clears", raw: "", clear: true},
+		{name: "whitespace only clears", raw: " \t\n ", clear: true},
+		{name: "80 multi-byte ok", raw: strings.Repeat("é", 80), want: strings.Repeat("é", 80)},
+		{name: "81 rejected", raw: strings.Repeat("é", 81), bad: true},
+		// Go-only rows: the server counts code points, so 80 astral characters pass (the web form
+		// counts UTF-16 units and caps at 40 of them, see validation.label.test.ts).
+		{name: "80 astral ok", raw: strings.Repeat("\U0001F600", 80), want: strings.Repeat("\U0001F600", 80)},
+		{name: "81 astral rejected", raw: strings.Repeat("\U0001F600", 81), bad: true},
+		{name: "interior tab", raw: "a\tb", bad: true},
+		{name: "interior newline", raw: "a\nb", bad: true},
+		{name: "leading tab and trailing newline trimmed", raw: "\ta\n", want: "a"},
+		{name: "NUL leading", raw: "\x00a", bad: true},
+		{name: "NUL trailing", raw: "a\x00", bad: true},
+		{name: "NUL interior", raw: "a\x00b", bad: true},
+		// Defence in depth only: JSON decoding turns a bad escape such as a lone surrogate into
+		// U+FFFD, so invalid UTF-8 cannot arrive over HTTP. Go-only row (a JS string cannot hold it).
+		{name: "invalid utf-8", raw: "a\xffb", bad: true},
+		{name: "FEFF leading", raw: "\xef\xbb\xbfa", bad: true},
+		{name: "FEFF trailing", raw: "a\xef\xbb\xbf", bad: true},
+		{name: "FEFF interior", raw: "a\xef\xbb\xbfb", bad: true},
+		{name: "200B interior", raw: "a\xe2\x80\x8bb", bad: true},
+		{name: "00A0 at the ends trimmed", raw: "\xc2\xa0a\xc2\xa0", want: "a"},
+		{name: "0085 at the ends trimmed", raw: "\u0085a\u0085", want: "a"},
+		{name: "0085 interior", raw: "a\u0085b", bad: true},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			got, err := NormalizeLabel(testCase.raw)
+			if testCase.bad {
+				assertValidationMessage(t, err, "invalid label")
+				if got != nil {
+					t.Fatalf("label = %q on error, want nil", *got)
+				}
+				return
+			}
+			assertValidationMessage(t, err, "")
+			if testCase.clear {
+				if got != nil {
+					t.Fatalf("label = %q, want nil (clear)", *got)
+				}
+				return
+			}
+			if got == nil || *got != testCase.want {
+				t.Fatalf("label = %v, want %q", got, testCase.want)
+			}
+		})
+	}
+}
+
+func TestValidateLabelOnNewCheckAndUpdate(t *testing.T) {
+	good, padded, control := "Billing", " Billing", "a\tb"
+	base := NewCheck{AppID: "billing", Name: "nightly", PeriodSeconds: 60, GraceSeconds: 60}
+	for label, want := range map[*string]string{nil: "", &good: "", &padded: "invalid label", &control: "invalid label"} {
+		check := base
+		check.Label = label
+		assertValidationMessage(t, ValidateNewCheck(check), want)
+		assertValidationMessage(t, ValidateCheckUpdate(CheckUpdate{PeriodSeconds: 60, GraceSeconds: 60, Label: label}), want)
+	}
+}
+
 func TestValidateCheckUpdate(t *testing.T) {
 	assertValidationMessage(t, ValidateCheckUpdate(CheckUpdate{
 		PeriodSeconds: 60, GraceSeconds: 60, DestinationNames: []string{"ops"},

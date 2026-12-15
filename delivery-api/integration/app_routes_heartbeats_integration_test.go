@@ -10,6 +10,7 @@ package integration
 // destination another app owns can never be linked.
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
@@ -742,6 +743,88 @@ func TestAppCheckLifecycle(testInstance *testing.T) {
 	}
 	status, body = rig.onCollection(rig.appA, rig.appA, "heartbeats", http.MethodDelete, path, nil)
 	rig.requireRefused("second DELETE", status, body, http.StatusNotFound, checkNotFoundMessage)
+}
+
+// requireNoLabelKey fails when any check object in body (under "check" or "checks") has a label key.
+func requireNoLabelKey(testInstance *testing.T, label string, body []byte) {
+	testInstance.Helper()
+	var decoded map[string]json.RawMessage
+	decodeBody(testInstance, label, body, &decoded)
+	var views []map[string]any
+	if raw, ok := decoded["checks"]; ok {
+		decodeBody(testInstance, label+" checks", raw, &views)
+	} else {
+		var single map[string]any
+		decodeBody(testInstance, label+" check", decoded["check"], &single)
+		views = append(views, single)
+	}
+	if len(views) == 0 {
+		testInstance.Fatalf("%s: no check in %s", label, body)
+	}
+	for _, view := range views {
+		if _, present := view["label"]; present {
+			testInstance.Fatalf("%s: an app-scoped response carries a label key: %s", label, body)
+		}
+	}
+}
+
+// TestAppCannotWriteOrSeeTheOperatorLabel: an app's create or patch with any label key is a 400
+// that changes nothing, and once the operator labels an app-owned check no app response carries it.
+func TestAppCannotWriteOrSeeTheOperatorLabel(testInstance *testing.T) {
+	rig := newAppDestinationsRig(testInstance)
+	check := rig.createAppCheck(rig.appA, "nightly")
+	path := routePath(check.ID)
+	const refusal = "label can only be set by the operator"
+
+	for _, value := range []any{"Nightly", "", nil, 5} {
+		createBody := appCheckBody("other")
+		createBody["label"] = value
+		status, body := rig.onCollection(rig.appA, rig.appA, "heartbeats", http.MethodPost, "", createBody)
+		rig.requireRefused(fmt.Sprintf("create with label %#v", value), status, body, http.StatusBadRequest, refusal)
+
+		before := checkRow(testInstance, check.ID)
+		status, body = rig.onCollection(rig.appA, rig.appA, "heartbeats", http.MethodPatch, path, map[string]any{"label": value, "period_seconds": 7200})
+		rig.requireRefused(fmt.Sprintf("patch with label %#v", value), status, body, http.StatusBadRequest, refusal)
+		if after := checkRow(testInstance, check.ID); after != before {
+			testInstance.Fatalf("a refused label patch changed the row: %q -> %q", before, after)
+		}
+		if got := storedCheckLabel(testInstance, check.ID); got != "<null>" {
+			testInstance.Fatalf("stored label after a refused patch = %q, want NULL", got)
+		}
+	}
+	if got := psql(testInstance, fmt.Sprintf("select count(*) from heartbeat_checks where app_id = '%s'", rig.appA)); got != "1" {
+		testInstance.Fatalf("a refused create left %s check rows for the app, want 1", got)
+	}
+
+	status, body := adminRequest(testInstance, http.MethodPatch, fmt.Sprintf("%s/%d", heartbeatsAdminPath, check.ID), map[string]any{"label": "Nightly backup"})
+	requireStatus(testInstance, "operator labels the app-owned check", status, http.StatusOK, body)
+	if got := storedCheckLabel(testInstance, check.ID); got != "Nightly backup" {
+		testInstance.Fatalf("stored label = %q, want the operator's label", got)
+	}
+
+	status, body = rig.onCollection(rig.appA, rig.appA, "heartbeats", http.MethodGet, "", nil)
+	requireStatus(testInstance, "app list", status, http.StatusOK, body)
+	requireNoLabelKey(testInstance, "app list", body)
+	status, body = rig.onCollection(rig.appA, rig.appA, "heartbeats", http.MethodGet, path, nil)
+	requireStatus(testInstance, "app get", status, http.StatusOK, body)
+	requireNoLabelKey(testInstance, "app get", body)
+	status, body = rig.onCollection(rig.appA, rig.appA, "heartbeats", http.MethodPatch, path, map[string]any{"period_seconds": 7200})
+	requireStatus(testInstance, "app patch", status, http.StatusOK, body)
+	requireNoLabelKey(testInstance, "app patch", body)
+	status, body = rig.onCollection(rig.appA, rig.appA, "heartbeats", http.MethodPost, "", appCheckBody("second"))
+	requireStatus(testInstance, "app create", status, http.StatusCreated, body)
+	requireNoLabelKey(testInstance, "app create", body)
+	var second struct {
+		Check appCheckJSON `json:"check"`
+	}
+	decodeBody(testInstance, "second check", body, &second)
+	cleanupHeartbeatCheck(testInstance, second.Check.ID)
+	status, body = rig.onCollection(rig.appA, rig.appA, "heartbeats", http.MethodPost, path+"/pause", nil)
+	requireStatus(testInstance, "app pause", status, http.StatusOK, body)
+	requireNoLabelKey(testInstance, "app pause", body)
+	status, body = rig.onCollection(rig.appA, rig.appA, "heartbeats", http.MethodPost, path+"/resume", nil)
+	requireStatus(testInstance, "app resume", status, http.StatusOK, body)
+	requireNoLabelKey(testInstance, "app resume", body)
 }
 
 // Every route and heartbeat endpoint takes the app key, and the key's app must be the one in the path.

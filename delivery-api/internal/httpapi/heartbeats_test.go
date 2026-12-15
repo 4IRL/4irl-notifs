@@ -26,7 +26,7 @@ const validCreateCheckBody = `{"app_id":"urls4irl","name":"nightly_backup","peri
 const sampleCheckJSON = `{"id":7,"app_id":"urls4irl","name":"nightly_backup","period_seconds":86400,"grace_seconds":7200,` +
 	`"paused":false,"state":"up","last_ping_at":"2026-10-16T12:00:00Z","last_ping_kind":"success","down_since":null,"down_reason":null,` +
 	`"deadline_at":"2026-10-17T14:00:00Z","destinations":[{"name":"ops_discord","type":"discord","enabled":true}],` +
-	`"owner_kind":"operator","owner_app_id":null,"created_at":"2026-10-14T12:00:00Z","updated_at":"2026-10-16T12:00:00Z"}`
+	`"owner_kind":"operator","owner_app_id":null,"created_at":"2026-10-14T12:00:00Z","updated_at":"2026-10-16T12:00:00Z","label":null}`
 
 // sampleProbeCheckJSON is sampleProbeCheck at sampleNow: a probe check with one
 // failure so far, its last result a 503, and a stored access token.
@@ -36,7 +36,7 @@ const sampleProbeCheckJSON = `{"id":9,"app_id":"_probe","name":"site_home","peri
 	`"owner_kind":"operator","owner_app_id":null,"created_at":"2026-10-14T12:00:00Z","updated_at":"2026-10-16T12:00:00Z",` +
 	`"probe":{"url":"https://host.example/path?q=1","expected_statuses":[200,204],"body_match":"ok","timeout_seconds":5,` +
 	`"interval_seconds":300,"consecutive_failures":1,"failure_threshold":3,"has_access_token":true,"external":false,` +
-	`"last_result":{"at":"2026-10-16T12:00:00Z","status":503,"reason":"http_status"}}}`
+	`"last_result":{"at":"2026-10-16T12:00:00Z","status":503,"reason":"http_status"}},"label":null}`
 
 // sampleTokenlessProbeCheck is sampleProbeCheck with no stored token and the given external opt-in,
 // the only shape an external check can have.
@@ -768,12 +768,116 @@ func TestCreateRejectsEachInvalidFieldByName(testInstance *testing.T) {
 		{name: "not json", body: `nope`, wantBody: `{"error":"invalid JSON body"}`},
 		{name: "wrong type", body: `{"app_id":"a","name":"n","period_seconds":"60","grace_seconds":60,"destinations":["d"]}`, wantBody: `{"error":"invalid JSON body"}`},
 		{name: "trailing data", body: validCreateCheckBody + `{}`, wantBody: `{"error":"invalid JSON body"}`},
+		{name: "label a number", body: createBodyWithLabel(`5`), wantBody: errLabelBody},
+		{name: "label an object", body: createBodyWithLabel(`{}`), wantBody: errLabelBody},
+		{name: "label a bool", body: createBodyWithLabel(`true`), wantBody: errLabelBody},
+		{name: "label an array", body: createBodyWithLabel(`[]`), wantBody: errLabelBody},
+		{name: "label with a tab", body: createBodyWithLabel(`"a\tb"`), wantBody: errLabelBody},
+		{name: "label of 81 characters", body: createBodyWithLabel(`"` + strings.Repeat("a", 81) + `"`), wantBody: errLabelBody},
+		{name: "label first over a missing app_id", body: `{"name":"n","period_seconds":60,"grace_seconds":60,"destinations":["d"],"label":5}`, wantBody: errLabelBody},
+		{name: "label first over a bad name", body: `{"app_id":"a","name":"Bad-Name","period_seconds":60,"grace_seconds":60,"destinations":["d"],"label":5}`, wantBody: errLabelBody},
+		{name: "label first over a malformed schedule", body: `{"app_id":"a","name":"n","period_seconds":"60","grace_seconds":60,"destinations":["d"],"label":5}`, wantBody: errLabelBody},
+		{name: "label first over a malformed probe", body: `{"app_id":"a","name":"n","destinations":["d"],"probe":"yes","label":5}`, wantBody: errLabelBody},
 	}
 	for _, testCase := range testCases {
 		testInstance.Run(testCase.name, func(subTest *testing.T) {
 			recorder := serveHeartbeats(allResults(sampleCheck()), nil, http.MethodPost, "/v1/admin/heartbeats", testCase.body)
 
 			assertResponse(subTest, recorder, http.StatusBadRequest, testCase.wantBody+"\n")
+		})
+	}
+}
+
+const errLabelBody = `{"error":"invalid label"}`
+
+// createBodyWithLabel is a valid create body carrying the given raw JSON label.
+func createBodyWithLabel(rawLabel string) string {
+	return `{"app_id":"a","name":"n","period_seconds":60,"grace_seconds":60,"destinations":["d"],"label":` + rawLabel + `}`
+}
+
+// TestAdminLabelIsJudgedBeforeTheServiceOnCreate: an invalid label never reaches the service,
+// whatever else is wrong with the body.
+func TestAdminLabelIsJudgedBeforeTheServiceOnCreate(testInstance *testing.T) {
+	for _, body := range []string{
+		createBodyWithLabel(`5`),
+		`{"name":"n","label":[]}`,
+		`{"app_id":"a","name":"Bad-Name","probe":"yes","label":{}}`,
+	} {
+		fake := allResults(sampleCheck())
+
+		recorder := serveHeartbeats(fake, nil, http.MethodPost, "/v1/admin/heartbeats", body)
+
+		assertResponse(testInstance, recorder, http.StatusBadRequest, errLabelBody+"\n")
+		if len(fake.createCalls) != 0 {
+			testInstance.Fatalf("the service was called for an invalid label: %+v", fake.createCalls)
+		}
+	}
+}
+
+// TestAdminCreatePassesTheNormalisedLabel: a padded label is trimmed; blank and null mean none.
+func TestAdminCreatePassesTheNormalisedLabel(testInstance *testing.T) {
+	nightly := "Nightly backup"
+	testCases := []struct {
+		name string
+		raw  string
+		want *string
+	}{
+		{name: "padded", raw: `"  Nightly backup  "`, want: &nightly},
+		{name: "blank", raw: `"   "`, want: nil},
+		{name: "empty", raw: `""`, want: nil},
+		{name: "null", raw: `null`, want: nil},
+	}
+	for _, testCase := range testCases {
+		testInstance.Run(testCase.name, func(subTest *testing.T) {
+			fake := allResults(sampleCheck())
+
+			recorder := serveHeartbeats(fake, nil, http.MethodPost, "/v1/admin/heartbeats", createBodyWithLabel(testCase.raw))
+
+			if recorder.Code != http.StatusCreated || len(fake.createCalls) != 1 {
+				subTest.Fatalf("status = %d, calls = %d, body = %s", recorder.Code, len(fake.createCalls), recorder.Body.String())
+			}
+			if !reflect.DeepEqual(fake.createCalls[0].Label, testCase.want) {
+				subTest.Fatalf("label = %v, want %v", fake.createCalls[0].Label, testCase.want)
+			}
+		})
+	}
+	absent := allResults(sampleCheck())
+	serveHeartbeats(absent, nil, http.MethodPost, "/v1/admin/heartbeats", validCreateCheckBody)
+	if len(absent.createCalls) != 1 || absent.createCalls[0].Label != nil {
+		testInstance.Fatalf("an absent label must reach the service as nil: %+v", absent.createCalls)
+	}
+}
+
+// TestAdminResponsesCarryTheLabel: a labelled check shows its label on every admin read and
+// write route, including every item of the list, serialised after every other key.
+func TestAdminResponsesCarryTheLabel(testInstance *testing.T) {
+	label := "Nightly backup"
+	labelled := sampleCheck()
+	labelled.Label = &label
+	wantJSON := strings.Replace(sampleCheckJSON, `"label":null`, `"label":"Nightly backup"`, 1)
+	testCases := []struct {
+		name   string
+		method string
+		path   string
+		body   string
+		status int
+		want   string
+	}{
+		{name: "list", method: http.MethodGet, path: "/v1/admin/heartbeats", status: 200, want: `{"checks":[` + wantJSON + `,` + wantJSON + `]}`},
+		{name: "create", method: http.MethodPost, path: "/v1/admin/heartbeats", body: validCreateCheckBody, status: 201, want: `{"check":` + wantJSON + `}`},
+		{name: "get", method: http.MethodGet, path: "/v1/admin/heartbeats/7", status: 200, want: `{"check":` + wantJSON + `}`},
+		{name: "patch", method: http.MethodPatch, path: "/v1/admin/heartbeats/7", body: `{"grace_seconds":3600}`, status: 200, want: `{"check":` + wantJSON + `}`},
+		{name: "pause", method: http.MethodPost, path: "/v1/admin/heartbeats/7/pause", status: 200, want: `{"check":` + wantJSON + `}`},
+		{name: "resume", method: http.MethodPost, path: "/v1/admin/heartbeats/7/resume", status: 200, want: `{"check":` + wantJSON + `}`},
+	}
+	for _, testCase := range testCases {
+		testInstance.Run(testCase.name, func(subTest *testing.T) {
+			fake := allResults(labelled)
+			fake.listResult = []heartbeat.StoredCheck{labelled, labelled}
+
+			recorder := serveHeartbeats(fake, nil, testCase.method, testCase.path, testCase.body)
+
+			assertResponse(subTest, recorder, testCase.status, testCase.want+"\n")
 		})
 	}
 }
@@ -853,6 +957,14 @@ func TestPatchPassesOnlyTheNamedFieldsToTheService(testInstance *testing.T) {
 				Probe:       &heartbeat.ProbePatch{},
 				AccessToken: heartbeat.AccessTokenPatch{Action: heartbeat.AccessTokenReplace, Token: probeToken},
 			},
+		},
+		{name: "label set is trimmed", body: `{"label":"  Nightly backup  "}`, want: heartbeat.CheckPatch{Label: stringPointer("Nightly backup")}},
+		{name: "label null clears", body: `{"label":null}`, want: heartbeat.CheckPatch{ClearLabel: true}},
+		{name: "label empty clears", body: `{"label":""}`, want: heartbeat.CheckPatch{ClearLabel: true}},
+		{name: "label blank clears", body: `{"label":"   "}`, want: heartbeat.CheckPatch{ClearLabel: true}},
+		{
+			name: "label with a schedule field", body: `{"grace_seconds":3600,"label":"Nightly"}`,
+			want: heartbeat.CheckPatch{GraceSeconds: intPointer(3600), Label: stringPointer("Nightly")},
 		},
 		{
 			name: "probe external only", body: `{"probe":{"external":true}}`, stored: sampleTokenlessProbeCheck(false),
@@ -996,6 +1108,16 @@ func TestPatchRejectsEachInvalidFieldByName(testInstance *testing.T) {
 		{name: "duplicate destinations", body: `{"destinations":["d","d"]}`, wantBody: `{"error":"invalid destinations"}`},
 		{name: "unknown field", body: `{"bogus":1}`, wantBody: `{"error":"invalid JSON body"}`},
 		{name: "not json", body: `nope`, wantBody: `{"error":"invalid JSON body"}`},
+		{name: "label a number", body: `{"label":5}`, wantBody: errLabelBody, handlerRejects: true},
+		{name: "label an object", body: `{"label":{}}`, wantBody: errLabelBody, handlerRejects: true},
+		{name: "label a bool", body: `{"label":true}`, wantBody: errLabelBody, handlerRejects: true},
+		{name: "label an array", body: `{"label":[]}`, wantBody: errLabelBody, handlerRejects: true},
+		{name: "label with a tab", body: `{"label":"a\tb"}`, wantBody: errLabelBody, handlerRejects: true},
+		{name: "label of 81 characters", body: `{"label":"` + strings.Repeat("a", 81) + `"}`, wantBody: errLabelBody, handlerRejects: true},
+		{name: "invalid label with app_id", body: `{"app_id":"a","label":5}`, wantBody: `{"error":"app_id and name are immutable"}`, handlerRejects: true},
+		{name: "invalid label with name", body: `{"name":"n","label":5}`, wantBody: `{"error":"app_id and name are immutable"}`, handlerRejects: true},
+		{name: "invalid label with probe null", body: `{"probe":null,"label":5}`, wantBody: `{"error":"check kind is immutable"}`, stored: probeStored, handlerRejects: true},
+		{name: "invalid label before a bad probe object", body: `{"probe":"yes","label":5}`, wantBody: errLabelBody, stored: probeStored, handlerRejects: true},
 	}
 	for _, testCase := range testCases {
 		testInstance.Run(testCase.name, func(subTest *testing.T) {

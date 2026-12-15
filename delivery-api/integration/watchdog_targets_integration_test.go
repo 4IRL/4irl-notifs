@@ -66,6 +66,11 @@ func TestWatchdogTargetsListsOnlyUnpausedExternalChecks(testInstance *testing.T)
 	pausedID := createExternalProbeCheck(testInstance, appID, "paused", true)
 	plainID := createExternalProbeCheck(testInstance, appID, "plain", false)
 
+	// A display label never reaches the Worker: the target label stays app_id/name.
+	labelStatus, labelBody := adminRequest(testInstance, http.MethodPatch,
+		fmt.Sprintf("%s/%d", heartbeatsAdminPath, externalID), map[string]any{"label": "Outside view of the site"})
+	requireStatus(testInstance, "label the external check", labelStatus, http.StatusOK, labelBody)
+
 	pauseStatus, pauseBody := adminRequest(
 		testInstance, http.MethodPost, fmt.Sprintf("%s/%d/pause", heartbeatsAdminPath, pausedID), nil)
 	requireStatus(testInstance, "pause external check", pauseStatus, http.StatusOK, pauseBody)

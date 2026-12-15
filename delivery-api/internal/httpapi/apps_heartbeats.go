@@ -62,6 +62,11 @@ func (server *Server) handleAppCreateCheck(responseWriter http.ResponseWriter, r
 		writeError(responseWriter, http.StatusBadRequest, heartbeat.MessageProbeOnAppOwned)
 		return
 	}
+	// Fail closed: any label key (string, empty, null or another type) is refused.
+	if len(body.Label) > 0 {
+		writeError(responseWriter, http.StatusBadRequest, heartbeat.MessageLabelOnAppRoute)
+		return
+	}
 	periodSeconds, periodOK := parseScheduleField(body.PeriodSeconds)
 	graceSeconds, graceOK := parseScheduleField(body.GraceSeconds)
 	if !periodOK || !graceOK {
@@ -114,7 +119,7 @@ func (server *Server) handleAppGetCheck(responseWriter http.ResponseWriter, requ
 	}
 
 	check, err := server.appHeartbeats.GetForApp(request.Context(), appID, id)
-	server.writeCheckOutcome(responseWriter, request, check, err)
+	server.writeAppCheckOutcome(responseWriter, request, check, err)
 }
 
 // handleAppUpdateCheck serves PATCH /v1/apps/{app_id}/heartbeats/{id}. A field the body omits keeps the
@@ -144,13 +149,17 @@ func (server *Server) handleAppUpdateCheck(responseWriter http.ResponseWriter, r
 		writeError(responseWriter, http.StatusBadRequest, heartbeat.MessageProbeOnAppOwned)
 		return
 	}
+	if len(body.Label) > 0 {
+		writeError(responseWriter, http.StatusBadRequest, heartbeat.MessageLabelOnAppRoute)
+		return
+	}
 
 	patched, err := server.appHeartbeats.PatchForApp(request.Context(), appID, id, heartbeat.CheckPatch{
 		PeriodSeconds:    body.PeriodSeconds,
 		GraceSeconds:     body.GraceSeconds,
 		DestinationNames: body.Destinations,
 	})
-	server.writeCheckOutcome(responseWriter, request, patched, err)
+	server.writeAppCheckOutcome(responseWriter, request, patched, err)
 }
 
 // handleAppDeleteCheck serves DELETE /v1/apps/{app_id}/heartbeats/{id}. Unlike the operator's idempotent
@@ -177,7 +186,7 @@ func (server *Server) handleAppPauseCheck(responseWriter http.ResponseWriter, re
 	}
 
 	check, err := server.appHeartbeats.PauseForApp(request.Context(), appID, id)
-	server.writeCheckOutcome(responseWriter, request, check, err)
+	server.writeAppCheckOutcome(responseWriter, request, check, err)
 }
 
 // handleAppResumeCheck serves POST /v1/apps/{app_id}/heartbeats/{id}/resume, idempotently.
@@ -188,7 +197,7 @@ func (server *Server) handleAppResumeCheck(responseWriter http.ResponseWriter, r
 	}
 
 	check, err := server.appHeartbeats.ResumeForApp(request.Context(), appID, id)
-	server.writeCheckOutcome(responseWriter, request, check, err)
+	server.writeAppCheckOutcome(responseWriter, request, check, err)
 }
 
 // appAndCheckID returns the authenticated app id and the {id} path value as a canonical positive check id.

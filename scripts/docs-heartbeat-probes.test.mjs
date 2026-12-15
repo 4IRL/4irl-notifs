@@ -126,6 +126,45 @@ test('every probe json tag appears in the integration guide', () => {
   }
 });
 
+const APP_SECTION_HEADING = '### App-facing endpoints (Access token plus delivery key)';
+const LABEL_REFUSAL = 'label can only be set by the operator';
+
+// Whether the heading's section of docText contains the refusal message.
+export function sectionHasRefusal(docText, heading, message) {
+  const section = sectionOf(docText, heading);
+  return section !== null && section.includes(message);
+}
+
+test('label is a json tag in heartbeats.go', () => {
+  assert.ok(
+    jsonTagsOf(heartbeatsSource).has('label'),
+    'heartbeats.go no longer has json tag label',
+  );
+});
+
+function validateGoDeclaresLabelRefusal() {
+  return readRepoFile('delivery-api/internal/heartbeat/validate.go').includes(
+    `MessageLabelOnAppRoute = "${LABEL_REFUSAL}"`,
+  );
+}
+
+test('the guide states the app-route label refusal inside the app-facing section', () => {
+  assert.ok(
+    sectionHasRefusal(guideDoc, APP_SECTION_HEADING, LABEL_REFUSAL),
+    `the app-facing section of the guide must state "${LABEL_REFUSAL}"`,
+  );
+  assert.ok(validateGoDeclaresLabelRefusal(), 'the refusal message drifted from validate.go');
+});
+
+test('negative self-test: the refusal pin fails when the text moves or drifts', () => {
+  const inApp = `${APP_SECTION_HEADING}\nsays ${LABEL_REFUSAL}\n### Operator endpoints\nother\n`;
+  assert.ok(sectionHasRefusal(inApp, APP_SECTION_HEADING, LABEL_REFUSAL));
+  const moved = `${APP_SECTION_HEADING}\nnothing\n### Operator endpoints\nsays ${LABEL_REFUSAL}\n`;
+  assert.ok(!sectionHasRefusal(moved, APP_SECTION_HEADING, LABEL_REFUSAL));
+  assert.ok(!sectionHasRefusal(inApp, APP_SECTION_HEADING, 'label is refused'));
+  assert.ok(!sectionHasRefusal('# none\n', APP_SECTION_HEADING, LABEL_REFUSAL));
+});
+
 test('ARCHITECTURE.md carries the VPS-outage caveat', () => {
   assert.ok(architectureDoc.includes(VPS_CAVEAT));
 });

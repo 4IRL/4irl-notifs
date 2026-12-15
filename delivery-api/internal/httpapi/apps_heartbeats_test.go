@@ -32,6 +32,7 @@ const (
 	errBodyHeartbeatsOff = `{"error":"heartbeats unavailable"}` + "\n"
 	errBodyInvalidCheck  = `{"error":"invalid check id"}` + "\n"
 	errBodyTooLarge      = `{"error":"request body too large"}` + "\n"
+	errBodyLabelOnApp    = `{"error":"label can only be set by the operator"}` + "\n"
 )
 
 type appCheckCreateCall struct {
@@ -585,6 +586,80 @@ func TestAppCheckEndpointsRejectBadInputBeforeTheService(testInstance *testing.T
 			wantStatus: http.StatusBadRequest, wantBody: `{"error":"probe config is not allowed on an app-owned check"}` + "\n",
 		},
 		{
+			name: "label string", method: http.MethodPost, path: appChecksPath,
+			body:       `{"name":"n","period_seconds":60,"grace_seconds":60,"destinations":["d"],"label":"Nightly"}`,
+			wantStatus: http.StatusBadRequest, wantBody: errBodyLabelOnApp,
+		},
+		{
+			name: "label empty", method: http.MethodPost, path: appChecksPath,
+			body:       `{"name":"n","period_seconds":60,"grace_seconds":60,"destinations":["d"],"label":""}`,
+			wantStatus: http.StatusBadRequest, wantBody: errBodyLabelOnApp,
+		},
+		{
+			name: "label null", method: http.MethodPost, path: appChecksPath,
+			body:       `{"name":"n","period_seconds":60,"grace_seconds":60,"destinations":["d"],"label":null}`,
+			wantStatus: http.StatusBadRequest, wantBody: errBodyLabelOnApp,
+		},
+		{
+			name: "label number", method: http.MethodPost, path: appChecksPath,
+			body:       `{"name":"n","period_seconds":60,"grace_seconds":60,"destinations":["d"],"label":5}`,
+			wantStatus: http.StatusBadRequest, wantBody: errBodyLabelOnApp,
+		},
+		{
+			name: "label key in another case", method: http.MethodPost, path: appChecksPath,
+			body:       `{"name":"n","period_seconds":60,"grace_seconds":60,"destinations":["d"],"Label":"x"}`,
+			wantStatus: http.StatusBadRequest, wantBody: errBodyLabelOnApp,
+		},
+		{
+			name: "label key escaped", method: http.MethodPost, path: appChecksPath,
+			body:       `{"name":"n","period_seconds":60,"grace_seconds":60,"destinations":["d"],"\u006cabel":"x"}`,
+			wantStatus: http.StatusBadRequest, wantBody: errBodyLabelOnApp,
+		},
+		{
+			name: "label key duplicated", method: http.MethodPost, path: appChecksPath,
+			body:       `{"name":"n","period_seconds":60,"grace_seconds":60,"destinations":["d"],"label":null,"label":null}`,
+			wantStatus: http.StatusBadRequest, wantBody: errBodyLabelOnApp,
+		},
+		{
+			name: "label before a bad schedule", method: http.MethodPost, path: appChecksPath,
+			body:       `{"name":"n","period_seconds":"60","label":"x"}`,
+			wantStatus: http.StatusBadRequest, wantBody: errBodyLabelOnApp,
+		},
+		{
+			name: "label before a foreign app_id", method: http.MethodPost, path: appChecksPath,
+			body:       `{"app_id":"someone_else","name":"n","period_seconds":60,"grace_seconds":60,"label":"x"}`,
+			wantStatus: http.StatusBadRequest, wantBody: errBodyLabelOnApp,
+		},
+		{
+			name: "patch label key in another case", method: http.MethodPatch, path: appCheckPath,
+			body: `{"LABEL":null}`, wantStatus: http.StatusBadRequest, wantBody: errBodyLabelOnApp,
+		},
+		{
+			name: "patch identity before label", method: http.MethodPatch, path: appCheckPath,
+			body: `{"name":"n","label":"x"}`, wantStatus: http.StatusBadRequest, wantBody: errBodyCheckImmut,
+		},
+		{
+			name: "patch probe before label", method: http.MethodPatch, path: appCheckPath,
+			body:       `{"probe":null,"label":"x"}`,
+			wantStatus: http.StatusBadRequest, wantBody: `{"error":"probe config is not allowed on an app-owned check"}` + "\n",
+		},
+		{
+			name: "patch label string", method: http.MethodPatch, path: appCheckPath,
+			body: `{"label":"Nightly"}`, wantStatus: http.StatusBadRequest, wantBody: errBodyLabelOnApp,
+		},
+		{
+			name: "patch label empty", method: http.MethodPatch, path: appCheckPath,
+			body: `{"label":""}`, wantStatus: http.StatusBadRequest, wantBody: errBodyLabelOnApp,
+		},
+		{
+			name: "patch label null", method: http.MethodPatch, path: appCheckPath,
+			body: `{"label":null}`, wantStatus: http.StatusBadRequest, wantBody: errBodyLabelOnApp,
+		},
+		{
+			name: "patch label number", method: http.MethodPatch, path: appCheckPath,
+			body: `{"label":5}`, wantStatus: http.StatusBadRequest, wantBody: errBodyLabelOnApp,
+		},
+		{
 			name: "string period", method: http.MethodPost, path: appChecksPath,
 			body:       `{"name":"n","period_seconds":"60","grace_seconds":60,"destinations":["d"]}`,
 			wantStatus: http.StatusBadRequest, wantBody: errBodyInvalidJSON,
@@ -608,6 +683,31 @@ func TestAppCheckEndpointsRejectBadInputBeforeTheService(testInstance *testing.T
 			assertResponse(subTest, recorder, testCase.wantStatus, testCase.wantBody)
 			if checks.totalCalls() != 0 {
 				subTest.Fatalf("the service was called for a request the handler refuses")
+			}
+		})
+	}
+}
+
+// TestAppCheckResponsesNeverCarryTheOperatorLabel: the operator labelled the check, yet no
+// app-scoped body (create, list, get, patch, pause, resume) has a "label" key.
+func TestAppCheckResponsesNeverCarryTheOperatorLabel(testInstance *testing.T) {
+	labelled := sampleAppCheck()
+	label := "Nightly backup"
+	labelled.Label = &label
+	for _, route := range allAppCheckRoutes() {
+		if route.method == http.MethodDelete {
+			continue
+		}
+		testInstance.Run(route.name, func(subTest *testing.T) {
+			rig := newAppCheckRig(&fakeAppHeartbeats{result: labelled, listResult: []heartbeat.StoredCheck{labelled}})
+
+			recorder := rig.serve(route.method, route.path, route.body, bearerKey)
+
+			if recorder.Code >= http.StatusBadRequest {
+				subTest.Fatalf("status = %d, want a success", recorder.Code)
+			}
+			if strings.Contains(recorder.Body.String(), `"label"`) || strings.Contains(recorder.Body.String(), label) {
+				subTest.Fatalf("app body carries the operator label: %s", recorder.Body.String())
 			}
 		})
 	}
