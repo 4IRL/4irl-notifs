@@ -607,6 +607,7 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 		Messages:             messageService,
 		Publishers:           publisherService,
 		Heartbeats:           heartbeatService,
+		AccessHosts:          heartbeatService,
 		AppHeartbeats:        heartbeatService,
 		PersonalDestinations: personalService,
 		AppProvisioning:      appProvisioning,
