@@ -76,6 +76,24 @@ func TestWatchdogTargetsShapeAndOrdering(testInstance *testing.T) {
 	}
 }
 
+// TestWatchdogTargetLabelStaysAppIDSlashNameForALabelledCheck: the operator display label is not
+// part of the probe the Worker receives, so the target label is still app_id/name.
+func TestWatchdogTargetLabelStaysAppIDSlashNameForALabelledCheck(testInstance *testing.T) {
+	label := "Outside view of the site"
+	labelled := sampleProbeCheck()
+	labelled.Label = &label
+	beats := &fakeHeartbeats{
+		getResult:      labelled,
+		externalResult: []heartbeat.ExternalProbe{{CheckID: 9, AppID: labelled.AppID, Name: labelled.Name, URL: "https://x.example/", TimeoutSeconds: 5}},
+	}
+
+	recorder := getWatchdogTargets(watchdogTestToken, beats, "Bearer "+watchdogTestToken)
+
+	if !strings.Contains(recorder.Body.String(), `"label":"`+labelled.AppID+`/`+labelled.Name+`"`) || strings.Contains(recorder.Body.String(), label) {
+		testInstance.Fatalf("targets body = %s, want label app_id/name and no display label", recorder.Body.String())
+	}
+}
+
 func TestWatchdogTargetsIDsMatchReportPatternAndNilStatusesAreEmpty(testInstance *testing.T) {
 	beats := &fakeHeartbeats{externalResult: []heartbeat.ExternalProbe{
 		{CheckID: 123456789, AppID: "a", Name: "b", URL: "https://x.example/", TimeoutSeconds: 5},

@@ -73,6 +73,9 @@ type createCheckRequestBody struct {
 	GraceSeconds  json.RawMessage `json:"grace_seconds"`
 	Destinations  []string        `json:"destinations"`
 	Probe         json.RawMessage `json:"probe"`
+	// Label is raw so that absent, null, a string and any other type can be told
+	// apart; admin routes decode it with decodeLabelField, app routes refuse any key.
+	Label json.RawMessage `json:"label"`
 }
 
 // createProbeBody is the nested `probe` object of the create body.
@@ -167,6 +170,30 @@ type patchCheckRequestBody struct {
 	GraceSeconds  *int            `json:"grace_seconds"`
 	Destinations  []string        `json:"destinations"`
 	Probe         json.RawMessage `json:"probe"`
+	// Label is raw: absent keeps, null, "" or whitespace clears, a string sets.
+	Label json.RawMessage `json:"label"`
+}
+
+// decodeLabelField reads a raw admin `label`. An absent key is (nil, false, nil); null is a
+// clear; a string is normalised (blank clears; an invalid one is a validation error); any other
+// JSON type is the same validation error. The clear flag is what a PATCH acts on; a create
+// ignores it, since no label and a cleared label are the same.
+func decodeLabelField(raw json.RawMessage) (*string, bool, error) {
+	if len(raw) == 0 {
+		return nil, false, nil
+	}
+	if string(raw) == jsonNull {
+		return nil, true, nil
+	}
+	var text string
+	if err := json.Unmarshal(raw, &text); err != nil {
+		return nil, false, &heartbeat.ValidationError{Message: heartbeat.MessageInvalidLabel}
+	}
+	label, err := heartbeat.NormalizeLabel(text)
+	if err != nil {
+		return nil, false, err
+	}
+	return label, label == nil, nil
 }
 
 // patchProbeBody is the nested `probe` object of the PATCH body. A nil URL,
@@ -275,6 +302,23 @@ type checkView struct {
 	Probe *checkProbeView `json:"probe,omitempty"`
 }
 
+// adminCheckView is checkView plus the operator-only display label, serialised last (string or
+// null, never omitted). App-scoped routes keep using checkView, so they never carry the key.
+type adminCheckView struct {
+	checkView
+	Label *string `json:"label"`
+}
+
+// adminCheckResponseBody wraps one admin check view.
+type adminCheckResponseBody struct {
+	Check adminCheckView `json:"check"`
+}
+
+// adminChecksResponseBody wraps the admin check list; the slice is never nil.
+type adminChecksResponseBody struct {
+	Checks []adminCheckView `json:"checks"`
+}
+
 // checkProbeView is the probe block of a probe check's view. It never carries
 // the sealed token, credentials, result detail, config version or next-probe
 // time.
@@ -367,17 +411,25 @@ func (server *Server) handleListChecks(responseWriter http.ResponseWriter, reque
 		return
 	}
 	now := server.now()
-	views := make([]checkView, 0, len(checks))
+	views := make([]adminCheckView, 0, len(checks))
 	for _, check := range checks {
-		views = append(views, newCheckView(check, now))
+		views = append(views, newAdminCheckView(check, now))
 	}
-	writeJSON(responseWriter, http.StatusOK, checksResponseBody{Checks: views})
+	writeJSON(responseWriter, http.StatusOK, adminChecksResponseBody{Checks: views})
 }
 
 // handleCreateCheck serves POST /v1/admin/heartbeats (201).
 func (server *Server) handleCreateCheck(responseWriter http.ResponseWriter, request *http.Request) {
 	var body createCheckRequestBody
 	if !decodeJSON(responseWriter, request, &body, maxAdminBodyBytes) {
+		return
+	}
+
+	// The label is judged first, right after decoding: an invalid label wins over any
+	// other 400 and never reaches the service.
+	label, _, labelErr := decodeLabelField(body.Label)
+	if labelErr != nil {
+		server.writeHeartbeatError(responseWriter, request, labelErr)
 		return
 	}
 
@@ -389,8 +441,9 @@ func (server *Server) handleCreateCheck(responseWriter http.ResponseWriter, requ
 		return
 	}
 
-	// The handler does not judge schedule presence on a probe create: it records it
-	// and ValidateNewCheck answers, so app_id and name errors keep their precedence.
+	// The handler judges the label before the service, as above. It does not judge
+	// schedule presence on a probe create: it records it and ValidateNewCheck answers,
+	// so app_id and name errors keep their precedence over the schedule rules.
 	check, err := server.heartbeats.Create(request.Context(), heartbeat.NewCheck{
 		AppID:            body.AppID,
 		Name:             body.Name,
@@ -401,12 +454,13 @@ func (server *Server) handleCreateCheck(responseWriter http.ResponseWriter, requ
 		Probe:            probeConfig,
 		AccessToken:      accessToken,
 		ScheduleSupplied: len(body.PeriodSeconds) > 0 || len(body.GraceSeconds) > 0,
+		Label:            label,
 	})
 	if err != nil {
 		server.writeHeartbeatError(responseWriter, request, err)
 		return
 	}
-	writeJSON(responseWriter, http.StatusCreated, checkResponseBody{Check: newCheckView(check, server.now())})
+	writeJSON(responseWriter, http.StatusCreated, adminCheckResponseBody{Check: newAdminCheckView(check, server.now())})
 }
 
 // handleGetCheck serves GET /v1/admin/heartbeats/{id}.
@@ -417,7 +471,7 @@ func (server *Server) handleGetCheck(responseWriter http.ResponseWriter, request
 	}
 
 	check, err := server.heartbeats.Get(request.Context(), id)
-	server.writeCheckOutcome(responseWriter, request, check, err)
+	server.writeAdminCheckOutcome(responseWriter, request, check, err)
 }
 
 // handleUpdateCheck serves PATCH /v1/admin/heartbeats/{id}. A field the body
@@ -444,6 +498,12 @@ func (server *Server) handleUpdateCheck(responseWriter http.ResponseWriter, requ
 		writeError(responseWriter, http.StatusBadRequest, errMsgCheckKindImmutable)
 		return
 	}
+	// The label is judged after the two immutability 400s and before the probe object.
+	label, clearLabel, labelErr := decodeLabelField(body.Label)
+	if labelErr != nil {
+		server.writeHeartbeatError(responseWriter, request, labelErr)
+		return
+	}
 	var probePatch *heartbeat.ProbePatch
 	var tokenPatch heartbeat.AccessTokenPatch
 	if len(body.Probe) > 0 {
@@ -464,8 +524,10 @@ func (server *Server) handleUpdateCheck(responseWriter http.ResponseWriter, requ
 		DestinationNames: body.Destinations,
 		Probe:            probePatch,
 		AccessToken:      tokenPatch,
+		Label:            label,
+		ClearLabel:       clearLabel,
 	})
-	server.writeCheckOutcome(responseWriter, request, patched, err)
+	server.writeAdminCheckOutcome(responseWriter, request, patched, err)
 }
 
 // handleDeleteCheck serves DELETE /v1/admin/heartbeats/{id}, idempotently: a
@@ -492,7 +554,7 @@ func (server *Server) handlePauseCheck(responseWriter http.ResponseWriter, reque
 	}
 
 	check, err := server.heartbeats.Pause(request.Context(), id)
-	server.writeCheckOutcome(responseWriter, request, check, err)
+	server.writeAdminCheckOutcome(responseWriter, request, check, err)
 }
 
 // handleResumeCheck serves POST /v1/admin/heartbeats/{id}/resume, idempotently.
@@ -503,11 +565,23 @@ func (server *Server) handleResumeCheck(responseWriter http.ResponseWriter, requ
 	}
 
 	check, err := server.heartbeats.Resume(request.Context(), id)
-	server.writeCheckOutcome(responseWriter, request, check, err)
+	server.writeAdminCheckOutcome(responseWriter, request, check, err)
 }
 
-// writeCheckOutcome answers with the 200 {"check":...} body, or maps err.
-func (server *Server) writeCheckOutcome(
+// writeAdminCheckOutcome answers with the 200 {"check":...} body carrying the operator
+// label, or maps err.
+func (server *Server) writeAdminCheckOutcome(
+	responseWriter http.ResponseWriter, request *http.Request, check heartbeat.StoredCheck, err error,
+) {
+	if err != nil {
+		server.writeHeartbeatError(responseWriter, request, err)
+		return
+	}
+	writeJSON(responseWriter, http.StatusOK, adminCheckResponseBody{Check: newAdminCheckView(check, server.now())})
+}
+
+// writeAppCheckOutcome is the app-scoped variant: the body never carries the label.
+func (server *Server) writeAppCheckOutcome(
 	responseWriter http.ResponseWriter, request *http.Request, check heartbeat.StoredCheck, err error,
 ) {
 	if err != nil {
@@ -515,6 +589,11 @@ func (server *Server) writeCheckOutcome(
 		return
 	}
 	writeJSON(responseWriter, http.StatusOK, checkResponseBody{Check: newCheckView(check, server.now())})
+}
+
+// newAdminCheckView is newCheckView plus the operator label.
+func newAdminCheckView(check heartbeat.StoredCheck, now time.Time) adminCheckView {
+	return adminCheckView{checkView: newCheckView(check, now), Label: check.Label}
 }
 
 // parseCheckID reads the {id} path value as a canonical positive integer (no

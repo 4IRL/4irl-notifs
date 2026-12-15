@@ -128,6 +128,10 @@ const (
 	// MaxExternalProbes bounds how many probe checks can be probed from outside (the watchdog
 	// Worker's report ingest fits 16 targets and 4 are hardcoded).
 	MaxExternalProbes = 12
+	// MaxCheckLabelChars bounds a check's display label, in Unicode code points. It is the single Go
+	// source of truth: the migration 0021 CHECK and web/src/validation.ts mirror it, and
+	// scripts/heartbeat-label-cap.test.mjs pins all three.
+	MaxCheckLabelChars = 80
 )
 
 // Messages for the external (outside-vantage) probe opt-in.
@@ -218,6 +222,8 @@ type StoredCheck struct {
 	UpdatedAt  time.Time
 	// Probe is the probe state; nil for a push check.
 	Probe *ProbeState
+	// Label is the operator's optional display label; nil when none is set.
+	Label *string
 }
 
 // Kind returns KindProbe when the check has probe state, else KindPush.
@@ -288,6 +294,8 @@ type NewCheck struct {
 	Probe            *ProbeConfig
 	AccessToken      *AccessToken
 	ScheduleSupplied bool
+	// Label is the already-normalised display label; nil for none.
+	Label *string
 }
 
 // CheckUpdate is the input to change a check's schedule and destinations; the
@@ -299,6 +307,8 @@ type CheckUpdate struct {
 	DestinationNames []string
 	Probe            *ProbeConfig
 	AccessToken      AccessTokenPatch
+	// Label is the already-normalised display label to store; nil clears it.
+	Label *string
 }
 
 // ProbePatch is a partial ProbeConfig: a nil field keeps the current value.
@@ -341,12 +351,17 @@ type CheckPatch struct {
 	DestinationNames []string
 	Probe            *ProbePatch
 	AccessToken      AccessTokenPatch
+	// Label sets the display label (already normalised); nil keeps the current one unless
+	// ClearLabel is set. Setting both is a programming error rejected by ValidateCheckPatchForKind.
+	Label      *string
+	ClearLabel bool
 }
 
 // IsEmpty reports whether the patch names no field at all.
 func (patch CheckPatch) IsEmpty() bool {
 	return patch.PeriodSeconds == nil && patch.GraceSeconds == nil && patch.DestinationNames == nil &&
-		patch.Probe == nil && patch.AccessToken.Action == AccessTokenUnchanged
+		patch.Probe == nil && patch.AccessToken.Action == AccessTokenUnchanged &&
+		patch.Label == nil && !patch.ClearLabel
 }
 
 // ApplyPatch returns the update that results from merging patch into current:
@@ -360,6 +375,13 @@ func ApplyPatch(current StoredCheck, patch CheckPatch) CheckUpdate {
 		GraceSeconds:     current.GraceSeconds,
 		DestinationNames: make([]string, 0, len(current.Destinations)),
 		AccessToken:      patch.AccessToken,
+		Label:            current.Label,
+	}
+	if patch.Label != nil {
+		update.Label = patch.Label
+	}
+	if patch.ClearLabel {
+		update.Label = nil
 	}
 	for _, destination := range current.Destinations {
 		update.DestinationNames = append(update.DestinationNames, destination.Name)

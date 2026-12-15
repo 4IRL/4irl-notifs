@@ -19,7 +19,7 @@ const (
 	// checkScanTargets scans them.
 	checkColumns = `c.id, c.app_id, c.name, c.period_seconds, c.grace_seconds, c.state, c.paused, c.anchor_at,
 	c.last_ping_at, c.last_ping_kind, c.down_since, c.down_reason, c.alert_seq, c.pending_alert,
-	c.created_at, c.updated_at, c.owner_kind, c.owner_app_id`
+	c.created_at, c.updated_at, c.owner_kind, c.owner_app_id, c.label`
 
 	// checkSelect and checkGroup bracket a WHERE clause: one row per check with
 	// its destination names, types and enabled flags aggregated in name order, so
@@ -95,10 +95,10 @@ func (store *PGStore) Create(ctx context.Context, check NewCheck, now time.Time)
 
 		var checkID int64
 		if scanErr := tx.QueryRow(ctx,
-			`INSERT INTO heartbeat_checks (app_id, name, period_seconds, grace_seconds, anchor_at, created_at, updated_at, owner_kind, owner_app_id)
-VALUES ($1, $2, $3, $4, $5, $5, $5, $6, $7) RETURNING id`,
+			`INSERT INTO heartbeat_checks (app_id, name, period_seconds, grace_seconds, anchor_at, created_at, updated_at, owner_kind, owner_app_id, label)
+VALUES ($1, $2, $3, $4, $5, $5, $5, $6, $7, $8) RETURNING id`,
 			check.AppID, check.Name, check.PeriodSeconds, check.GraceSeconds, now,
-			ownerKindOrOperator(check.OwnerKind), check.OwnerAppID).Scan(&checkID); scanErr != nil {
+			ownerKindOrOperator(check.OwnerKind), check.OwnerAppID, check.Label).Scan(&checkID); scanErr != nil {
 			switch pgutil.ErrorCode(scanErr) {
 			case pgutil.SQLStateUniqueViolation:
 				return ErrCheckExists
@@ -277,8 +277,8 @@ func replaceSchedule(
 		return StoredCheck{}, resolveErr
 	}
 	if _, execErr := tx.Exec(ctx,
-		`UPDATE heartbeat_checks SET period_seconds = $2, grace_seconds = $3, anchor_at = $4, updated_at = $5 WHERE id = $1`,
-		id, update.PeriodSeconds, update.GraceSeconds, anchorAt, now); execErr != nil {
+		`UPDATE heartbeat_checks SET period_seconds = $2, grace_seconds = $3, anchor_at = $4, updated_at = $5, label = $6 WHERE id = $1`,
+		id, update.PeriodSeconds, update.GraceSeconds, anchorAt, now, update.Label); execErr != nil {
 		return StoredCheck{}, pgutil.WrapDBError("update heartbeat check", execErr)
 	}
 	if _, execErr := tx.Exec(ctx,
@@ -663,7 +663,7 @@ func checkScanTargets(check *StoredCheck) []any {
 		&check.ID, &check.AppID, &check.Name, &check.PeriodSeconds, &check.GraceSeconds,
 		&check.State, &check.Paused, &check.AnchorAt, &check.LastPingAt, &check.LastPingKind,
 		&check.DownSince, &check.DownReason, &check.AlertSeq, &check.PendingAlert,
-		&check.CreatedAt, &check.UpdatedAt, &check.OwnerKind, &check.OwnerAppID,
+		&check.CreatedAt, &check.UpdatedAt, &check.OwnerKind, &check.OwnerAppID, &check.Label,
 	}
 }
 

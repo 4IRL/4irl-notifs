@@ -195,6 +195,9 @@ func TestCreateForAppIsOwnedByAndRegisteredUnderTheCallingApp(testInstance *test
 	if !reflect.DeepEqual(handed.DestinationNames, []string{"ops_discord"}) {
 		testInstance.Fatalf("destinations = %v", handed.DestinationNames)
 	}
+	if handed.Label != nil {
+		testInstance.Fatalf("label = %q, want nil: an app-created check never carries a label", *handed.Label)
+	}
 }
 
 func TestCreateForAppAcceptsZeroDestinations(testInstance *testing.T) {

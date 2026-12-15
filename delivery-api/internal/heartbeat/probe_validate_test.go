@@ -245,6 +245,8 @@ func TestValidateCheckUpdateProbe(t *testing.T) {
 	assertValidationMessage(t, ValidateCheckUpdate(update), "invalid probe.access_token")
 }
 
+var labelForTest = "Billing site"
+
 func TestValidateCheckPatchForKind(t *testing.T) {
 	period := 120
 	push := StoredCheck{}
@@ -265,6 +267,10 @@ func TestValidateCheckPatchForKind(t *testing.T) {
 		{"destination patch on probe", probe, CheckPatch{DestinationNames: []string{"ops"}}, ""},
 		{"probe patch on probe", probe, CheckPatch{Probe: &ProbePatch{}}, ""},
 		{"token on probe", probe, CheckPatch{AccessToken: AccessTokenPatch{Action: AccessTokenClear}}, ""},
+		{"label and clear label on push", push, CheckPatch{Label: &labelForTest, ClearLabel: true}, "invalid label"},
+		{"label and clear label on probe", probe, CheckPatch{Label: &labelForTest, ClearLabel: true}, "invalid label"},
+		{"label alone on probe", probe, CheckPatch{Label: &labelForTest}, ""},
+		{"clear label alone on push", push, CheckPatch{ClearLabel: true}, ""},
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {

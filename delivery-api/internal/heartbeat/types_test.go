@@ -77,11 +77,35 @@ func TestCheckPatchIsEmptyWithProbeFields(t *testing.T) {
 		{"probe only", CheckPatch{Probe: &ProbePatch{}}, false},
 		{"token replace only", CheckPatch{AccessToken: AccessTokenPatch{Action: AccessTokenReplace}}, false},
 		{"token clear only", CheckPatch{AccessToken: AccessTokenPatch{Action: AccessTokenClear}}, false},
+		{"label only", CheckPatch{Label: &labelForTest}, false},
+		{"clear label only", CheckPatch{ClearLabel: true}, false},
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
 			if got := testCase.patch.IsEmpty(); got != testCase.empty {
 				t.Fatalf("IsEmpty() = %v, want %v", got, testCase.empty)
+			}
+		})
+	}
+}
+
+func TestApplyPatchKeepsSetsAndClearsTheLabel(t *testing.T) {
+	current := StoredCheck{PeriodSeconds: 3600, GraceSeconds: 300, Label: &labelForTest}
+	replacement := "Other"
+	cases := []struct {
+		name  string
+		patch CheckPatch
+		want  *string
+	}{
+		{"omitted keeps", CheckPatch{}, &labelForTest},
+		{"set replaces", CheckPatch{Label: &replacement}, &replacement},
+		{"clear nulls", CheckPatch{ClearLabel: true}, nil},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			got := ApplyPatch(current, testCase.patch).Label
+			if (got == nil) != (testCase.want == nil) || (got != nil && *got != *testCase.want) {
+				t.Fatalf("label = %v, want %v", got, testCase.want)
 			}
 		})
 	}
