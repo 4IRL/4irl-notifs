@@ -27,7 +27,10 @@ func (service *Service) RegisterAccessHost(ctx context.Context, raw string) (Acc
 	}
 	refs, listErr := service.accessHosts.ListExternalChecks(ctx)
 	if listErr != nil {
-		return AccessHostSummary{}, fmt.Errorf("list external checks: %w", listErr)
+		// The host is already registered; a 500 here would mislead the operator and make a retry 409.
+		service.logger.Error("access host registered; external check count read failed",
+			"step", "access_host_register_count", "host", host, "error", listErr)
+		return AccessHostSummary{Host: host}, nil
 	}
 	return AccessHostSummary{Host: host, ExternalCheckCount: countChecksOnHost(host, refs)}, nil
 }

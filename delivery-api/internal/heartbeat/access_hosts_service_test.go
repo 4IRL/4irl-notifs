@@ -205,6 +205,83 @@ func TestAccessHostMethodsNilStore(testInstance *testing.T) {
 	}
 }
 
+func TestAccessHostServiceErrorPaths(testInstance *testing.T) {
+	sentinel := errors.New("store down")
+	ctx := context.Background()
+	cases := map[string]struct {
+		store *fakeAccessHostStore
+		call  func(service *Service) error
+	}{
+		"register add": {
+			store: &fakeAccessHostStore{addErr: sentinel},
+			call: func(service *Service) error {
+				_, err := service.RegisterAccessHost(ctx, "a.example.com")
+				return err
+			},
+		},
+		"list hosts": {
+			store: &fakeAccessHostStore{listErr: sentinel},
+			call: func(service *Service) error {
+				_, err := service.ListAccessHosts(ctx)
+				return err
+			},
+		},
+		"list external": {
+			store: &fakeAccessHostStore{hosts: []string{"a.example.com"}, extErr: sentinel},
+			call: func(service *Service) error {
+				_, err := service.ListAccessHosts(ctx)
+				return err
+			},
+		},
+		"remove": {
+			store: &fakeAccessHostStore{hosts: []string{"a.example.com"}, removeErr: sentinel},
+			call: func(service *Service) error {
+				_, err := service.RemoveAccessHost(ctx, "a.example.com")
+				return err
+			},
+		},
+		"remove count": {
+			store: &fakeAccessHostStore{hosts: []string{"a.example.com"}, extErr: sentinel},
+			call: func(service *Service) error {
+				_, err := service.RemoveAccessHost(ctx, "a.example.com")
+				return err
+			},
+		},
+		"allowlist set": {
+			store: &fakeAccessHostStore{listErr: sentinel},
+			call: func(service *Service) error {
+				_, err := service.AccessHostSet(ctx)
+				return err
+			},
+		},
+	}
+	for name, testCase := range cases {
+		service := newHostsService(testCase.store, nil, &externalFakeStore{}, nil)
+		if err := testCase.call(service); !errors.Is(err, sentinel) {
+			testInstance.Errorf("%s: err = %v, want it to wrap the store error", name, err)
+		}
+	}
+}
+
+func TestRegisterAccessHostCountReadFailureStillRegistered(testInstance *testing.T) {
+	hosts := &fakeAccessHostStore{extErr: errors.New("count read down")}
+	var logs bytes.Buffer
+	service := newHostsService(hosts, nil, &externalFakeStore{}, slog.New(slog.NewTextHandler(&logs, nil)))
+	summary, err := service.RegisterAccessHost(context.Background(), "a.example.com")
+	if err != nil {
+		testInstance.Fatalf("register err = %v, want nil (host was added)", err)
+	}
+	if summary.Host != "a.example.com" || summary.ExternalCheckCount != 0 {
+		testInstance.Fatalf("summary = %+v, want a.example.com with 0", summary)
+	}
+	if len(hosts.hosts) != 1 {
+		testInstance.Fatalf("hosts = %v, want the host added", hosts.hosts)
+	}
+	if !bytes.Contains(logs.Bytes(), []byte("count read failed")) {
+		testInstance.Fatalf("count read failure not logged: %s", logs.String())
+	}
+}
+
 func gatedServerClient(testInstance *testing.T, requests *atomic.Int64) *http.Client {
 	testInstance.Helper()
 	server := countingServer(testInstance, requests, func(writer http.ResponseWriter, _ *http.Request) {

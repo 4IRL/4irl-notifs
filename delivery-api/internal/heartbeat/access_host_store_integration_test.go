@@ -118,3 +118,54 @@ func TestListExternalChecksIsUncappedAndIncludesPaused(testInstance *testing.T) 
 		}
 	}
 }
+
+// TestExternalListsReportHasAccessToken proves the IS NOT NULL expression against a real database. The
+// schema forbids external plus a sealed token, so the test drops that backstop on its own isolated
+// database and writes a token under an external row directly.
+func TestExternalListsReportHasAccessToken(testInstance *testing.T) {
+	stack := newFixture(testInstance)
+
+	bare, err := stack.externalCheck(testInstance, "bare", true)
+	if err != nil {
+		testInstance.Fatalf("create bare: %v", err)
+	}
+	holder, err := stack.externalCheck(testInstance, "holder", true)
+	if err != nil {
+		testInstance.Fatalf("create holder: %v", err)
+	}
+	if _, execErr := stack.pool.Exec(stack.ctx,
+		`ALTER TABLE heartbeat_check_probes DROP CONSTRAINT heartbeat_check_probes_external_no_access_check`); execErr != nil {
+		testInstance.Fatalf("drop constraint: %v", execErr)
+	}
+	if _, execErr := stack.pool.Exec(stack.ctx,
+		`UPDATE heartbeat_check_probes SET sealed_access_headers = $1 WHERE check_id = $2`,
+		[]byte{0x01}, holder.ID); execErr != nil {
+		testInstance.Fatalf("seed token: %v", execErr)
+	}
+
+	refs, err := stack.store.ListExternalChecks(stack.ctx)
+	if err != nil {
+		testInstance.Fatalf("list external checks: %v", err)
+	}
+	if len(refs) != 2 {
+		testInstance.Fatalf("got %d refs, want 2", len(refs))
+	}
+	for _, ref := range refs {
+		if want := ref.CheckID == holder.ID; ref.HasAccessToken != want {
+			testInstance.Fatalf("ref %d HasAccessToken = %v, want %v (bare %d)", ref.CheckID, ref.HasAccessToken, want, bare.ID)
+		}
+	}
+
+	probes, err := stack.store.ListExternalProbes(stack.ctx)
+	if err != nil {
+		testInstance.Fatalf("list external probes: %v", err)
+	}
+	if len(probes) != 2 {
+		testInstance.Fatalf("got %d probes, want 2", len(probes))
+	}
+	for _, probe := range probes {
+		if want := probe.CheckID == holder.ID; probe.HasAccessToken != want {
+			testInstance.Fatalf("probe %d HasAccessToken = %v, want %v (bare %d)", probe.CheckID, probe.HasAccessToken, want, bare.ID)
+		}
+	}
+}
