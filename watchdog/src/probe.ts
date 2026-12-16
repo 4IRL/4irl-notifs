@@ -20,8 +20,10 @@ export function setAccessHeaders({ headers, env }: { headers: Headers; env: Env 
   }
 }
 
-/** True when both credentials of the dedicated probe Access token are configured. */
-export function hasProbeAccessPair(env: Env): boolean {
+/** True when both credentials of the dedicated probe Access token are configured (narrows both to `string`). */
+export function hasProbeAccessPair(
+  env: Env,
+): env is Env & { CF_ACCESS_PROBE_CLIENT_ID: string; CF_ACCESS_PROBE_CLIENT_SECRET: string } {
   return Boolean(env.CF_ACCESS_PROBE_CLIENT_ID && env.CF_ACCESS_PROBE_CLIENT_SECRET);
 }
 
