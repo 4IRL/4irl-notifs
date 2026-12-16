@@ -1,4 +1,4 @@
-import { resolveExternalTargets } from './external';
+import { probeAccessFor, resolveExternalTargets } from './external';
 import { formatDuration, formatSince, truncateContent } from './format';
 import { decideHeld } from './held';
 import { decidePendingHealth, dropUnpostedAlerts, type OpenedAlert } from './pending-health';
@@ -215,14 +215,21 @@ export async function runWatchdog({ env, now }: { env: Env; now: number }): Prom
   // targets are probed once the list resolves (fetch or cache).
   const hardcodedPromise = Promise.all(HARDCODED_TARGETS.map((target) => probeWithRetry({ target, env, now })));
   const statePromise = readState(env.WATCHDOG_STATE);
-  const externalPromise = resolveExternalTargets({ env, kv: env.WATCHDOG_STATE }).then(async (outcome) => ({
-    outcome,
-    results: await runPool({
-      items: outcome.targets.map(externalTarget),
+  const externalPromise = resolveExternalTargets({ env, kv: env.WATCHDOG_STATE }).then(async (outcome) => {
+    const externalTargets = outcome.targets.map((spec) =>
+      externalTarget({ spec, probeAccess: probeAccessFor({ spec, source: outcome.source, env }) }),
+    );
+    const missing = externalTargets.filter((target) => target.probeAccess === 'missing').length;
+    if (missing > 0) {
+      console.warn(`watchdog: probe access token not set flagged=${missing}`);
+    }
+    const results = await runPool({
+      items: externalTargets,
       limit: EXTERNAL_PROBE_CONCURRENCY,
       task: (target) => probeWithRetry({ target, env, now }),
-    }),
-  }));
+    });
+    return { outcome, results };
+  });
   const [stateRead, hardcodedResults, external] = await Promise.all([statePromise, hardcodedPromise, externalPromise]);
   const results = [...hardcodedResults, ...external.results];
 

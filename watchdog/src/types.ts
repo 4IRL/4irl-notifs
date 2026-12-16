@@ -138,6 +138,12 @@ export interface Target {
   url: string;
   /** Whether the Cloudflare Access service-token headers are sent to this target. */
   access: boolean;
+  /**
+   * External targets only, independent of `access`: `send` means the dedicated probe Access token is
+   * sent (fresh server-flagged target, pair configured); `missing` means it was flagged but the pair
+   * is not configured (probe runs unauthenticated, failures say so).
+   */
+  probeAccess?: 'send' | 'missing';
   /** The secret sent to this target as `X-Health-Token`; absent means no token is sent. */
   tokenSecret?: HealthTokenSecret;
   /** `<app_id>/<name>` of an external target, shown in DOWN/RECOVERED lines; absent for hardcoded targets. */

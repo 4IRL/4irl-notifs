@@ -306,16 +306,24 @@ async function readBoundedText(response: Response): Promise<string> {
 }
 
 /**
- * A target built from one operator-chosen probe check: unauthenticated (no Access headers, no health
- * token), its own timeout capped at `PROBE_TIMEOUT_MS`, and judged by `expected_statuses` and `body_match`.
+ * A target built from one operator-chosen probe check: unauthenticated (no notifs-watchdog Access
+ * headers, no health token) unless flagged (`probeAccess`, which selects the dedicated Access token),
+ * its own timeout capped at `PROBE_TIMEOUT_MS`, and judged by `expected_statuses` and `body_match`.
  */
-export function externalTarget(spec: ExternalProbeSpec): Target {
+export function externalTarget({
+  spec,
+  probeAccess,
+}: {
+  spec: ExternalProbeSpec;
+  probeAccess?: 'send' | 'missing';
+}): Target {
   const { expected_statuses: expected, body_match: bodyMatch } = spec;
   return {
     id: spec.id,
     label: spec.label,
     url: spec.url,
     access: false,
+    ...(probeAccess === undefined ? {} : { probeAccess }),
     timeoutMs: Math.min(spec.timeout_seconds * 1000, PROBE_TIMEOUT_MS),
     allowedRedirects: expected.filter((status) => status >= STATUS_REDIRECT_MIN && status <= STATUS_REDIRECT_MAX),
     evaluate: async ({ response }) => {

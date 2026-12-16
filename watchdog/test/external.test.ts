@@ -4,6 +4,7 @@ import {
   EXTERNAL_TARGETS_KEY,
   fetchExternalTargets,
   parseExternalTargets,
+  probeAccessFor,
   readExternalCache,
   resolveExternalTargets,
   TARGETS_FETCH_TIMEOUT_MS,
@@ -16,6 +17,8 @@ import {
   ACCESS_ID,
   ACCESS_SECRET,
   MORNING,
+  PROBE_ACCESS_ID,
+  PROBE_ACCESS_SECRET,
   REPORT_TOKEN,
   buildEnv,
   externalTarget,
@@ -541,5 +544,44 @@ describe('send_access_token flag', () => {
     const { kv, run } = resolveFresh({ body: goldenTargets });
     await run();
     expect(callsFor({ mock: kv.put, key: EXTERNAL_TARGETS_KEY })).toHaveLength(0);
+  });
+});
+
+describe('probeAccessFor', () => {
+  const flagged = (override: Partial<ReturnType<typeof externalTarget>> = {}) =>
+    externalTarget({ sendAccessToken: true, ...override });
+  const pairEnv = () => buildEnv({
+    kv: spyKv().kv,
+    CF_ACCESS_PROBE_CLIENT_ID: PROBE_ACCESS_ID,
+    CF_ACCESS_PROBE_CLIENT_SECRET: PROBE_ACCESS_SECRET,
+  });
+
+  it.each(['cache', 'none'] as const)('returns undefined for a %s source even with the pair set', (source) => {
+    expect(probeAccessFor({ spec: flagged(), source, env: pairEnv() })).toBeUndefined();
+  });
+
+  it.each([
+    ['http', 'http://app.example.com/health'],
+    ['IP literal', 'https://10.0.0.1/health'],
+    ['backslash', 'https://app.example.com\\evil.test/health'],
+  ])('returns undefined for a flagged %s URL built past the parser', (_name, url) => {
+    expect(probeAccessFor({ spec: flagged({ url }), source: 'fresh', env: pairEnv() })).toBeUndefined();
+  });
+
+  it('returns send for a fresh flagged valid target with both secrets', () => {
+    expect(probeAccessFor({ spec: flagged(), source: 'fresh', env: pairEnv() })).toBe('send');
+  });
+
+  it.each([
+    ['only the id', { CF_ACCESS_PROBE_CLIENT_ID: PROBE_ACCESS_ID }],
+    ['only the secret', { CF_ACCESS_PROBE_CLIENT_SECRET: PROBE_ACCESS_SECRET }],
+    ['neither', {}],
+  ])('returns missing when the pair has %s', (_name, overrides) => {
+    const workerEnv = buildEnv({ kv: spyKv().kv, ...overrides });
+    expect(probeAccessFor({ spec: flagged(), source: 'fresh', env: workerEnv })).toBe('missing');
+  });
+
+  it('returns undefined for an unflagged spec', () => {
+    expect(probeAccessFor({ spec: externalTarget(), source: 'fresh', env: pairEnv() })).toBeUndefined();
   });
 });

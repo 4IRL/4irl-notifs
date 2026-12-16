@@ -26,6 +26,26 @@ function asRecord(value: unknown): Record<string, unknown> | null {
 }
 
 /**
+ * Decides whether a target gets the dedicated Access token: only a spec from a fresh list whose
+ * server flag was exactly true and whose URL passes `validProbeUrl`. `send` when the pair is
+ * configured, `missing` when it is not; otherwise undefined.
+ */
+export function probeAccessFor({
+  spec,
+  source,
+  env,
+}: {
+  spec: ExternalProbeSpec;
+  source: ExternalTargetsOutcome['source'];
+  env: Env;
+}): 'send' | 'missing' | undefined {
+  if (source !== 'fresh' || spec.sendAccessToken !== true || !validProbeUrl(spec.url)) {
+    return undefined;
+  }
+  return env.CF_ACCESS_PROBE_CLIENT_ID && env.CF_ACCESS_PROBE_CLIENT_SECRET ? 'send' : 'missing';
+}
+
+/**
  * Mirrors delivery-api `validProbeURL`: https only, no userinfo/fragment, no backslash or ASCII control
  * character (U+0000-U+001F, U+007F; `URL` would silently rewrite or strip them, a parser differential
  * with Go), no localhost or IP-literal host. A space is not rejected, same as Go.

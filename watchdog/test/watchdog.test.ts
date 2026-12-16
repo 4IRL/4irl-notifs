@@ -3,8 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MockInstance } from 'vitest';
 import { DISCORD_CONTENT_LIMIT, formatDuration, truncateContent } from '../src/format';
 import { buildReport } from '../src/report';
+import { probeTarget } from '../src/probe';
 import { externalTarget } from '../src/targets';
-import type { ProbeResult } from '../src/types';
+import type { ProbeResult, Target } from '../src/types';
 import {
   ACCESS_ID,
   ACCESS_SECRET,
@@ -13,6 +14,8 @@ import {
   MINUTE,
   MORNING,
   NTFY_URL,
+  PROBE_ACCESS_ID,
+  PROBE_ACCESS_SECRET,
   PROVISIONING_URL,
   REPORT_URL,
   URLS4IRL_URL,
@@ -1486,7 +1489,7 @@ describe('external targets', () => {
           },
         }),
       );
-    const target = externalTarget(externalSpec({ body_match: 'NEEDLE' }));
+    const target = externalTarget({ spec: externalSpec({ body_match: 'NEEDLE' }) });
     const verdictOf = async (response: Response) => (await target.evaluate({ response, now: MORNING })).ok;
     expect(await verdictOf(chunked('a'.repeat(60 * 1024), 'b'.repeat(10 * 1024) + 'NEEDLE'))).toBe(false);
     expect(await verdictOf(chunked('a'.repeat(64 * 1024 - 3) + 'NEEDLE'))).toBe(false);
@@ -1507,16 +1510,16 @@ describe('external targets', () => {
         }),
         { status },
       );
-    const mismatch = externalTarget(externalSpec());
+    const mismatch = externalTarget({ spec: externalSpec() });
     await mismatch.evaluate({ response: tracked(500), now: MORNING });
     await mismatch.evaluate({ response: tracked(200), now: MORNING });
-    await externalTarget(externalSpec({ body_match: 'never' })).evaluate({ response: tracked(200), now: MORNING });
+    await externalTarget({ spec: externalSpec({ body_match: 'never' }) }).evaluate({ response: tracked(200), now: MORNING });
     expect(cancels).toBe(3);
   });
 
   it('caps an external timeout at 10 s', () => {
-    expect(externalTarget(externalSpec({ timeout_seconds: 30 })).timeoutMs).toBe(10_000);
-    expect(externalTarget(externalSpec({ timeout_seconds: 5 })).timeoutMs).toBe(5_000);
+    expect(externalTarget({ spec: externalSpec({ timeout_seconds: 30 }) }).timeoutMs).toBe(10_000);
+    expect(externalTarget({ spec: externalSpec({ timeout_seconds: 5 }) }).timeoutMs).toBe(5_000);
   });
 
   it('probes at most 4 external targets at once and arms each timeout at dispatch', async () => {
@@ -1714,6 +1717,348 @@ describe('external targets', () => {
     }
     expect(new TextEncoder().encode(body).length).toBeLessThan(16 * 1024);
     expect(body).not.toContain('a'.repeat(63) + '/');
+  });
+});
+
+describe('probeTarget with both Access markers', () => {
+  it('never sends the dedicated pair to an access:true target', async () => {
+    const target: Target = {
+      id: 'both',
+      url: 'https://api.example.com/health',
+      access: true,
+      probeAccess: 'send',
+      evaluate: async (): Promise<ProbeResult['verdict']> => ({ ok: true, detail: null }),
+    };
+    const stub = stubFetch({ ...healthyRoutes(MORNING), external: { [target.url]: () => new Response('ok') } });
+    const kv = spyKv();
+    const workerEnv = buildEnv({
+      kv: kv.kv,
+      CF_ACCESS_PROBE_CLIENT_ID: PROBE_ACCESS_ID,
+      CF_ACCESS_PROBE_CLIENT_SECRET: PROBE_ACCESS_SECRET,
+    });
+    await probeTarget({ target, env: workerEnv, now: MORNING });
+    const headers = new Headers(stub.callsTo(target.url)[0]!.init.headers);
+    expect(headers.get('CF-Access-Client-Id')).toBe(ACCESS_ID);
+    expect(headers.get('CF-Access-Client-Secret')).toBe(ACCESS_SECRET);
+  });
+});
+
+describe('dedicated Access token', () => {
+  const EXT_URL = 'https://api.example.com/health';
+  const OTHER_URL = 'https://other.example.com/health';
+  const PAIR = { CF_ACCESS_PROBE_CLIENT_ID: PROBE_ACCESS_ID, CF_ACCESS_PROBE_CLIENT_SECRET: PROBE_ACCESS_SECRET };
+  const okRoute: Routes['ntfy'] = () => new Response('ok');
+
+  /** Wire form of a spec as the targets route returns it; `flag` is the raw `send_access_token` value. */
+  function wire(spec: ReturnType<typeof externalSpec>, flag?: unknown): Record<string, unknown> {
+    return flag === undefined ? { ...spec } : { ...spec, send_access_token: flag };
+  }
+
+  function routesFor({
+    list,
+    routes,
+    targets,
+  }: {
+    list: Array<Record<string, unknown>>;
+    routes: Record<string, Routes['ntfy']>;
+    targets?: Routes['targets'];
+  }): Routes {
+    return { ...healthyRoutes(MORNING), targets: targets ?? (() => Response.json({ targets: list })), external: routes };
+  }
+
+  async function runWith({
+    at = MORNING,
+    routes,
+    overrides = {},
+  }: {
+    at?: number;
+    routes: Routes;
+    overrides?: Partial<Parameters<typeof buildEnv>[0]>;
+  }) {
+    const stub = stubFetch(routes);
+    const kv = spyKv();
+    await runScheduled({ at, workerEnv: buildEnv({ kv: kv.kv, ...overrides }) });
+    return { stub, kv };
+  }
+
+  function probeHeaders(call: { init: RequestInit }): { id: string | null; secret: string | null } {
+    const headers = new Headers(call.init.headers);
+    return { id: headers.get('CF-Access-Client-Id'), secret: headers.get('CF-Access-Client-Secret') };
+  }
+
+  function downDetail(stub: ReturnType<typeof stubFetch>): string {
+    return String(stub.reportPosts()[0]!.targets.find((target) => target.id === 'probe-1')?.detail);
+  }
+
+  it('sends the dedicated pair to a fresh flagged target on every attempt, never the notifs-watchdog pair, and nothing to an unflagged one', async () => {
+    const { stub } = await runWith({
+      routes: routesFor({
+        list: [wire(externalSpec(), true), wire(externalSpec({ id: 'probe-2', url: OTHER_URL }))],
+        routes: { [EXT_URL]: () => new Response('boom', { status: 500 }), [OTHER_URL]: okRoute },
+      }),
+      overrides: PAIR,
+    });
+    const flaggedCalls = stub.callsTo(EXT_URL);
+    expect(flaggedCalls).toHaveLength(2);
+    for (const call of flaggedCalls) {
+      expect(probeHeaders(call)).toEqual({ id: PROBE_ACCESS_ID, secret: PROBE_ACCESS_SECRET });
+    }
+    expect(probeHeaders(stub.callsTo(OTHER_URL)[0]!)).toEqual({ id: null, secret: null });
+  });
+
+  it('sends the token only to its own URL on a 302 and does not follow the Location', async () => {
+    const { stub } = await runWith({
+      routes: routesFor({
+        list: [wire(externalSpec(), true)],
+        routes: {
+          [EXT_URL]: () => new Response(null, { status: 302, headers: { Location: 'https://login.example.com/' } }),
+        },
+      }),
+      overrides: PAIR,
+    });
+    expect(stub.callsTo(EXT_URL)).toHaveLength(2);
+    for (const call of stub.callsTo(EXT_URL)) {
+      expect(call.init.redirect).toBe('manual');
+      expect(probeHeaders(call)).toEqual({ id: PROBE_ACCESS_ID, secret: PROBE_ACCESS_SECRET });
+    }
+    expect(stub.calls.filter((call) => call.url.startsWith('https://login.example.com'))).toHaveLength(0);
+  });
+
+  it.each([
+    ['unset', {}],
+    ['half set', { CF_ACCESS_PROBE_CLIENT_ID: PROBE_ACCESS_ID }],
+  ])('sends no Access headers to a flagged target when the pair is %s', async (_name, overrides) => {
+    const { stub } = await runWith({
+      routes: routesFor({ list: [wire(externalSpec(), true)], routes: { [EXT_URL]: okRoute } }),
+      overrides,
+    });
+    expect(probeHeaders(stub.callsTo(EXT_URL)[0]!)).toEqual({ id: null, secret: null });
+  });
+
+  it('sends nothing from the cache: the first run is fresh, the second has a failing list route', async () => {
+    const first = await runWith({
+      routes: routesFor({ list: [wire(externalSpec(), true)], routes: { [EXT_URL]: okRoute } }),
+      overrides: PAIR,
+    });
+    expect(probeHeaders(first.stub.callsTo(EXT_URL)[0]!).id).toBe(PROBE_ACCESS_ID);
+    const second = await runWith({
+      at: MORNING + 5 * MINUTE,
+      routes: routesFor({
+        list: [],
+        routes: { [EXT_URL]: okRoute },
+        targets: () => new Response('bad gateway', { status: 502 }),
+      }),
+      overrides: PAIR,
+    });
+    expect(second.stub.callsTo(EXT_URL)).toHaveLength(1);
+    expect(probeHeaders(second.stub.callsTo(EXT_URL)[0]!)).toEqual({ id: null, secret: null });
+  });
+
+  it.each([
+    [401, 401],
+    [302, 302],
+  ])('passes a flagged target that expects %i with no decoration', async (status, expected) => {
+    const { stub } = await runWith({
+      routes: routesFor({
+        list: [wire(externalSpec({ expected_statuses: [expected] }), true)],
+        routes: { [EXT_URL]: () => new Response(null, { status }) },
+      }),
+      overrides: PAIR,
+    });
+    expect(stub.discordPosts()).toHaveLength(0);
+    expect(stub.callsTo(EXT_URL)).toHaveLength(1);
+  });
+
+  it('prefixes a status failure and a body mismatch with "Access token not set" and warns once per run', async () => {
+    const status = await runWith({
+      routes: routesFor({ list: [wire(externalSpec(), true)], routes: { [EXT_URL]: () => new Response('x', { status: 500 }) } }),
+    });
+    expect(downDetail(status.stub)).toBe('Access token not set (unexpected status (HTTP 500))');
+    expect(warnLines().filter((line) => line === 'watchdog: probe access token not set flagged=1')).toHaveLength(1);
+    await env.WATCHDOG_STATE.delete('state');
+    const mismatch = await runWith({
+      routes: routesFor({
+        list: [wire(externalSpec({ body_match: 'NEEDLE' }), true)],
+        routes: { [EXT_URL]: () => new Response('haystack') },
+      }),
+    });
+    expect(downDetail(mismatch.stub)).toBe('Access token not set (expected text not found)');
+  });
+
+  it('prefixes a timeout with "Access token not set"', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const stub = stubFetch(
+      routesFor({
+        list: [wire(externalSpec({ timeout_seconds: 5 }), true)],
+        routes: {
+          [EXT_URL]: ({ init }) =>
+            new Promise<Response>((_resolve, reject) => {
+              init.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+            }),
+        },
+      }),
+    );
+    const kv = spyKv();
+    const pending = runScheduled({ at: MORNING, workerEnv: buildEnv({ kv: kv.kv }) });
+    await vi.advanceTimersByTimeAsync(5_000);
+    await vi.advanceTimersByTimeAsync(5_100);
+    await pending;
+    expect(downDetail(stub)).toBe('Access token not set (timeout after 5 s)');
+  });
+
+  it('warns once per run with the flagged count, not once per target', async () => {
+    await runWith({
+      routes: routesFor({
+        list: [wire(externalSpec(), true), wire(externalSpec({ id: 'probe-2', url: OTHER_URL }), true)],
+        routes: { [EXT_URL]: okRoute, [OTHER_URL]: okRoute },
+      }),
+    });
+    expect(warnLines().filter((line) => line.includes('probe access token not set'))).toEqual([
+      'watchdog: probe access token not set flagged=2',
+    ]);
+  });
+
+  it('does not warn when the pair is set', async () => {
+    await runWith({
+      routes: routesFor({ list: [wire(externalSpec(), true)], routes: { [EXT_URL]: okRoute } }),
+      overrides: PAIR,
+    });
+    expect(warnLines().filter((line) => line.includes('probe access token not set'))).toHaveLength(0);
+  });
+
+  it('does not warn when only unflagged targets exist and the pair is unset', async () => {
+    await runWith({
+      routes: routesFor({ list: [wire(externalSpec({ id: 'probe-2', url: OTHER_URL }))], routes: { [OTHER_URL]: okRoute } }),
+    });
+    expect(warnLines().filter((line) => line.includes('probe access token not set'))).toHaveLength(0);
+  });
+
+  it('does not warn for a flagged target that is cache-sourced and the pair is unset', async () => {
+    await runWith({
+      routes: routesFor({ list: [wire(externalSpec(), true)], routes: { [EXT_URL]: okRoute } }),
+      overrides: PAIR,
+    });
+    const cached = await runWith({
+      at: MORNING + 5 * MINUTE,
+      routes: routesFor({
+        list: [],
+        routes: { [EXT_URL]: okRoute },
+        targets: () => new Response('no', { status: 502 }),
+      }),
+    });
+    expect(cached.stub.callsTo(EXT_URL)).toHaveLength(1);
+    expect(warnLines().filter((line) => line.includes('probe access token not set'))).toHaveLength(0);
+  });
+
+  it.each([401, 403, 302])('says "Access token not set" without a rejected hint on a %i when the pair is unset', async (status) => {
+    const { stub } = await runWith({
+      routes: routesFor({
+        list: [wire(externalSpec(), true), wire(externalSpec({ id: 'probe-2', url: OTHER_URL }))],
+        routes: { [EXT_URL]: () => new Response(null, { status }), [OTHER_URL]: () => new Response(null, { status }) },
+      }),
+    });
+    const detail = (id: string) => String(stub.reportPosts()[0]!.targets.find((target) => target.id === id)?.detail);
+    const label = status === 302 ? 'unexpected redirect' : 'unexpected status';
+    expect(detail('probe-1')).toBe(`Access token not set (${label} (HTTP ${status}))`);
+    expect(detail('probe-2')).toBe(`${label} (HTTP ${status})`);
+  });
+
+  it.each([
+    [401, 'unexpected status (HTTP 401); Access token rejected'],
+    [403, 'unexpected status (HTTP 403); Access token rejected'],
+    [302, 'unexpected redirect (HTTP 302); Access token rejected'],
+  ])('adds the rejected hint on a %i when the token was sent', async (status, expected) => {
+    const { stub } = await runWith({
+      routes: routesFor({
+        list: [wire(externalSpec(), true)],
+        routes: { [EXT_URL]: () => new Response(null, { status }) },
+      }),
+      overrides: PAIR,
+    });
+    expect(downDetail(stub)).toBe(expected);
+  });
+
+  it('adds no rejected hint on a 500 or a network failure', async () => {
+    const five = await runWith({
+      routes: routesFor({ list: [wire(externalSpec(), true)], routes: { [EXT_URL]: () => new Response('x', { status: 500 }) } }),
+      overrides: PAIR,
+    });
+    expect(downDetail(five.stub)).toBe('unexpected status (HTTP 500)');
+    await env.WATCHDOG_STATE.delete('state');
+    const network = await runWith({
+      routes: routesFor({
+        list: [wire(externalSpec(), true)],
+        routes: {
+          [EXT_URL]: () => {
+            throw new TypeError('connection refused');
+          },
+        },
+      }),
+      overrides: PAIR,
+    });
+    expect(downDetail(network.stub)).toBe('request failed (TypeError)');
+  });
+
+  it('adds no rejected hint on a timeout, even after a 401 status line arrived', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const stub = stubFetch(
+      routesFor({
+        list: [wire(externalSpec({ timeout_seconds: 5, expected_statuses: [401], body_match: 'NEEDLE' }), true)],
+        routes: {
+          [EXT_URL]: ({ init }) =>
+            new Response(
+              new ReadableStream({
+                start(controller) {
+                  init.signal?.addEventListener('abort', () => controller.error(new DOMException('aborted', 'AbortError')));
+                },
+              }),
+              { status: 401 },
+            ),
+        },
+      }),
+    );
+    const kv = spyKv();
+    const pending = runScheduled({ at: MORNING, workerEnv: buildEnv({ kv: kv.kv, ...PAIR }) });
+    await vi.advanceTimersByTimeAsync(5_000);
+    await vi.advanceTimersByTimeAsync(5_100);
+    await pending;
+    expect(downDetail(stub)).toBe('timeout after 5 s');
+  });
+
+  it.each([302, 401, 403])('adds no rejected hint on a body mismatch with an expected %i', async (status) => {
+    const { stub } = await runWith({
+      routes: routesFor({
+        list: [wire(externalSpec({ expected_statuses: [status], body_match: 'NEEDLE' }), true)],
+        routes: { [EXT_URL]: () => new Response('haystack', { status }) },
+      }),
+      overrides: PAIR,
+    });
+    expect(downDetail(stub)).toBe('expected text not found');
+  });
+
+  it('sends the dedicated headers while the stored external_targets KV string has no flag key', async () => {
+    const { stub } = await runWith({
+      routes: routesFor({ list: [wire(externalSpec(), true)], routes: { [EXT_URL]: okRoute } }),
+      overrides: PAIR,
+    });
+    expect(probeHeaders(stub.callsTo(EXT_URL)[0]!).id).toBe(PROBE_ACCESS_ID);
+    const stored = (await env.WATCHDOG_STATE.get('external_targets')) ?? '';
+    expect(stored.length).toBeGreaterThan(0);
+    expect(stored.includes('send_access_token')).toBe(false);
+    expect(stored.includes('sendAccessToken')).toBe(false);
+  });
+
+  it('never leaks the dedicated pair to logs, Discord posts or the report', async () => {
+    const { stub } = await runWith({
+      routes: routesFor({
+        list: [wire(externalSpec(), true)],
+        routes: { [EXT_URL]: () => new Response(null, { status: 403 }) },
+      }),
+      overrides: PAIR,
+    });
+    const everything = JSON.stringify(stub.discordPosts()) + JSON.stringify(stub.reportPosts()) + consoleOutput();
+    expect(everything.includes(PROBE_ACCESS_ID)).toBe(false);
+    expect(everything.includes(PROBE_ACCESS_SECRET)).toBe(false);
   });
 });
 
