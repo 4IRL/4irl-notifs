@@ -11,6 +11,10 @@ export const WEBHOOK_URL = 'https://discord.test/api/webhooks/123456/webhook-tok
 export const ACCESS_ID = 'access-id-123';
 export const ACCESS_SECRET = 'access-secret-456';
 
+/** The dedicated probe Access token pair; tests set it through `buildEnv` overrides (never defaulted). */
+export const PROBE_ACCESS_ID = 'probe-access-id-321';
+export const PROBE_ACCESS_SECRET = 'probe-access-secret-654';
+
 export const DELIVERY_URL = 'https://notifs-delivery.4irl.app/readyz';
 export const PROVISIONING_URL = 'https://notifs-delivery.4irl.app/healthz/provisioning';
 export const NTFY_URL = 'https://notifs.4irl.app/v1/health';

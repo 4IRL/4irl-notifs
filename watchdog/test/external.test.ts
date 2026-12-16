@@ -4,16 +4,21 @@ import {
   EXTERNAL_TARGETS_KEY,
   fetchExternalTargets,
   parseExternalTargets,
+  probeAccessFor,
   readExternalCache,
   resolveExternalTargets,
   TARGETS_FETCH_TIMEOUT_MS,
   writeExternalCache,
 } from '../src/external';
 import { HARDCODED_TARGETS, MAX_EXTERNAL_TARGETS, TARGETS_URL } from '../src/targets';
+import goldenTargets from './fixtures/watchdog-targets.golden.json';
+import noFlagTargets from './fixtures/watchdog-targets-no-flag.json';
 import {
   ACCESS_ID,
   ACCESS_SECRET,
   MORNING,
+  PROBE_ACCESS_ID,
+  PROBE_ACCESS_SECRET,
   REPORT_TOKEN,
   buildEnv,
   externalTarget,
@@ -445,5 +450,139 @@ describe('external targets resolution', () => {
     expect(lines).toHaveLength(1);
     expect(lines[0]).toMatch(/^watchdog: external_targets source=fresh count=1 dropped=0 http=200 duration_ms=\d+$/);
     expect(lines[0]).not.toContain('https://');
+  });
+});
+
+describe('send_access_token flag', () => {
+  beforeEach(async () => {
+    await env.WATCHDOG_STATE.delete(EXTERNAL_TARGETS_KEY);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  function resolveFresh({ body, kv = spyKv() }: { body: unknown; kv?: ReturnType<typeof spyKv> }) {
+    const routes = { ...healthyRoutes(MORNING), targets: () => Response.json(body) };
+    stubFetch(routes);
+    return { kv, run: () => resolveExternalTargets({ env: buildEnv({ kv: kv.kv }), kv: kv.kv }) };
+  }
+
+  it('parses the golden payload with the flag on probe-7 only', () => {
+    const parsed = validParsed(goldenTargets.targets);
+    expect(parsed.targets.map((target) => target.id)).toEqual(['probe-7', 'probe-9']);
+    expect(parsed.targets[0]?.sendAccessToken).toBe(true);
+    expect('sendAccessToken' in (parsed.targets[1] ?? {})).toBe(false);
+  });
+
+  it('parses the no-flag fixture with both targets unflagged', () => {
+    const parsed = validParsed(noFlagTargets.targets);
+    expect(parsed.targets).toHaveLength(2);
+    expect(parsed.targets.every((target) => !('sendAccessToken' in target))).toBe(true);
+  });
+
+  it.each([
+    ['null', null],
+    ['string true', 'true'],
+    ['number 1', 1],
+    ['object', {}],
+    ['false', false],
+  ])('treats a %s flag as unflagged without dropping the entry', (_name, value) => {
+    const parsed = validParsed([entry({ send_access_token: value })]);
+    expect(parsed.targets).toHaveLength(1);
+    expect(parsed.dropped).toBe(0);
+    expect('sendAccessToken' in (parsed.targets[0] ?? {})).toBe(false);
+  });
+
+  it.each([
+    ['backslash', 'https://app.example.com/he\\alth'],
+    ['tab', 'https://app.example.com/he\talth'],
+    ['LF', 'https://app.example.com/he\nalth'],
+    ['CR', 'https://app.example.com/he\ralth'],
+    ['NUL', 'https://app.example.com/he\u0000alth'],
+    ['DEL', 'https://app.example.com/he\u007falth'],
+    ['@ in authority', 'https://app.example.com@evil.example.com/health'],
+  ])('drops a URL with a %s', (_name, url) => {
+    const parsed = validParsed([externalTarget({ url })]);
+    expect(parsed.targets).toHaveLength(0);
+    expect(parsed.dropped).toBe(1);
+  });
+
+  it('does not reject a space', () => {
+    expect(validParsed([externalTarget({ url: 'https://app.example.com/a b' })]).targets).toHaveLength(1);
+  });
+
+  it('ignores the flag in a cached entry', async () => {
+    await seedCache([entry({ send_access_token: true, sendAccessToken: true })]);
+    const cached = await readExternalCache(env.WATCHDOG_STATE);
+    expect(cached).toEqual([externalTarget()]);
+    expect('sendAccessToken' in (cached?.[0] ?? {})).toBe(false);
+  });
+
+  it('ignores the flag in a cached entry on the fetch-failure fallback', async () => {
+    await seedCache([entry({ send_access_token: true, sendAccessToken: true })]);
+    stubFetch({ ...healthyRoutes(MORNING), targets: () => new Response('boom', { status: 500 }) });
+    const kv = spyKv();
+    const outcome = await resolveExternalTargets({ env: buildEnv({ kv: kv.kv }), kv: kv.kv });
+    expect(outcome.source).toBe('cache');
+    expect('sendAccessToken' in (outcome.targets[0] ?? {})).toBe(false);
+  });
+
+  it('keeps the flag out of the stored cache string', async () => {
+    const { run } = resolveFresh({ body: goldenTargets });
+    const outcome = await run();
+    expect(outcome.targets[0]?.sendAccessToken).toBe(true);
+    const stored = (await env.WATCHDOG_STATE.get(EXTERNAL_TARGETS_KEY)) ?? '';
+    expect(stored.length).toBeGreaterThan(0);
+    expect(stored.includes('send_access_token')).toBe(false);
+    expect(stored.includes('sendAccessToken')).toBe(false);
+  });
+
+  it('writes nothing when a fresh response differs from the cache only by the flag', async () => {
+    await seedCache(noFlagTargets.targets);
+    const { kv, run } = resolveFresh({ body: goldenTargets });
+    await run();
+    expect(callsFor({ mock: kv.put, key: EXTERNAL_TARGETS_KEY })).toHaveLength(0);
+  });
+});
+
+describe('probeAccessFor', () => {
+  const flagged = (override: Partial<ReturnType<typeof externalTarget>> = {}) =>
+    externalTarget({ sendAccessToken: true, ...override });
+  const pairEnv = () =>
+    buildEnv({
+      kv: spyKv().kv,
+      CF_ACCESS_PROBE_CLIENT_ID: PROBE_ACCESS_ID,
+      CF_ACCESS_PROBE_CLIENT_SECRET: PROBE_ACCESS_SECRET,
+    });
+
+  it.each(['cache', 'none'] as const)('returns undefined for a %s source even with the pair set', (source) => {
+    expect(probeAccessFor({ spec: flagged(), source, env: pairEnv() })).toBeUndefined();
+  });
+
+  it.each([
+    ['http', 'http://app.example.com/health'],
+    ['IP literal', 'https://10.0.0.1/health'],
+    ['backslash', 'https://app.example.com\\evil.test/health'],
+  ])('returns undefined for a flagged %s URL built past the parser', (_name, url) => {
+    expect(probeAccessFor({ spec: flagged({ url }), source: 'fresh', env: pairEnv() })).toBeUndefined();
+  });
+
+  it('returns send for a fresh flagged valid target with both secrets', () => {
+    expect(probeAccessFor({ spec: flagged(), source: 'fresh', env: pairEnv() })).toBe('send');
+  });
+
+  it.each([
+    ['only the id', { CF_ACCESS_PROBE_CLIENT_ID: PROBE_ACCESS_ID }],
+    ['only the secret', { CF_ACCESS_PROBE_CLIENT_SECRET: PROBE_ACCESS_SECRET }],
+    ['neither', {}],
+  ])('returns missing when the pair has %s', (_name, overrides) => {
+    const workerEnv = buildEnv({ kv: spyKv().kv, ...overrides });
+    expect(probeAccessFor({ spec: flagged(), source: 'fresh', env: workerEnv })).toBe('missing');
+  });
+
+  it('returns undefined for an unflagged spec', () => {
+    expect(probeAccessFor({ spec: externalTarget(), source: 'fresh', env: pairEnv() })).toBeUndefined();
   });
 });

@@ -20,15 +20,33 @@ export function setAccessHeaders({ headers, env }: { headers: Headers; env: Env 
   }
 }
 
+/** True when both credentials of the dedicated probe Access token are configured (narrows both to `string`). */
+export function hasProbeAccessPair(
+  env: Env,
+): env is Env & { CF_ACCESS_PROBE_CLIENT_ID: string; CF_ACCESS_PROBE_CLIENT_SECRET: string } {
+  return Boolean(env.CF_ACCESS_PROBE_CLIENT_ID && env.CF_ACCESS_PROBE_CLIENT_SECRET);
+}
+
+/** Sets the dedicated probe Access token headers on `headers` when both of its credentials are configured. */
+export function setProbeAccessHeaders({ headers, env }: { headers: Headers; env: Env }): void {
+  if (hasProbeAccessPair(env)) {
+    headers.set('CF-Access-Client-Id', env.CF_ACCESS_PROBE_CLIENT_ID);
+    headers.set('CF-Access-Client-Secret', env.CF_ACCESS_PROBE_CLIENT_SECRET);
+  }
+}
+
 /**
- * Cloudflare Access service-token headers (only for targets with `access: true`) and the
- * `X-Health-Token` from the target's own `tokenSecret` (only for targets that name one). Neither is
- * ever logged.
+ * Cloudflare Access service-token headers (the notifs-watchdog pair only for targets with
+ * `access: true`; the dedicated probe pair only for `probeAccess: 'send'` targets with `access: false`)
+ * and the `X-Health-Token` from the target's own `tokenSecret` (only for targets that name one). None
+ * is ever logged.
  */
 function buildHeaders({ target, env }: { target: Target; env: Env }): Headers {
   const headers = new Headers();
   if (target.access) {
     setAccessHeaders({ headers, env });
+  } else if (target.probeAccess === 'send') {
+    setProbeAccessHeaders({ headers, env });
   }
   const healthToken = target.tokenSecret === undefined ? undefined : env[target.tokenSecret];
   if (healthToken) {
@@ -56,6 +74,39 @@ function classifyStatus({ target, status }: { target: Target; status: number }):
   return null;
 }
 
+function isRejectableStatus(status: number): boolean {
+  return (
+    status === STATUS_UNAUTHORIZED ||
+    status === STATUS_FORBIDDEN ||
+    (status >= STATUS_REDIRECT_MIN && status <= STATUS_REDIRECT_MAX)
+  );
+}
+
+/** Adds the Access token explanation to the detail of a failed flagged-target verdict; never changes `ok`. */
+function decorateVerdict({
+  target,
+  verdict,
+  httpStatus,
+  statusDecided,
+}: {
+  target: Target;
+  verdict: ProbeVerdict;
+  httpStatus: number | null;
+  statusDecided: boolean;
+}): ProbeVerdict {
+  if (verdict.ok || target.probeAccess === undefined) {
+    return verdict;
+  }
+  const original = verdict.detail ?? 'probe failed';
+  if (target.probeAccess === 'missing') {
+    return { ...verdict, detail: `Access token not set (${original})` };
+  }
+  if (statusDecided && httpStatus !== null && isRejectableStatus(httpStatus)) {
+    return { ...verdict, detail: `${original}; Access token rejected` };
+  }
+  return verdict;
+}
+
 /** Releases an unread response body; never throws. */
 export async function discardBody(response: Response): Promise<void> {
   try {
@@ -69,6 +120,9 @@ export async function discardBody(response: Response): Promise<void> {
  * Probes one target. Never throws: a network error, a timeout or a malformed body becomes a down
  * verdict. The timeout covers the response body read as well as the request itself, and
  * `redirect: "manual"` keeps an Access login redirect from being followed into a 200 login page.
+ * A failed verdict of a flagged target (`probeAccess`) gets its detail decorated: `Access token not set
+ * (...)` when the token is not configured, `...; Access token rejected` when it was sent and the failure
+ * was decided purely by a received 401, 403 or 3xx status. The verdict's `ok` never changes.
  */
 export async function probeTarget({
   target,
@@ -84,9 +138,9 @@ export async function probeTarget({
   const timeoutMs = target.timeoutMs ?? PROBE_TIMEOUT_MS;
   const timer = setTimeout(() => abort.abort(), timeoutMs);
   let httpStatus: number | null = null;
-  const finish = (verdict: ProbeVerdict): ProbeResult => ({
+  const finish = (rawVerdict: ProbeVerdict, statusDecided = false): ProbeResult => ({
     id: target.id,
-    verdict,
+    verdict: decorateVerdict({ target, verdict: rawVerdict, httpStatus, statusDecided }),
     httpStatus,
     durationMs: Date.now() - startedAt,
     ...(target.label === undefined ? {} : { label: target.label }),
@@ -102,7 +156,7 @@ export async function probeTarget({
     const decided = classifyStatus({ target, status: response.status });
     if (decided !== null) {
       await discardBody(response);
-      return finish(decided);
+      return finish(decided, true);
     }
     const verdict = await target.evaluate({ response, now });
     // A body read that was cut off by the timeout is swallowed by the evaluators' JSON parsing, so
@@ -110,7 +164,8 @@ export async function probeTarget({
     if (abort.signal.aborted) {
       return finish(timeoutVerdict(timeoutMs));
     }
-    const result = finish(verdict);
+    const statusDecided = verdict.detail === `unexpected status (HTTP ${response.status})`;
+    const result = finish(verdict, statusDecided);
     return {
       ...result,
       ...(verdict.held === undefined ? {} : { held: verdict.held }),

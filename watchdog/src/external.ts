@@ -1,4 +1,4 @@
-import { STATUS_OK, discardBody, setAccessHeaders } from './probe';
+import { STATUS_OK, discardBody, hasProbeAccessPair, setAccessHeaders } from './probe';
 import { MAX_EXTERNAL_TARGETS, TARGETS_URL } from './targets';
 import type { Env, ExternalProbeSpec, ExternalTargetsCache, ExternalTargetsOutcome, ParsedExternalTargets } from './types';
 
@@ -16,6 +16,8 @@ const MAX_BODY_MATCH_LENGTH = 256;
 const MIN_TIMEOUT_SECONDS = 1;
 const MAX_TIMEOUT_SECONDS = 8;
 const IPV4_PATTERN = /^\d{1,3}(\.\d{1,3}){3}$/;
+// eslint-disable-next-line no-control-regex
+const FORBIDDEN_URL_CHARS = /[\\\u0000-\u001f\u007f]/;
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -23,9 +25,36 @@ function asRecord(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
-/** Mirrors delivery-api `validProbeURL`: https only, no userinfo/fragment, no localhost or IP-literal host. */
+/**
+ * Decides whether a target gets the dedicated Access token: only a spec from a fresh list whose
+ * server flag was exactly true and whose URL passes `validProbeUrl`. `send` when the pair is
+ * configured, `missing` when it is not; otherwise undefined.
+ */
+export function probeAccessFor({
+  spec,
+  source,
+  env,
+}: {
+  spec: ExternalProbeSpec;
+  source: ExternalTargetsOutcome['source'];
+  env: Env;
+}): 'send' | 'missing' | undefined {
+  if (source !== 'fresh' || spec.sendAccessToken !== true || !validProbeUrl(spec.url)) {
+    return undefined;
+  }
+  return hasProbeAccessPair(env) ? 'send' : 'missing';
+}
+
+/**
+ * Mirrors delivery-api `validProbeURL`: https only, no userinfo/fragment, no backslash or ASCII control
+ * character (U+0000-U+001F, U+007F; `URL` would silently rewrite or strip them, a parser differential
+ * with Go), no localhost or IP-literal host. A space is not rejected, same as Go.
+ */
 function validProbeUrl(raw: unknown): raw is string {
   if (typeof raw !== 'string' || raw.length > MAX_URL_LENGTH || !raw.startsWith(HTTPS_PREFIX) || raw.includes('#')) {
+    return false;
+  }
+  if (FORBIDDEN_URL_CHARS.test(raw)) {
     return false;
   }
   // Go rejects empty userinfo (`https://@host/`) that `URL` normalizes away, so check the raw authority.
@@ -66,7 +95,7 @@ function validBodyMatch(value: unknown): value is string | null {
   return value === null || (typeof value === 'string' && value.length >= 1 && value.length <= MAX_BODY_MATCH_LENGTH);
 }
 
-function parseEntry(raw: unknown): ExternalProbeSpec | null {
+function parseEntry({ raw, readFlag }: { raw: unknown; readFlag: boolean }): ExternalProbeSpec | null {
   const entry = asRecord(raw);
   if (entry === null) {
     return null;
@@ -81,16 +110,36 @@ function parseEntry(raw: unknown): ExternalProbeSpec | null {
   if (!validProbeUrl(url) || !validStatuses(statuses) || !validBodyMatch(bodyMatch) || !validTimeout(timeout)) {
     return null;
   }
-  return { id, label, url, expected_statuses: [...statuses], body_match: bodyMatch, timeout_seconds: timeout };
+  const spec: ExternalProbeSpec = {
+    id,
+    label,
+    url,
+    expected_statuses: [...statuses],
+    body_match: bodyMatch,
+    timeout_seconds: timeout,
+  };
+  if (readFlag && entry.send_access_token === true) {
+    spec.sendAccessToken = true;
+  }
+  return spec;
 }
 
-/** Validates entries, dropping invalid and duplicate ones, then truncates to `MAX_EXTERNAL_TARGETS`. */
-function validateEntries(entries: unknown[]): { targets: ExternalProbeSpec[]; dropped: number } {
+/**
+ * Validates entries, dropping invalid and duplicate ones, then truncates to `MAX_EXTERNAL_TARGETS`.
+ * `readFlag` is true only for a fresh response; cached entries never carry the Access-token flag.
+ */
+function validateEntries({
+  entries,
+  readFlag,
+}: {
+  entries: unknown[];
+  readFlag: boolean;
+}): { targets: ExternalProbeSpec[]; dropped: number } {
   const seen = new Set<string>();
   const targets: ExternalProbeSpec[] = [];
   let dropped = 0;
   for (const raw of entries) {
-    const spec = parseEntry(raw);
+    const spec = parseEntry({ raw, readFlag });
     if (spec === null || seen.has(spec.id)) {
       dropped += 1;
       continue;
@@ -107,7 +156,7 @@ export function parseExternalTargets(json: unknown): ParsedExternalTargets {
   if (document === null || !Array.isArray(document.targets)) {
     return { valid: false };
   }
-  return { valid: true, ...validateEntries(document.targets) };
+  return { valid: true, ...validateEntries({ entries: document.targets, readFlag: true }) };
 }
 
 interface FetchedList {
@@ -161,7 +210,7 @@ function parseCache(raw: string | null): ExternalProbeSpec[] | null {
   try {
     const document = asRecord(JSON.parse(raw));
     if (document !== null && document.version === 1 && Array.isArray(document.targets)) {
-      targets = validateEntries(document.targets).targets;
+      targets = validateEntries({ entries: document.targets, readFlag: false }).targets;
     }
   } catch {
     targets = null;
@@ -179,7 +228,18 @@ export async function readExternalCache(kv: KVNamespace): Promise<ExternalProbeS
 }
 
 function serializeCache(targets: ExternalProbeSpec[]): string {
-  const cache: ExternalTargetsCache = { version: 1, targets };
+  // Explicit field map: the fresh-only `sendAccessToken` flag must never reach KV.
+  const cache: ExternalTargetsCache = {
+    version: 1,
+    targets: targets.map((spec) => ({
+      id: spec.id,
+      label: spec.label,
+      url: spec.url,
+      expected_statuses: spec.expected_statuses,
+      body_match: spec.body_match,
+      timeout_seconds: spec.timeout_seconds,
+    })),
+  };
   return JSON.stringify(cache);
 }
 

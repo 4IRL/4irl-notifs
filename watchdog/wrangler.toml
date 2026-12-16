@@ -32,5 +32,9 @@ id = "37cdc378df264387bf34b08d552a4c3c"
 #   CF_ACCESS_CLIENT_SECRET   Cloudflare Access service token secret
 #   HEALTH_TOKEN_URLS4IRL     urls4irl `/health/deep` token (same value as urls4irl's prod HEALTH_CHECK_TOKEN);
 #                             each deep-health app has its own HEALTH_TOKEN_<APP>
+#   CF_ACCESS_PROBE_CLIENT_ID / CF_ACCESS_PROBE_CLIENT_SECRET
+#                             dedicated Access service token sent only to outside probes flagged
+#                             send_access_token; a separate token from CF_ACCESS_CLIENT_ID/SECRET; set both
+#                             (`wrangler secret put`) before any Access host is registered
 #   WATCHDOG_REPORT_TOKEN     bearer token for delivery-api POST /v1/watchdog/report (same value as its
 #                             DELIVERY_WATCHDOG_REPORT_TOKEN); without it the run report is not pushed

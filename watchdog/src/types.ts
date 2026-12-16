@@ -8,6 +8,10 @@ export interface Env {
   HEALTH_TOKEN_URLS4IRL?: string;
   /** Bearer token for delivery-api `POST /v1/watchdog/report`; equal to its `DELIVERY_WATCHDOG_REPORT_TOKEN`. */
   WATCHDOG_REPORT_TOKEN?: string;
+  /** Dedicated Cloudflare Access service token id for outside-probed Access apps; never the notifs-watchdog pair. */
+  CF_ACCESS_PROBE_CLIENT_ID?: string;
+  /** Secret of the dedicated Access service token (see `CF_ACCESS_PROBE_CLIENT_ID`). */
+  CF_ACCESS_PROBE_CLIENT_SECRET?: string;
   /** Pause before the single retry of a failed probe, in ms. Unset, empty, invalid or above 60000 means 30000; tests set 0. */
   PROBE_RETRY_DELAY_MS?: string;
 }
@@ -134,6 +138,12 @@ export interface Target {
   url: string;
   /** Whether the Cloudflare Access service-token headers are sent to this target. */
   access: boolean;
+  /**
+   * External targets only, independent of `access`: `send` means the dedicated probe Access token is
+   * sent (fresh server-flagged target, pair configured); `missing` means it was flagged but the pair
+   * is not configured (probe runs unauthenticated, failures say so).
+   */
+  probeAccess?: 'send' | 'missing';
   /** The secret sent to this target as `X-Health-Token`; absent means no token is sent. */
   tokenSecret?: HealthTokenSecret;
   /** `<app_id>/<name>` of an external target, shown in DOWN/RECOVERED lines; absent for hardcoded targets. */
@@ -169,6 +179,8 @@ export interface ExternalProbeSpec {
   expected_statuses: number[];
   body_match: string | null;
   timeout_seconds: number;
+  /** Set only from a fresh targets response (wire `send_access_token === true`); never cached, never read from KV. */
+  sendAccessToken?: true;
 }
 
 /** The KV document stored under `external_targets`: the last good list. */
