@@ -2,8 +2,8 @@ import { env } from 'cloudflare:test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MockInstance } from 'vitest';
 import { DISCORD_CONTENT_LIMIT, formatDuration, truncateContent } from '../src/format';
-import { buildReport } from '../src/report';
 import { probeTarget } from '../src/probe';
+import { buildReport } from '../src/report';
 import { externalTarget } from '../src/targets';
 import type { ProbeResult, Target } from '../src/types';
 import {
@@ -1513,7 +1513,10 @@ describe('external targets', () => {
     const mismatch = externalTarget({ spec: externalSpec() });
     await mismatch.evaluate({ response: tracked(500), now: MORNING });
     await mismatch.evaluate({ response: tracked(200), now: MORNING });
-    await externalTarget({ spec: externalSpec({ body_match: 'never' }) }).evaluate({ response: tracked(200), now: MORNING });
+    await externalTarget({ spec: externalSpec({ body_match: 'never' }) }).evaluate({
+      response: tracked(200),
+      now: MORNING,
+    });
     expect(cancels).toBe(3);
   });
 
@@ -1854,6 +1857,21 @@ describe('dedicated Access token', () => {
     expect(probeHeaders(second.stub.callsTo(EXT_URL)[0]!)).toEqual({ id: null, secret: null });
   });
 
+  it('sends no Access headers on run two when the second fresh list omits the flag', async () => {
+    const first = await runWith({
+      routes: routesFor({ list: [wire(externalSpec(), true)], routes: { [EXT_URL]: okRoute } }),
+      overrides: PAIR,
+    });
+    expect(probeHeaders(first.stub.callsTo(EXT_URL)[0]!).id).toBe(PROBE_ACCESS_ID);
+    const second = await runWith({
+      at: MORNING + 5 * MINUTE,
+      routes: routesFor({ list: [wire(externalSpec())], routes: { [EXT_URL]: okRoute } }),
+      overrides: PAIR,
+    });
+    expect(second.stub.callsTo(EXT_URL)).toHaveLength(1);
+    expect(probeHeaders(second.stub.callsTo(EXT_URL)[0]!)).toEqual({ id: null, secret: null });
+  });
+
   it.each([
     [401, 401],
     [302, 302],
@@ -1963,6 +1981,8 @@ describe('dedicated Access token', () => {
     expect(detail('probe-2')).toBe(`${label} (HTTP ${status})`);
   });
 
+  // Coupled to the `unexpected status (HTTP N)` / `unexpected redirect (HTTP N)` detail wording the evaluator
+  // builds in targets.ts: probe.ts (statusDecided) string-matches it to decide whether to add the hint.
   it.each([
     [401, 'unexpected status (HTTP 401); Access token rejected'],
     [403, 'unexpected status (HTTP 403); Access token rejected'],

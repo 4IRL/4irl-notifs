@@ -550,11 +550,12 @@ describe('send_access_token flag', () => {
 describe('probeAccessFor', () => {
   const flagged = (override: Partial<ReturnType<typeof externalTarget>> = {}) =>
     externalTarget({ sendAccessToken: true, ...override });
-  const pairEnv = () => buildEnv({
-    kv: spyKv().kv,
-    CF_ACCESS_PROBE_CLIENT_ID: PROBE_ACCESS_ID,
-    CF_ACCESS_PROBE_CLIENT_SECRET: PROBE_ACCESS_SECRET,
-  });
+  const pairEnv = () =>
+    buildEnv({
+      kv: spyKv().kv,
+      CF_ACCESS_PROBE_CLIENT_ID: PROBE_ACCESS_ID,
+      CF_ACCESS_PROBE_CLIENT_SECRET: PROBE_ACCESS_SECRET,
+    });
 
   it.each(['cache', 'none'] as const)('returns undefined for a %s source even with the pair set', (source) => {
     expect(probeAccessFor({ spec: flagged(), source, env: pairEnv() })).toBeUndefined();
