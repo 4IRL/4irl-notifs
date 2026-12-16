@@ -8,6 +8,10 @@ export interface Env {
   HEALTH_TOKEN_URLS4IRL?: string;
   /** Bearer token for delivery-api `POST /v1/watchdog/report`; equal to its `DELIVERY_WATCHDOG_REPORT_TOKEN`. */
   WATCHDOG_REPORT_TOKEN?: string;
+  /** Dedicated Cloudflare Access service token id for outside-probed Access apps; never the notifs-watchdog pair. */
+  CF_ACCESS_PROBE_CLIENT_ID?: string;
+  /** Secret of the dedicated Access service token (see `CF_ACCESS_PROBE_CLIENT_ID`). */
+  CF_ACCESS_PROBE_CLIENT_SECRET?: string;
   /** Pause before the single retry of a failed probe, in ms. Unset, empty, invalid or above 60000 means 30000; tests set 0. */
   PROBE_RETRY_DELAY_MS?: string;
 }
@@ -169,6 +173,8 @@ export interface ExternalProbeSpec {
   expected_statuses: number[];
   body_match: string | null;
   timeout_seconds: number;
+  /** Set only from a fresh targets response (wire `send_access_token === true`); never cached, never read from KV. */
+  sendAccessToken?: true;
 }
 
 /** The KV document stored under `external_targets`: the last good list. */

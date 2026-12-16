@@ -1,0 +1,1 @@
+{"targets":[{"id":"probe-7","label":"app/site","url":"https://app.example.com/health","expected_statuses":[200],"body_match":null,"timeout_seconds":5},{"id":"probe-9","label":"app/other","url":"https://other.example.com/","expected_statuses":[200],"body_match":null,"timeout_seconds":5}]}
