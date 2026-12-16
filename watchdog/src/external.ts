@@ -1,4 +1,4 @@
-import { STATUS_OK, discardBody, setAccessHeaders } from './probe';
+import { STATUS_OK, discardBody, hasProbeAccessPair, setAccessHeaders } from './probe';
 import { MAX_EXTERNAL_TARGETS, TARGETS_URL } from './targets';
 import type { Env, ExternalProbeSpec, ExternalTargetsCache, ExternalTargetsOutcome, ParsedExternalTargets } from './types';
 
@@ -42,7 +42,7 @@ export function probeAccessFor({
   if (source !== 'fresh' || spec.sendAccessToken !== true || !validProbeUrl(spec.url)) {
     return undefined;
   }
-  return env.CF_ACCESS_PROBE_CLIENT_ID && env.CF_ACCESS_PROBE_CLIENT_SECRET ? 'send' : 'missing';
+  return hasProbeAccessPair(env) ? 'send' : 'missing';
 }
 
 /**

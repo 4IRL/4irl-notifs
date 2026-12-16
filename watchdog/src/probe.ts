@@ -20,9 +20,14 @@ export function setAccessHeaders({ headers, env }: { headers: Headers; env: Env 
   }
 }
 
+/** True when both credentials of the dedicated probe Access token are configured. */
+export function hasProbeAccessPair(env: Env): boolean {
+  return Boolean(env.CF_ACCESS_PROBE_CLIENT_ID && env.CF_ACCESS_PROBE_CLIENT_SECRET);
+}
+
 /** Sets the dedicated probe Access token headers on `headers` when both of its credentials are configured. */
 export function setProbeAccessHeaders({ headers, env }: { headers: Headers; env: Env }): void {
-  if (env.CF_ACCESS_PROBE_CLIENT_ID && env.CF_ACCESS_PROBE_CLIENT_SECRET) {
+  if (hasProbeAccessPair(env)) {
     headers.set('CF-Access-Client-Id', env.CF_ACCESS_PROBE_CLIENT_ID);
     headers.set('CF-Access-Client-Secret', env.CF_ACCESS_PROBE_CLIENT_SECRET);
   }
