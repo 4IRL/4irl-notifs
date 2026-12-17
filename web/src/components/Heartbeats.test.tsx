@@ -3073,3 +3073,308 @@ describe('Heartbeats refresh signal', () => {
     expect(screen.queryByText(strings.heartbeatsLoading)).toBeNull();
   });
 });
+
+describe('Heartbeats onListChanged', () => {
+  const EDITABLE = buildCheck({
+    id: 1,
+    periodSeconds: 86_400,
+    graceSeconds: 7200,
+    destinations: [{ name: 'ops_discord', type: 'discord', enabled: true }],
+  });
+
+  function renderWith({
+    client,
+    onListChanged,
+    destinationsState = READY_DESTINATIONS,
+    refreshSignal = 0,
+  }: {
+    client: DeliveryApiClient;
+    onListChanged: () => void;
+    destinationsState?: DestinationsLoadState;
+    refreshSignal?: number;
+  }) {
+    const tree = (signal: number) => (
+      <Heartbeats
+        client={client}
+        knownApps={TEST_KNOWN_APPS}
+        destinationsState={destinationsState}
+        refreshSignal={signal}
+        onListChanged={onListChanged}
+      />
+    );
+    const view = render(tree(refreshSignal));
+    return { ...view, rerenderWithSignal: (signal: number) => view.rerender(tree(signal)) };
+  }
+
+  it('is called once after an add succeeds', async () => {
+    const user = userEvent.setup();
+    const onListChanged = vi.fn();
+    const createHeartbeat = vi.fn().mockResolvedValue(CHECK_1);
+    renderWith({
+      client: buildClient({ createHeartbeat }),
+      onListChanged,
+      destinationsState: FULL_DESTINATIONS,
+    });
+    await user.click(await screen.findByRole('button', { name: strings.addHeartbeatAction }));
+    await fillAddForm({ user, appId: 'urls4irl', name: 'nightly' });
+    await user.click(submitButton());
+    await waitFor(() => expect(createHeartbeat).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(onListChanged).toHaveBeenCalledTimes(1));
+  });
+
+  it('is not called when an add fails', async () => {
+    const user = userEvent.setup();
+    const onListChanged = vi.fn();
+    const createHeartbeat = vi
+      .fn()
+      .mockRejectedValue(new ApiError({ message: 'check already exists', status: 409 }));
+    renderWith({
+      client: buildClient({ createHeartbeat }),
+      onListChanged,
+      destinationsState: FULL_DESTINATIONS,
+    });
+    await user.click(await screen.findByRole('button', { name: strings.addHeartbeatAction }));
+    await fillAddForm({ user, appId: 'urls4irl', name: 'nightly' });
+    await user.click(submitButton());
+    expect(await within(addForm()).findByRole('alert')).toHaveTextContent('check already exists');
+    expect(onListChanged).not.toHaveBeenCalled();
+  });
+
+  it('is called once after an edit save succeeds', async () => {
+    const user = userEvent.setup();
+    const onListChanged = vi.fn();
+    const updateHeartbeat = vi.fn().mockResolvedValue(EDITABLE);
+    renderWith({
+      client: buildClient({
+        listHeartbeats: vi.fn().mockResolvedValue([EDITABLE]),
+        updateHeartbeat,
+      }),
+      onListChanged,
+      destinationsState: FULL_DESTINATIONS,
+    });
+    await user.click(await screen.findByRole('button', { name: `Edit ${label(EDITABLE)}` }));
+    await user.click(checkbox('family_ntfy'));
+    await user.click(button(strings.saveHeartbeat));
+    await waitFor(() => expect(updateHeartbeat).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(onListChanged).toHaveBeenCalledTimes(1));
+  });
+
+  it('is not called when an edit save fails', async () => {
+    const user = userEvent.setup();
+    const onListChanged = vi.fn();
+    const updateHeartbeat = vi.fn().mockRejectedValue(new Error('network'));
+    renderWith({
+      client: buildClient({
+        listHeartbeats: vi.fn().mockResolvedValue([EDITABLE]),
+        updateHeartbeat,
+      }),
+      onListChanged,
+      destinationsState: FULL_DESTINATIONS,
+    });
+    await user.click(await screen.findByRole('button', { name: `Edit ${label(EDITABLE)}` }));
+    await user.click(checkbox('family_ntfy'));
+    await user.click(button(strings.saveHeartbeat));
+    await waitFor(() => expect(updateHeartbeat).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(onListChanged).not.toHaveBeenCalled();
+  });
+
+  it('is called once after a pause and once after a resume', async () => {
+    const user = userEvent.setup();
+    const onListChanged = vi.fn();
+    const pauseHeartbeat = vi.fn().mockResolvedValue({ ...CHECK_1, paused: true });
+    const resumeHeartbeat = vi.fn().mockResolvedValue(CHECK_1);
+    const listHeartbeats = vi
+      .fn()
+      .mockResolvedValueOnce([CHECK_1])
+      .mockResolvedValueOnce([{ ...CHECK_1, paused: true }])
+      .mockResolvedValue([CHECK_1]);
+    renderWith({
+      client: buildClient({ listHeartbeats, pauseHeartbeat, resumeHeartbeat }),
+      onListChanged,
+    });
+    await user.click(await screen.findByRole('button', { name: `Pause ${label(CHECK_1)}` }));
+    await user.click(button(`Confirm pause ${label(CHECK_1)}`));
+    await waitFor(() => expect(onListChanged).toHaveBeenCalledTimes(1));
+    await user.click(await screen.findByRole('button', { name: `Resume ${label(CHECK_1)}` }));
+    await waitFor(() => expect(resumeHeartbeat).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(onListChanged).toHaveBeenCalledTimes(2));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(onListChanged).toHaveBeenCalledTimes(2);
+  });
+
+  it('is still called once when the row was deleted while a pause was in flight', async () => {
+    const user = userEvent.setup();
+    const onListChanged = vi.fn();
+    const pending = deferred<HeartbeatCheck>();
+    const pauseHeartbeat = vi.fn().mockReturnValue(pending.promise);
+    const listHeartbeats = vi
+      .fn()
+      .mockResolvedValueOnce([CHECK_1, CHECK_2])
+      .mockResolvedValue([CHECK_2]);
+    const { rerenderWithSignal } = renderWith({
+      client: buildClient({ listHeartbeats, pauseHeartbeat }),
+      onListChanged,
+    });
+    await user.click(await screen.findByRole('button', { name: `Pause ${label(CHECK_1)}` }));
+    await user.click(button(`Confirm pause ${label(CHECK_1)}`));
+    await waitFor(() => expect(pauseHeartbeat).toHaveBeenCalledTimes(1));
+    rerenderWithSignal(1);
+    await waitFor(() => expect(document.querySelector('tr[data-check-id="1"]')).toBeNull());
+    expect(onListChanged).not.toHaveBeenCalled();
+    await act(async () => {
+      pending.resolve({ ...CHECK_1, paused: true });
+      await pending.promise;
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(onListChanged).toHaveBeenCalledTimes(1);
+  });
+
+  it('is still called once when the row was deleted while an edit save was in flight', async () => {
+    const user = userEvent.setup();
+    const onListChanged = vi.fn();
+    const pending = deferred<HeartbeatCheck>();
+    const updateHeartbeat = vi.fn().mockReturnValue(pending.promise);
+    const listHeartbeats = vi
+      .fn()
+      .mockResolvedValueOnce([EDITABLE, CHECK_2])
+      .mockResolvedValue([CHECK_2]);
+    const { rerenderWithSignal } = renderWith({
+      client: buildClient({ listHeartbeats, updateHeartbeat }),
+      onListChanged,
+      destinationsState: FULL_DESTINATIONS,
+    });
+    await user.click(await screen.findByRole('button', { name: `Edit ${label(EDITABLE)}` }));
+    await user.click(checkbox('family_ntfy'));
+    await user.click(button(strings.saveHeartbeat));
+    await waitFor(() => expect(updateHeartbeat).toHaveBeenCalledTimes(1));
+    rerenderWithSignal(1);
+    await waitFor(() => expect(listHeartbeats).toHaveBeenCalledTimes(2));
+    await act(async () => {
+      pending.resolve(EDITABLE);
+      await pending.promise;
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(onListChanged).toHaveBeenCalledTimes(1);
+  });
+
+  it('is not called when a resume fails', async () => {
+    const user = userEvent.setup();
+    const onListChanged = vi.fn();
+    const paused = { ...CHECK_1, paused: true };
+    const resumeHeartbeat = vi.fn().mockRejectedValue(new Error('network'));
+    renderWith({
+      client: buildClient({
+        listHeartbeats: vi.fn().mockResolvedValue([paused]),
+        resumeHeartbeat,
+      }),
+      onListChanged,
+    });
+    await user.click(await screen.findByRole('button', { name: `Resume ${label(CHECK_1)}` }));
+    await waitFor(() => expect(resumeHeartbeat).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(onListChanged).not.toHaveBeenCalled();
+  });
+
+  it('is not called when a pause fails', async () => {
+    const user = userEvent.setup();
+    const onListChanged = vi.fn();
+    const pauseHeartbeat = vi.fn().mockRejectedValue(new Error('network'));
+    renderWith({
+      client: buildClient({
+        listHeartbeats: vi.fn().mockResolvedValue([CHECK_1]),
+        pauseHeartbeat,
+      }),
+      onListChanged,
+    });
+    await user.click(await screen.findByRole('button', { name: `Pause ${label(CHECK_1)}` }));
+    await user.click(button(`Confirm pause ${label(CHECK_1)}`));
+    await waitFor(() => expect(pauseHeartbeat).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(onListChanged).not.toHaveBeenCalled();
+  });
+
+  it('is called once after a delete succeeds, and not when it fails', async () => {
+    const user = userEvent.setup();
+    const onListChanged = vi.fn();
+    const deleteHeartbeat = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('network'))
+      .mockResolvedValue(undefined);
+    renderWith({
+      client: buildClient({
+        listHeartbeats: vi.fn().mockResolvedValue([CHECK_1, CHECK_2]),
+        deleteHeartbeat,
+      }),
+      onListChanged,
+    });
+    await user.click(await screen.findByRole('button', { name: `Delete ${label(CHECK_1)}` }));
+    await user.click(button(`Confirm delete ${label(CHECK_1)}`));
+    await waitFor(() => expect(deleteHeartbeat).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(onListChanged).not.toHaveBeenCalled();
+    await user.click(button(`Delete ${label(CHECK_1)}`));
+    await user.click(button(`Confirm delete ${label(CHECK_1)}`));
+    await waitFor(() => expect(onListChanged).toHaveBeenCalledTimes(1));
+  });
+
+  it('is not called by a refreshSignal quiet reload', async () => {
+    const onListChanged = vi.fn();
+    const client = buildClient({ listHeartbeats: vi.fn().mockResolvedValue([CHECK_1]) });
+    const { rerenderWithSignal } = renderWith({ client, onListChanged });
+    await screen.findByRole('button', { name: `Pause ${label(CHECK_1)}` });
+    rerenderWithSignal(1);
+    await waitFor(() => expect(client.listHeartbeats).toHaveBeenCalledTimes(2));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(onListChanged).not.toHaveBeenCalled();
+  });
+
+  it('is not called by a timer tick reload', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-10-18T14:00:00Z'));
+    const onListChanged = vi.fn();
+    // A probe check with no result yet makes the tick reload the list.
+    const probing = buildCheck({
+      id: 1,
+      probe: {
+        url: 'https://example.com/health',
+        expectedStatuses: [200],
+        bodyMatch: null,
+        timeoutSeconds: 10,
+        intervalSeconds: 60,
+        consecutiveFailures: 0,
+        failureThreshold: 3,
+        hasAccessToken: false,
+        external: false,
+        lastResult: null,
+      },
+    });
+    const client = buildClient({ listHeartbeats: vi.fn().mockResolvedValue([probing]) });
+    renderWith({ client, onListChanged });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    const callsBefore = vi.mocked(client.listHeartbeats).mock.calls.length;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+    });
+    expect(vi.mocked(client.listHeartbeats).mock.calls.length).toBeGreaterThan(callsBefore);
+    expect(onListChanged).not.toHaveBeenCalled();
+  });
+});

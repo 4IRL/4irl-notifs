@@ -53,6 +53,11 @@ interface HeartbeatsProps {
   /** Bumped by the owner when the list may have changed server-side; a change reloads quietly. */
   refreshSignal?: number;
   /**
+   * Called after this section's own successful add, edit, pause, resume or delete (never from a
+   * quiet reload), so the Access hosts counts can follow.
+   */
+  onListChanged?: () => void;
+  /**
    * The destinations list the Destinations section last reported (lifted to App
    * so there is one shared fetch). It gates "Add check" and feeds the form's
    * destination checkboxes, so both track a destination mutation.
@@ -450,6 +455,7 @@ export function Heartbeats({
   client,
   destinationsState,
   refreshSignal,
+  onListChanged,
   knownApps,
   reloadKnownApps,
 }: HeartbeatsProps): JSX.Element {
@@ -670,6 +676,7 @@ export function Heartbeats({
             kind === 'pause'
               ? await client.pauseHeartbeat({ id })
               : await client.resumeHeartbeat({ id });
+          onListChanged?.();
           // The row was deleted while this was in flight: nothing to update,
           // announce or focus (its Resume/Pause control will never mount).
           if (!checksRef.current.some((candidate) => candidate.id === id)) {
@@ -725,6 +732,7 @@ export function Heartbeats({
     } finally {
       setAddSubmitting(false);
     }
+    onListChanged?.();
     setAdding(false);
     // Show the new row at once; the quiet reload below puts it in server order.
     if (!checksRef.current.some((candidate) => candidate.id === created.id)) {
@@ -753,6 +761,7 @@ export function Heartbeats({
           probe: changes.probe,
           accessToken: changes.accessToken,
         });
+        onListChanged?.();
         // The row was deleted while this was in flight: nothing to update or announce.
         if (!checksRef.current.some((candidate) => candidate.id === id)) {
           return;
@@ -797,6 +806,7 @@ export function Heartbeats({
       work: async () => {
         try {
           await client.deleteHeartbeat({ id });
+          onListChanged?.();
           // The neighbour is picked from the list as it is now, not as it was at
           // click time, so its first control's key is one that is registered.
           const latest = checksRef.current;

@@ -1223,6 +1223,76 @@ export const strings = {
   invalidProbeCredential: 'Use 1 to 256 visible ASCII characters with no spaces.',
   heartbeatTooManyDestinations: 'Select at most 20 alert destinations.',
 
+  // Access hosts section (Heartbeats tab).
+  accessHostsHeading: 'Access hosts',
+  accessHostsRefresh: 'Refresh Access hosts',
+  accessHostsIntro:
+    "Outside probes send the watchdog's dedicated Access token only to hosts registered here. Register a host only after its Cloudflare Access app admits that token. Counts are external checks on the host, paused or not, as of the last load.",
+  accessHostsStepsSummary: 'Set up an app behind Cloudflare Access',
+  // Each step is [text, emphasis, text, code, text]: odd parts render bold or mono (the mock).
+  accessHostsStepOpenApp: [
+    'In Cloudflare Zero Trust, open ',
+    'Access → Applications',
+    ' and edit the app for ',
+    '<host>',
+    '.',
+  ],
+  accessHostsStepPolicy: [
+    'Add a policy with action ',
+    'Service Auth',
+    ' that includes the service token ',
+    '<probe-token-name>',
+    ' (never notifs-watchdog).',
+  ],
+  accessHostsStepRegister: 'Register the hostname below (hostname only, no https:// or path).',
+  accessHostsStepTick: ['Edit each check on that host and tick ', 'Also probe from outside', '.'],
+  accessHostsFieldPlaceholder: 'app.example.com',
+  accessHostsRegisterHeading: 'Register a host',
+  accessHostsFieldLabel: 'Hostname',
+  accessHostsFieldHint: "Hostname only. Case and a trailing dot don't matter.",
+  accessHostsRegisterSubmit: 'Register host',
+  accessHostsRegistering: 'Registering…',
+  accessHostsRemoving: 'Removing…',
+  accessHostsLoading: 'Loading Access hosts…',
+  accessHostsEmpty:
+    'No Access hosts registered. Outside probes reach every check without an Access token.',
+  accessHostsLoadFailed: ({ message }: { message: string }): string =>
+    `Couldn't load Access hosts: ${message}`,
+  accessHostsLoadFailedFallback: 'request failed',
+  accessHostsRetry: 'Retry',
+  accessHostsColumnHost: 'Host',
+  accessHostsColumnChecks: 'External checks',
+  accessHostsColumnActions: 'Actions',
+  accessHostsCount: ({ count }: { count: number }): string =>
+    count === 1 ? '1 external check' : `${count} external checks`,
+  accessHostsRemove: 'Remove',
+  accessHostsRemoveNamed: ({ host }: { host: string }): string => `Remove ${host}`,
+  accessHostsRemoveDialogTitle: 'Remove Access host?',
+  accessHostsRemoveDialogItem: 'Host',
+  accessHostsRemoveConfirm: 'Remove host',
+  accessHostsRemoveNotice: ({ count }: { count: number }): string => {
+    if (count === 0) {
+      return "No external checks match this host (as of the last load). Removing it changes no check's probing.";
+    }
+    if (count === 1) {
+      return '1 external check matches this host (paused or not, as of the last load). It will be probed without the Access token and will go down and alert; a paused one when resumed. A check with its own Access credentials is counted but unaffected.';
+    }
+    return `${count} external checks match this host (paused or not, as of the last load). They will be probed without the Access token and will go down and alert; paused ones when resumed. A check with its own Access credentials is counted but unaffected.`;
+  },
+  accessHostsRegistered: ({ host }: { host: string }): string => `Registered ${host}.`,
+  accessHostsRemoved: ({ host, count }: { host: string; count: number }): string => {
+    if (count === 0) {
+      return `Removed ${host}. No external checks were affected.`;
+    }
+    if (count === 1) {
+      return `Removed ${host}. 1 external check matched this host and will probe without the Access token.`;
+    }
+    return `Removed ${host}. ${count} external checks matched this host and will probe without the Access token.`;
+  },
+  accessHostsReloadFailed: "Couldn't refresh the list.",
+  accessHostsRemoveFailed: ({ host, message }: { host: string; message: string }): string =>
+    `Couldn't remove ${host}: ${message}`,
+
   // Personal destinations section.
   personalHeading: 'Personal destinations',
   personalRefresh: 'Refresh personal destinations',

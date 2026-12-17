@@ -1,0 +1,124 @@
+.access-hosts {
+  min-width: 0;
+}
+
+.access-hosts__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  margin-bottom: var(--space-3);
+}
+
+.access-hosts__head h2 {
+  margin: 0;
+  flex: 1 1 auto;
+}
+
+.access-hosts__head h2:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.access-hosts__hint {
+  color: var(--text);
+  font-size: 0.8125rem;
+  margin: 0 0 var(--space-3);
+  overflow-wrap: anywhere;
+}
+
+.access-hosts__result {
+  color: var(--ok);
+  font-size: 0.8125rem;
+  margin: 0 0 var(--space-2);
+  overflow-wrap: anywhere;
+}
+
+.access-hosts__result:empty,
+.access-hosts__alert:empty {
+  margin: 0;
+}
+
+.access-hosts__status {
+  margin: 0 0 var(--space-3);
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+
+.access-hosts__status--error {
+  color: var(--danger);
+}
+
+.access-hosts__steps {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: var(--space-2) var(--space-3);
+  margin: 0 0 var(--space-3);
+  background: var(--bg);
+}
+
+.access-hosts__steps summary {
+  color: var(--text-h);
+  font-weight: 600;
+  font-size: 0.875rem;
+  min-height: 2.75rem;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+}
+
+.access-hosts__steps code {
+  font-family: var(--mono);
+  color: var(--text-h);
+}
+
+.access-hosts__steps ol {
+  margin: 0 0 var(--space-2);
+  padding-left: 1.25rem;
+  font-size: 0.8125rem;
+  display: grid;
+  gap: var(--space-1);
+  overflow-wrap: anywhere;
+}
+
+.admin-table td.access-hosts__host,
+.access-hosts__host {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-family: var(--mono);
+  color: var(--text-h);
+  font-size: 0.875rem;
+  max-width: 32rem;
+  min-width: 16rem;
+}
+
+.access-hosts__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.access-hosts__list li {
+  border-bottom: 1px solid var(--border);
+  padding: var(--space-2) 0;
+  display: grid;
+  gap: var(--space-1);
+}
+
+.access-hosts__list .access-hosts__host {
+  min-width: 0;
+  max-width: none;
+}
+
+.access-hosts__list .access-hosts__remove {
+  width: 100%;
+}
+
+.access-hosts__remove {
+  min-height: 2.75rem;
+}
+
+.access-hosts [aria-disabled='true'] {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
