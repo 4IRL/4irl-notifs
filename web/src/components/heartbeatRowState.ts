@@ -140,11 +140,6 @@ export function wasLabel(state: RowState): string {
 
 const HTTP_FORBIDDEN = 403;
 
-/**
- * A 403 from the probed endpoint may mean a Cloudflare Access edge rejection (an expired or
- * revoked token, or no token at all). The stored-credential `config` reason is a different
- * failure and never triggers this.
- */
 export type ProbeAccessHint =
   'tokenRejected' | 'tokenMissing' | 'externalBlocked' | 'externalNotHttps' | 'allowlistedOptIn';
 
@@ -178,6 +173,11 @@ export function isOutsideOnlyProbe(check: HeartbeatCheck): boolean {
   );
 }
 
+/**
+ * A 403 from the probed endpoint may mean a Cloudflare Access edge rejection (an expired or
+ * revoked token, or no token at all). The stored-credential `config` reason is a different
+ * failure and never triggers this.
+ */
 export function probeAccessHintOf(check: HeartbeatCheck): ProbeAccessHint | null {
   const { probe } = check;
   if (check.paused || probe === null || probe.lastResult === null) {

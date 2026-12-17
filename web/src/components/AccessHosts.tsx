@@ -39,7 +39,6 @@ function normalisedHostOf(typed: string): string {
   return lowered.endsWith('.') ? lowered.slice(0, -1) : lowered;
 }
 
-/** True when a register failure may still have completed server-side (not a definite 4xx). */
 type LoadResult = { kind: 'ok'; hosts: AccessHost[] } | { kind: 'stale' } | { kind: 'failed' };
 
 /**
@@ -83,6 +82,7 @@ function renderStep(parts: readonly string[]): JSX.Element {
   );
 }
 
+/** True when a register failure may still have completed server-side (not a definite 4xx). */
 function mayHaveCompleted(rejection: unknown): boolean {
   return !(rejection instanceof ApiError) || rejection.status >= 500;
 }
