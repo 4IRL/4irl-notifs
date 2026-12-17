@@ -101,7 +101,11 @@ const ROW_2 = buildRow({ id: 2, label: 'Beta' });
 const ROW_3 = buildRow({ id: 3, label: 'Gamma' });
 
 function name(row: PersonalDestinationSummary): string {
-  return strings.personalRowName({ label: row.label, hash: row.personHash });
+  return strings.personalRowName({
+    label: row.label,
+    id: row.id,
+    hash: row.personHash,
+  });
 }
 
 function summary(): HTMLElement {
@@ -497,12 +501,12 @@ describe('PersonalDestinations, roomy layout', () => {
         .getAllByRole('button')
         .map((button) => [button.textContent, accessibleNameOf(button)]);
     expect(buttons(1)).toEqual([
-      ['Disable', `Disable personal destination Alpha of ${HASH}`],
-      ['Delete', `Delete personal destination Alpha of ${HASH}`],
+      ['Disable', `Disable personal destination Alpha #1 of ${HASH}`],
+      ['Delete', `Delete personal destination Alpha #1 of ${HASH}`],
     ]);
     expect(buttons(2)).toEqual([
-      ['Enable', `Enable personal destination Beta of ${HASH}`],
-      ['Delete', `Delete personal destination Beta of ${HASH}`],
+      ['Enable', `Enable personal destination Beta #2 of ${HASH}`],
+      ['Delete', `Delete personal destination Beta #2 of ${HASH}`],
     ]);
     expect(labelInNameViolations(screen.getAllByRole('button'))).toEqual([]);
   });
@@ -1041,6 +1045,128 @@ describe('PersonalDestinations, narrow layout', () => {
       screen.getByRole('menuitem', { name: strings.deletePersonal({ row: name(lonely) }) }),
     );
     expect(screen.getByRole('dialog')).toHaveTextContent(strings.deletePersonalNoAppsNotice);
+  });
+});
+
+describe('PersonalDestinations with emails and ids', () => {
+  const EMAIL = 'emi@example.com';
+  const EMAILS = new Map([[HASH, EMAIL]]);
+  const ROW_A = buildRow({ id: 1, label: 'Emi Discord' });
+  const ROW_B = buildRow({ id: 2, label: 'Emi Discord' });
+  const twoRows = () =>
+    buildClient({ listPersonalDestinations: vi.fn().mockResolvedValue(listOf([ROW_A, ROW_B])) });
+
+  it('shows the email in its own element beside the hash when known', async () => {
+    render(<PersonalDestinations client={twoRows()} emailByPersonHash={EMAILS} />);
+    await screen.findAllByText('Emi Discord', { exact: false });
+    expect(within(rowOf(1)).getByText(HASH)).toBeInTheDocument();
+    const email = within(rowOf(1)).getByText(EMAIL);
+    expect(email).toHaveClass('personal__email');
+    const hash = within(rowOf(1)).getByText(HASH);
+    expect(email).not.toBe(hash);
+    expect(email.closest('td')).toBe(hash.closest('td'));
+  });
+
+  it('shows no email for a hash person-service does not know', async () => {
+    render(
+      <PersonalDestinations client={twoRows()} emailByPersonHash={new Map([['other', EMAIL]])} />,
+    );
+    await screen.findAllByText('Emi Discord', { exact: false });
+    expect(document.body.textContent).not.toMatch(/\S+@\S+/);
+    expect(document.querySelector('.personal__email')).toBeNull();
+  });
+
+  it('gives same-label rows distinct button names, the id pill, and the email in the dialog', async () => {
+    const user = userEvent.setup();
+    render(<PersonalDestinations client={twoRows()} emailByPersonHash={EMAILS} />);
+    await screen.findAllByText('Emi Discord', { exact: false });
+
+    const names = (id: number) =>
+      within(rowOf(id))
+        .getAllByRole('button')
+        .map((button) => accessibleNameOf(button));
+    expect(names(1)).toEqual([
+      `Disable personal destination Emi Discord #1 of ${HASH}`,
+      `Delete personal destination Emi Discord #1 of ${HASH}`,
+    ]);
+    expect(names(2)).toEqual([
+      `Disable personal destination Emi Discord #2 of ${HASH}`,
+      `Delete personal destination Emi Discord #2 of ${HASH}`,
+    ]);
+    // The pill keeps the visible "#2" and reads "ID #2".
+    const pill = within(rowOf(2)).getByText('#2');
+    expect(pill).toHaveClass('personal__id-pill');
+    expect(pill).toHaveTextContent(`${strings.personalIdPrefix}#2`);
+    expect(labelInNameViolations(screen.getAllByRole('button'))).toEqual([]);
+
+    await user.click(within(rowOf(2)).getByRole('button', { name: /^Disable/ }));
+    expect(
+      await screen.findByText(
+        strings.personalDialogItem({ label: 'Emi Discord', id: 2, hash: HASH, email: EMAIL }),
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it('puts the email in the compact details only when known, and keeps names unique', async () => {
+    setCompactViewport(true);
+    const user = userEvent.setup();
+    const { unmount } = render(
+      <PersonalDestinations client={twoRows()} emailByPersonHash={EMAILS} />,
+    );
+    const kebabName = (id: number) =>
+      `Actions for ${strings.personalRowName({ label: 'Emi Discord', id, hash: HASH })}`;
+    const kebabOne = await screen.findByRole('button', { name: kebabName(1) });
+    const kebabTwo = await screen.findByRole('button', { name: kebabName(2) });
+    expect(kebabOne).not.toBe(kebabTwo);
+    expect(kebabName(1)).not.toBe(kebabName(2));
+    expect(within(rowOf(1)).getByText(EMAIL)).not.toBeVisible();
+    await user.click(expandOf(1));
+    expect(within(rowOf(1)).getByText(EMAIL)).toBeVisible();
+    expect(within(rowOf(1)).getByText(strings.personalEmailField)).toBeVisible();
+    expect(accessibleNameOf(expandOf(2))).toContain('ID #2');
+    expect(accessibleNameOf(expandOf(1))).not.toContain(EMAIL);
+    expect(labelInNameViolations(screen.getAllByRole('button'))).toEqual([]);
+    unmount();
+
+    render(<PersonalDestinations client={twoRows()} />);
+    await screen.findByRole('button', {
+      name: `Actions for ${strings.personalRowName({ label: 'Emi Discord', id: 1, hash: HASH })}`,
+    });
+    expect(screen.queryByText(strings.personalEmailField)).toBeNull();
+  });
+
+  it('names the row without an email in the wide Delete dialog', async () => {
+    const user = userEvent.setup();
+    render(<PersonalDestinations client={twoRows()} />);
+    await screen.findAllByText('Emi Discord', { exact: false });
+    await user.click(within(rowOf(2)).getByRole('button', { name: /^Delete/ }));
+    expect(
+      await screen.findByText(
+        strings.personalDialogItem({ label: 'Emi Discord', id: 2, hash: HASH, email: undefined }),
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it('shows the email in the dialog from the compact kebab Disable item', async () => {
+    setCompactViewport(true);
+    const user = userEvent.setup();
+    render(<PersonalDestinations client={twoRows()} emailByPersonHash={EMAILS} />);
+    const kebab = await screen.findByRole('button', {
+      name: `Actions for ${strings.personalRowName({ label: 'Emi Discord', id: 1, hash: HASH })}`,
+    });
+    await user.click(kebab);
+    await user.click(
+      screen.getByRole('menuitem', {
+        name: strings.disablePersonal({
+          row: strings.personalRowName({ label: 'Emi Discord', id: 1, hash: HASH }),
+        }),
+      }),
+    );
+    expect(
+      await screen.findByText(
+        strings.personalDialogItem({ label: 'Emi Discord', id: 1, hash: HASH, email: EMAIL }),
+      ),
+    ).toBeInTheDocument();
   });
 });
 

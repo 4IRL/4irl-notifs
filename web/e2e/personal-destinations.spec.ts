@@ -19,7 +19,7 @@ import {
 // exclusion from operator pickers, and the phone layout. The API is mocked at the network layer.
 
 const HASH = '76gzqgp4byjl6dje';
-const ROW_NAME = `Alpha of ${HASH}`;
+const ROW_NAME = `Alpha #1 of ${HASH}`;
 
 test.describe('personal destinations', () => {
   test.beforeEach(async ({ page }) => {

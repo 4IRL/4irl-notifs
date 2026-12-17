@@ -2806,18 +2806,18 @@ test.describe('admin UI task tabs', () => {
 
     await section
       .getByRole('button', {
-        name: 'Disable personal destination Alpha of 76gzqgp4byjl6dje',
+        name: 'Disable personal destination Alpha #1 of 76gzqgp4byjl6dje',
         exact: true,
       })
       .click();
     await page
       .getByRole('button', {
-        name: 'Confirm disable personal destination Alpha of 76gzqgp4byjl6dje',
+        name: 'Confirm disable personal destination Alpha #1 of 76gzqgp4byjl6dje',
         exact: true,
       })
       .click();
     const enable = section.getByRole('button', {
-      name: 'Enable personal destination Alpha of 76gzqgp4byjl6dje',
+      name: 'Enable personal destination Alpha #1 of 76gzqgp4byjl6dje',
       exact: true,
     });
     await expect(enable).toBeFocused();
@@ -2826,27 +2826,27 @@ test.describe('admin UI task tabs', () => {
     await enable.click();
     await expect(
       section.getByRole('button', {
-        name: 'Disable personal destination Alpha of 76gzqgp4byjl6dje',
+        name: 'Disable personal destination Alpha #1 of 76gzqgp4byjl6dje',
         exact: true,
       }),
     ).toBeFocused();
 
     await section
       .getByRole('button', {
-        name: 'Delete personal destination Alpha of 76gzqgp4byjl6dje',
+        name: 'Delete personal destination Alpha #1 of 76gzqgp4byjl6dje',
         exact: true,
       })
       .click();
     await page
       .getByRole('button', {
-        name: 'Confirm delete personal destination Alpha of 76gzqgp4byjl6dje',
+        name: 'Confirm delete personal destination Alpha #1 of 76gzqgp4byjl6dje',
         exact: true,
       })
       .click();
     await expect(section.getByText('Alpha', { exact: true })).toHaveCount(0);
     await expect(
       section.getByRole('button', {
-        name: 'Disable personal destination Beta of 76gzqgp4byjl6dje',
+        name: 'Disable personal destination Beta #2 of 76gzqgp4byjl6dje',
         exact: true,
       }),
     ).toBeFocused();

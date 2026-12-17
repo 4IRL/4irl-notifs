@@ -940,6 +940,7 @@ function App({
                     {personalDestinationsEnabled && (
                       <PersonalDestinations
                         client={deliveryClient}
+                        emailByPersonHash={emailByPersonHash}
                         onPersonHashes={setPersonalHashes}
                         refreshSignal={appRemovedSignal + personDeletedSignal}
                       />

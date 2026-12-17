@@ -994,7 +994,8 @@ describe('App', () => {
           .fn()
           .mockResolvedValue(listOf([personalRow({ id: 1, personHash: ALICE.personHash })])),
       });
-      await screen.findByText('alice@example.com');
+      // The email now also shows under the hash in Personal destinations.
+      expect(await screen.findAllByText('alice@example.com')).toHaveLength(2);
 
       await userEvent.click(
         within(peopleRowOf('alice@example.com')).getByRole('button', {

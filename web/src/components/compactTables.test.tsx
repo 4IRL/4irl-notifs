@@ -2067,7 +2067,11 @@ const PERSONAL_ROW: PersonalDestinationSummary = {
   createdAt: '2026-10-21T18:04:00Z',
   updatedAt: '2026-10-21T18:04:00Z',
 };
-const PERSONAL_NAME = 'Alpha of 76gzqgp4byjl6dje';
+const PERSONAL_NAME = strings.personalRowName({
+  label: PERSONAL_ROW.label,
+  id: PERSONAL_ROW.id,
+  hash: PERSONAL_ROW.personHash,
+});
 
 function renderPersonal() {
   return render(
