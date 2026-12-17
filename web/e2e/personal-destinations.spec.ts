@@ -21,6 +21,125 @@ import {
 const HASH = '76gzqgp4byjl6dje';
 const ROW_NAME = `Alpha #1 of ${HASH}`;
 
+// The People and Personal destinations screens together: a provisioned person with a very long
+// email, two same-label destinations for that person, and a webhook-only person (hash, no row).
+const LONG_EMAIL = `${'averyveryverylongunbreakablelocalpart'.repeat(2)}@example.com`;
+const WEBHOOK_ONLY_HASH = 'kfhnlmh2yvc2gzky';
+const PEOPLE_SEED = {
+  people: [{ person_hash: HASH, email: LONG_EMAIL, created_at: '2026-07-19T18:12:03Z' }],
+};
+const PERSONAL_SEED = {
+  personalDestinations: [
+    personalDestinationWire({ id: 2, label: 'EmiVanni', personHash: HASH }),
+    personalDestinationWire({ id: 3, label: 'EmiVanni', personHash: HASH, type: 'webhook' }),
+    personalDestinationWire({ id: 4, label: 'Solo', personHash: WEBHOOK_ONLY_HASH }),
+  ],
+};
+const ROW_2 = `EmiVanni #2 of ${HASH}`;
+const ROW_3 = `EmiVanni #3 of ${HASH}`;
+
+test.describe('people and personal destinations together', () => {
+  test('wide: both hashes listed, no Delete for the hash-only person, email under the hash, distinct names', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await mockProvisioning(page, PEOPLE_SEED);
+    const mock = await mockDelivery(page, PERSONAL_SEED);
+    await page.goto('/#people');
+
+    const people = page.locator('section.people-table');
+    const provisioned = people.locator('tbody tr', { hasText: HASH });
+    const hashOnly = people.locator('tbody tr', { hasText: WEBHOOK_ONLY_HASH });
+    await expect(provisioned).toHaveCount(1);
+    await expect(hashOnly).toHaveCount(1);
+    await expect(provisioned).toContainText('Provisioned');
+    await expect(provisioned).toContainText(LONG_EMAIL);
+    await expect(hashOnly).toContainText('Not yet');
+    await expect(hashOnly).toContainText('No email');
+    await expect(provisioned.getByRole('button', { name: `Delete ${LONG_EMAIL}` })).toBeVisible();
+    await expect(hashOnly.getByRole('button')).toHaveCount(0);
+
+    // The hint stays within 20rem and the hash-only row does not widen the table.
+    const hint = hashOnly.locator('.people-table__hint');
+    await expect(hint).toBeVisible();
+    const hintBox = await hint.boundingBox();
+    expect(hintBox!.width).toBeLessThanOrEqual(320.5);
+    // The long unbreakable email already makes the table scroll inside its wrapper, so compare
+    // the table's width with and without the hash-only row rather than against the wrapper.
+    const table = people.locator('.people-table__table');
+    const widthWith = await table.evaluate((element) => element.getBoundingClientRect().width);
+    await hashOnly.evaluate((element) => {
+      element.style.display = 'none';
+    });
+    const widthWithout = await table.evaluate((element) => element.getBoundingClientRect().width);
+    expect(widthWith).toBeLessThanOrEqual(widthWithout + 0.5);
+    await hashOnly.evaluate((element) => {
+      element.style.display = '';
+    });
+
+    const section = page.getByRole('region', { name: 'Personal destinations' });
+    const emailCell = section.locator('tr', { hasText: 'EmiVanni' }).first().locator('td').first();
+    await expect(emailCell.locator('.personal__email')).toHaveText(LONG_EMAIL);
+    const cellFits = await emailCell.evaluate(
+      (element) => element.scrollWidth <= element.clientWidth,
+    );
+    expect(cellFits).toBe(true);
+    // The hash-only person's row carries no email line.
+    await expect(
+      section.locator('tr', { hasText: 'Solo' }).locator('.personal__email'),
+    ).toHaveCount(0);
+    await expect(section.locator('.personal__id-pill', { hasText: '#2' })).toBeVisible();
+    await expect(section.locator('.personal__id-pill', { hasText: '#3' })).toBeVisible();
+    await expect(
+      section.getByRole('button', { name: `Disable personal destination ${ROW_2}`, exact: true }),
+    ).toBeVisible();
+    await expect(
+      section.getByRole('button', { name: `Disable personal destination ${ROW_3}`, exact: true }),
+    ).toBeVisible();
+    await expectNoPageOverflow(page);
+    expect(mock.unmocked).toEqual([]);
+  });
+
+  test('phone (390): details show the Email field, nothing overflows, controls are 44px', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await mockProvisioning(page, PEOPLE_SEED);
+    const mock = await mockDelivery(page, PERSONAL_SEED);
+    await page.goto('/#people');
+
+    const people = page.locator('section.people-table');
+    const hashOnly = people.locator('tbody tr', { hasText: WEBHOOK_ONLY_HASH });
+    await expect(hashOnly).toContainText('Not yet');
+    await expect(hashOnly).toContainText('No email');
+    await expect(hashOnly.getByRole('button')).toHaveCount(0);
+    await expect(people.locator('tbody tr', { hasText: HASH })).toContainText('Provisioned');
+    await expectTouchTarget(rowKebab({ page, row: LONG_EMAIL }));
+    const peopleLead = people.locator('tbody tr', { hasText: HASH }).locator('td').first();
+    const peopleLeadFits = await peopleLead.evaluate(
+      (element) => element.scrollWidth <= element.clientWidth,
+    );
+    expect(peopleLeadFits).toBe(true);
+    await expectNoPageOverflow(page);
+
+    const section = page.getByRole('region', { name: 'Personal destinations' });
+    await expectTouchTarget(rowKebab({ page, row: ROW_2 }));
+    await expectTouchTarget(rowKebab({ page, row: ROW_3 }));
+    const expand = section.locator('button[aria-controls="personal-details-2"]');
+    await expectTouchTarget(expand);
+    await expand.click();
+    const details = section.locator('#personal-details-2');
+    await expect(details.getByText('Email', { exact: true })).toBeVisible();
+    const email = details.locator('.personal__email');
+    await expect(email).toHaveText(LONG_EMAIL);
+    const emailFits = await email.evaluate((element) => element.scrollWidth <= element.clientWidth);
+    expect(emailFits).toBe(true);
+    await expectNoPageOverflow(page);
+    await expect(section.locator('.personal__id-pill', { hasText: '#2' }).first()).toBeVisible();
+    expect(mock.unmocked).toEqual([]);
+  });
+});
+
 test.describe('personal destinations', () => {
   test.beforeEach(async ({ page }) => {
     await mockProvisioning(page);
