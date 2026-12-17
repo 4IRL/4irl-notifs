@@ -40,6 +40,7 @@ function check(overrides: Partial<HeartbeatCheck> = {}): HeartbeatCheck {
     destinations: [],
     downReason: null,
     probe: null,
+    accessHostAllowlisted: false,
     createdAt: '2026-10-01T00:00:00Z',
     updatedAt: '2026-10-01T00:00:00Z',
     ownerKind: 'app',

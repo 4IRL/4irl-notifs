@@ -68,6 +68,7 @@ function pushCheck(): HeartbeatCheck {
     ownerAppId: null,
     downReason: null,
     probe: null,
+    accessHostAllowlisted: false,
     createdAt: '2026-10-17T10:00:00Z',
     updatedAt: '2026-10-18T08:01:00Z',
   } as HeartbeatCheck;
@@ -125,6 +126,9 @@ function buildClient(overrides: Partial<DeliveryApiClient> = {}): DeliveryApiCli
     deleteHeartbeat: vi.fn(),
     pauseHeartbeat: vi.fn(),
     resumeHeartbeat: vi.fn(),
+    listAccessHosts: vi.fn().mockResolvedValue([]),
+    registerAccessHost: vi.fn(),
+    removeAccessHost: vi.fn(),
     listIdentityRequests: vi.fn().mockResolvedValue([]),
     approveIdentityRequest: vi.fn(),
     rejectIdentityRequest: vi.fn(),

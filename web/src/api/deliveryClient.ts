@@ -431,8 +431,24 @@ export interface HeartbeatCheck extends OwnerFields {
   downReason: string | null;
   /** Website probe settings; null for a push check (kind is derived from this). */
   probe: HeartbeatProbe | null;
+  /** True when the check's host is registered under Access hosts (admin view field). */
+  accessHostAllowlisted: boolean;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface AccessHost {
+  host: string;
+  externalCheckCount: number;
+}
+
+export interface RemoveAccessHostResult {
+  removed: boolean;
+  affectedExternalChecks: number;
+}
+
+export interface AccessHostParam {
+  host: string;
 }
 
 export interface HeartbeatProbeResult {
@@ -711,6 +727,9 @@ export interface DeliveryApiClient {
   deleteHeartbeat(param: HeartbeatIdParam): Promise<void>;
   pauseHeartbeat(param: HeartbeatIdParam): Promise<HeartbeatCheck>;
   resumeHeartbeat(param: HeartbeatIdParam): Promise<HeartbeatCheck>;
+  listAccessHosts(): Promise<AccessHost[]>;
+  registerAccessHost(params: AccessHostParam): Promise<AccessHost>;
+  removeAccessHost(params: AccessHostParam): Promise<RemoveAccessHostResult>;
   listIdentityRequests(): Promise<IdentityRequest[]>;
   approveIdentityRequest(param: IdentityRequestIdParam): Promise<IdentityBinding>;
   rejectIdentityRequest(param: IdentityRequestIdParam): Promise<IdentityRequest>;
@@ -860,6 +879,7 @@ interface HeartbeatWire extends OwnerWire {
   destinations: HeartbeatDestination[] | null;
   down_reason?: string | null;
   probe?: HeartbeatProbeWire | null;
+  access_host_allowlisted?: unknown;
   created_at: string;
   updated_at: string;
 }
@@ -1029,6 +1049,7 @@ function mapHeartbeat(wire: HeartbeatWire): HeartbeatCheck {
     })),
     downReason: wire.down_reason ?? null,
     probe: wire.probe == null ? null : mapHeartbeatProbe(wire.probe),
+    accessHostAllowlisted: wire.access_host_allowlisted === true,
     createdAt: wire.created_at,
     updatedAt: wire.updated_at,
   };
@@ -1323,6 +1344,52 @@ function requireFiniteNumber({ value, what }: { value: unknown; what: string }):
     throw new Error(`${what}: malformed response`);
   }
   return value;
+}
+
+function requireNonNegativeInteger({ value, what }: { value: unknown; what: string }): number {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
+    throw new Error(`${what}: malformed response`);
+  }
+  return value;
+}
+
+function mapAccessHost(payload: unknown): AccessHost {
+  const wire = requireObject({ payload, what: 'access hosts' }) as {
+    host?: unknown;
+    external_check_count?: unknown;
+  };
+  if (typeof wire.host !== 'string' || wire.host === '') {
+    throw new Error('access hosts: malformed response');
+  }
+  return {
+    host: wire.host,
+    externalCheckCount: requireNonNegativeInteger({
+      value: wire.external_check_count,
+      what: 'access hosts',
+    }),
+  };
+}
+
+function mapAccessHostList(payload: unknown): AccessHost[] {
+  const wire = requireObject({ payload, what: 'access hosts' }) as { hosts?: unknown };
+  if (!Array.isArray(wire.hosts)) {
+    throw new Error('access hosts: malformed response');
+  }
+  return wire.hosts.map(mapAccessHost);
+}
+
+function mapRemoveAccessHost(payload: unknown): RemoveAccessHostResult {
+  const wire = requireObject({ payload, what: 'access host removal' }) as {
+    removed?: unknown;
+    affected_external_checks?: unknown;
+  };
+  return {
+    removed: wire.removed === true,
+    affectedExternalChecks: requireNonNegativeInteger({
+      value: wire.affected_external_checks,
+      what: 'access host removal',
+    }),
+  };
 }
 
 function mapHeldMessages(payload: unknown): HeldMessages {
@@ -2009,6 +2076,25 @@ export function createDeliveryApiClient({
         method: 'POST',
       })) as { check: HeartbeatWire };
       return mapHeartbeat(wire.check);
+    },
+
+    async listAccessHosts(): Promise<AccessHost[]> {
+      return mapAccessHostList(await request({ path: '/v1/admin/access-hosts', method: 'GET' }));
+    },
+
+    async registerAccessHost({ host }: AccessHostParam): Promise<AccessHost> {
+      return mapAccessHost(
+        await request({ path: '/v1/admin/access-hosts', method: 'POST', body: { host } }),
+      );
+    },
+
+    async removeAccessHost({ host }: AccessHostParam): Promise<RemoveAccessHostResult> {
+      return mapRemoveAccessHost(
+        await request({
+          path: `/v1/admin/access-hosts/${encodeURIComponent(host)}`,
+          method: 'DELETE',
+        }),
+      );
     },
 
     async listIdentityRequests(): Promise<IdentityRequest[]> {
