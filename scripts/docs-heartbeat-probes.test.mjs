@@ -37,7 +37,7 @@ const PROBE_JSON_TAGS = [
 ];
 
 const VPS_CAVEAT =
-  'Probe checks run from the VPS, so they cannot see a VPS or Cloudflare Tunnel outage; mark a probe check "Also probe from outside" to have the watchdog probe it too (up to 12, no Access credentials).';
+  'Probe checks run from the VPS, so they cannot see a VPS or Cloudflare Tunnel outage; mark a probe check "Also probe from outside" to have the watchdog probe it too (up to 12; Access credentials only for hosts registered under Access hosts).';
 
 const GATING_HEADING = '#### Gating a health endpoint for probes';
 
@@ -99,6 +99,51 @@ test('every documented /v1/admin/heartbeats route exists in server.go', () => {
       );
     }
   }
+});
+
+// Route paths of the admin access-hosts HandleFunc registrations.
+export function accessHostRoutesOf(goSource) {
+  return new Set(
+    [...goSource.matchAll(/HandleFunc\("[A-Z]+ (\/v1\/admin\/access-hosts[^"]*)"/g)].map(
+      (match) => match[1],
+    ),
+  );
+}
+
+// Every /v1/admin/access-hosts path a doc mentions (collection and {host} forms).
+export function documentedAccessHostRoutes(docText) {
+  return new Set(
+    [...docText.matchAll(/\/v1\/admin\/access-hosts(?:\/\{[a-z_]+\})?/g)].map((match) => match[0]),
+  );
+}
+
+test('every documented /v1/admin/access-hosts route exists in server.go', () => {
+  const sourceRoutes = accessHostRoutesOf(serverSource);
+  assert.ok(sourceRoutes.has('/v1/admin/access-hosts'));
+  assert.ok(sourceRoutes.has('/v1/admin/access-hosts/{host}'));
+  for (const [name, doc] of [
+    ['ARCHITECTURE.md', architectureDoc],
+    ['docs/app-integration-guide.md', guideDoc],
+  ]) {
+    const documented = documentedAccessHostRoutes(doc);
+    assert.ok(documented.has('/v1/admin/access-hosts'), `${name} misses the collection route`);
+    assert.ok(documented.has('/v1/admin/access-hosts/{host}'), `${name} misses the {host} route`);
+    for (const route of documented) {
+      assert.ok(
+        sourceRoutes.has(route),
+        `${name} mentions ${route}, which server.go does not register`,
+      );
+    }
+  }
+  // Negative: a made-up route form is extracted from a doc and is not registered.
+  const madeUp = documentedAccessHostRoutes('see /v1/admin/access-hosts/{id}');
+  assert.ok(madeUp.has('/v1/admin/access-hosts/{id}'));
+  assert.ok(!sourceRoutes.has('/v1/admin/access-hosts/{id}'));
+});
+
+test('the guide documents the admin-only access_host_allowlisted view field', () => {
+  assert.ok(guideDoc.includes('access_host_allowlisted'));
+  assert.ok(!'no such field here'.includes('access_host_allowlisted'));
 });
 
 test('documented probe field names exist as json tags in heartbeats.go', () => {

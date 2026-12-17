@@ -105,6 +105,9 @@ function buildClient(overrides: Partial<DeliveryApiClient> = {}): DeliveryApiCli
     deleteHeartbeat: vi.fn(),
     pauseHeartbeat: vi.fn(),
     resumeHeartbeat: vi.fn(),
+    listAccessHosts: vi.fn().mockResolvedValue([]),
+    registerAccessHost: vi.fn(),
+    removeAccessHost: vi.fn(),
     listIdentityRequests: vi.fn().mockResolvedValue([]),
     approveIdentityRequest: vi.fn(),
     rejectIdentityRequest: vi.fn(),
@@ -944,7 +947,8 @@ describe('fill from the Waiting list', () => {
     await findWaitingRegion();
 
     await user.click(waitingButton({ name: 'Set URL for ops_discord' }));
-    await user.type(screen.getByLabelText(strings.destDiscordUrlLabel), FILL_URL);
+    await user.click(screen.getByLabelText(strings.destDiscordUrlLabel));
+    await user.paste(FILL_URL);
     await user.click(screen.getByRole('button', { name: strings.fillSaveAction }));
 
     expect(
@@ -980,7 +984,8 @@ describe('fill from the Waiting list', () => {
     expect(waitingButton({ name: 'Set URL for ops_discord' })).toHaveFocus();
 
     await user.click(waitingButton({ name: 'Set URL for ops_discord' }));
-    await user.type(screen.getByLabelText(strings.destDiscordUrlLabel), FILL_URL);
+    await user.click(screen.getByLabelText(strings.destDiscordUrlLabel));
+    await user.paste(FILL_URL);
     await user.click(screen.getByRole('button', { name: strings.fillSaveAction }));
     expect(await screen.findByText('bad webhook')).toBeVisible();
     await user.click(screen.getByRole('button', { name: strings.cancelAction }));
@@ -1005,7 +1010,8 @@ describe('fill from the Waiting list', () => {
     await findWaitingRegion();
 
     await user.click(waitingButton({ name: 'Set URL for ops_discord' }));
-    await user.type(screen.getByLabelText(strings.destDiscordUrlLabel), FILL_URL);
+    await user.click(screen.getByLabelText(strings.destDiscordUrlLabel));
+    await user.paste(FILL_URL);
     await user.click(screen.getByRole('button', { name: strings.fillSaveAction }));
 
     expect(

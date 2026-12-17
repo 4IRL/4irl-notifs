@@ -469,7 +469,9 @@ Suggested naming (not enforced beyond the regexes in this guide): short purpose 
 - **Your app's own website or API:** a website probe check (Heartbeats, kind "Website probe") runs from
   the VPS, so it cannot see a VPS or tunnel outage. Ticking "Also probe from outside" on the check makes
   the watchdog probe it too from Cloudflare's network, unauthenticated (the URL must be publicly
-  reachable, not behind Cloudflare Access), up to 12 checks. An app that shares the hub's VPS can also join the watchdog through the deep-health contract
+  reachable, not behind Cloudflare Access, unless the operator has registered its host under Access
+  hosts; then the watchdog sends its dedicated Access token and is the only probe for that check, the
+  VPS probe is not used), up to 12 checks. An app that shares the hub's VPS can also join the watchdog through the deep-health contract
   below, which sees a whole-VPS or tunnel outage too; urls4irl does this today, covering its Postgres and
   both Redis servers.
 
@@ -478,7 +480,9 @@ Suggested naming (not enforced beyond the regexes in this guide): short purpose 
 The watchdog probes any app that implements this contract. Join only if the app runs on the hub's VPS;
 for an app on another host, a website probe check from the VPS is already an outside view. For a plain
 public health URL, a website probe check with "Also probe from outside" is the simpler route: no watchdog
-change, but no token either (outside probes send no credentials).
+change, but no token either (outside probes send no credentials, except the operator-registered Access
+host exception: the watchdog sends its dedicated Access token, never a health token, to hosts registered
+under Access hosts).
 
 - **Request:** `GET https://<app host>/health/deep` (any fixed path works) with header
   `X-Health-Token: <token>`. No cookie, no CSRF token and no Access application in front of it; the app
@@ -949,7 +953,7 @@ The HTTP status stays `200` even when `heartbeat_checker.stale` or `heartbeat_pr
 | `GET`, `PATCH`, `DELETE /v1/admin/heartbeats/{id}`   | `PATCH`: any of `period_seconds`, `grace_seconds`, `destinations` (`[]` clears, `null` or omitted leaves unchanged), `label` (a string sets it after trimming, up to 80 characters; empty, whitespace-only or `null` clears it; omitted keeps it) | `200 {"check":{…}}` with `label` (`DELETE`: `{"id","deleted"}`, idempotent) | 400 `app_id and name are immutable`, 400 `invalid label`, 404 `check not found`         |
 | `PATCH /v1/admin/heartbeats/{id}` (probe check)      | `destinations` and/or `probe` with any of `url`, `expected_statuses`, `body_match` (`null` clears), `timeout_seconds`, `interval_seconds`, `access_token` (omitted keeps, `null` clears, a `{client_id,client_secret}` pair replaces), `external` (boolean; omitted keeps, `null` is 400) | `200 {"check":{…}}` | 400 validation (`invalid probe.<field>`), 400 `check kind is immutable` (`probe: null`), 400 `period_seconds and grace_seconds are derived for probe checks`, 400 `probe config is not allowed on a push check` (probe or `access_token` on a push check), 404 |
 | `POST /v1/admin/heartbeats/{id}/pause` and `/resume` | none                                                                                          | `200 {"check":{…}}` (idempotent)                 | 404                                                                          |
-| `GET`, `POST /v1/admin/access-hosts`, `DELETE /v1/admin/access-hosts/{host}` | `POST`: `{"host"}` (hostname only, normalised to lowercase, no wildcard) | `POST` `201` with the host and its `external_check_count`; admin heartbeat views report `access_host_allowlisted`; `GET /v1/watchdog/targets` entries carry `send_access_token` | 400 invalid host, 404 unknown host on `DELETE`, 409 already registered |
+| `GET`, `POST /v1/admin/access-hosts`, `DELETE /v1/admin/access-hosts/{host}` | `POST`: `{"host"}` (hostname only, normalised to lowercase, no wildcard) | `POST` `201` with the host and its `external_check_count`; `GET` `200` with `hosts` (each with `host` and `external_check_count`); `DELETE` `200` with `removed` and `affected_external_checks`; admin heartbeat views report `access_host_allowlisted`; `GET /v1/watchdog/targets` entries carry `send_access_token` | 400 invalid host, 404 unknown host on `DELETE`, 409 already registered, 503 `access hosts unavailable` |
 | `POST /v1/admin/apps/{app_id}/ntfy-publisher`        | optional `{"rotate"?:bool}` (strict JSON; absent means `false`)                               | `200 {"publisher":{"app_id","publisher_user_id","topic_pattern","created_at","updated_at"}}` (never the token) | 404 `app has no approved binding`, 409 `publisher mint already in progress`, 502 mint failed, 503 not configured or 2 mints already in flight (operator mints are not rate limited) |
 | `POST /v1/admin/provision`, `/reset-password`        | `{"app_id","email"}` (strict JSON; any other field, `user_id` included, is 400 `invalid JSON body`) | provisioning-api's answer, as-is                 | 400 `invalid JSON body` / `invalid app_id` / `email required`, 404 `app has no approved binding` and 503 `binding check unavailable` (provision only), 502 upstream failed, 503 not configured |
 | `POST /v1/admin/deprovision`                         | `{"app_id","user_id"}` (strict JSON; `email` is 400 `invalid JSON body`)                      | provisioning-api's answer, as-is                 | 400 `invalid JSON body` / `invalid app_id` / `user_id required` (empty, `.` or `..`), 502, 503 |
@@ -1018,7 +1022,9 @@ patch keeps the stored pair, `null` clears it, a pair replaces it, and a view re
 VPS through the watchdog Worker: it is refused with an `access_token` (400 `probe.external cannot be combined
 with access_token`), capped at 12 checks (400 `at most 12 probe checks can be probed from outside`), and
 refused for a URL behind Cloudflare Access sign-in (400 `probe.external is unavailable: this URL needs
-Cloudflare Access sign-in, so it cannot be probed from outside`). A probe check's view adds a `probe` block
+Cloudflare Access sign-in, so it cannot be probed from outside`), unless its host is registered under
+Access hosts (operator-only; registered hosts are exempt from that refusal). Admin heartbeat views of a
+probe check carry the admin-only boolean `access_host_allowlisted` (the URL's host is registered). A probe check's view adds a `probe` block
 `{"url","expected_statuses","body_match","timeout_seconds","interval_seconds","consecutive_failures","failure_threshold","has_access_token","external","last_result":{"at","status","reason"}|null}`
 (push checks have no `probe` key). `failure_threshold` is the number of consecutive failed probes that
 takes the check down; read it from the view. `last_result.reason` is one of `http_status`, `timeout`,

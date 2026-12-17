@@ -20,7 +20,9 @@ import type { HeartbeatAddSubmission, HeartbeatEditSubmission } from './Heartbea
 import { displayLabelOf } from './heartbeatLabel';
 import { probeResultCopy, reasonCopy } from './heartbeatReasonCopy';
 import {
+  type ProbeAccessHint,
   TICK_MS,
+  isOutsideOnlyProbe,
   isSectionHidden,
   lateKeyOf,
   liveStateOf,
@@ -50,6 +52,11 @@ interface HeartbeatsProps {
   client: DeliveryApiClient;
   /** Bumped by the owner when the list may have changed server-side; a change reloads quietly. */
   refreshSignal?: number;
+  /**
+   * Called after this section's own successful add, edit, pause, resume or delete (never from a
+   * quiet reload), so the Access hosts counts can follow.
+   */
+  onListChanged?: () => void;
   /**
    * The destinations list the Destinations section last reported (lifted to App
    * so there is one shared fetch). It gates "Add check" and feeds the form's
@@ -127,12 +134,17 @@ function renderProbeStateCell({
             ? reason
             : strings.heartbeatDownReasonSince({ reason, time: timeOfDay(downSince) })}
         </span>
+        {isOutsideOnlyProbe(check) && (
+          <span className="heartbeats__sub">{strings.heartbeatOutsideOnlyDownStatus}</span>
+        )}
       </>
     );
   }
   const isNew = state === 'waiting';
   let detail: JSX.Element | null = null;
-  if (lastResult === null) {
+  if (isOutsideOnlyProbe(check)) {
+    detail = <span className="heartbeats__sub">{strings.heartbeatOutsideOnlyStatus}</span>;
+  } else if (lastResult === null) {
     detail = (
       <span className="heartbeats__sub">
         {isNew ? strings.heartbeatFirstProbe : strings.heartbeatAwaitingProbe}
@@ -162,7 +174,9 @@ function renderProbeStateCell({
   );
 }
 
-const PROBE_ACCESS_HINT_TEXT: Record<NonNullable<ReturnType<typeof probeAccessHintOf>>, string> = {
+const PROBE_ACCESS_HINT_TEXT: Record<ProbeAccessHint, string> = {
+  allowlistedOptIn: strings.probeAccessHintAllowlistedOptIn,
+  externalNotHttps: strings.probeAccessHintExternalNotHttps,
   externalBlocked: strings.probeAccessHintExternalBlocked,
   tokenRejected: strings.probeAccessHintTokenRejected,
   tokenMissing: strings.probeAccessHintTokenMissing,
@@ -186,7 +200,9 @@ function renderProbeResultCell({
   return (
     <>
       <LocalTime timestamp={lastResult.at} className="heartbeats__mono" />
-      <span className={`heartbeats__sub${lastResult.reason === null ? '' : ' heartbeats__fail'}`}>
+      <span
+        className={`heartbeats__sub${lastResult.reason === null || isOutsideOnlyProbe(check) ? '' : ' heartbeats__fail'}`}
+      >
         {strings.heartbeatProbeResultLine({
           result: probeResultCopy({ result: lastResult }),
           probed: strings.heartbeatProbedAgo({
@@ -439,6 +455,7 @@ export function Heartbeats({
   client,
   destinationsState,
   refreshSignal,
+  onListChanged,
   knownApps,
   reloadKnownApps,
 }: HeartbeatsProps): JSX.Element {
@@ -544,7 +561,12 @@ export function Heartbeats({
       // (1) Prune: keep only rows that are still never-probed, live probes.
       const nullProbes = new Map<string, HeartbeatProbe>();
       for (const check of latest) {
-        if (check.probe !== null && !check.paused && check.probe.lastResult === null) {
+        if (
+          check.probe !== null &&
+          !check.paused &&
+          !isOutsideOnlyProbe(check) &&
+          check.probe.lastResult === null
+        ) {
           nullProbes.set(String(check.id), check.probe);
         }
       }
@@ -654,6 +676,7 @@ export function Heartbeats({
             kind === 'pause'
               ? await client.pauseHeartbeat({ id })
               : await client.resumeHeartbeat({ id });
+          onListChanged?.();
           // The row was deleted while this was in flight: nothing to update,
           // announce or focus (its Resume/Pause control will never mount).
           if (!checksRef.current.some((candidate) => candidate.id === id)) {
@@ -709,6 +732,7 @@ export function Heartbeats({
     } finally {
       setAddSubmitting(false);
     }
+    onListChanged?.();
     setAdding(false);
     // Show the new row at once; the quiet reload below puts it in server order.
     if (!checksRef.current.some((candidate) => candidate.id === created.id)) {
@@ -737,6 +761,7 @@ export function Heartbeats({
           probe: changes.probe,
           accessToken: changes.accessToken,
         });
+        onListChanged?.();
         // The row was deleted while this was in flight: nothing to update or announce.
         if (!checksRef.current.some((candidate) => candidate.id === id)) {
           return;
@@ -781,6 +806,7 @@ export function Heartbeats({
       work: async () => {
         try {
           await client.deleteHeartbeat({ id });
+          onListChanged?.();
           // The neighbour is picked from the list as it is now, not as it was at
           // click time, so its first control's key is one that is registered.
           const latest = checksRef.current;
@@ -998,6 +1024,11 @@ export function Heartbeats({
                             {strings.heartbeatExternalPill}
                           </span>
                           <span className="heartbeats__mono">{targetId}</span>
+                        </span>
+                      )}
+                      {isOutsideOnlyProbe(check) && (
+                        <span className="heartbeats__sub heartbeats__sub--wrap">
+                          {strings.probeOutsideOnlyNote}
                         </span>
                       )}
                       {compact && (

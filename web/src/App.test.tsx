@@ -105,6 +105,9 @@ function buildFakeDeliveryClient(overrides: Partial<DeliveryApiClient> = {}): De
     deleteHeartbeat: vi.fn(),
     pauseHeartbeat: vi.fn(),
     resumeHeartbeat: vi.fn(),
+    listAccessHosts: vi.fn().mockResolvedValue([]),
+    registerAccessHost: vi.fn(),
+    removeAccessHost: vi.fn(),
     listIdentityRequests: vi.fn().mockResolvedValue([]),
     approveIdentityRequest: vi.fn(),
     rejectIdentityRequest: vi.fn(),
@@ -4641,6 +4644,235 @@ describe('App Overview needs attention', () => {
       expect(unavailableLink()).not.toBeNull();
       expect(countLink()).toBeNull();
     });
+  });
+});
+
+describe('App Access hosts coupling', () => {
+  const HOST = 'chores.4irl.app';
+
+  function probeCheck({ allowlisted }: { allowlisted: boolean }) {
+    return {
+      id: 7,
+      appId: 'urls4irl',
+      name: 'web_health',
+      label: null,
+      periodSeconds: 60,
+      graceSeconds: 60,
+      paused: false,
+      state: 'up' as const,
+      lastPingAt: null,
+      lastPingKind: null,
+      downSince: null,
+      deadlineAt: null,
+      destinations: [],
+      ownerKind: 'operator' as const,
+      ownerAppId: null,
+      downReason: null,
+      probe: {
+        url: `https://${HOST}/health`,
+        expectedStatuses: [200],
+        bodyMatch: null,
+        timeoutSeconds: 10,
+        intervalSeconds: 60,
+        consecutiveFailures: 0,
+        failureThreshold: 3,
+        hasAccessToken: false,
+        external: true,
+        lastResult: null,
+      },
+      accessHostAllowlisted: allowlisted,
+      createdAt: '2026-10-17T10:00:00Z',
+      updatedAt: '2026-10-18T08:01:00Z',
+    };
+  }
+
+  interface Server {
+    allowlisted: boolean;
+    hosts: { host: string; externalCheckCount: number }[];
+  }
+
+  function renderHeartbeatsTab({
+    server,
+    overrides = {},
+  }: {
+    server: Server;
+    overrides?: Partial<DeliveryApiClient>;
+  }) {
+    window.history.replaceState(null, '', '/#heartbeats');
+    const deliveryClient = buildFakeDeliveryClient({
+      listHeartbeats: vi
+        .fn()
+        .mockImplementation(() =>
+          Promise.resolve([probeCheck({ allowlisted: server.allowlisted })]),
+        ),
+      listAccessHosts: vi.fn().mockImplementation(() => Promise.resolve([...server.hosts])),
+      ...overrides,
+    });
+    render(
+      <App
+        client={buildFakeClient()}
+        deliveryClient={deliveryClient}
+        destinationsEnabled
+        heartbeatsEnabled
+      />,
+    );
+    return deliveryClient;
+  }
+
+  async function settledCounts(deliveryClient: DeliveryApiClient) {
+    await screen.findByText(strings.accessHostsHeading);
+    await waitFor(() => expect(deliveryClient.listAccessHosts).toHaveBeenCalled());
+    await settle();
+    return {
+      heartbeats: vi.mocked(deliveryClient.listHeartbeats).mock.calls.length,
+      hosts: vi.mocked(deliveryClient.listAccessHosts).mock.calls.length,
+    };
+  }
+
+  function heartbeatCalls(deliveryClient: DeliveryApiClient): number {
+    return vi.mocked(deliveryClient.listHeartbeats).mock.calls.length;
+  }
+
+  function hostCalls(deliveryClient: DeliveryApiClient): number {
+    return vi.mocked(deliveryClient.listAccessHosts).mock.calls.length;
+  }
+
+  function noteCount(): number {
+    return screen.queryAllByText(strings.probeOutsideOnlyNote).length;
+  }
+
+  async function confirmRemoveOf({
+    user,
+    host,
+  }: {
+    user: ReturnType<typeof userEvent.setup>;
+    host: string;
+  }) {
+    await user.click(screen.getByRole('button', { name: `Remove ${host}` }));
+    const dialog = await screen.findByRole('dialog');
+    await user.click(
+      within(dialog).getByRole('button', { name: strings.accessHostsRemoveConfirm }),
+    );
+  }
+
+  it('register then remove flips the row note in both directions, one extra call each, no cascade', async () => {
+    const user = userEvent.setup();
+    const server: Server = { allowlisted: false, hosts: [] };
+    const deliveryClient = renderHeartbeatsTab({
+      server,
+      overrides: {
+        registerAccessHost: vi.fn().mockImplementation(() => {
+          server.allowlisted = true;
+          server.hosts = [{ host: HOST, externalCheckCount: 1 }];
+          return Promise.resolve({ host: HOST, externalCheckCount: 1 });
+        }),
+        removeAccessHost: vi.fn().mockImplementation(() => {
+          server.allowlisted = false;
+          server.hosts = [];
+          return Promise.resolve({ removed: true, affectedExternalChecks: 1 });
+        }),
+      },
+    });
+    const before = await settledCounts(deliveryClient);
+    expect(noteCount()).toBe(0);
+
+    await user.type(screen.getByLabelText(strings.accessHostsFieldLabel), HOST);
+    await user.click(screen.getByRole('button', { name: strings.accessHostsRegisterSubmit }));
+    await waitFor(() => expect(noteCount()).toBe(1));
+    await settle();
+    // Exactly one extra of each: the register reloads the hosts, onChanged reloads the checks,
+    // and neither reload calls back.
+    expect(heartbeatCalls(deliveryClient)).toBe(before.heartbeats + 1);
+    expect(hostCalls(deliveryClient)).toBe(before.hosts + 1);
+
+    const afterRegister = {
+      heartbeats: heartbeatCalls(deliveryClient),
+      hosts: hostCalls(deliveryClient),
+    };
+    await confirmRemoveOf({ user, host: HOST });
+    await waitFor(() => expect(noteCount()).toBe(0));
+    await settle();
+    expect(heartbeatCalls(deliveryClient)).toBe(afterRegister.heartbeats + 1);
+    expect(hostCalls(deliveryClient)).toBe(afterRegister.hosts + 1);
+  });
+
+  it('a 500 remove after the delete completed causes exactly one extra checks reload and drops the note', async () => {
+    const user = userEvent.setup();
+    const server: Server = { allowlisted: true, hosts: [{ host: HOST, externalCheckCount: 1 }] };
+    const deliveryClient = renderHeartbeatsTab({
+      server,
+      overrides: {
+        removeAccessHost: vi.fn().mockImplementation(() => {
+          server.allowlisted = false;
+          server.hosts = [];
+          return Promise.reject(new ApiError({ status: 500, message: 'internal error' }));
+        }),
+      },
+    });
+    const before = await settledCounts(deliveryClient);
+    await waitFor(() => expect(noteCount()).toBe(1));
+
+    await confirmRemoveOf({ user, host: HOST });
+    await waitFor(() => expect(noteCount()).toBe(0));
+    await settle();
+    expect(heartbeatCalls(deliveryClient)).toBe(before.heartbeats + 1);
+  });
+
+  it('a plain 404 remove failure causes no checks reload', async () => {
+    const user = userEvent.setup();
+    const server: Server = { allowlisted: true, hosts: [{ host: HOST, externalCheckCount: 1 }] };
+    const deliveryClient = renderHeartbeatsTab({
+      server,
+      overrides: {
+        removeAccessHost: vi
+          .fn()
+          .mockRejectedValue(new ApiError({ status: 404, message: 'access host not found' })),
+      },
+    });
+    const before = await settledCounts(deliveryClient);
+
+    await confirmRemoveOf({ user, host: HOST });
+    await screen.findByText(`Couldn't remove ${HOST}: access host not found`);
+    await settle();
+    expect(heartbeatCalls(deliveryClient)).toBe(before.heartbeats);
+    expect(noteCount()).toBe(1);
+  });
+
+  it('the row hints follow the heartbeat field when the hosts list fails to load', async () => {
+    const server: Server = { allowlisted: true, hosts: [] };
+    renderHeartbeatsTab({
+      server,
+      overrides: { listAccessHosts: vi.fn().mockRejectedValue(new Error('boom')) },
+    });
+    await screen.findByText(/Couldn't load Access hosts/);
+    await waitFor(() => expect(noteCount()).toBe(1));
+  });
+
+  it('the row hints follow the heartbeat field when the hosts list disagrees', async () => {
+    const server: Server = {
+      allowlisted: false,
+      hosts: [{ host: HOST, externalCheckCount: 1 }],
+    };
+    renderHeartbeatsTab({ server });
+    await screen.findByText(HOST, { selector: '.access-hosts__host' });
+    await settle();
+    expect(noteCount()).toBe(0);
+  });
+
+  it('a heartbeat change reloads the host counts exactly once', async () => {
+    const user = userEvent.setup();
+    const server: Server = { allowlisted: false, hosts: [] };
+    const deliveryClient = renderHeartbeatsTab({
+      server,
+      overrides: { deleteHeartbeat: vi.fn().mockResolvedValue(undefined) },
+    });
+    const before = await settledCounts(deliveryClient);
+    await user.click(await screen.findByRole('button', { name: /^Delete / }));
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByRole('button', { name: /^Confirm delete/ }));
+    await waitFor(() => expect(hostCalls(deliveryClient)).toBe(before.hosts + 1));
+    await settle();
+    expect(hostCalls(deliveryClient)).toBe(before.hosts + 1);
   });
 });
 

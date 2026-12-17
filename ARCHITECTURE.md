@@ -58,7 +58,7 @@ the VPS; person-service + admin UI are Cloudflare-native.
   A destination is deliverable when it is enabled and its type is in the supported-types set (the one
   rule held counting uses; heartbeat flush uses it too).
 - `GET /v1/watchdog/targets` — the unpaused probe checks opted in to outside probing (`{"targets":[{"id":"probe-<check_id>","label":"<app_id>/<name>","url","expected_statuses","body_match","timeout_seconds"}]}`, ordered by check id, at most 12, `targets` never null, no credentials or has-credentials flag). It uses the same bearer as the report route (`401` with `WWW-Authenticate: Bearer` when missing or wrong; `503` while the token is unset or heartbeats are unavailable; `500 internal error` on a store error), and the whole-host Access app already covers it. Each target also carries `send_access_token` (false when the check holds its own Access token, so the Worker never sends credentials to a host that is not allowlisted).
-- `GET`, `POST /v1/admin/access-hosts` and `DELETE /v1/admin/access-hosts/{host}` — the operator allowlist of Cloudflare Access hosts (migration 0023, table `access_hosts`; hostnames are normalised to lowercase without a trailing dot, https-only, exact match, no wildcards). Each entry reports how many outside-probed checks sit on it. A check URL on an allowlisted host skips the Access-refusal test on create and patch, the admin heartbeat view gains the admin-only `access_host_allowlisted` field, and the VPS prober suppresses allowlisted external checks (the Worker probes them from outside instead).
+- `GET`, `POST /v1/admin/access-hosts` and `DELETE /v1/admin/access-hosts/{host}` — the operator allowlist of Cloudflare Access hosts (migration 0023, table `access_hosts`; hostnames are normalised to lowercase without a trailing dot, https-only, exact match, no wildcards). Each entry reports how many outside-probed checks sit on it. A check URL on an allowlisted host skips the Access-refusal test on create and patch, the admin heartbeat view gains the admin-only `access_host_allowlisted` field, and the VPS prober suppresses allowlisted external checks (the Worker probes them from outside instead). The admin UI manages them in the Heartbeats tab, Access hosts section.
 - `POST /v1/watchdog/report` — the external watchdog Worker's run summary (`{"run_at","targets":[{"id","ok","detail","http_status","duration_ms"}]}`, 1-16 targets, `ok` required, body at most 16 KiB).
   It needs `Authorization: Bearer <DELIVERY_WATCHDOG_REPORT_TOKEN>` (`401` when missing or wrong; `503` while the
   token is unset or under 32 bytes, so it fails closed). `200 {"stored":true|false}`: `false` when a strictly newer
@@ -1331,7 +1331,8 @@ the operator's shell; never commit one (the KV namespace id needs the repo owner
    `notifs-watchdog`) and set `npx wrangler secret put CF_ACCESS_PROBE_CLIENT_ID` and
    `npx wrangler secret put CF_ACCESS_PROBE_CLIENT_SECRET` (both required; one alone counts as missing).
    **Set both before any `POST /v1/admin/access-hosts`**, then add the token to each registered app's
-   Service Auth policy.
+   Service Auth policy. Register each host in the admin UI (Heartbeats tab, Access hosts) only after both
+   probe secrets are set and the app's Service Auth policy admits the token.
    - *Deploy order:* secret first, then registration. A flagged target probed by an older Worker (no
      support for the flag) is probed unauthenticated, which is not an error, just a failing check until
      the new Worker is live.
@@ -1357,7 +1358,7 @@ the backend that serves `/v1/admin/app-identity/*` (until the VPS deploy finishe
 
 ### Probe checks (operator note)
 
-Probe checks run from the VPS, so they cannot see a VPS or Cloudflare Tunnel outage; mark a probe check "Also probe from outside" to have the watchdog probe it too (up to 12, no Access credentials).
+Probe checks run from the VPS, so they cannot see a VPS or Cloudflare Tunnel outage; mark a probe check "Also probe from outside" to have the watchdog probe it too (up to 12; Access credentials only for hosts registered under Access hosts).
 
 **Deep-health coupling:** the watchdog's `urls4irl-site` target is a `deepHealthTarget` and depends on the 4IRL deep-health contract (`docs/app-integration-guide.md`, "Outside-the-VPS deep health": `status`, the `components` values `up`/`down`/`not configured`, and the 401/429 answers), which urls4irl's tests pin for `/health/deep`, and on nginx's exact-path `location = /health/deep` letting tunnel traffic through. Changing either flips the watchdog to down. Every component the app reports is judged, and `postgres`, `session_redis` and `metrics_redis` must be present.
 
@@ -1393,7 +1394,12 @@ account IDs stay in the Cloudflare dashboard and are never committed.
   (`send_access_token`, hosts registered under `POST /v1/admin/access-hosts`) the watchdog Worker sends the
   dedicated probe Access token to that URL only. A URL behind Cloudflare Access is refused at save with
   "probe.external is unavailable: this URL needs Cloudflare Access sign-in ...", and an outside-probed row
-  showing the "Outside probes can't sign in" hint means the same. Fix it with a public health path, or an
+  showing the "Outside probes can't sign in" hint means the same. A saved row shows one of four hints:
+  the outside-only note (a registered host on https with the default port and no own token: the
+  watchdog is the only probe, the row shows "Watched from outside only" and is not auto-refreshed, press
+  Refresh); the opt-in hint (a registered host, not yet ticked "Also probe from outside"); the refusal
+  hint (an unregistered host, including any URL with a non-default port, since the token is only sent to
+  https on the default port); and the registered-host-but-not-https hint. Fix it with a public health path, or an
   Access bypass policy on that path; credentials cannot fix an unregistered Access host (register it under
   Access hosts, or use a public health path / bypass policy), since outside probes send the dedicated token
   only to registered, flagged hosts.

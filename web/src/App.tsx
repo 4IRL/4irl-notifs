@@ -35,6 +35,7 @@ import { WatchdogStatusCard } from './components/WatchdogStatusCard';
 import { useWatchdogStatus } from './hooks/useWatchdogStatus';
 import { useOverviewHeartbeats } from './hooks/useOverviewHeartbeats';
 import { DeliveryLog } from './components/DeliveryLog';
+import { AccessHosts } from './components/AccessHosts';
 import { AppIdentities } from './components/AppIdentities';
 import { DeliveryRegistry } from './components/DeliveryRegistry';
 import { HeartbeatCheckerBlock } from './components/HeartbeatCheckerBlock';
@@ -136,6 +137,10 @@ function App({
   const [deadFilterRequest, setDeadFilterRequest] = useState(0);
   // Bumped when a removal may have deleted checks/routes/destinations; the Delivery sections reload on change.
   const [appRemovedSignal, setAppRemovedSignal] = useState(0);
+  // Bumped after an Access host is registered or removed: the checks' outside-only notes follow.
+  const [accessHostsSignal, setAccessHostsSignal] = useState(0);
+  // Bumped after a check is added, edited, paused, resumed or deleted: the host counts follow.
+  const [heartbeatsChangedSignal, setHeartbeatsChangedSignal] = useState(0);
   // Bumped after a People delete, which removes that person's personal destinations server-side.
   const [personDeletedSignal, setPersonDeletedSignal] = useState(0);
   // appIds with a removal running: the ref dedupes synchronously, the state drives rendering.
@@ -969,9 +974,15 @@ function App({
                     <Heartbeats
                       client={deliveryClient}
                       destinationsState={destinations.state}
-                      refreshSignal={appRemovedSignal}
+                      refreshSignal={appRemovedSignal + accessHostsSignal}
+                      onListChanged={() => setHeartbeatsChangedSignal((value) => value + 1)}
                       knownApps={knownApps}
                       reloadKnownApps={reloadKnownApps}
+                    />
+                    <AccessHosts
+                      client={deliveryClient}
+                      onChanged={() => setAccessHostsSignal((value) => value + 1)}
+                      refreshSignal={appRemovedSignal + heartbeatsChangedSignal}
                     />
                   </>
                 ),

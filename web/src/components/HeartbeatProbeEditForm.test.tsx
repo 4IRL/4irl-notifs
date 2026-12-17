@@ -68,6 +68,7 @@ function pushCheck(): HeartbeatCheck {
     ownerAppId: null,
     downReason: null,
     probe: null,
+    accessHostAllowlisted: false,
     createdAt: '2026-10-17T10:00:00Z',
     updatedAt: '2026-10-18T08:01:00Z',
   } as HeartbeatCheck;
@@ -125,6 +126,9 @@ function buildClient(overrides: Partial<DeliveryApiClient> = {}): DeliveryApiCli
     deleteHeartbeat: vi.fn(),
     pauseHeartbeat: vi.fn(),
     resumeHeartbeat: vi.fn(),
+    listAccessHosts: vi.fn().mockResolvedValue([]),
+    registerAccessHost: vi.fn(),
+    removeAccessHost: vi.fn(),
     listIdentityRequests: vi.fn().mockResolvedValue([]),
     approveIdentityRequest: vi.fn(),
     rejectIdentityRequest: vi.fn(),
@@ -835,6 +839,36 @@ describe('probe edit form: credentials hint', () => {
     const text = form.textContent ?? '';
     cleanup();
     expect(ALL.filter((hint) => text.includes(hint))).toEqual([]);
+  });
+
+  async function hintsForRegisteredHost(probe: Partial<HeartbeatProbe>): Promise<string[]> {
+    const { form } = await openEditor({
+      check: probeCheck({
+        check: { accessHostAllowlisted: true },
+        probe: {
+          hasAccessToken: false,
+          lastResult: result({ status: 403, reason: 'http_status' }),
+          ...probe,
+        },
+      }),
+    });
+    const text = form.textContent ?? '';
+    cleanup();
+    return ALL.filter((hint) => text.includes(hint));
+  }
+
+  it('shows the missing hint for an allowlisted non-external check on a 403', async () => {
+    expect(await hintsForRegisteredHost({ external: false })).toEqual([HINT_MISSING]);
+  });
+
+  it('shows no credentials hint for an outside-only check', async () => {
+    expect(await hintsForRegisteredHost({ external: true })).toEqual([]);
+  });
+
+  it('shows no credentials hint for a registered external check with an http:// URL', async () => {
+    expect(
+      await hintsForRegisteredHost({ external: true, url: 'http://host.example/health' }),
+    ).toEqual([]);
   });
 });
 

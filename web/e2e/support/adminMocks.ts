@@ -38,6 +38,12 @@ export interface DeliveryMockSeed {
   urlSuggestionsError?: { status: number; message: string };
   /** Makes `GET /v1/admin/heartbeats` fail. */
   heartbeatsListError?: { status: number; message: string };
+  /** Registered Access hosts (normalised on load; the default is none). */
+  accessHosts?: Array<{ host: string }>;
+  /** Makes `GET /v1/admin/access-hosts` fail. */
+  accessHostsListError?: { status: number; message: string };
+  /** Makes `POST /v1/admin/access-hosts` fail. */
+  accessHostRegisterError?: { status: number; message: string };
   /** Makes `GET /v1/admin/routes` fail. */
   routesListError?: { status: number; message: string };
   /** When true the list answers `shared_with: null` on every row (the sharing lookup failed). */
@@ -451,6 +457,40 @@ export function probeWire({
   };
 }
 
+/** The server's host normalisation: trimmed, lowercased, one trailing dot stripped. */
+export function normalizeAccessHost(raw: string): string {
+  const lowered = raw.trim().toLowerCase();
+  return lowered.endsWith('.') ? lowered.slice(0, -1) : lowered;
+}
+
+/** The host an Access-host entry would match: the probe URL's host, or null for a non-default port. */
+function probeAccessHost(probe: Json | undefined): string | null {
+  if (probe === undefined || typeof probe.url !== 'string') {
+    return null;
+  }
+  try {
+    const parsed = new URL(probe.url);
+    if (parsed.port !== '' && parsed.port !== '443') {
+      return null;
+    }
+    return normalizeAccessHost(parsed.hostname);
+  } catch {
+    return null;
+  }
+}
+
+/** The server predicate: a probe check whose URL host equals a registered host (default port only). */
+function matchesAccessHost({
+  probe,
+  hosts,
+}: {
+  probe: Json | undefined;
+  hosts: string[];
+}): boolean {
+  const host = probeAccessHost(probe);
+  return host !== null && hosts.includes(host);
+}
+
 /** A label the mock stores: trimmed, with absent, null and blank all meaning no label. */
 function mockLabel(label: string | null | undefined): string | undefined {
   const trimmed = label?.trim();
@@ -509,6 +549,8 @@ export function heartbeatWire({
     deadline_at: deadlineAt,
     destinations,
     ...(probe === undefined ? {} : { probe: probeWire(probe) }),
+    // Default false; the mock handlers overlay the real value from the registered hosts.
+    access_host_allowlisted: false,
     ...ownerWire(owner),
     created_at: TIMESTAMP,
     updated_at: TIMESTAMP,
@@ -755,6 +797,40 @@ export async function expectTouchTarget(locator: Locator): Promise<void> {
   const box = await locator.boundingBox();
   expect(box?.height ?? 0).toBeGreaterThanOrEqual(44);
   expect(box?.width ?? 0).toBeGreaterThanOrEqual(44);
+}
+
+/** The element's text wraps onto more than one line (retried). */
+export async function expectWrapped(target: Locator): Promise<void> {
+  await expect
+    .poll(() =>
+      target.evaluate(
+        (element) => element.clientHeight > 1.5 * parseFloat(getComputedStyle(element).lineHeight),
+      ),
+    )
+    .toBe(true);
+}
+
+/** Mocks the stack, opens the Heartbeats tab and waits until Add check is enabled. */
+export async function openHeartbeats({
+  page,
+  seed = {},
+  viewport = { width: 1280, height: 900 },
+}: {
+  page: Page;
+  seed?: DeliveryMockSeed;
+  viewport?: { width: number; height: number };
+}): Promise<{ mock: DeliveryMock; section: Locator }> {
+  await mockProvisioning(page);
+  const mock = await mockDelivery(page, {
+    destinations: [destinationWire({ name: 'hook1', type: 'webhook' })],
+    identityBindings: heartbeatAppBindings(),
+    ...seed,
+  });
+  await page.setViewportSize(viewport);
+  await page.goto('/#heartbeats');
+  const section = page.getByRole('region', { name: 'Heartbeats' });
+  await expect(section.getByRole('button', { name: 'Add check', exact: true })).toBeEnabled();
+  return { mock, section };
 }
 
 /**
@@ -1100,8 +1176,29 @@ export async function mockDelivery(
   let identityBindings = [...(seed.identityBindings ?? [])];
   let identityRegistrars = [...(seed.identityRegistrars ?? [])];
   let personalDestinations = [...(seed.personalDestinations ?? [])];
+  let accessHosts = (seed.accessHosts ?? []).map(({ host }) => normalizeAccessHost(host));
   let nextRouteId = 100;
   let nextHeartbeatId = 100;
+
+  /** A check view with `access_host_allowlisted` derived from the current registered hosts. */
+  function withAllowlist(check: Json): Json {
+    return {
+      ...check,
+      access_host_allowlisted: matchesAccessHost({
+        probe: check.probe as Json | undefined,
+        hosts: accessHosts,
+      }),
+    };
+  }
+
+  /** Mocked external probe checks on a registered host (paused or not). */
+  function externalCheckCount(host: string): number {
+    return heartbeats.filter(
+      (check) =>
+        (check.probe as Json | undefined)?.external === true &&
+        matchesAccessHost({ probe: check.probe as Json | undefined, hosts: [host] }),
+    ).length;
+  }
 
   /** The check view's embedded destinations for a list of names, or null when one is unknown. */
   function embeddedDestinations(
@@ -1540,7 +1637,57 @@ export async function mockDelivery(
         await reply({ route, status, body: { error: message } });
         return;
       }
-      await reply({ route, body: { checks: heartbeats } });
+      await reply({ route, body: { checks: heartbeats.map(withAllowlist) } });
+      return;
+    }
+    if (pathname === '/delivery/v1/admin/access-hosts') {
+      if (method === 'GET') {
+        if (seed.accessHostsListError !== undefined) {
+          const { status, message } = seed.accessHostsListError;
+          await reply({ route, status, body: { error: message } });
+          return;
+        }
+        await reply({
+          route,
+          body: {
+            hosts: [...accessHosts].sort().map((host) => ({
+              host,
+              external_check_count: externalCheckCount(host),
+            })),
+          },
+        });
+        return;
+      }
+      if (method === 'POST') {
+        if (seed.accessHostRegisterError !== undefined) {
+          const { status, message } = seed.accessHostRegisterError;
+          await reply({ route, status, body: { error: message } });
+          return;
+        }
+        const host = normalizeAccessHost(String((recorded.body as Json).host ?? ''));
+        if (accessHosts.includes(host)) {
+          await reply({ route, status: 409, body: { error: 'access host already registered' } });
+          return;
+        }
+        accessHosts = [...accessHosts, host];
+        await reply({
+          route,
+          status: 201,
+          body: { host, external_check_count: externalCheckCount(host) },
+        });
+        return;
+      }
+    }
+    const accessHostMatch = /^\/delivery\/v1\/admin\/access-hosts\/([^/]+)$/.exec(pathname);
+    if (method === 'DELETE' && accessHostMatch !== null) {
+      const host = normalizeAccessHost(decodeURIComponent(accessHostMatch[1]));
+      if (!accessHosts.includes(host)) {
+        await reply({ route, status: 404, body: { error: 'access host not found' } });
+        return;
+      }
+      const affected = externalCheckCount(host);
+      accessHosts = accessHosts.filter((registered) => registered !== host);
+      await reply({ route, body: { removed: true, affected_external_checks: affected } });
       return;
     }
     if (method === 'POST' && pathname === '/delivery/v1/admin/heartbeats') {
@@ -1633,7 +1780,7 @@ export async function mockDelivery(
           `${right.app_id as string}/${right.name as string}`,
         ),
       );
-      await reply({ route, status: 201, body: { check: created } });
+      await reply({ route, status: 201, body: { check: withAllowlist(created) } });
       return;
     }
     const heartbeatMatch = /^\/delivery\/v1\/admin\/heartbeats\/(\d+)(?:\/(pause|resume))?$/.exec(
@@ -1732,7 +1879,7 @@ export async function mockDelivery(
           ...(mergedProbe === undefined ? {} : { probe: mergedProbe }),
         };
         heartbeats = heartbeats.map((check) => (check.id === id ? updated : check));
-        await reply({ route, body: { check: updated } });
+        await reply({ route, body: { check: withAllowlist(updated) } });
         return;
       }
       if (method === 'POST' && action !== undefined) {
@@ -1744,7 +1891,7 @@ export async function mockDelivery(
           await reply({ route, status: 404, body: { error: 'check not found' } });
           return;
         }
-        await reply({ route, body: { check: updated } });
+        await reply({ route, body: { check: withAllowlist(updated) } });
         return;
       }
     }
