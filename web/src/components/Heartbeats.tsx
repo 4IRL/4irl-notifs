@@ -20,7 +20,9 @@ import type { HeartbeatAddSubmission, HeartbeatEditSubmission } from './Heartbea
 import { displayLabelOf } from './heartbeatLabel';
 import { probeResultCopy, reasonCopy } from './heartbeatReasonCopy';
 import {
+  type ProbeAccessHint,
   TICK_MS,
+  isOutsideOnlyProbe,
   isSectionHidden,
   lateKeyOf,
   liveStateOf,
@@ -127,12 +129,17 @@ function renderProbeStateCell({
             ? reason
             : strings.heartbeatDownReasonSince({ reason, time: timeOfDay(downSince) })}
         </span>
+        {isOutsideOnlyProbe(check) && (
+          <span className="heartbeats__sub">{strings.heartbeatOutsideOnlyDownStatus}</span>
+        )}
       </>
     );
   }
   const isNew = state === 'waiting';
   let detail: JSX.Element | null = null;
-  if (lastResult === null) {
+  if (isOutsideOnlyProbe(check)) {
+    detail = <span className="heartbeats__sub">{strings.heartbeatOutsideOnlyStatus}</span>;
+  } else if (lastResult === null) {
     detail = (
       <span className="heartbeats__sub">
         {isNew ? strings.heartbeatFirstProbe : strings.heartbeatAwaitingProbe}
@@ -162,7 +169,9 @@ function renderProbeStateCell({
   );
 }
 
-const PROBE_ACCESS_HINT_TEXT: Record<NonNullable<ReturnType<typeof probeAccessHintOf>>, string> = {
+const PROBE_ACCESS_HINT_TEXT: Record<ProbeAccessHint, string> = {
+  allowlistedOptIn: strings.probeAccessHintAllowlistedOptIn,
+  externalNotHttps: strings.probeAccessHintExternalNotHttps,
   externalBlocked: strings.probeAccessHintExternalBlocked,
   tokenRejected: strings.probeAccessHintTokenRejected,
   tokenMissing: strings.probeAccessHintTokenMissing,
@@ -186,7 +195,9 @@ function renderProbeResultCell({
   return (
     <>
       <LocalTime timestamp={lastResult.at} className="heartbeats__mono" />
-      <span className={`heartbeats__sub${lastResult.reason === null ? '' : ' heartbeats__fail'}`}>
+      <span
+        className={`heartbeats__sub${lastResult.reason === null || isOutsideOnlyProbe(check) ? '' : ' heartbeats__fail'}`}
+      >
         {strings.heartbeatProbeResultLine({
           result: probeResultCopy({ result: lastResult }),
           probed: strings.heartbeatProbedAgo({
@@ -544,7 +555,12 @@ export function Heartbeats({
       // (1) Prune: keep only rows that are still never-probed, live probes.
       const nullProbes = new Map<string, HeartbeatProbe>();
       for (const check of latest) {
-        if (check.probe !== null && !check.paused && check.probe.lastResult === null) {
+        if (
+          check.probe !== null &&
+          !check.paused &&
+          !isOutsideOnlyProbe(check) &&
+          check.probe.lastResult === null
+        ) {
           nullProbes.set(String(check.id), check.probe);
         }
       }
@@ -998,6 +1014,11 @@ export function Heartbeats({
                             {strings.heartbeatExternalPill}
                           </span>
                           <span className="heartbeats__mono">{targetId}</span>
+                        </span>
+                      )}
+                      {isOutsideOnlyProbe(check) && (
+                        <span className="heartbeats__sub heartbeats__sub--wrap">
+                          {strings.probeOutsideOnlyNote}
                         </span>
                       )}
                       {compact && (

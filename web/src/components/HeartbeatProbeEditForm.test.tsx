@@ -840,6 +840,36 @@ describe('probe edit form: credentials hint', () => {
     cleanup();
     expect(ALL.filter((hint) => text.includes(hint))).toEqual([]);
   });
+
+  async function hintsForRegisteredHost(probe: Partial<HeartbeatProbe>): Promise<string[]> {
+    const { form } = await openEditor({
+      check: probeCheck({
+        check: { accessHostAllowlisted: true },
+        probe: {
+          hasAccessToken: false,
+          lastResult: result({ status: 403, reason: 'http_status' }),
+          ...probe,
+        },
+      }),
+    });
+    const text = form.textContent ?? '';
+    cleanup();
+    return ALL.filter((hint) => text.includes(hint));
+  }
+
+  it('shows the missing hint for an allowlisted non-external check on a 403', async () => {
+    expect(await hintsForRegisteredHost({ external: false })).toEqual([HINT_MISSING]);
+  });
+
+  it('shows no credentials hint for an outside-only check', async () => {
+    expect(await hintsForRegisteredHost({ external: true })).toEqual([]);
+  });
+
+  it('shows no credentials hint for a registered external check with an http:// URL', async () => {
+    expect(
+      await hintsForRegisteredHost({ external: true, url: 'http://host.example/health' }),
+    ).toEqual([]);
+  });
 });
 
 describe('probe edit form: quiet reload', () => {

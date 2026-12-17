@@ -174,13 +174,13 @@ function credentialsHintOf(check: HeartbeatCheck): string | null {
     return null;
   }
   const access = probeAccessHintOf(check);
-  if (access === 'externalBlocked') {
+  if (access === 'externalBlocked' || access === 'externalNotHttps') {
     return null;
   }
   if (access === 'tokenRejected') {
     return strings.heartbeatCredentialsHintTokenRejected;
   }
-  if (access === 'tokenMissing') {
+  if (access === 'tokenMissing' || access === 'allowlistedOptIn') {
     return strings.heartbeatCredentialsHintTokenMissing;
   }
   if (check.downReason === 'config' || probe.lastResult?.reason === 'config') {

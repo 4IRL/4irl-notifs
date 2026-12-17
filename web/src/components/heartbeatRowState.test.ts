@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { HeartbeatCheck, HeartbeatProbe, HeartbeatProbeResult } from '../api/deliveryClient';
 import {
   TICK_MS,
+  isOutsideOnlyProbe,
   isSectionHidden,
   liveStateOf,
   needsReload,
@@ -319,6 +320,179 @@ describe('probeAccessHintOf', () => {
       const ok = { at, status: 200, reason: null };
       expect(probeAccessHintOf(externalWith({ result: ok }))).toBeNull();
     });
+  });
+});
+
+describe('Access host hint matrix', () => {
+  const at = new Date(NOW - 10 * MS).toISOString();
+  const forbidden: HeartbeatProbeResult = { at, status: 403, reason: 'http_status' };
+  const notForbidden: HeartbeatProbeResult = { at, status: 500, reason: 'http_status' };
+
+  function matrixCheck({
+    allowlisted,
+    external,
+    hasAccessToken,
+    result,
+    paused = false,
+    url = 'https://host.example/x',
+  }: {
+    allowlisted: boolean;
+    external: boolean;
+    hasAccessToken: boolean;
+    result: HeartbeatProbeResult | null;
+    paused?: boolean;
+    url?: string;
+  }): HeartbeatCheck {
+    return probeCheck({
+      check: { paused, accessHostAllowlisted: allowlisted },
+      probe: { external, hasAccessToken, lastResult: result, url },
+    });
+  }
+
+  it.each([
+    // [allowlisted, external, token, expected hint on a 403]
+    [false, false, false, 'tokenMissing'],
+    [false, false, true, 'tokenRejected'],
+    [false, true, false, 'externalBlocked'],
+    [false, true, true, 'tokenRejected'],
+    [true, false, false, 'allowlistedOptIn'],
+    [true, false, true, 'tokenRejected'],
+    [true, true, false, null],
+    [true, true, true, 'tokenRejected'],
+  ] as const)(
+    'allowlisted=%s external=%s token=%s gives %s on a 403',
+    (allowlisted, external, hasAccessToken, expected) => {
+      const check = matrixCheck({ allowlisted, external, hasAccessToken, result: forbidden });
+      expect(probeAccessHintOf(check)).toBe(expected);
+    },
+  );
+
+  it.each([
+    ['a non-403', notForbidden, false],
+    ['a null lastResult', null, false],
+    ['a paused check', forbidden, true],
+  ] as const)('gives no hint for %s', (_name, result, paused) => {
+    const check = matrixCheck({
+      allowlisted: true,
+      external: false,
+      hasAccessToken: false,
+      result,
+      paused,
+    });
+    expect(probeAccessHintOf(check)).toBeNull();
+  });
+
+  it('never marks an own-token or non-external check outside-only', () => {
+    expect(
+      isOutsideOnlyProbe(
+        matrixCheck({ allowlisted: true, external: true, hasAccessToken: true, result: null }),
+      ),
+    ).toBe(false);
+    expect(
+      isOutsideOnlyProbe(
+        matrixCheck({ allowlisted: true, external: false, hasAccessToken: false, result: null }),
+      ),
+    ).toBe(false);
+    expect(isOutsideOnlyProbe(pushCheck({ accessHostAllowlisted: true }))).toBe(false);
+  });
+
+  it('returns null from the hint for a stale 403 on an outside-only row', () => {
+    const check = matrixCheck({
+      allowlisted: true,
+      external: true,
+      hasAccessToken: false,
+      result: forbidden,
+    });
+    expect(isOutsideOnlyProbe(check)).toBe(true);
+    expect(probeAccessHintOf(check)).toBeNull();
+  });
+
+  it('is outside-only for a paused check too, and never reloads', () => {
+    const check = matrixCheck({
+      allowlisted: true,
+      external: true,
+      hasAccessToken: false,
+      result: null,
+      paused: true,
+    });
+    expect(isOutsideOnlyProbe(check)).toBe(true);
+    expect(needsReload({ check, now: NOW })).toBe(false);
+  });
+
+  // The non-443 'externalNotHttps' cases are fixture-only defence in depth: production reaches
+  // 'externalNotHttps' only for http:// (the server never allowlists a non-default port, DD-23).
+  it.each([
+    ['https://host.example/x', true],
+    ['https://host.example:443/x', true],
+    ['http://host.example/x', false],
+    ['https://host.example:8443/x', false],
+    ['not a url', false],
+  ] as const)('URL %s: outside-only=%s', (url, outsideOnly) => {
+    const check = matrixCheck({
+      allowlisted: true,
+      external: true,
+      hasAccessToken: false,
+      result: forbidden,
+      url,
+    });
+    expect(isOutsideOnlyProbe(check)).toBe(outsideOnly);
+    expect(probeAccessHintOf(check)).toBe(outsideOnly ? null : 'externalNotHttps');
+    if (!outsideOnly) {
+      const unlisted = matrixCheck({
+        allowlisted: false,
+        external: true,
+        hasAccessToken: false,
+        result: forbidden,
+        url,
+      });
+      expect(probeAccessHintOf(unlisted)).toBe('externalBlocked');
+    }
+  });
+});
+
+describe('needsReload for an outside-only probe', () => {
+  function row({
+    allowlisted,
+    check = {},
+    probe = {},
+  }: {
+    allowlisted: boolean;
+    check?: Partial<HeartbeatCheck>;
+    probe?: Partial<HeartbeatProbe>;
+  }): HeartbeatCheck {
+    return probeCheck({
+      check: { accessHostAllowlisted: allowlisted, ...check },
+      probe: { external: true, hasAccessToken: false, ...probe },
+    });
+  }
+
+  const staleAt = new Date(NOW - 3600 * MS).toISOString();
+  const cases: Array<
+    [string, Partial<HeartbeatCheck>, Partial<HeartbeatProbe>, number | undefined]
+  > = [
+    ['Down', { state: 'down' }, {}, undefined],
+    [
+      'a stale lastResult',
+      {},
+      { lastResult: { at: staleAt, status: 200, reason: null } },
+      undefined,
+    ],
+    ['a null lastResult past its window', {}, { lastResult: null }, NOW - 3600 * MS],
+    [
+      'an unparseable lastResult.at',
+      {},
+      { lastResult: { at: 'garbage', status: 200, reason: null } },
+      undefined,
+    ],
+  ];
+
+  it.each(cases)('is false for %s but true when not allowlisted', (_name, check, probe, seen) => {
+    expect(
+      needsReload({ check: row({ allowlisted: true, check, probe }), now: NOW, nullSeenAt: seen }),
+    ).toBe(false);
+    expect(
+      needsReload({ check: row({ allowlisted: false, check, probe }), now: NOW, nullSeenAt: seen }),
+    ).toBe(true);
   });
 });
 

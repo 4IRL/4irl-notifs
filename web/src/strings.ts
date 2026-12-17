@@ -1067,16 +1067,25 @@ export const strings = {
     '403: the endpoint may be behind Cloudflare Access. Edit the check and add credentials.',
   heartbeatExternalToggle: 'Also probe from outside (watchdog)',
   heartbeatExternalHint:
-    'The Cloudflare watchdog also requests this URL every 5 minutes from outside the VPS, so a VPS or tunnel outage is still caught. It alerts in Discord and cannot send Access credentials. Up to 12 checks.',
+    'The Cloudflare watchdog also requests this URL every 5 minutes from outside the VPS, so a VPS or tunnel outage is still caught. It alerts in Discord and sends an Access token only to hosts registered under Access hosts. Up to 12 checks.',
   heartbeatExternalAccessNote:
-    "Outside probes can't sign in. A URL behind Cloudflare Access is refused when you save.",
+    'Hosts registered under Access hosts are accepted; others are refused on save.',
+  probeOutsideOnlyNote:
+    "Registered Access host: this check is probed only by the outside watchdog, with its Access token. The VPS doesn't probe it, so no VPS result is expected.",
+  heartbeatOutsideOnlyStatus: 'Watched from outside only',
+  heartbeatOutsideOnlyDownStatus:
+    "Watched from outside only. This status isn't refreshed automatically; press Refresh.",
+  probeAccessHintExternalNotHttps:
+    "This host is registered under Access hosts, but outside probes only send the Access token to https URLs on the default port. Change this check's URL to https on the default port.",
+  probeAccessHintAllowlistedOptIn:
+    'This host is registered under Access hosts. Tick "Also probe from outside" so the watchdog probes it with its Access token, or give this check its own Access credentials.',
   heartbeatExternalUnavailable: 'Unavailable while Access credentials are set. Clear them first.',
   probeCredentialsLockedByExternal:
-    'Locked while "Also probe from outside" is ticked: outside probes cannot send Access credentials.',
+    'Locked while "Also probe from outside" is ticked: a check probed from outside can\'t also hold its own Access credentials.',
   probeCredentialsUndoBlockedByExternal:
     'Untick Also probe from outside first to keep the stored credentials.',
   probeAccessHintExternalBlocked:
-    'Outside probes can\'t sign in, so pages behind Cloudflare Access can\'t be probed from outside. Untick "Also probe from outside" or point this check at a public health path.',
+    'Outside probes can\'t sign in to this check. Either its host isn\'t registered under Access hosts (register it), or its URL uses a non-default port, which outside probes never send the Access token to (use https on the default port). Otherwise untick "Also probe from outside", or point this check at a public health path.',
   heartbeatExternalPill: 'Outside',
   heartbeatExternalLabel: ({ targetId }: { targetId: string }): string =>
     `Probed from outside by the watchdog as ${targetId}`,

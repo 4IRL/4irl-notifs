@@ -591,6 +591,174 @@ describe('Heartbeats probe rows: outside marker', () => {
   });
 });
 
+describe('Heartbeats probe rows: registered Access host', () => {
+  const NOTE = strings.probeOutsideOnlyNote;
+  const forbidden = () => result({ status: 403, reason: 'http_status' });
+
+  function outsideOnlyRow({
+    check = {},
+    probe = {},
+  }: {
+    check?: Partial<HeartbeatCheck>;
+    probe?: Partial<HeartbeatProbe>;
+  } = {}): HeartbeatCheck {
+    return buildProbeCheck({
+      check: { accessHostAllowlisted: true, ...check },
+      probe: { external: true, hasAccessToken: false, ...probe },
+    });
+  }
+
+  function checkCell(): HTMLElement {
+    return cellOf({ row: rowOf(1), index: 0 });
+  }
+
+  function lastCell() {
+    return within(cellOf({ row: rowOf(1), index: LAST }));
+  }
+
+  function stateCell() {
+    return within(cellOf({ row: rowOf(1), index: STATE }));
+  }
+
+  it('shows the outside-only note with no last result', async () => {
+    await renderAt([outsideOnlyRow({ probe: { lastResult: null } })]);
+    expect(within(checkCell()).getAllByText(NOTE).length).toBe(1);
+  });
+
+  it('shows the same note string when paused', async () => {
+    await renderAt([outsideOnlyRow({ check: { paused: true }, probe: { lastResult: null } })]);
+    expect(within(checkCell()).getAllByText(NOTE).length).toBe(1);
+  });
+
+  it('shows the note in the compact layout', async () => {
+    setCompactViewport(true);
+    await renderAt([outsideOnlyRow({ probe: { lastResult: null } })]);
+    expect(within(rowOf(1)).getAllByText(NOTE).length).toBe(1);
+  });
+
+  it('renders a failed VPS result without the fail class on an outside-only row', async () => {
+    await renderAt([
+      outsideOnlyRow({ probe: { lastResult: result({ status: 500, reason: 'http_status' }) } }),
+    ]);
+    const line = lastCell().getByText(/500/);
+    expect(line.className).toBe('heartbeats__sub');
+  });
+
+  it('keeps the fail class on a failed non-outside-only row', async () => {
+    await renderAt([
+      buildProbeCheck({ probe: { lastResult: result({ status: 500, reason: 'http_status' }) } }),
+    ]);
+    expect(lastCell().getByText(/500/).className).toBe('heartbeats__sub heartbeats__fail');
+  });
+
+  it('shows no note and the https-only copy for a registered http:// URL on a 403', async () => {
+    await renderAt([
+      outsideOnlyRow({ probe: { url: 'http://host.example/health', lastResult: forbidden() } }),
+    ]);
+    expect(within(checkCell()).queryAllByText(NOTE).length).toBe(0);
+    expect(lastCell().getAllByText(strings.probeAccessHintExternalNotHttps).length).toBe(1);
+    expect(lastCell().queryAllByText(strings.probeAccessHintExternalBlocked).length).toBe(0);
+  });
+
+  it('shows no hint and no fail styling for a stale 403 on an outside-only row', async () => {
+    await renderAt([outsideOnlyRow({ probe: { lastResult: forbidden() } })]);
+    expect(lastCell().queryAllByText(strings.probeAccessHintExternalBlocked).length).toBe(0);
+    expect(lastCell().queryAllByText(strings.probeAccessHintExternalNotHttps).length).toBe(0);
+    expect(within(checkCell()).getAllByText(NOTE).length).toBe(1);
+    expect(lastCell().getByText(/403/).className).toBe('heartbeats__sub');
+  });
+
+  it('shows the neutral status line instead of First probe / Awaiting probe', async () => {
+    await renderAt([outsideOnlyRow({ check: { state: 'new' }, probe: { lastResult: null } })]);
+    expect(stateCell().getAllByText(strings.heartbeatOutsideOnlyStatus).length).toBe(1);
+    expect(stateCell().queryAllByText(strings.heartbeatFirstProbe).length).toBe(0);
+    expect(stateCell().queryAllByText(strings.heartbeatAwaitingProbe).length).toBe(0);
+    expect(stateCell().getAllByText(strings.heartbeatStateNew).length).toBe(1);
+  });
+
+  it('shows no failure-progress line for a failed result with consecutive failures', async () => {
+    await renderAt([
+      outsideOnlyRow({
+        probe: {
+          consecutiveFailures: 2,
+          lastResult: result({ status: 500, reason: 'http_status' }),
+        },
+      }),
+    ]);
+    expect(stateCell().getAllByText(strings.heartbeatOutsideOnlyStatus).length).toBe(1);
+    expect(
+      stateCell().queryAllByText(strings.heartbeatProbeProgress({ count: 2, threshold: 3 })).length,
+    ).toBe(0);
+    expect(stateCell().getAllByText(strings.heartbeatStateUp).length).toBe(1);
+  });
+
+  it('keeps today status detail for a non-outside-only row', async () => {
+    await renderAt([buildProbeCheck({ probe: { lastResult: null } })]);
+    expect(stateCell().getAllByText(strings.heartbeatAwaitingProbe).length).toBe(1);
+    expect(stateCell().queryAllByText(strings.heartbeatOutsideOnlyStatus).length).toBe(0);
+  });
+
+  it('shows the recorded down line and the qualified status on a Down outside-only row', async () => {
+    await renderAt([
+      outsideOnlyRow({
+        check: { state: 'down', downReason: 'http_status', downSince: isoAgo({ seconds: 600 }) },
+        probe: { lastResult: result({ status: 500, reason: 'http_status' }) },
+      }),
+    ]);
+    expect(stateCell().getAllByText(strings.heartbeatStateDown).length).toBe(1);
+    expect(stateCell().getAllByText(strings.heartbeatOutsideOnlyDownStatus).length).toBe(1);
+    expect(stateCell().queryAllByText(strings.heartbeatOutsideOnlyStatus).length).toBe(0);
+    expect(cellOf({ row: rowOf(1), index: STATE }).textContent).toContain(' since ');
+    expect(
+      cellOf({ row: rowOf(1), index: STATE }).querySelectorAll('.heartbeats__fail'),
+    ).toHaveLength(0);
+    expect(
+      cellOf({ row: rowOf(1), index: STATE }).querySelectorAll('.heartbeats__sub'),
+    ).toHaveLength(2);
+  });
+
+  it('shows the reworded refusal copy for a non-default-port URL on an unregistered host', async () => {
+    await renderAt([
+      buildProbeCheck({
+        probe: {
+          external: true,
+          url: 'https://host.example:8443/health',
+          lastResult: forbidden(),
+        },
+      }),
+    ]);
+    expect(lastCell().getAllByText(strings.probeAccessHintExternalBlocked).length).toBe(1);
+    expect(strings.probeAccessHintExternalBlocked).toContain('non-default port');
+  });
+
+  it.each([
+    ['allowlistedOptIn', { external: false }, true, strings.probeAccessHintAllowlistedOptIn],
+    ['externalBlocked', { external: true }, false, strings.probeAccessHintExternalBlocked],
+    ['tokenMissing', { external: false }, false, strings.probeAccessHintTokenMissing],
+    ['tokenRejected', { hasAccessToken: true }, true, strings.probeAccessHintTokenRejected],
+  ] as const)('shows the %s copy on a 403', async (_name, probe, allowlisted, text) => {
+    await renderAt([
+      buildProbeCheck({
+        check: { accessHostAllowlisted: allowlisted },
+        probe: { ...probe, lastResult: forbidden() },
+      }),
+    ]);
+    expect(lastCell().getAllByText(text).length).toBe(1);
+  });
+
+  it.each([true, false])(
+    'never shows the note or opt-in copy for an own-token check (external=%s)',
+    async (external) => {
+      await renderAt([
+        outsideOnlyRow({ probe: { external, hasAccessToken: true, lastResult: forbidden() } }),
+      ]);
+      expect(within(checkCell()).queryAllByText(NOTE).length).toBe(0);
+      expect(lastCell().queryAllByText(strings.probeAccessHintAllowlistedOptIn).length).toBe(0);
+      expect(lastCell().getAllByText(strings.probeAccessHintTokenRejected).length).toBe(1);
+    },
+  );
+});
+
 describe('Heartbeats probe rows: compact layout', () => {
   it('renders 6 columns with the URL line inside the Check cell', async () => {
     setCompactViewport(true);
@@ -689,6 +857,27 @@ describe('Heartbeats probe rows: tick', () => {
     await setup(buildClient({ listHeartbeats }));
     await ticks(2);
     expect(listHeartbeats).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['a null lastResult', { state: 'up' }, { lastResult: null }],
+    ['a Down state', { state: 'down', downReason: 'http_status' }, {}],
+  ] as const)('never reloads an outside-only row with %s', async (_name, check, probe) => {
+    const row = (accessHostAllowlisted: boolean) =>
+      buildProbeCheck({
+        check: { ...check, accessHostAllowlisted },
+        probe: { external: true, hasAccessToken: false, ...probe },
+      });
+    const outsideOnly = vi.fn().mockResolvedValue([row(true)]);
+    await setup(buildClient({ listHeartbeats: outsideOnly }));
+    await ticks(12);
+    expect(outsideOnly).toHaveBeenCalledTimes(1);
+    cleanup();
+
+    const unregistered = vi.fn().mockResolvedValue([row(false)]);
+    await setup(buildClient({ listHeartbeats: unregistered }));
+    await ticks(12);
+    expect(unregistered.mock.calls.length).toBeGreaterThan(1);
   });
 
   it('reloads a probe past lastResult.at + interval once per tick at most', async () => {

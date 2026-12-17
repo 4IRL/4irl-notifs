@@ -105,7 +105,7 @@ export function needsReload({
   now: number;
   nullSeenAt?: number;
 }): boolean {
-  if (check.paused) {
+  if (check.paused || isOutsideOnlyProbe(check)) {
     return false;
   }
   const { probe } = check;
@@ -145,9 +145,40 @@ const HTTP_FORBIDDEN = 403;
  * revoked token, or no token at all). The stored-credential `config` reason is a different
  * failure and never triggers this.
  */
-export function probeAccessHintOf(
-  check: HeartbeatCheck,
-): 'tokenRejected' | 'tokenMissing' | 'externalBlocked' | null {
+export type ProbeAccessHint =
+  'tokenRejected' | 'tokenMissing' | 'externalBlocked' | 'externalNotHttps' | 'allowlistedOptIn';
+
+const DEFAULT_HTTPS_PORT = '443';
+
+/** True for an https URL on the default port; an unparseable URL is false (fail closed). */
+function isHttpsDefaultPort(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    return (
+      parsed.protocol === 'https:' && (parsed.port === '' || parsed.port === DEFAULT_HTTPS_PORT)
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * True for an external check on a registered Access host with no token of its own, whose URL is
+ * https on the default port: only the outside watchdog probes it (with the Access token), and the
+ * VPS prober is suppressed. Ignores `paused` and `lastResult`.
+ */
+export function isOutsideOnlyProbe(check: HeartbeatCheck): boolean {
+  const { probe } = check;
+  return (
+    probe !== null &&
+    probe.external &&
+    !probe.hasAccessToken &&
+    check.accessHostAllowlisted &&
+    isHttpsDefaultPort(probe.url)
+  );
+}
+
+export function probeAccessHintOf(check: HeartbeatCheck): ProbeAccessHint | null {
   const { probe } = check;
   if (check.paused || probe === null || probe.lastResult === null) {
     return null;
@@ -156,11 +187,18 @@ export function probeAccessHintOf(
   if (reason !== 'http_status' || status !== HTTP_FORBIDDEN) {
     return null;
   }
-  // An outside-probed check can never hold credentials, so credentials advice would mislead.
-  if (probe.external) {
-    return 'externalBlocked';
+  // A stale VPS 403 must not show refusal copy on a row only the watchdog probes.
+  if (isOutsideOnlyProbe(check)) {
+    return null;
   }
-  return probe.hasAccessToken ? 'tokenRejected' : 'tokenMissing';
+  // Own token wins, external or not.
+  if (probe.hasAccessToken) {
+    return 'tokenRejected';
+  }
+  if (probe.external) {
+    return check.accessHostAllowlisted ? 'externalNotHttps' : 'externalBlocked';
+  }
+  return check.accessHostAllowlisted ? 'allowlistedOptIn' : 'tokenMissing';
 }
 
 /** What a paused probe was doing: `null` renders plain Paused with no "was" line. */
