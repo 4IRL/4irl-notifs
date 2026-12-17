@@ -799,6 +799,40 @@ export async function expectTouchTarget(locator: Locator): Promise<void> {
   expect(box?.width ?? 0).toBeGreaterThanOrEqual(44);
 }
 
+/** The element's text wraps onto more than one line (retried). */
+export async function expectWrapped(target: Locator): Promise<void> {
+  await expect
+    .poll(() =>
+      target.evaluate(
+        (element) => element.clientHeight > 1.5 * parseFloat(getComputedStyle(element).lineHeight),
+      ),
+    )
+    .toBe(true);
+}
+
+/** Mocks the stack, opens the Heartbeats tab and waits until Add check is enabled. */
+export async function openHeartbeats({
+  page,
+  seed = {},
+  viewport = { width: 1280, height: 900 },
+}: {
+  page: Page;
+  seed?: DeliveryMockSeed;
+  viewport?: { width: number; height: number };
+}): Promise<{ mock: DeliveryMock; section: Locator }> {
+  await mockProvisioning(page);
+  const mock = await mockDelivery(page, {
+    destinations: [destinationWire({ name: 'hook1', type: 'webhook' })],
+    identityBindings: heartbeatAppBindings(),
+    ...seed,
+  });
+  await page.setViewportSize(viewport);
+  await page.goto('/#heartbeats');
+  const section = page.getByRole('region', { name: 'Heartbeats' });
+  await expect(section.getByRole('button', { name: 'Add check', exact: true })).toBeEnabled();
+  return { mock, section };
+}
+
 /**
  * Asserts every cell of the table row `row` has its content centred vertically on the row (each
  * cell's content-box centre within 2px of the row centre). A cell with no content is skipped.

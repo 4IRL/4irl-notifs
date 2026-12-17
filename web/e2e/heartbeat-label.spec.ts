@@ -2,15 +2,15 @@ import { expect, test } from '@playwright/test';
 import type { Locator, Page } from '@playwright/test';
 
 import {
-  destinationWire,
   expectNoPageOverflow,
-  heartbeatAppBindings,
+  expectWrapped,
   heartbeatWire,
   mockDelivery,
   mockProvisioning,
+  openHeartbeats,
   watchdogTargetWire,
 } from './support/adminMocks';
-import type { DeliveryMock, DeliveryMockSeed } from './support/adminMocks';
+import type { DeliveryMockSeed } from './support/adminMocks';
 
 // The operator display label on heartbeat checks: add, edit and clear through the UI, the
 // label-first table row, and the Overview watchdog card. The delivery API is mocked at the
@@ -25,28 +25,6 @@ function minutesAgo(minutes: number): string {
   return new Date(Date.now() - minutes * 60_000).toISOString();
 }
 
-async function openHeartbeats({
-  page,
-  seed = {},
-  viewport = DESKTOP,
-}: {
-  page: Page;
-  seed?: DeliveryMockSeed;
-  viewport?: { width: number; height: number };
-}): Promise<{ mock: DeliveryMock; section: Locator }> {
-  await mockProvisioning(page);
-  const mock = await mockDelivery(page, {
-    destinations: [destinationWire({ name: 'hook1', type: 'webhook' })],
-    identityBindings: heartbeatAppBindings(),
-    ...seed,
-  });
-  await page.setViewportSize(viewport);
-  await page.goto('/#heartbeats');
-  const section = page.getByRole('region', { name: 'Heartbeats' });
-  await expect(section.getByRole('button', { name: 'Add check', exact: true })).toBeEnabled();
-  return { mock, section };
-}
-
 /** The element has a real width and its content does not overflow its own box (retried). */
 async function expectNotClipped(target: Locator): Promise<void> {
   await expect
@@ -57,17 +35,6 @@ async function expectNotClipped(target: Locator): Promise<void> {
       })),
     )
     .toEqual({ fits: true, visible: true });
-}
-
-/** The element's text wraps onto more than one line (retried). */
-async function expectWrapped(target: Locator): Promise<void> {
-  await expect
-    .poll(() =>
-      target.evaluate(
-        (element) => element.clientHeight > 1.5 * parseFloat(getComputedStyle(element).lineHeight),
-      ),
-    )
-    .toBe(true);
 }
 
 function card(page: Page): Locator {
