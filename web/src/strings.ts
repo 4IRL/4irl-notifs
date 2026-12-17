@@ -229,6 +229,15 @@ export const strings = {
   columnPersonHash: 'Person hash',
   columnEmail: 'Email',
   columnCreated: 'Created',
+  columnNtfy: 'ntfy',
+  columnNtfyHidden: ' account',
+  ntfyProvisioned: 'Provisioned',
+  ntfyNotYet: 'Not yet',
+  ntfyPrefix: 'ntfy: ',
+  peopleNoEmail: 'No email',
+  peopleWebhookOnly: 'Webhook only: manage under Personal destinations',
+  peopleNotApplicable: '—',
+  peopleNotApplicableHidden: 'Not available',
 
   // Two-step confirmation: every destructive action first opens a confirm
   // dialog with Confirm/Cancel before firing.

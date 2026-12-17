@@ -748,6 +748,274 @@ describe('App', () => {
     await waitFor(() => expect(deliveryClient.listPersonalDestinations).toHaveBeenCalledTimes(2));
   });
 
+  describe('People union with webhook-only hashes', () => {
+    const ALICE = {
+      personHash: '76gzqgp4byjl6dje',
+      email: 'alice@example.com',
+      createdAt: '2026-07-19T18:12:03Z',
+    };
+    const WEBHOOK_HASH = 'kfhnlmh2yvc2gzky';
+
+    function personalRow({ id, personHash }: { id: number; personHash: string }) {
+      return {
+        id,
+        personHash,
+        label: `Label ${id}`,
+        type: 'discord' as const,
+        config: {},
+        secrets: { webhook_url: 'https://discord.com/****' },
+        enabled: true,
+        disabledBy: null,
+        disabledReason: null,
+        registeredByAppId: 'urls4irl',
+        registrarRemoved: false,
+        optedInAppIds: ['urls4irl'],
+        createdAt: '2026-10-21T18:04:00Z',
+        updatedAt: '2026-10-21T18:04:00Z',
+      };
+    }
+
+    function listOf(rows: ReturnType<typeof personalRow>[]) {
+      return { personalDestinations: rows, total: rows.length };
+    }
+
+    function peopleSection(): HTMLElement {
+      return sectionByHeading(strings.peopleHeading);
+    }
+
+    function peopleRowOf(text: string): HTMLElement {
+      const row = within(peopleSection()).getByText(text).closest('tr');
+      if (row === null) {
+        throw new Error(`people row for ${text} not found`);
+      }
+      return row;
+    }
+
+    function renderApp({
+      people,
+      listPersonalDestinations,
+      personalDestinationsEnabled = true,
+      listPeople,
+    }: {
+      people?: (typeof ALICE)[];
+      listPersonalDestinations?: DeliveryApiClient['listPersonalDestinations'];
+      personalDestinationsEnabled?: boolean;
+      listPeople?: PersonApiClient['listPeople'];
+    }) {
+      const client = buildFakeClient();
+      const personClient = buildFakePersonClient({
+        listPeople: listPeople ?? vi.fn().mockResolvedValue(people ?? []),
+      });
+      const deliveryClient = buildFakeDeliveryClient(
+        listPersonalDestinations === undefined ? {} : { listPersonalDestinations },
+      );
+      render(
+        <App
+          client={client}
+          personClient={personClient}
+          deliveryClient={deliveryClient}
+          personalDestinationsEnabled={personalDestinationsEnabled}
+        />,
+      );
+      return { client, personClient, deliveryClient };
+    }
+
+    it('lists a webhook-only hash after the provisioned people as Not yet, with no Delete', async () => {
+      renderApp({
+        people: [ALICE],
+        listPersonalDestinations: vi
+          .fn()
+          .mockResolvedValue(listOf([personalRow({ id: 1, personHash: WEBHOOK_HASH })])),
+      });
+
+      const hashRow = await waitFor(() => peopleRowOf(WEBHOOK_HASH));
+      expect(within(hashRow).getByText(strings.ntfyNotYet)).toBeInTheDocument();
+      expect(within(hashRow).getByText(strings.peopleNoEmail)).toBeInTheDocument();
+      expect(within(hashRow).queryByRole('button')).toBeNull();
+
+      const aliceRow = peopleRowOf('alice@example.com');
+      expect(within(aliceRow).getByText(strings.ntfyProvisioned)).toBeInTheDocument();
+      expect(
+        within(aliceRow).getByRole('button', { name: `${strings.deleteAction} alice@example.com` }),
+      ).toBeInTheDocument();
+    });
+
+    it('shows a person who is also on a destination once', async () => {
+      const { deliveryClient } = renderApp({
+        people: [ALICE],
+        listPersonalDestinations: vi
+          .fn()
+          .mockResolvedValue(listOf([personalRow({ id: 1, personHash: ALICE.personHash })])),
+      });
+      await waitFor(() => expect(deliveryClient.listPersonalDestinations).toHaveBeenCalled());
+      await settle();
+
+      expect(
+        within(peopleSection()).getAllByText(ALICE.personHash, { selector: '.people-table__hash' }),
+      ).toHaveLength(1);
+      expect(within(peopleSection()).queryByText(strings.ntfyNotYet)).toBeNull();
+    });
+
+    it('lists only provisioned people when personal destinations are off', async () => {
+      renderApp({ people: [ALICE], personalDestinationsEnabled: false });
+
+      await screen.findByText('alice@example.com');
+      expect(within(peopleSection()).getAllByRole('row')).toHaveLength(2);
+      expect(within(peopleSection()).queryByText(strings.ntfyNotYet)).toBeNull();
+    });
+
+    it('still deletes a person through the person client with the hash', async () => {
+      const { client } = renderApp({ people: [ALICE] });
+
+      await userEvent.click(
+        await screen.findByRole('button', { name: `${strings.deleteAction} alice@example.com` }),
+      );
+      await userEvent.click(
+        screen.getByRole('button', { name: `${strings.confirmDeleteAction} alice@example.com` }),
+      );
+
+      await waitFor(() =>
+        expect(client.deleteUser).toHaveBeenCalledWith({ userId: `u_${ALICE.personHash}` }),
+      );
+    });
+
+    it('shows the people error and the hash-only row when the person service fails', async () => {
+      renderApp({
+        listPeople: vi
+          .fn()
+          .mockRejectedValue(new ApiError({ status: 503, message: 'worker down' })),
+        listPersonalDestinations: vi
+          .fn()
+          .mockResolvedValue(listOf([personalRow({ id: 1, personHash: WEBHOOK_HASH })])),
+      });
+
+      expect(await within(peopleSection()).findByText('worker down')).toBeInTheDocument();
+      await waitFor(() => expect(peopleRowOf(WEBHOOK_HASH)).toBeInTheDocument());
+      expect(within(peopleSection()).queryByText(strings.peopleEmpty)).toBeNull();
+    });
+
+    it('hides the people table while people are loading', async () => {
+      const pending = deferred<(typeof ALICE)[]>();
+      renderApp({
+        listPeople: vi.fn().mockReturnValue(pending.promise),
+        listPersonalDestinations: vi
+          .fn()
+          .mockResolvedValue(listOf([personalRow({ id: 1, personHash: WEBHOOK_HASH })])),
+      });
+
+      await screen.findByText(strings.personalHeading);
+      await settle();
+      expect(within(peopleSection()).queryByRole('table')).toBeNull();
+      expect(within(peopleSection()).getByText(strings.peopleLoading)).toBeInTheDocument();
+
+      await act(async () => {
+        pending.resolve([ALICE]);
+      });
+      expect(await within(peopleSection()).findByText(WEBHOOK_HASH)).toBeInTheDocument();
+    });
+
+    it('keeps the hash-only row after a later quiet personal load failure', async () => {
+      const listPersonalDestinations = vi
+        .fn()
+        .mockResolvedValueOnce(listOf([personalRow({ id: 1, personHash: WEBHOOK_HASH })]))
+        .mockRejectedValue(new ApiError({ status: 500, message: 'boom' }));
+      const { client, deliveryClient } = renderApp({
+        people: [ALICE],
+        listPersonalDestinations,
+      });
+      await waitFor(() => expect(peopleRowOf(WEBHOOK_HASH)).toBeInTheDocument());
+
+      // Deleting a person bumps the refresh signal, which reloads personal destinations quietly.
+      await userEvent.click(
+        within(peopleRowOf('alice@example.com')).getByRole('button', {
+          name: `${strings.deleteAction} alice@example.com`,
+        }),
+      );
+      await userEvent.click(
+        screen.getByRole('button', { name: `${strings.confirmDeleteAction} alice@example.com` }),
+      );
+      await waitFor(() => expect(client.deleteUser).toHaveBeenCalled());
+      await waitFor(() => expect(deliveryClient.listPersonalDestinations).toHaveBeenCalledTimes(2));
+      await settle();
+
+      expect(peopleRowOf(WEBHOOK_HASH)).toBeInTheDocument();
+    });
+
+    it('drops the hash-only rows after a non-quiet failed personal load (Refresh)', async () => {
+      const listPersonalDestinations = vi
+        .fn()
+        .mockResolvedValueOnce(listOf([personalRow({ id: 1, personHash: WEBHOOK_HASH })]))
+        .mockRejectedValue(new ApiError({ status: 500, message: 'boom' }));
+      renderApp({ people: [ALICE], listPersonalDestinations });
+      await waitFor(() => expect(peopleRowOf(WEBHOOK_HASH)).toBeInTheDocument());
+
+      await userEvent.click(screen.getByRole('button', { name: strings.personalRefresh }));
+
+      await waitFor(() =>
+        expect(within(peopleSection()).queryByText(WEBHOOK_HASH)).not.toBeInTheDocument(),
+      );
+      expect(peopleRowOf('alice@example.com')).toBeInTheDocument();
+    });
+
+    it('removes the hash-only row when its only destination is deleted', async () => {
+      const listPersonalDestinations = vi
+        .fn()
+        .mockResolvedValueOnce(listOf([personalRow({ id: 1, personHash: WEBHOOK_HASH })]))
+        .mockResolvedValue(listOf([]));
+      const { deliveryClient } = renderApp({
+        people: [ALICE],
+        listPersonalDestinations,
+      });
+      await waitFor(() => expect(peopleRowOf(WEBHOOK_HASH)).toBeInTheDocument());
+
+      const personal = sectionByHeading(strings.personalHeading);
+      const deleteButton = within(personal).getAllByRole('button', {
+        name: (accessibleName) => accessibleName.startsWith(strings.deleteAction),
+      })[0];
+      await userEvent.click(deleteButton);
+      const dialog = screen.getByRole('dialog', { name: strings.deletePersonalDialogTitle });
+      await userEvent.click(
+        within(dialog).getByRole('button', {
+          name: (accessibleName) => accessibleName.startsWith(strings.confirmDeleteAction),
+        }),
+      );
+
+      await waitFor(() => expect(deliveryClient.deletePersonalDestination).toHaveBeenCalled());
+      await waitFor(() =>
+        expect(within(peopleSection()).queryByText(WEBHOOK_HASH)).not.toBeInTheDocument(),
+      );
+    });
+
+    it('shows a deleted person as one Not yet row while a destination still lists the hash', async () => {
+      const listPeople = vi.fn().mockResolvedValueOnce([ALICE]).mockResolvedValue([]);
+      renderApp({
+        listPeople,
+        listPersonalDestinations: vi
+          .fn()
+          .mockResolvedValue(listOf([personalRow({ id: 1, personHash: ALICE.personHash })])),
+      });
+      await screen.findByText('alice@example.com');
+
+      await userEvent.click(
+        within(peopleRowOf('alice@example.com')).getByRole('button', {
+          name: `${strings.deleteAction} alice@example.com`,
+        }),
+      );
+      await userEvent.click(
+        screen.getByRole('button', { name: `${strings.confirmDeleteAction} alice@example.com` }),
+      );
+
+      await waitFor(() => expect(peopleRowOf(ALICE.personHash)).toBeInTheDocument());
+      await waitFor(() =>
+        expect(within(peopleRowOf(ALICE.personHash)).getByText(strings.ntfyNotYet)).toBeVisible(),
+      );
+      expect(
+        within(peopleSection()).getAllByText(ALICE.personHash, { selector: '.people-table__hash' }),
+      ).toHaveLength(1);
+      expect(within(peopleRowOf(ALICE.personHash)).queryByRole('button')).toBeNull();
+    });
+  });
+
   it('does not render the Apps section unless appsEnabled is set', async () => {
     const personClient = buildFakePersonClient();
     render(<App client={buildFakeClient()} personClient={personClient} />);

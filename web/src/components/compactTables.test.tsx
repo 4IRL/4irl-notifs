@@ -1789,6 +1789,7 @@ const PERSON = {
   personHash: '76gzqgp4byjl6dje',
   email: 'alice@example.com',
   createdAt: '2026-07-19T18:12:03Z',
+  provisioned: true,
 };
 
 function renderPeople(overrides: Partial<ComponentProps<typeof PeopleTable>> = {}) {
@@ -2013,6 +2014,7 @@ describe('Provisioning tables, roomy layout', () => {
     expect(columnTitles()).toEqual([
       strings.columnPersonHash,
       strings.columnEmail,
+      strings.columnNtfy + strings.columnNtfyHidden,
       strings.columnCreated,
       'Actions',
     ]);

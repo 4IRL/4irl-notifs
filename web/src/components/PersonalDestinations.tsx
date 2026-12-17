@@ -30,6 +30,11 @@ interface PersonalDestinationsProps {
   client: DeliveryApiClient;
   /** Bumped by the owner when the list may have changed server-side (an app or person was removed); a change reloads quietly. */
   refreshSignal?: number;
+  /**
+   * Reports the distinct person hashes of the loaded rows after every successful load and
+   * after a non-quiet failed load (as `[]`); a quiet failure or a stale load reports nothing.
+   */
+  onPersonHashes?: (hashes: string[]) => void;
 }
 
 const HEADING_KEY = 'personal-destinations-heading';
@@ -205,7 +210,13 @@ function CompactDetails({
 export function PersonalDestinations({
   client,
   refreshSignal,
+  onPersonHashes,
 }: PersonalDestinationsProps): JSX.Element {
+  // Latest-callback pattern: a changed callback identity must never retrigger `load`.
+  const onPersonHashesRef = useRef(onPersonHashes);
+  useEffect(() => {
+    onPersonHashesRef.current = onPersonHashes;
+  }, [onPersonHashes]);
   const [rows, setRows] = useState<PersonalDestinationSummary[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -243,6 +254,9 @@ export function PersonalDestinations({
           setRows(personalDestinations);
           setTotal(nextTotal);
           setError(null);
+          onPersonHashesRef.current?.([
+            ...new Set(personalDestinations.map((row) => row.personHash)),
+          ]);
           // A row error stays only while its row is still listed.
           const present = new Set(personalDestinations.map((row) => String(row.id)));
           setRowErrors((current) =>
@@ -259,6 +273,7 @@ export function PersonalDestinations({
           setError(
             messageOf({ rejection: outcome.error, fallback: strings.personalLoadFailedFallback }),
           );
+          onPersonHashesRef.current?.([]);
         } else {
           return;
         }

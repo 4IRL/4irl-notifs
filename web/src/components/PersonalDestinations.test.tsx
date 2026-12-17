@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -632,6 +632,184 @@ describe('PersonalDestinations, roomy layout', () => {
     rerender(<PersonalDestinations client={client} refreshSignal={1} />);
     await waitFor(() => expect(listPersonalDestinations).toHaveBeenCalledTimes(2));
     expect(screen.queryByText(strings.personalLoading)).toBeNull();
+  });
+});
+
+describe('PersonalDestinations onPersonHashes', () => {
+  const OTHER_HASH = 'kfhnlmh2yvc2gzky';
+
+  it('reports the distinct person hashes after load', async () => {
+    const onPersonHashes = vi.fn();
+    const rows = [ROW_1, ROW_2, buildRow({ id: 3, personHash: OTHER_HASH })];
+    render(
+      <PersonalDestinations
+        client={buildClient({ listPersonalDestinations: vi.fn().mockResolvedValue(listOf(rows)) })}
+        onPersonHashes={onPersonHashes}
+      />,
+    );
+    await screen.findByText('Alpha');
+    expect(onPersonHashes).toHaveBeenCalledTimes(1);
+    expect(onPersonHashes).toHaveBeenLastCalledWith([HASH, OTHER_HASH]);
+  });
+
+  it('reports again after a reload from the refresh signal', async () => {
+    const onPersonHashes = vi.fn();
+    const listPersonalDestinations = vi
+      .fn()
+      .mockResolvedValueOnce(listOf([ROW_1]))
+      .mockResolvedValue(listOf([buildRow({ id: 3, personHash: OTHER_HASH })]));
+    const client = buildClient({ listPersonalDestinations });
+    const { rerender } = render(
+      <PersonalDestinations client={client} refreshSignal={0} onPersonHashes={onPersonHashes} />,
+    );
+    await screen.findByText('Alpha');
+    rerender(
+      <PersonalDestinations client={client} refreshSignal={1} onPersonHashes={onPersonHashes} />,
+    );
+    await waitFor(() => expect(onPersonHashes).toHaveBeenLastCalledWith([OTHER_HASH]));
+  });
+
+  it('reports the remaining hashes after a delete', async () => {
+    const user = userEvent.setup();
+    const onPersonHashes = vi.fn();
+    const listPersonalDestinations = vi
+      .fn()
+      .mockResolvedValueOnce(listOf([ROW_1, buildRow({ id: 2, personHash: OTHER_HASH })]))
+      .mockResolvedValue(listOf([buildRow({ id: 2, personHash: OTHER_HASH })]));
+    render(
+      <PersonalDestinations
+        client={buildClient({
+          listPersonalDestinations,
+          deletePersonalDestination: vi.fn().mockResolvedValue(undefined),
+        })}
+        onPersonHashes={onPersonHashes}
+      />,
+    );
+    await screen.findByText('Alpha');
+    expect(onPersonHashes).toHaveBeenLastCalledWith([HASH, OTHER_HASH]);
+
+    await user.click(
+      screen.getByRole('button', { name: strings.deletePersonal({ row: name(ROW_1) }) }),
+    );
+    await user.click(
+      screen.getByRole('button', { name: strings.confirmDeletePersonal({ row: name(ROW_1) }) }),
+    );
+    await waitFor(() => expect(onPersonHashes).toHaveBeenLastCalledWith([OTHER_HASH]));
+  });
+
+  it('reports [] for an empty list', async () => {
+    const onPersonHashes = vi.fn();
+    render(
+      <PersonalDestinations
+        client={buildClient({ listPersonalDestinations: vi.fn().mockResolvedValue(listOf([])) })}
+        onPersonHashes={onPersonHashes}
+      />,
+    );
+    await waitFor(() => expect(onPersonHashes).toHaveBeenCalledWith([]));
+  });
+
+  it('reports [] on a non-quiet failed load (initial and Retry)', async () => {
+    const user = userEvent.setup();
+    const onPersonHashes = vi.fn();
+    const listPersonalDestinations = vi
+      .fn()
+      .mockRejectedValueOnce(new ApiError({ status: 500, message: 'boom' }))
+      .mockResolvedValueOnce(listOf([ROW_1]))
+      .mockRejectedValue(new ApiError({ status: 500, message: 'boom' }));
+    render(
+      <PersonalDestinations
+        client={buildClient({ listPersonalDestinations })}
+        onPersonHashes={onPersonHashes}
+      />,
+    );
+    await screen.findByRole('alert');
+    expect(onPersonHashes).toHaveBeenLastCalledWith([]);
+
+    await user.click(screen.getByRole('button', { name: strings.personalRetry }));
+    await screen.findByText('Alpha');
+    expect(onPersonHashes).toHaveBeenLastCalledWith([HASH]);
+  });
+
+  it('does not report on a quiet failed load', async () => {
+    const onPersonHashes = vi.fn();
+    const listPersonalDestinations = vi
+      .fn()
+      .mockResolvedValueOnce(listOf([ROW_1]))
+      .mockRejectedValue(new ApiError({ status: 500, message: 'boom' }));
+    const client = buildClient({ listPersonalDestinations });
+    const { rerender } = render(
+      <PersonalDestinations client={client} refreshSignal={0} onPersonHashes={onPersonHashes} />,
+    );
+    await screen.findByText('Alpha');
+    rerender(
+      <PersonalDestinations client={client} refreshSignal={1} onPersonHashes={onPersonHashes} />,
+    );
+    await waitFor(() => expect(listPersonalDestinations).toHaveBeenCalledTimes(2));
+    // Let the rejection settle before asserting that nothing was reported for it.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(onPersonHashes).toHaveBeenCalledTimes(1);
+    expect(onPersonHashes).toHaveBeenLastCalledWith([HASH]);
+  });
+
+  it('reports [] when a Refresh (non-quiet) fails after a successful load', async () => {
+    const user = userEvent.setup();
+    const onPersonHashes = vi.fn();
+    const listPersonalDestinations = vi
+      .fn()
+      .mockResolvedValueOnce(listOf([ROW_1]))
+      .mockRejectedValue(new ApiError({ status: 500, message: 'boom' }));
+    render(
+      <PersonalDestinations
+        client={buildClient({ listPersonalDestinations })}
+        onPersonHashes={onPersonHashes}
+      />,
+    );
+    await screen.findByText('Alpha');
+    await user.click(screen.getByRole('button', { name: strings.personalRefresh }));
+    await screen.findByRole('alert');
+    expect(onPersonHashes).toHaveBeenLastCalledWith([]);
+
+    // A failing Retry reports [] again.
+    onPersonHashes.mockClear();
+    await user.click(screen.getByRole('button', { name: strings.personalRetry }));
+    await waitFor(() => expect(onPersonHashes).toHaveBeenCalledWith([]));
+  });
+
+  it('never reports a superseded (stale) load', async () => {
+    let resolveFirst!: (value: ReturnType<typeof listOf>) => void;
+    const first = new Promise<ReturnType<typeof listOf>>((resolve) => {
+      resolveFirst = resolve;
+    });
+    const onPersonHashes = vi.fn();
+    const listPersonalDestinations = vi
+      .fn()
+      .mockReturnValueOnce(first)
+      .mockResolvedValue(listOf([buildRow({ id: 3, personHash: OTHER_HASH })]));
+    const client = buildClient({ listPersonalDestinations });
+    const { rerender } = render(
+      <PersonalDestinations client={client} refreshSignal={0} onPersonHashes={onPersonHashes} />,
+    );
+    rerender(
+      <PersonalDestinations client={client} refreshSignal={1} onPersonHashes={onPersonHashes} />,
+    );
+    await waitFor(() => expect(onPersonHashes).toHaveBeenLastCalledWith([OTHER_HASH]));
+
+    await act(async () => {
+      resolveFirst(listOf([ROW_1]));
+    });
+    expect(onPersonHashes).not.toHaveBeenCalledWith([HASH]);
+    expect(onPersonHashes).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not reload when only the callback identity changes', async () => {
+    const listPersonalDestinations = vi.fn().mockResolvedValue(listOf([ROW_1]));
+    const client = buildClient({ listPersonalDestinations });
+    const { rerender } = render(<PersonalDestinations client={client} onPersonHashes={vi.fn()} />);
+    await screen.findByText('Alpha');
+    rerender(<PersonalDestinations client={client} onPersonHashes={vi.fn()} />);
+    expect(listPersonalDestinations).toHaveBeenCalledTimes(1);
   });
 });
 
