@@ -1335,7 +1335,9 @@ export const strings = {
   identitiesRejectedNote:
     "A rejected request stays listed for 30 days and has no actions; the app's next deploy files a fresh request.",
   columnIdentityStatus: 'Status',
-  columnIdentityApp: 'App',
+  columnIdentityAppName: 'App name',
+  columnIdentityAppId: 'App ID',
+  identityNoName: 'No name',
   columnIdentityRequestedBy: 'Requested by (GitHub)',
   columnIdentityRequested: 'Requested',
   columnIdentityBoundTo: 'Bound to (GitHub)',

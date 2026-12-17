@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useId, useRef, useState } from 'react';
 import type { JSX } from 'react';
 
 import { ACKNOWLEDGE_ALL_LIMIT, identityErrorCode } from '../api/deliveryClient';
@@ -16,6 +16,7 @@ import { useCompactTable } from '../hooks/useCompactTable';
 import { useLatestRequest } from '../hooks/useLatestRequest';
 import { pendingIdentityCount } from '../needsAttention';
 import { strings } from '../strings';
+import { AppLabel, AppNamesContext, knownNameOf, useAppText } from './AppLabel';
 import { ConfirmButton } from './ConfirmButton';
 import { ConfirmActions, ConfirmItem, ConfirmNotice } from './ConfirmDialog';
 import { Modal } from './Modal';
@@ -105,25 +106,30 @@ interface RequestLabels {
 }
 
 /** The labels for a request an action is offered on, or null (unknown kind: no actions). */
-function requestLabels(request: IdentityRequest): RequestLabels | null {
+function requestLabels(
+  request: IdentityRequest,
+  formatApp: (appId: string) => string,
+): RequestLabels | null {
   const { appId, githubRepository: repository } = request;
   switch (request.kind) {
-    case 'app':
+    case 'app': {
       if (appId === null) {
         return null;
       }
+      const app = formatApp(appId);
       return {
-        rowLabel: appId,
+        rowLabel: app,
         approveLabel: strings.approveIdentity,
-        approveAria: strings.approveIdentityNamed({ app: appId }),
-        approvingAria: strings.approvingIdentityNamed({ app: appId }),
-        rejectAria: strings.rejectIdentityNamed({ app: appId }),
-        confirmRejectAria: strings.confirmRejectIdentityNamed({ app: appId }),
-        cancelRejectAria: strings.cancelRejectIdentityNamed({ app: appId }),
-        rejectingAria: strings.rejectingIdentityNamed({ app: appId }),
-        dialogItem: { label: strings.dialogItemApp, value: appId },
-        rejectedResult: strings.identityRejected({ app: appId }),
+        approveAria: strings.approveIdentityNamed({ app }),
+        approvingAria: strings.approvingIdentityNamed({ app }),
+        rejectAria: strings.rejectIdentityNamed({ app }),
+        confirmRejectAria: strings.confirmRejectIdentityNamed({ app }),
+        cancelRejectAria: strings.cancelRejectIdentityNamed({ app }),
+        rejectingAria: strings.rejectingIdentityNamed({ app }),
+        dialogItem: { label: strings.dialogItemApp, value: app },
+        rejectedResult: strings.identityRejected({ app }),
       };
+    }
     case 'registrar':
       return {
         rowLabel: strings.registrarRequestRowLabel({ repository }),
@@ -326,7 +332,8 @@ function renderRequestStatusPill(request: IdentityRequest): JSX.Element {
 /**
  * The App identities section of the Apps tab: approve or reject the identity
  * requests an app's deploy files, and manage the approved bindings and their
- * keys. Only a key's hint is ever shown. Reloads after a mutation are quiet (no
+ * keys. Only a key's hint is ever shown. App ids render through the shared AppLabel
+ * (name beside id) and the useAppText formatter. Reloads after a mutation are quiet (no
  * loading state) so open confirms and focus survive them.
  */
 export function AppIdentities({
@@ -367,6 +374,8 @@ export function AppIdentities({
   const [dialogError, setDialogError] = useState<string | null>(null);
 
   const compact = useCompactTable();
+  const formatApp = useAppText();
+  const displayNames = useContext(AppNamesContext);
   // Apps whose superseded and revoked keys are listed; by default only live keys show.
   const [retiredShownFor, setRetiredShownFor] = useState<ReadonlySet<string>>(new Set());
   const requestsRef = useRef<IdentityRequest[]>([]);
@@ -515,7 +524,12 @@ export function AppIdentities({
             ].sort((left, right) => left.appId.localeCompare(right.appId)),
           );
           setNow(Date.now());
-          setResult(strings.identityApproved({ app: appId, repository: binding.githubRepository }));
+          setResult(
+            strings.identityApproved({
+              app: formatApp(appId),
+              repository: binding.githubRepository,
+            }),
+          );
           onBindingApproved?.();
           requestFocusIfRowOwnsIt({
             attribute: REQUEST_ROW_ATTRIBUTE,
@@ -543,7 +557,7 @@ export function AppIdentities({
 
   function handleReject(request: IdentityRequest) {
     const { id } = request;
-    const labels = requestLabels(request);
+    const labels = requestLabels(request, formatApp);
     if (labels === null) {
       return;
     }
@@ -604,7 +618,7 @@ export function AppIdentities({
             ),
           );
           setNow(Date.now());
-          setResult(strings.identityKeyRevokedResult({ hint: keyHint, app: appId }));
+          setResult(strings.identityKeyRevokedResult({ hint: keyHint, app: formatApp(appId) }));
           // The key's button became a "Revoked" pill, so its own trigger-refocus
           // has nothing to land on: hand focus to the app's Unbind.
           requestFocusIfRowOwnsIt({
@@ -640,8 +654,8 @@ export function AppIdentities({
           commitBindings(latest.filter((candidate) => candidate.appId !== appId));
           setResult(
             outcome.deleted
-              ? strings.identityUnbound({ app: appId })
-              : strings.identityAlreadyUnbound({ app: appId }),
+              ? strings.identityUnbound({ app: formatApp(appId) })
+              : strings.identityAlreadyUnbound({ app: formatApp(appId) }),
           );
           requestFocusIfRowOwnsIt({
             attribute: BINDING_ROW_ATTRIBUTE,
@@ -680,7 +694,7 @@ export function AppIdentities({
                 : candidate,
             ),
           );
-          setResult(strings.identityMarkedSeen({ app: appId }));
+          setResult(strings.identityMarkedSeen({ app: formatApp(appId) }));
           // Mark seen is gone from the row; `unbind:<app>` is the row's Unbind in the wide
           // layout and its kebab trigger in the compact one (Unbind is then a menu item).
           requestFocusIfRowOwnsIt({
@@ -691,7 +705,7 @@ export function AppIdentities({
         } catch (rejection: unknown) {
           if (identityErrorCode(rejection) === 'binding-gone') {
             // Unbound meanwhile: not a row error. Show the neutral result and refresh.
-            setResult(strings.identityNoLongerBound({ app: appId }));
+            setResult(strings.identityNoLongerBound({ app: formatApp(appId) }));
             requestFocusIfRowOwnsIt({
               attribute: BINDING_ROW_ATTRIBUTE,
               id: appId,
@@ -905,7 +919,7 @@ export function AppIdentities({
   function renderRequestActions(request: IdentityRequest): JSX.Element {
     const { id } = request;
     const rowError = rowErrors[`request:${id}`];
-    const labels = requestLabels(request);
+    const labels = requestLabels(request, formatApp);
     if (labels === null) {
       // Fail closed: a request kind this build does not know offers no action at all.
       return compact ? (
@@ -1124,7 +1138,13 @@ export function AppIdentities({
   function renderRequestLead(request: IdentityRequest): JSX.Element {
     switch (request.kind) {
       case 'app':
-        return <span className="app-identities__mono">{request.appId}</span>;
+        return request.appId === null ? (
+          <span className="app-identities__mono">{request.appId}</span>
+        ) : (
+          <span className="app-identities__mono">
+            <AppLabel appId={request.appId} stacked={compact} />
+          </span>
+        );
       case 'registrar':
         return (
           <>
@@ -1175,20 +1195,26 @@ export function AppIdentities({
         {!compact && identityKey.state !== 'revoked' && (
           <ConfirmButton
             triggerLabel={strings.revokeKey}
-            triggerAriaLabel={strings.revokeKeyNamed({ hint: keyHint, app: appId })}
+            triggerAriaLabel={strings.revokeKeyNamed({ hint: keyHint, app: formatApp(appId) })}
             confirmLabel={strings.confirmRevokeKey}
-            confirmAriaLabel={strings.confirmRevokeKeyNamed({ hint: keyHint, app: appId })}
-            dismissAriaLabel={strings.cancelRevokeKeyNamed({ hint: keyHint, app: appId })}
+            confirmAriaLabel={strings.confirmRevokeKeyNamed({
+              hint: keyHint,
+              app: formatApp(appId),
+            })}
+            dismissAriaLabel={strings.cancelRevokeKeyNamed({
+              hint: keyHint,
+              app: formatApp(appId),
+            })}
             className="app-identities__button app-identities__button--danger"
             confirmNotice={strings.revokeKeyNotice}
             dialogTitle={strings.revokeKeyDialogTitle}
             dialogItem={{
               label: strings.dialogItemKey,
-              value: strings.dialogKeyForApp({ hint: keyHint, app: appId }),
+              value: strings.dialogKeyForApp({ hint: keyHint, app: formatApp(appId) }),
             }}
             busy={isBusy(`revoke:${id}`)}
             busyLabel={strings.revokingKey}
-            busyAriaLabel={strings.revokingKeyNamed({ hint: keyHint, app: appId })}
+            busyAriaLabel={strings.revokingKeyNamed({ hint: keyHint, app: formatApp(appId) })}
             registerTrigger={(element) => registerControl({ key: `revoke:${id}`, element })}
             onConfirm={() => handleRevoke({ identityKey, appId })}
           />
@@ -1308,7 +1334,10 @@ export function AppIdentities({
                         request.status === 'pending' ? 'app-identities__row--pending' : undefined
                       }
                     >
-                      <td className="admin-table__lead" title={requestLabels(request)?.rowLabel}>
+                      <td
+                        className="admin-table__lead"
+                        title={requestLabels(request, formatApp)?.rowLabel}
+                      >
                         {renderRequestLead(request)}
                       </td>
                       <td>
@@ -1451,7 +1480,10 @@ export function AppIdentities({
                 <thead>
                   <tr>
                     <th scope="col" className="admin-table__lead">
-                      {strings.columnIdentityApp}
+                      {strings.columnIdentityAppName}
+                    </th>
+                    <th scope="col" className="app-identities__id-cell">
+                      {strings.columnIdentityAppId}
                     </th>
                     <th scope="col">{strings.columnIdentityBoundTo}</th>
                     <th scope="col" className="admin-table__fill">
@@ -1467,6 +1499,7 @@ export function AppIdentities({
                 <tbody>
                   {bindings.map((binding) => {
                     const { appId } = binding;
+                    const appName = knownNameOf({ appId, displayNames });
                     const rowError = rowErrors[`app:${appId}`];
                     const unbinding = isBusy(`unbind:${appId}`);
                     const isNew = isNewBinding(binding);
@@ -1487,10 +1520,10 @@ export function AppIdentities({
                       ? strings.hideRetiredKeys
                       : strings.showRetiredKeys({ count: retiredKeys.length });
                     const toggleAriaLabel = retiredShown
-                      ? strings.hideRetiredKeysNamed({ app: appId })
+                      ? strings.hideRetiredKeysNamed({ app: formatApp(appId) })
                       : strings.showRetiredKeysNamed({
                           count: retiredKeys.length,
-                          app: appId,
+                          app: formatApp(appId),
                         });
                     const menuItems: RowMenuItem[] = [
                       ...(retiredKeys.length > 0
@@ -1509,8 +1542,8 @@ export function AppIdentities({
                             {
                               id: 'mark-seen',
                               label: marking
-                                ? strings.markingSeenNamed({ app: appId })
-                                : strings.markSeenNamed({ app: appId }),
+                                ? strings.markingSeenNamed({ app: formatApp(appId) })
+                                : strings.markSeenNamed({ app: formatApp(appId) }),
                               tone: 'default',
                               disabled: markDisabled,
                               onSelect: () => handleMarkSeen(binding),
@@ -1522,11 +1555,14 @@ export function AppIdentities({
                         .map((identityKey): RowMenuItem => {
                           const { id, keyHint } = identityKey;
                           const revoking = isBusy(`revoke:${id}`);
-                          const named = strings.revokeKeyNamed({ hint: keyHint, app: appId });
+                          const named = strings.revokeKeyNamed({
+                            hint: keyHint,
+                            app: formatApp(appId),
+                          });
                           return {
                             id: `revoke:${id}`,
                             label: revoking
-                              ? strings.revokingKeyNamed({ hint: keyHint, app: appId })
+                              ? strings.revokingKeyNamed({ hint: keyHint, app: formatApp(appId) })
                               : named,
                             tone: 'danger',
                             disabled: revoking,
@@ -1534,18 +1570,21 @@ export function AppIdentities({
                               confirmLabel: strings.confirmRevokeKey,
                               confirmAriaLabel: strings.confirmRevokeKeyNamed({
                                 hint: keyHint,
-                                app: appId,
+                                app: formatApp(appId),
                               }),
                               cancelLabel: strings.cancelAction,
                               cancelAriaLabel: strings.cancelRevokeKeyNamed({
                                 hint: keyHint,
-                                app: appId,
+                                app: formatApp(appId),
                               }),
                               notice: strings.revokeKeyNotice,
                               dialogTitle: strings.revokeKeyDialogTitle,
                               dialogItem: {
                                 label: strings.dialogItemKey,
-                                value: strings.dialogKeyForApp({ hint: keyHint, app: appId }),
+                                value: strings.dialogKeyForApp({
+                                  hint: keyHint,
+                                  app: formatApp(appId),
+                                }),
                               },
                               onConfirm: () => handleRevoke({ identityKey, appId }),
                             },
@@ -1554,18 +1593,20 @@ export function AppIdentities({
                       {
                         id: 'unbind',
                         label: unbinding
-                          ? strings.unbindingAppNamed({ app: appId })
-                          : strings.unbindAppNamed({ app: appId }),
+                          ? strings.unbindingAppNamed({ app: formatApp(appId) })
+                          : strings.unbindAppNamed({ app: formatApp(appId) }),
                         tone: 'danger',
                         disabled: unbinding,
                         confirm: {
                           confirmLabel: strings.confirmUnbindApp,
-                          confirmAriaLabel: strings.confirmUnbindAppNamed({ app: appId }),
+                          confirmAriaLabel: strings.confirmUnbindAppNamed({
+                            app: formatApp(appId),
+                          }),
                           cancelLabel: strings.cancelAction,
-                          cancelAriaLabel: strings.cancelUnbindAppNamed({ app: appId }),
+                          cancelAriaLabel: strings.cancelUnbindAppNamed({ app: formatApp(appId) }),
                           notice: unbindNotice,
                           dialogTitle: strings.unbindAppDialogTitle,
-                          dialogItem: { label: strings.dialogItemApp, value: appId },
+                          dialogItem: { label: strings.dialogItemApp, value: formatApp(appId) },
                           onConfirm: () => handleUnbind(binding),
                         },
                       },
@@ -1581,7 +1622,14 @@ export function AppIdentities({
                         data-app-id={appId}
                         className={isNew ? 'app-identities__row--new' : undefined}
                       >
-                        <td className="admin-table__lead" title={appId}>
+                        <td className="admin-table__lead" title={formatApp(appId)}>
+                          {appName === undefined ? (
+                            <span className="app-identities__sub">{strings.identityNoName}</span>
+                          ) : (
+                            <span className="app-identities__name">{appName}</span>
+                          )}
+                        </td>
+                        <td className="app-identities__id-cell">
                           <span className="app-identities__mono">{appId}</span>
                           {registrarPrefix !== null && (
                             <span className="app-identities__marks">
@@ -1639,7 +1687,7 @@ export function AppIdentities({
                         {compact ? (
                           <td className="admin-table__actions admin-table__kebab app-identities__actions-cell">
                             <RowActionsMenu
-                              rowLabel={appId}
+                              rowLabel={formatApp(appId)}
                               items={menuItems}
                               errors={menuErrors}
                               focusKeys={[
@@ -1672,8 +1720,8 @@ export function AppIdentities({
                                   className="app-identities__button app-identities__button--ghost"
                                   aria-label={
                                     marking
-                                      ? strings.markingSeenNamed({ app: appId })
-                                      : strings.markSeenNamed({ app: appId })
+                                      ? strings.markingSeenNamed({ app: formatApp(appId) })
+                                      : strings.markSeenNamed({ app: formatApp(appId) })
                                   }
                                   aria-disabled={markDisabled ? 'true' : undefined}
                                   onClick={() => handleMarkSeen(binding)}
@@ -1683,17 +1731,24 @@ export function AppIdentities({
                               )}
                               <ConfirmButton
                                 triggerLabel={strings.unbindApp}
-                                triggerAriaLabel={strings.unbindAppNamed({ app: appId })}
+                                triggerAriaLabel={strings.unbindAppNamed({ app: formatApp(appId) })}
                                 confirmLabel={strings.confirmUnbindApp}
-                                confirmAriaLabel={strings.confirmUnbindAppNamed({ app: appId })}
-                                dismissAriaLabel={strings.cancelUnbindAppNamed({ app: appId })}
+                                confirmAriaLabel={strings.confirmUnbindAppNamed({
+                                  app: formatApp(appId),
+                                })}
+                                dismissAriaLabel={strings.cancelUnbindAppNamed({
+                                  app: formatApp(appId),
+                                })}
                                 className="app-identities__button app-identities__button--danger"
                                 confirmNotice={unbindNotice}
                                 dialogTitle={strings.unbindAppDialogTitle}
-                                dialogItem={{ label: strings.dialogItemApp, value: appId }}
+                                dialogItem={{
+                                  label: strings.dialogItemApp,
+                                  value: formatApp(appId),
+                                }}
                                 busy={isBusy(`unbind:${appId}`)}
                                 busyLabel={strings.unbindingApp}
-                                busyAriaLabel={strings.unbindingAppNamed({ app: appId })}
+                                busyAriaLabel={strings.unbindingAppNamed({ app: formatApp(appId) })}
                                 registerTrigger={(element) =>
                                   registerControl({ key: `unbind:${appId}`, element })
                                 }

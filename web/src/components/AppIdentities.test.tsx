@@ -11,6 +11,7 @@ import type {
   IdentityRequest,
 } from '../api/deliveryClient';
 import { strings } from '../strings';
+import { AppNamesContext } from './AppLabel';
 import { useTimeZone } from '../test-timezone';
 import { setCompactViewport } from '../test-viewport';
 import { AppIdentitiesHarness } from '../test-app-identities';
@@ -321,7 +322,7 @@ describe('AppIdentities requests', () => {
     const [requestsTable, bindingsTable] = await screen.findAllByRole('table');
     for (const [table, leadHeader] of [
       [requestsTable, strings.columnIdentityAsksFor],
-      [bindingsTable, strings.columnIdentityApp],
+      [bindingsTable, strings.columnIdentityAppName],
     ] as const) {
       expect(table).toHaveClass('admin-table');
       const headers = within(table).getAllByRole('columnheader');
@@ -2267,5 +2268,92 @@ describe('AppIdentities Mark all seen', () => {
     await user.click(button(MARK_ALL));
     await waitFor(() => expect(screen.queryByText(/upstream down/)).toBeNull());
     expect(acknowledgeAll).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('AppIdentities with display names', () => {
+  const NAMES = new Map([
+    ['tasktracker', 'Task Tracker'],
+    ['app_1', 'App One'],
+  ]);
+  const TASK = 'Task Tracker (tasktracker)';
+  const APP_ONE = 'App One (app_1)';
+
+  function renderNamed(client: DeliveryApiClient) {
+    return render(
+      <AppNamesContext.Provider value={NAMES}>
+        <AppIdentitiesHarness client={client} />
+      </AppNamesContext.Provider>,
+    );
+  }
+
+  function headersOf(table: HTMLElement): string[] {
+    return within(table)
+      .getAllByRole('columnheader')
+      .map((header) => header.textContent ?? '');
+  }
+
+  it('splits Approved apps into App name and App ID columns', async () => {
+    renderNamed(
+      buildClient({
+        listIdentityRequests: vi.fn().mockResolvedValue([REQUEST_1]),
+        listIdentityBindings: vi.fn().mockResolvedValue([BINDING_TASKTRACKER, BINDING_THIRD]),
+      }),
+    );
+    const bindings = await screen.findByRole('table', { name: strings.identitiesBindingsHeading });
+    expect(headersOf(bindings).slice(0, 4)).toEqual([
+      strings.columnIdentityAppName,
+      strings.columnIdentityAppId,
+      strings.columnIdentityBoundTo,
+      strings.columnIdentityKeys,
+    ]);
+    const named = bindingRow('tasktracker').querySelectorAll('td');
+    expect(named[0]).toHaveTextContent('Task Tracker');
+    expect(named[0]).toHaveAttribute('title', TASK);
+    expect(named[1]).toHaveTextContent('tasktracker');
+    const unnamed = bindingRow('worldwide').querySelectorAll('td');
+    expect(unnamed[0]).toHaveTextContent(strings.identityNoName);
+    expect(unnamed[1]).toHaveTextContent('worldwide');
+    expect(unnamed[0]).toHaveAttribute('title', 'worldwide');
+    const asksFor = requestRow(1).querySelector('.admin-table__lead');
+    expect(asksFor?.querySelector('.app-label__name')).toHaveTextContent('App One');
+    expect(asksFor?.querySelector('.app-label__id')).toHaveTextContent('app_1');
+    expect(requestRow(1)).toHaveAttribute('data-request-id', '1');
+  });
+
+  it('names buttons, dialogs and results with Name (app_id)', async () => {
+    const user = userEvent.setup();
+    const approve = vi.fn().mockResolvedValue(buildBinding({ appId: 'app_1' }));
+    renderNamed(
+      buildClient({
+        listIdentityRequests: vi.fn().mockResolvedValue([REQUEST_1]),
+        listIdentityBindings: vi.fn().mockResolvedValue([BINDING_TASKTRACKER]),
+        approveIdentityRequest: approve,
+      }),
+    );
+    expect(
+      await screen.findByRole('button', { name: `Reject identity request for ${APP_ONE}` }),
+    ).toBeInTheDocument();
+    expect(button(`Unbind ${TASK}`)).toBeInTheDocument();
+    await user.click(button(`Approve identity request for ${APP_ONE}`));
+    await waitFor(() => expect(approve).toHaveBeenCalledWith({ id: 1 }));
+    expect(resultLine()).toHaveTextContent(APP_ONE);
+  });
+
+  it('uses the same headers and kebab name in the compact layout', async () => {
+    setCompactViewport(true);
+    renderNamed(
+      buildClient({
+        listIdentityRequests: vi.fn().mockResolvedValue([REQUEST_1]),
+        listIdentityBindings: vi.fn().mockResolvedValue([BINDING_TASKTRACKER]),
+      }),
+    );
+    const bindings = await screen.findByRole('table', { name: strings.identitiesBindingsHeading });
+    expect(headersOf(bindings).slice(0, 2)).toEqual([
+      strings.columnIdentityAppName,
+      strings.columnIdentityAppId,
+    ]);
+    expect(button(`Actions for ${TASK}`)).toBeInTheDocument();
+    expect(requestRow(1).querySelector('.app-label--stacked')).not.toBeNull();
   });
 });

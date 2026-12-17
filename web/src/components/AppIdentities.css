@@ -169,6 +169,27 @@
   color: var(--text-h);
 }
 
+.app-identities__name {
+  color: var(--text-h);
+}
+
+/* A long display name wraps inside the pending "Asks for" cell instead of widening the table. */
+.app-identities__mono .app-label__name {
+  display: inline-block;
+  max-width: 16rem;
+  vertical-align: top;
+  white-space: normal;
+  font-family: var(--sans);
+  color: var(--text-h);
+}
+
+/* Tighter than the table's default so the "Approved ..." line stays clear of the pinned kebab
+   column at 390px (the name column now sits before it). */
+.admin-table td.app-identities__id-cell,
+.admin-table th.app-identities__id-cell {
+  padding-inline-start: var(--space-2);
+}
+
 .app-identities__sub {
   display: block;
   margin-top: var(--space-1);

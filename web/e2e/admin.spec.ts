@@ -1501,7 +1501,12 @@ async function expectPinnedTable({ wrapper }: { wrapper: Locator }): Promise<voi
   for (const lead of bodyLeads) {
     // The full value travels in `title`, for the one that is cut off to be readable.
     expect(lead.title ?? '').not.toBe('');
-    expect(lead.text).toContain(lead.title ?? '');
+    // The title holds the full value; an Approved apps name cell shows only the name (or
+    // "No name") of the "Name (app_id)" title.
+    if (lead.text !== 'No name') {
+      const title = lead.title ?? '';
+      expect(lead.text.includes(title) || title.includes(lead.text)).toBe(true);
+    }
     if (lead.text.includes('very_long_identifier')) {
       expect((lead.title ?? '').length).toBeGreaterThan(80);
     }
@@ -4398,6 +4403,18 @@ test.describe('admin UI task tabs', () => {
     page,
   }) => {
     const mock = await mockDelivery(page, manyRowsSeed(16));
+    // The pinned first column of Approved apps is the display name, so the pathological row
+    // carries a long name (its full "Name (app_id)" travels in `title`).
+    await mockProvisioning(page, {
+      apps: [
+        {
+          app_id: `bound_${'very_long_identifier_'.repeat(4)}4`,
+          display_name: `${'very_long_identifier_'.repeat(4)}name`,
+          description: null,
+          created_at: '2026-01-01T00:00:00Z',
+        },
+      ],
+    });
 
     await page.setViewportSize({ width: 800, height: 1000 });
     await page.goto('/#routing');
