@@ -1501,7 +1501,13 @@ async function expectPinnedTable({ wrapper }: { wrapper: Locator }): Promise<voi
   for (const lead of bodyLeads) {
     // The full value travels in `title`, for the one that is cut off to be readable.
     expect(lead.title ?? '').not.toBe('');
-    expect(lead.text).toContain(lead.title ?? '');
+    // The title holds the full value; an Approved apps name cell shows only the name (or
+    // "No name") of the "Name (app_id)" title.
+    if (lead.text !== 'No name') {
+      const title = lead.title ?? '';
+      const isNamedApp = title.startsWith(`${lead.text} (`) && title.endsWith(')');
+      expect(isNamedApp || lead.text.includes(title)).toBe(true);
+    }
     if (lead.text.includes('very_long_identifier')) {
       expect((lead.title ?? '').length).toBeGreaterThan(80);
     }
@@ -2801,18 +2807,18 @@ test.describe('admin UI task tabs', () => {
 
     await section
       .getByRole('button', {
-        name: 'Disable personal destination Alpha of 76gzqgp4byjl6dje',
+        name: 'Disable personal destination Alpha #1 of 76gzqgp4byjl6dje',
         exact: true,
       })
       .click();
     await page
       .getByRole('button', {
-        name: 'Confirm disable personal destination Alpha of 76gzqgp4byjl6dje',
+        name: 'Confirm disable personal destination Alpha #1 of 76gzqgp4byjl6dje',
         exact: true,
       })
       .click();
     const enable = section.getByRole('button', {
-      name: 'Enable personal destination Alpha of 76gzqgp4byjl6dje',
+      name: 'Enable personal destination Alpha #1 of 76gzqgp4byjl6dje',
       exact: true,
     });
     await expect(enable).toBeFocused();
@@ -2821,27 +2827,27 @@ test.describe('admin UI task tabs', () => {
     await enable.click();
     await expect(
       section.getByRole('button', {
-        name: 'Disable personal destination Alpha of 76gzqgp4byjl6dje',
+        name: 'Disable personal destination Alpha #1 of 76gzqgp4byjl6dje',
         exact: true,
       }),
     ).toBeFocused();
 
     await section
       .getByRole('button', {
-        name: 'Delete personal destination Alpha of 76gzqgp4byjl6dje',
+        name: 'Delete personal destination Alpha #1 of 76gzqgp4byjl6dje',
         exact: true,
       })
       .click();
     await page
       .getByRole('button', {
-        name: 'Confirm delete personal destination Alpha of 76gzqgp4byjl6dje',
+        name: 'Confirm delete personal destination Alpha #1 of 76gzqgp4byjl6dje',
         exact: true,
       })
       .click();
     await expect(section.getByText('Alpha', { exact: true })).toHaveCount(0);
     await expect(
       section.getByRole('button', {
-        name: 'Disable personal destination Beta of 76gzqgp4byjl6dje',
+        name: 'Disable personal destination Beta #2 of 76gzqgp4byjl6dje',
         exact: true,
       }),
     ).toBeFocused();
@@ -4398,6 +4404,18 @@ test.describe('admin UI task tabs', () => {
     page,
   }) => {
     const mock = await mockDelivery(page, manyRowsSeed(16));
+    // The pinned first column of Approved apps is the display name, so the pathological row
+    // carries a long name (its full "Name (app_id)" travels in `title`).
+    await mockProvisioning(page, {
+      apps: [
+        {
+          app_id: `bound_${'very_long_identifier_'.repeat(4)}4`,
+          display_name: `${'very_long_identifier_'.repeat(4)}name`,
+          description: null,
+          created_at: '2026-01-01T00:00:00Z',
+        },
+      ],
+    });
 
     await page.setViewportSize({ width: 800, height: 1000 });
     await page.goto('/#routing');

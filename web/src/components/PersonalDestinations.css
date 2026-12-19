@@ -81,8 +81,23 @@
   color: var(--text-h);
 }
 
-.personal__id {
+.personal__id-pill {
+  /* Anchors the absolutely positioned visually-hidden prefix so it cannot widen the page. */
+  position: relative;
+  display: inline-block;
   font-family: var(--mono);
+  font-size: 0.75rem;
+  color: var(--text-h);
+  background: var(--surface-hover);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 0 0.45rem;
+  white-space: nowrap;
+}
+
+.personal__email {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .personal__target {

@@ -5,8 +5,11 @@ import {
   appWire,
   destinationWire,
   expectNoPageOverflow,
+  identityBindingWire,
+  identityRequestWire,
   mockDelivery,
   mockProvisioning,
+  rowKebab,
   rowMenu,
 } from './support/adminMocks';
 
@@ -83,6 +86,120 @@ test.describe('App display names, wide layout', () => {
     await expectNoPageOverflow(page);
   });
 });
+
+const NAMED_APP = 'apps_birthdays';
+const UNNAMED_APP = 'plainapp';
+const PENDING_APP = 'apps_longname';
+// 70+ characters, a few words: it must wrap inside the pending cell, never widen the table.
+const PENDING_LONG_NAME =
+  'The Extraordinarily Verbose Birthday Reminder And Celebration Planner Service';
+
+async function setupIdentities(page: Page, viewport: { width: number; height: number }) {
+  await page.setViewportSize(viewport);
+  await mockDelivery(page, {
+    identityBindings: [
+      identityBindingWire({ appId: NAMED_APP }),
+      identityBindingWire({ appId: UNNAMED_APP }),
+    ],
+    identityRequests: [identityRequestWire({ id: 7, appId: PENDING_APP })],
+  });
+  await mockProvisioning(page, {
+    apps: [
+      appWire({ appId: NAMED_APP, displayName: 'Birthdays' }),
+      appWire({ appId: PENDING_APP, displayName: PENDING_LONG_NAME }),
+    ],
+  });
+  await page.goto('/#apps');
+}
+
+for (const { label, viewport, compact } of [
+  { label: 'wide (1280)', viewport: { width: 1280, height: 900 }, compact: false },
+  { label: 'phone (390)', viewport: { width: 390, height: 844 }, compact: true },
+]) {
+  test.describe(`Approved apps and pending requests, ${label}`, () => {
+    test.beforeEach(async ({ page }) => {
+      await setupIdentities(page, viewport);
+    });
+
+    test('Approved apps show the name and the id in their own columns; an unnamed app shows only its id', async ({
+      page,
+    }) => {
+      const section = page.getByRole('region', { name: 'App identities' });
+      const approved = section.getByRole('table', { name: 'Approved apps' });
+      await expect(approved.getByRole('columnheader', { name: 'App name' })).toBeVisible();
+      await expect(approved.getByRole('columnheader', { name: 'App ID' })).toBeVisible();
+
+      const named = approved.locator(`tr[data-app-id="${NAMED_APP}"]`);
+      await expect(named.locator('td').nth(0)).toHaveText('Birthdays');
+      await expect(named.locator('td').nth(1)).toContainText(NAMED_APP);
+      await expect(named.locator('td').nth(0)).toHaveAttribute('title', `Birthdays (${NAMED_APP})`);
+
+      const unnamed = approved.locator(`tr[data-app-id="${UNNAMED_APP}"]`);
+      await expect(unnamed.locator('td').nth(0)).toHaveText('No name');
+      await expect(unnamed.locator('td').nth(0)).toHaveAttribute('title', UNNAMED_APP);
+      await expect(unnamed.locator('td').nth(1)).toContainText(UNNAMED_APP);
+
+      // Formatted action names for the named app, the bare id for the unnamed one.
+      if (compact) {
+        await rowKebab({ page, row: `Birthdays (${NAMED_APP})` }).click();
+        await expect(
+          page.getByRole('menuitem', { name: `Unbind Birthdays (${NAMED_APP})` }),
+        ).toBeVisible();
+        await page.keyboard.press('Escape');
+        await expect(page.getByRole('menu')).toHaveCount(0);
+        await rowKebab({ page, row: UNNAMED_APP }).click();
+        await expect(page.getByRole('menuitem', { name: `Unbind ${UNNAMED_APP}` })).toBeVisible();
+        await page.keyboard.press('Escape');
+      } else {
+        await expect(
+          section.getByRole('button', { name: `Unbind Birthdays (${NAMED_APP})`, exact: true }),
+        ).toBeVisible();
+        await expect(
+          section.getByRole('button', { name: `Unbind ${UNNAMED_APP}`, exact: true }),
+        ).toBeVisible();
+      }
+    });
+
+    test('a pending request shows the name beside the id and a very long name stays bounded', async ({
+      page,
+    }) => {
+      const section = page.getByRole('region', { name: 'App identities' });
+      const row = section.locator('tr[data-request-id="7"]');
+      const lead = row.locator('td').first();
+      await expect(lead.locator('.app-label__name')).toHaveText(PENDING_LONG_NAME);
+      await expect(lead.locator('.app-label__id')).toHaveText(PENDING_APP);
+
+      // The cell wraps the name (max 16rem) instead of growing with it.
+      const nameBox = await lead.locator('.app-label__name').boundingBox();
+      expect(nameBox!.width).toBeLessThanOrEqual(260);
+      // The whole cell is bounded by the 16rem name plus padding, not by the name's length.
+      const leadBox = await lead.boundingBox();
+      expect(leadBox!.width).toBeLessThanOrEqual(nameBox!.width + 64);
+      await expectNoPageOverflow(page);
+    });
+
+    if (compact) {
+      test('the App name and App ID columns both exist, the wrapper scrolls sideways, the page does not', async ({
+        page,
+      }) => {
+        const section = page.getByRole('region', { name: 'App identities' });
+        const approved = section.getByRole('table', { name: 'Approved apps' });
+        await expect(approved.locator('thead th')).toContainText(['App name', 'App ID']);
+        const wrapper = approved.locator(
+          'xpath=ancestor::div[contains(@class, "app-identities__scroll")]',
+        );
+        const metrics = await wrapper.evaluate((element) => ({
+          scrollWidth: element.scrollWidth,
+          clientWidth: element.clientWidth,
+          overflowX: getComputedStyle(element).overflowX,
+        }));
+        expect(['auto', 'scroll']).toContain(metrics.overflowX);
+        expect(metrics.scrollWidth).toBeGreaterThan(metrics.clientWidth);
+        await expectNoPageOverflow(page);
+      });
+    }
+  });
+}
 
 test.describe('App display names, compact layout', () => {
   test.beforeEach(async ({ page }) => {

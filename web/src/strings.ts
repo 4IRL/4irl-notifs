@@ -229,6 +229,15 @@ export const strings = {
   columnPersonHash: 'Person hash',
   columnEmail: 'Email',
   columnCreated: 'Created',
+  columnNtfy: 'ntfy',
+  columnNtfyHidden: ' account',
+  ntfyProvisioned: 'Provisioned',
+  ntfyNotYet: 'Not yet',
+  ntfyPrefix: 'ntfy: ',
+  peopleNoEmail: 'No email',
+  peopleWebhookOnly: 'Webhook only: manage under Personal destinations',
+  peopleNotApplicable: '—',
+  peopleNotApplicableHidden: 'Not available',
 
   // Two-step confirmation: every destructive action first opens a confirm
   // dialog with Confirm/Cancel before firing.
@@ -1297,7 +1306,7 @@ export const strings = {
   personalHeading: 'Personal destinations',
   personalRefresh: 'Refresh personal destinations',
   personalHint:
-    "Endpoints people registered through an app. Each one receives a person's messages only from the apps it is opted in for. People are shown by person hash, the same hash as the People table above. Opt-in is controlled by the person's apps; you can disable or delete an endpoint.",
+    "Endpoints people registered through an app. Each one receives a person's messages only from the apps it is opted in for. People are shown by person hash, the same hash as the People table above, with their email when known; a person without an email registered only a webhook. Opt-in is controlled by the person's apps; you can disable or delete an endpoint.",
   personalLoading: 'Loading personal destinations…',
   personalLoadFailed: ({ message }: { message: string }): string =>
     `Could not load personal destinations: ${message}.`,
@@ -1337,8 +1346,10 @@ export const strings = {
   personalDisabledBySystem: 'Disabled automatically.',
   personalDisabledByApp: 'Disabled by the app.',
   personalDisabledUnknown: 'Disabled.',
-  personalRowName: ({ label, hash }: { label: string; hash: string }): string =>
-    `${label} of ${hash}`,
+  personalRowName: ({ label, id, hash }: { label: string; id: number; hash: string }): string =>
+    `${label} #${id} of ${hash}`,
+  personalEmailField: 'Email',
+  personalIdPrefix: 'ID ',
   disablePersonal: ({ row }: { row: string }): string => `Disable personal destination ${row}`,
   confirmDisablePersonal: ({ row }: { row: string }): string =>
     `Confirm disable personal destination ${row}`,
@@ -1347,8 +1358,18 @@ export const strings = {
   confirmDeletePersonal: ({ row }: { row: string }): string =>
     `Confirm delete personal destination ${row}`,
   dialogItemPersonalDestination: 'Personal destination',
-  personalDialogItem: ({ label, id, hash }: { label: string; id: number; hash: string }): string =>
-    `${label} · #${id} · ${hash}`,
+  personalDialogItem: ({
+    label,
+    id,
+    hash,
+    email,
+  }: {
+    label: string;
+    id: number;
+    hash: string;
+    email?: string;
+  }): string =>
+    email === undefined ? `${label} · #${id} · ${hash}` : `${label} #${id} (${email}, ${hash})`,
   disablePersonalDialogTitle: 'Disable personal destination?',
   disablePersonalNotice:
     'Sending to this endpoint stops for every app. The app cannot re-enable an operator disable; only you can.',
@@ -1414,7 +1435,9 @@ export const strings = {
   identitiesRejectedNote:
     "A rejected request stays listed for 30 days and has no actions; the app's next deploy files a fresh request.",
   columnIdentityStatus: 'Status',
-  columnIdentityApp: 'App',
+  columnIdentityAppName: 'App name',
+  columnIdentityAppId: 'App ID',
+  identityNoName: 'No name',
   columnIdentityRequestedBy: 'Requested by (GitHub)',
   columnIdentityRequested: 'Requested',
   columnIdentityBoundTo: 'Bound to (GitHub)',

@@ -2,6 +2,13 @@
   margin-top: var(--space-5);
 }
 
+/* Makes the scroll wrapper the containing block of the absolutely positioned `.visually-hidden`
+   spans (ntfy prefix, "Not available"): without it they resolve against the viewport and a span
+   in a cell scrolled past the right edge widens the page. */
+.people-table__scroll {
+  position: relative;
+}
+
 .people-table__status {
   color: var(--text);
 }
@@ -9,6 +16,36 @@
 .people-table__hash {
   font-family: var(--mono);
   font-size: 0.8125rem;
+}
+
+.people-table__pill {
+  display: inline-block;
+  font-size: 0.75rem;
+  font-weight: 600;
+  padding: 0.1rem 0.6rem;
+  border-radius: 999px;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+.people-table__pill--ok {
+  color: var(--ok);
+  background: var(--ok-bg);
+  border: 1px solid var(--ok);
+}
+
+.people-table__pill--neutral {
+  color: var(--text);
+  background: var(--surface-hover);
+  border: 1px solid var(--border);
+}
+
+.people-table__hint {
+  display: block;
+  color: var(--text);
+  font-size: 0.8125rem;
+  white-space: normal;
+  max-width: 20rem;
 }
 
 .people-table__button {

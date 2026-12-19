@@ -1793,6 +1793,7 @@ const PERSON = {
   personHash: '76gzqgp4byjl6dje',
   email: 'alice@example.com',
   createdAt: '2026-07-19T18:12:03Z',
+  provisioned: true,
 };
 
 function renderPeople(overrides: Partial<ComponentProps<typeof PeopleTable>> = {}) {
@@ -2017,6 +2018,7 @@ describe('Provisioning tables, roomy layout', () => {
     expect(columnTitles()).toEqual([
       strings.columnPersonHash,
       strings.columnEmail,
+      strings.columnNtfy + strings.columnNtfyHidden,
       strings.columnCreated,
       'Actions',
     ]);
@@ -2069,7 +2071,11 @@ const PERSONAL_ROW: PersonalDestinationSummary = {
   createdAt: '2026-10-21T18:04:00Z',
   updatedAt: '2026-10-21T18:04:00Z',
 };
-const PERSONAL_NAME = 'Alpha of 76gzqgp4byjl6dje';
+const PERSONAL_NAME = strings.personalRowName({
+  label: PERSONAL_ROW.label,
+  id: PERSONAL_ROW.id,
+  hash: PERSONAL_ROW.personHash,
+});
 
 function renderPersonal() {
   return render(

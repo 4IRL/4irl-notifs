@@ -30,6 +30,25 @@ interface PersonalDestinationsProps {
   client: DeliveryApiClient;
   /** Bumped by the owner when the list may have changed server-side (an app or person was removed); a change reloads quietly. */
   refreshSignal?: number;
+  /**
+   * Reports the distinct person hashes of the loaded rows after every successful load and
+   * after a non-quiet failed load (as `[]`); a quiet failure or a stale load reports nothing.
+   */
+  onPersonHashes?: (hashes: string[]) => void;
+  /** Email by person hash from person-service; shown only when it knows the exact hash. */
+  emailByPersonHash?: ReadonlyMap<string, string>;
+}
+
+const NO_EMAILS: ReadonlyMap<string, string> = new Map();
+
+/** The id as a small neutral pill, spoken as "ID #2" (the hidden prefix keeps the visible "#2"). */
+function IdPill({ id }: { id: number }): JSX.Element {
+  return (
+    <span className="personal__id-pill">
+      <span className="visually-hidden">{strings.personalIdPrefix}</span>
+      {`#${id}`}
+    </span>
+  );
 }
 
 const HEADING_KEY = 'personal-destinations-heading';
@@ -44,9 +63,9 @@ const DISABLED_BY_OPERATOR: PersonalDisabledBy = 'operator';
 const DISABLED_BY_SYSTEM: PersonalDisabledBy = 'system';
 const DISABLED_BY_APP: PersonalDisabledBy = 'app';
 
-/** The accessible row name: "<label> of <hash>". */
+/** The accessible row name: "<label> #<id> of <hash>" (never the email). */
 function rowNameOf(row: PersonalDestinationSummary): string {
-  return strings.personalRowName({ label: row.label, hash: row.personHash });
+  return strings.personalRowName({ label: row.label, id: row.id, hash: row.personHash });
 }
 
 /** The masked endpoint URL: a Discord webhook URL or a webhook URL. */
@@ -85,10 +104,21 @@ function deleteNoticeOf({
     : strings.deletePersonalNotice({ apps: row.optedInAppIds.map(formatApp) });
 }
 
-function dialogItemOf(row: PersonalDestinationSummary): { label: string; value: string } {
+function dialogItemOf({
+  row,
+  email,
+}: {
+  row: PersonalDestinationSummary;
+  email: string | undefined;
+}): { label: string; value: string } {
   return {
     label: strings.dialogItemPersonalDestination,
-    value: strings.personalDialogItem({ label: row.label, id: row.id, hash: row.personHash }),
+    value: strings.personalDialogItem({
+      label: row.label,
+      id: row.id,
+      hash: row.personHash,
+      email,
+    }),
   };
 }
 
@@ -154,13 +184,21 @@ function CompactDetails({
   row,
   detailsId,
   open,
+  email,
 }: {
   row: PersonalDestinationSummary;
   detailsId: string;
   open: boolean;
+  email: string | undefined;
 }): JSX.Element {
   return (
     <dl id={detailsId} hidden={!open} className="personal__details">
+      {email !== undefined && (
+        <div className="personal__field">
+          <dt>{strings.personalEmailField}</dt>
+          <dd className="personal__email">{email}</dd>
+        </div>
+      )}
       <div className="personal__field">
         <dt>{strings.columnPersonalTarget}</dt>
         <dd className="personal__target">{targetOf(row)}</dd>
@@ -205,7 +243,14 @@ function CompactDetails({
 export function PersonalDestinations({
   client,
   refreshSignal,
+  onPersonHashes,
+  emailByPersonHash = NO_EMAILS,
 }: PersonalDestinationsProps): JSX.Element {
+  // Latest-callback pattern: a changed callback identity must never retrigger `load`.
+  const onPersonHashesRef = useRef(onPersonHashes);
+  useEffect(() => {
+    onPersonHashesRef.current = onPersonHashes;
+  }, [onPersonHashes]);
   const [rows, setRows] = useState<PersonalDestinationSummary[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -243,6 +288,9 @@ export function PersonalDestinations({
           setRows(personalDestinations);
           setTotal(nextTotal);
           setError(null);
+          onPersonHashesRef.current?.([
+            ...new Set(personalDestinations.map((row) => row.personHash)),
+          ]);
           // A row error stays only while its row is still listed.
           const present = new Set(personalDestinations.map((row) => String(row.id)));
           setRowErrors((current) =>
@@ -259,6 +307,7 @@ export function PersonalDestinations({
           setError(
             messageOf({ rejection: outcome.error, fallback: strings.personalLoadFailedFallback }),
           );
+          onPersonHashesRef.current?.([]);
         } else {
           return;
         }
@@ -404,9 +453,11 @@ export function PersonalDestinations({
   function renderActions({
     row,
     rowBusy,
+    email,
   }: {
     row: PersonalDestinationSummary;
     rowBusy: boolean;
+    email: string | undefined;
   }): JSX.Element {
     const { id } = row;
     const name = rowNameOf(row);
@@ -429,7 +480,7 @@ export function PersonalDestinations({
             busyLabel={toggling ? strings.disablingDestination : strings.rowActionDisable}
             busyAriaLabel={disableName}
             dialogTitle={strings.disablePersonalDialogTitle}
-            dialogItem={dialogItemOf(row)}
+            dialogItem={dialogItemOf({ row, email })}
             registerTrigger={(element) => {
               registerControl({ key: `first:${id}`, element });
               registerControl({ key: `disable:${id}`, element });
@@ -468,7 +519,7 @@ export function PersonalDestinations({
           busyLabel={deleting ? strings.deletingDestination : strings.rowActionDelete}
           busyAriaLabel={deleteName}
           dialogTitle={strings.deletePersonalDialogTitle}
-          dialogItem={dialogItemOf(row)}
+          dialogItem={dialogItemOf({ row, email })}
           registerTrigger={(element) => registerControl({ key: `delete:${id}`, element })}
           onConfirm={() => handleDelete(row)}
         />
@@ -479,9 +530,11 @@ export function PersonalDestinations({
   function menuItemsOf({
     row,
     rowBusy,
+    email,
   }: {
     row: PersonalDestinationSummary;
     rowBusy: boolean;
+    email: string | undefined;
   }): RowMenuItem[] {
     const name = rowNameOf(row);
     const toggling = isBusy(`toggle:${row.id}`);
@@ -502,7 +555,7 @@ export function PersonalDestinations({
             cancelAriaLabel: strings.cancelActionNamed({ subject: disableName }),
             notice: strings.disablePersonalNotice,
             dialogTitle: strings.disablePersonalDialogTitle,
-            dialogItem: dialogItemOf(row),
+            dialogItem: dialogItemOf({ row, email }),
             onConfirm: () => handleSetEnabled({ row, enabled: false }),
           },
         }
@@ -528,7 +581,7 @@ export function PersonalDestinations({
           cancelAriaLabel: strings.cancelActionNamed({ subject: deleteName }),
           notice: deleteNoticeOf({ row, formatApp }),
           dialogTitle: strings.deletePersonalDialogTitle,
-          dialogItem: dialogItemOf(row),
+          dialogItem: dialogItemOf({ row, email }),
           onConfirm: () => handleDelete(row),
         },
       },
@@ -631,6 +684,7 @@ export function PersonalDestinations({
             <tbody>
               {rows.map((row) => {
                 const { id } = row;
+                const email = emailByPersonHash.get(row.personHash);
                 const rowError = rowErrors[String(id)];
                 const rowBusy = isBusy(`toggle:${id}`) || isBusy(`delete:${id}`);
                 const typeLabel = strings.destinationTypeLabels[row.type];
@@ -655,7 +709,7 @@ export function PersonalDestinations({
                           <span className="personal__expand-line personal__expand-line--sub">
                             <span>{row.label}</span>
                             <span aria-hidden="true">{strings.personalLabelSeparator}</span>
-                            <span className="personal__id">{`#${id}`}</span>
+                            <IdPill id={id} />
                           </span>
                         </button>
                         {rowError !== undefined && (
@@ -663,12 +717,12 @@ export function PersonalDestinations({
                             {rowError}
                           </p>
                         )}
-                        <CompactDetails row={row} detailsId={detailsId} open={open} />
+                        <CompactDetails row={row} detailsId={detailsId} open={open} email={email} />
                       </td>
                       <td className="admin-table__actions admin-table__kebab">
                         <RowActionsMenu
                           rowLabel={rowNameOf(row)}
-                          items={menuItemsOf({ row, rowBusy })}
+                          items={menuItemsOf({ row, rowBusy, email })}
                           busy={rowBusy}
                           focusKeys={[
                             `first:${id}`,
@@ -684,12 +738,14 @@ export function PersonalDestinations({
                 }
                 return (
                   <tr key={id} data-personal-id={id}>
-                    <td className="admin-table__lead personal__hash" title={row.personHash}>
-                      {row.personHash}
+                    <td className="admin-table__lead" title={row.personHash}>
+                      <span className="personal__hash">{row.personHash}</span>
+                      {email !== undefined && (
+                        <span className="personal__sub personal__email">{email}</span>
+                      )}
                     </td>
                     <td>
-                      {row.label}
-                      <span className="personal__sub personal__id">{`#${id}`}</span>
+                      {row.label} <IdPill id={id} />
                     </td>
                     <td>{typeLabel}</td>
                     <td className="personal__target">{targetOf(row)}</td>
@@ -706,7 +762,7 @@ export function PersonalDestinations({
                       <LocalTime timestamp={row.createdAt} />
                     </td>
                     <td className="admin-table__actions">
-                      {renderActions({ row, rowBusy })}
+                      {renderActions({ row, rowBusy, email })}
                       {rowError !== undefined && (
                         <p role="alert" className="personal__row-error admin-table__aux">
                           {rowError}
