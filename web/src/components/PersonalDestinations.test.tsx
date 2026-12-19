@@ -1063,8 +1063,8 @@ describe('PersonalDestinations with emails and ids', () => {
     const email = within(rowOf(1)).getByText(EMAIL);
     expect(email).toHaveClass('personal__email');
     const hash = within(rowOf(1)).getByText(HASH);
-    expect(email).not.toBe(hash);
-    expect(email.closest('td')).toBe(hash.closest('td'));
+    expect(email === hash).toBe(false);
+    expect(email.closest('td') === hash.closest('td')).toBe(true);
   });
 
   it('shows no email for a hash person-service does not know', async () => {
@@ -1117,7 +1117,7 @@ describe('PersonalDestinations with emails and ids', () => {
       `Actions for ${strings.personalRowName({ label: 'Emi Discord', id, hash: HASH })}`;
     const kebabOne = await screen.findByRole('button', { name: kebabName(1) });
     const kebabTwo = await screen.findByRole('button', { name: kebabName(2) });
-    expect(kebabOne).not.toBe(kebabTwo);
+    expect(kebabOne === kebabTwo).toBe(false);
     expect(kebabName(1)).not.toBe(kebabName(2));
     expect(within(rowOf(1)).getByText(EMAIL)).not.toBeVisible();
     await user.click(expandOf(1));

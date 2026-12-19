@@ -1505,7 +1505,8 @@ async function expectPinnedTable({ wrapper }: { wrapper: Locator }): Promise<voi
     // "No name") of the "Name (app_id)" title.
     if (lead.text !== 'No name') {
       const title = lead.title ?? '';
-      expect(lead.text.includes(title) || title.includes(lead.text)).toBe(true);
+      const isNamedApp = title.startsWith(`${lead.text} (`) && title.endsWith(')');
+      expect(isNamedApp || lead.text.includes(title)).toBe(true);
     }
     if (lead.text.includes('very_long_identifier')) {
       expect((lead.title ?? '').length).toBeGreaterThan(80);

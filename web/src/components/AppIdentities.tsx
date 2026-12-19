@@ -1138,11 +1138,9 @@ export function AppIdentities({
   function renderRequestLead(request: IdentityRequest): JSX.Element {
     switch (request.kind) {
       case 'app':
-        return request.appId === null ? (
-          <span className="app-identities__mono">{request.appId}</span>
-        ) : (
+        return (
           <span className="app-identities__mono">
-            <AppLabel appId={request.appId} stacked={compact} />
+            {request.appId !== null && <AppLabel appId={request.appId} stacked={compact} />}
           </span>
         );
       case 'registrar':
@@ -1500,6 +1498,7 @@ export function AppIdentities({
                   {bindings.map((binding) => {
                     const { appId } = binding;
                     const appName = knownNameOf({ appId, displayNames });
+                    const appText = formatApp(appId);
                     const rowError = rowErrors[`app:${appId}`];
                     const unbinding = isBusy(`unbind:${appId}`);
                     const isNew = isNewBinding(binding);
@@ -1520,10 +1519,10 @@ export function AppIdentities({
                       ? strings.hideRetiredKeys
                       : strings.showRetiredKeys({ count: retiredKeys.length });
                     const toggleAriaLabel = retiredShown
-                      ? strings.hideRetiredKeysNamed({ app: formatApp(appId) })
+                      ? strings.hideRetiredKeysNamed({ app: appText })
                       : strings.showRetiredKeysNamed({
                           count: retiredKeys.length,
-                          app: formatApp(appId),
+                          app: appText,
                         });
                     const menuItems: RowMenuItem[] = [
                       ...(retiredKeys.length > 0
@@ -1542,8 +1541,8 @@ export function AppIdentities({
                             {
                               id: 'mark-seen',
                               label: marking
-                                ? strings.markingSeenNamed({ app: formatApp(appId) })
-                                : strings.markSeenNamed({ app: formatApp(appId) }),
+                                ? strings.markingSeenNamed({ app: appText })
+                                : strings.markSeenNamed({ app: appText }),
                               tone: 'default',
                               disabled: markDisabled,
                               onSelect: () => handleMarkSeen(binding),
@@ -1557,12 +1556,12 @@ export function AppIdentities({
                           const revoking = isBusy(`revoke:${id}`);
                           const named = strings.revokeKeyNamed({
                             hint: keyHint,
-                            app: formatApp(appId),
+                            app: appText,
                           });
                           return {
                             id: `revoke:${id}`,
                             label: revoking
-                              ? strings.revokingKeyNamed({ hint: keyHint, app: formatApp(appId) })
+                              ? strings.revokingKeyNamed({ hint: keyHint, app: appText })
                               : named,
                             tone: 'danger',
                             disabled: revoking,
@@ -1570,12 +1569,12 @@ export function AppIdentities({
                               confirmLabel: strings.confirmRevokeKey,
                               confirmAriaLabel: strings.confirmRevokeKeyNamed({
                                 hint: keyHint,
-                                app: formatApp(appId),
+                                app: appText,
                               }),
                               cancelLabel: strings.cancelAction,
                               cancelAriaLabel: strings.cancelRevokeKeyNamed({
                                 hint: keyHint,
-                                app: formatApp(appId),
+                                app: appText,
                               }),
                               notice: strings.revokeKeyNotice,
                               dialogTitle: strings.revokeKeyDialogTitle,
@@ -1583,7 +1582,7 @@ export function AppIdentities({
                                 label: strings.dialogItemKey,
                                 value: strings.dialogKeyForApp({
                                   hint: keyHint,
-                                  app: formatApp(appId),
+                                  app: appText,
                                 }),
                               },
                               onConfirm: () => handleRevoke({ identityKey, appId }),
@@ -1593,20 +1592,20 @@ export function AppIdentities({
                       {
                         id: 'unbind',
                         label: unbinding
-                          ? strings.unbindingAppNamed({ app: formatApp(appId) })
-                          : strings.unbindAppNamed({ app: formatApp(appId) }),
+                          ? strings.unbindingAppNamed({ app: appText })
+                          : strings.unbindAppNamed({ app: appText }),
                         tone: 'danger',
                         disabled: unbinding,
                         confirm: {
                           confirmLabel: strings.confirmUnbindApp,
                           confirmAriaLabel: strings.confirmUnbindAppNamed({
-                            app: formatApp(appId),
+                            app: appText,
                           }),
                           cancelLabel: strings.cancelAction,
-                          cancelAriaLabel: strings.cancelUnbindAppNamed({ app: formatApp(appId) }),
+                          cancelAriaLabel: strings.cancelUnbindAppNamed({ app: appText }),
                           notice: unbindNotice,
                           dialogTitle: strings.unbindAppDialogTitle,
-                          dialogItem: { label: strings.dialogItemApp, value: formatApp(appId) },
+                          dialogItem: { label: strings.dialogItemApp, value: appText },
                           onConfirm: () => handleUnbind(binding),
                         },
                       },
@@ -1622,7 +1621,7 @@ export function AppIdentities({
                         data-app-id={appId}
                         className={isNew ? 'app-identities__row--new' : undefined}
                       >
-                        <td className="admin-table__lead" title={formatApp(appId)}>
+                        <td className="admin-table__lead" title={appText}>
                           {appName === undefined ? (
                             <span className="app-identities__sub">{strings.identityNoName}</span>
                           ) : (
@@ -1687,7 +1686,7 @@ export function AppIdentities({
                         {compact ? (
                           <td className="admin-table__actions admin-table__kebab app-identities__actions-cell">
                             <RowActionsMenu
-                              rowLabel={formatApp(appId)}
+                              rowLabel={appText}
                               items={menuItems}
                               errors={menuErrors}
                               focusKeys={[
@@ -1720,8 +1719,8 @@ export function AppIdentities({
                                   className="app-identities__button app-identities__button--ghost"
                                   aria-label={
                                     marking
-                                      ? strings.markingSeenNamed({ app: formatApp(appId) })
-                                      : strings.markSeenNamed({ app: formatApp(appId) })
+                                      ? strings.markingSeenNamed({ app: appText })
+                                      : strings.markSeenNamed({ app: appText })
                                   }
                                   aria-disabled={markDisabled ? 'true' : undefined}
                                   onClick={() => handleMarkSeen(binding)}
@@ -1731,24 +1730,24 @@ export function AppIdentities({
                               )}
                               <ConfirmButton
                                 triggerLabel={strings.unbindApp}
-                                triggerAriaLabel={strings.unbindAppNamed({ app: formatApp(appId) })}
+                                triggerAriaLabel={strings.unbindAppNamed({ app: appText })}
                                 confirmLabel={strings.confirmUnbindApp}
                                 confirmAriaLabel={strings.confirmUnbindAppNamed({
-                                  app: formatApp(appId),
+                                  app: appText,
                                 })}
                                 dismissAriaLabel={strings.cancelUnbindAppNamed({
-                                  app: formatApp(appId),
+                                  app: appText,
                                 })}
                                 className="app-identities__button app-identities__button--danger"
                                 confirmNotice={unbindNotice}
                                 dialogTitle={strings.unbindAppDialogTitle}
                                 dialogItem={{
                                   label: strings.dialogItemApp,
-                                  value: formatApp(appId),
+                                  value: appText,
                                 }}
                                 busy={isBusy(`unbind:${appId}`)}
                                 busyLabel={strings.unbindingApp}
-                                busyAriaLabel={strings.unbindingAppNamed({ app: formatApp(appId) })}
+                                busyAriaLabel={strings.unbindingAppNamed({ app: appText })}
                                 registerTrigger={(element) =>
                                   registerControl({ key: `unbind:${appId}`, element })
                                 }

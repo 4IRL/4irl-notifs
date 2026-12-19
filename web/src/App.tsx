@@ -418,8 +418,8 @@ function App({
     setVisitedTabs((previous) => (previous.has(tabId) ? previous : new Set(previous).add(tabId)));
   }, []);
 
-  // Join key: a ntfy userId is "u_" + personHash. Built fresh each render from
-  // `people`; empty when there is no personClient, so UsersTable always falls
+  // Join key: a ntfy userId is "u_" + personHash. Memoised on
+  // `people`, which is empty when there is no personClient, so UsersTable always falls
   // back to displaying the raw userId in that case.
   const emailByPersonHash = useMemo(
     () => new Map(people.map((person) => [person.personHash, person.email])),
