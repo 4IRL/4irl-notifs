@@ -2356,4 +2356,265 @@ describe('AppIdentities with display names', () => {
     expect(button(`Actions for ${TASK}`)).toBeInTheDocument();
     expect(requestRow(1).querySelector('.app-label--stacked')).not.toBeNull();
   });
+
+  const NAMED_ACTIVE = buildKey({ id: 31, appId: 'tasktracker', keyHint: 'dak_7Q2m' });
+  const NAMED_OLD = buildKey({
+    id: 32,
+    appId: 'tasktracker',
+    keyHint: 'dak_Kf09',
+    state: 'superseded',
+    supersededAt: '2026-10-21T16:40:00Z',
+  });
+  const NAMED_UNSEEN = buildBinding({
+    appId: 'tasktracker',
+    acknowledgedAt: null,
+    registrar: HOSTED_REGISTRAR_REF,
+    keys: [NAMED_ACTIVE, NAMED_OLD],
+  });
+  const KEY_ACTIVE_NAME = `Revoke key dak_7Q2m for ${TASK}`;
+  const KEY_OLD_NAME = `Revoke key dak_Kf09 for ${TASK}`;
+
+  it('names Mark seen, Revoke and the retired-keys toggle, and keeps an unnamed row bare (wide)', async () => {
+    const user = userEvent.setup();
+    renderNamed(
+      buildClient({
+        listIdentityBindings: vi.fn().mockResolvedValue([NAMED_UNSEEN, BINDING_THIRD]),
+      }),
+    );
+    await screen.findByRole('table', { name: strings.identitiesBindingsHeading });
+
+    expect(button(`Mark ${TASK} seen`)).toBeInTheDocument();
+    expect(button(KEY_ACTIVE_NAME)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: KEY_OLD_NAME })).toBeNull();
+    await user.click(button(`Show retired keys (1) for ${TASK}`));
+    expect(button(`Hide retired keys for ${TASK}`)).toBeInTheDocument();
+    expect(button(KEY_OLD_NAME)).toBeInTheDocument();
+    await user.click(button(`Hide retired keys for ${TASK}`));
+    expect(button(`Show retired keys (1) for ${TASK}`)).toBeInTheDocument();
+
+    // The unnamed row in the same render keeps bare ids everywhere.
+    expect(button('Unbind worldwide')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /No name/ })).toBeNull();
+  });
+
+  it('names the revoke dialog item and the revoke trigger, confirm, cancel and result (wide)', async () => {
+    const user = userEvent.setup();
+    const revoke = vi.fn().mockResolvedValue({ ...NAMED_ACTIVE, state: 'revoked' });
+    renderNamed(
+      buildClient({
+        listIdentityBindings: vi.fn().mockResolvedValue([NAMED_UNSEEN]),
+        revokeIdentityKey: revoke,
+      }),
+    );
+    await screen.findByRole('table', { name: strings.identitiesBindingsHeading });
+
+    await user.click(button(KEY_ACTIVE_NAME));
+    const dialog = screen.getByRole('dialog', { name: strings.revokeKeyDialogTitle });
+    expect(within(dialog).getByText(`dak_7Q2m for ${TASK}`)).toBeInTheDocument();
+    await user.click(button(`Cancel revoke key dak_7Q2m for ${TASK}`));
+    expect(revoke).not.toHaveBeenCalled();
+
+    await user.click(button(KEY_ACTIVE_NAME));
+    await user.click(button(`Confirm revoke key dak_7Q2m for ${TASK}`));
+    await waitFor(() => expect(revoke).toHaveBeenCalledWith({ id: 31 }));
+    await waitFor(() =>
+      expect(resultLine().textContent).toBe(
+        strings.identityKeyRevokedResult({ hint: 'dak_7Q2m', app: TASK }),
+      ),
+    );
+  });
+
+  it('names the busy revoke label while a revoke is in flight (wide)', async () => {
+    const user = userEvent.setup();
+    const pending = deferred<IdentityKey>();
+    renderNamed(
+      buildClient({
+        listIdentityBindings: vi.fn().mockResolvedValue([NAMED_UNSEEN]),
+        revokeIdentityKey: vi.fn().mockReturnValue(pending.promise),
+      }),
+    );
+    await screen.findByRole('table', { name: strings.identitiesBindingsHeading });
+
+    await user.click(button(KEY_ACTIVE_NAME));
+    await user.click(button(`Confirm revoke key dak_7Q2m for ${TASK}`));
+    expect(
+      await screen.findByRole('button', {
+        name: strings.revokingKeyNamed({ hint: 'dak_7Q2m', app: TASK }),
+      }),
+    ).toBeInTheDocument();
+    await act(async () => {
+      pending.resolve({ ...NAMED_ACTIVE, state: 'revoked' });
+    });
+  });
+
+  it('names the unbind dialog item and the unbound result (wide)', async () => {
+    const user = userEvent.setup();
+    const unbind = vi.fn().mockResolvedValue({ appId: 'tasktracker', deleted: true });
+    renderNamed(
+      buildClient({
+        listIdentityBindings: vi
+          .fn()
+          .mockResolvedValueOnce([NAMED_UNSEEN, BINDING_THIRD])
+          .mockResolvedValue([BINDING_THIRD]),
+        unbindApp: unbind,
+      }),
+    );
+    await screen.findByRole('table', { name: strings.identitiesBindingsHeading });
+
+    await user.click(button(`Unbind ${TASK}`));
+    const dialog = screen.getByRole('dialog', { name: strings.unbindAppDialogTitle });
+    expect(within(dialog).getByText(TASK)).toBeInTheDocument();
+    await user.click(button(`Cancel unbind ${TASK}`));
+    expect(unbind).not.toHaveBeenCalled();
+
+    await user.click(button(`Unbind ${TASK}`));
+    await user.click(button(`Confirm unbind ${TASK}`));
+    await waitFor(() => expect(unbind).toHaveBeenCalledWith({ appId: 'tasktracker' }));
+    await waitFor(() =>
+      expect(resultLine().textContent).toBe(strings.identityUnbound({ app: TASK })),
+    );
+  });
+
+  it('names the already-unbound result', async () => {
+    const user = userEvent.setup();
+    renderNamed(
+      buildClient({
+        listIdentityBindings: vi.fn().mockResolvedValue([NAMED_UNSEEN]),
+        unbindApp: vi.fn().mockResolvedValue({ appId: 'tasktracker', deleted: false }),
+      }),
+    );
+    await screen.findByRole('table', { name: strings.identitiesBindingsHeading });
+
+    await user.click(button(`Unbind ${TASK}`));
+    await user.click(button(`Confirm unbind ${TASK}`));
+    await waitFor(() =>
+      expect(resultLine().textContent).toBe(strings.identityAlreadyUnbound({ app: TASK })),
+    );
+  });
+
+  it('names the marked-seen and no-longer-bound results', async () => {
+    const user = userEvent.setup();
+    const acknowledge = vi.fn().mockResolvedValue({ ...NAMED_UNSEEN, acknowledgedAt: 'x' });
+    renderNamed(
+      buildClient({
+        listIdentityBindings: vi.fn().mockResolvedValue([NAMED_UNSEEN]),
+        acknowledgeBinding: acknowledge,
+      }),
+    );
+    await screen.findByRole('table', { name: strings.identitiesBindingsHeading });
+    await user.click(button(`Mark ${TASK} seen`));
+    await waitFor(() => expect(acknowledge).toHaveBeenCalledWith({ appId: 'tasktracker' }));
+    await waitFor(() =>
+      expect(resultLine().textContent).toBe(strings.identityMarkedSeen({ app: TASK })),
+    );
+    cleanup();
+
+    renderNamed(
+      buildClient({
+        listIdentityBindings: vi.fn().mockResolvedValue([NAMED_UNSEEN]),
+        acknowledgeBinding: vi
+          .fn()
+          .mockRejectedValue(new ApiError({ status: 404, message: 'binding does not exist' })),
+      }),
+    );
+    await screen.findByRole('table', { name: strings.identitiesBindingsHeading });
+    await user.click(button(`Mark ${TASK} seen`));
+    await waitFor(() =>
+      expect(resultLine().textContent).toBe(strings.identityNoLongerBound({ app: TASK })),
+    );
+  });
+
+  it('names every kebab item, dialog item and result in the compact layout', async () => {
+    setCompactViewport(true);
+    const user = userEvent.setup();
+    const revoke = vi.fn().mockResolvedValue({ ...NAMED_ACTIVE, state: 'revoked' });
+    const unbind = vi.fn().mockResolvedValue({ appId: 'tasktracker', deleted: true });
+    const acknowledge = vi.fn().mockResolvedValue({ ...NAMED_UNSEEN, acknowledgedAt: 'x' });
+    renderNamed(
+      buildClient({
+        listIdentityBindings: vi.fn().mockResolvedValue([NAMED_UNSEEN, BINDING_THIRD]),
+        revokeIdentityKey: revoke,
+        unbindApp: unbind,
+        acknowledgeBinding: acknowledge,
+      }),
+    );
+    await screen.findByRole('table', { name: strings.identitiesBindingsHeading });
+
+    await user.click(button(`Actions for ${TASK}`));
+    expect(
+      screen.getByRole('menuitem', { name: `Show retired keys (1) for ${TASK}` }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: `Mark ${TASK} seen` })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: KEY_ACTIVE_NAME })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: `Unbind ${TASK}` })).toBeInTheDocument();
+
+    // Revoke: dialog item, cancel, then confirm.
+    await user.click(screen.getByRole('menuitem', { name: KEY_ACTIVE_NAME }));
+    const revokeDialog = screen.getByRole('dialog', { name: strings.revokeKeyDialogTitle });
+    expect(within(revokeDialog).getByText(`dak_7Q2m for ${TASK}`)).toBeInTheDocument();
+    await user.click(button(`Cancel revoke key dak_7Q2m for ${TASK}`));
+    expect(revoke).not.toHaveBeenCalled();
+    await user.click(button(`Actions for ${TASK}`));
+    await user.click(screen.getByRole('menuitem', { name: KEY_ACTIVE_NAME }));
+    await user.click(button(`Confirm revoke key dak_7Q2m for ${TASK}`));
+    await waitFor(() => expect(revoke).toHaveBeenCalledWith({ id: 31 }));
+
+    // Unbind: dialog item, cancel, then confirm.
+    await user.click(button(`Actions for ${TASK}`));
+    await user.click(screen.getByRole('menuitem', { name: `Unbind ${TASK}` }));
+    const unbindDialog = screen.getByRole('dialog', { name: strings.unbindAppDialogTitle });
+    expect(within(unbindDialog).getByText(TASK)).toBeInTheDocument();
+    await user.click(button(`Cancel unbind ${TASK}`));
+    expect(unbind).not.toHaveBeenCalled();
+    await user.click(button(`Actions for ${TASK}`));
+    await user.click(screen.getByRole('menuitem', { name: `Unbind ${TASK}` }));
+    await user.click(button(`Confirm unbind ${TASK}`));
+    await waitFor(() => expect(unbind).toHaveBeenCalledWith({ appId: 'tasktracker' }));
+
+    // The unnamed row keeps bare ids in its own kebab.
+    await user.click(button('Actions for worldwide'));
+    expect(screen.getByRole('menuitem', { name: 'Unbind worldwide' })).toBeInTheDocument();
+  });
+
+  it('shows No name and the bare id when the name equals the id or is blank', async () => {
+    const names = new Map([
+      ['tasktracker', 'tasktracker'],
+      ['worldwide', '   '],
+    ]);
+    render(
+      <AppNamesContext.Provider value={names}>
+        <AppIdentitiesHarness
+          client={buildClient({
+            listIdentityBindings: vi.fn().mockResolvedValue([BINDING_TASKTRACKER, BINDING_THIRD]),
+          })}
+        />
+      </AppNamesContext.Provider>,
+    );
+    await screen.findByRole('table', { name: strings.identitiesBindingsHeading });
+
+    for (const appId of ['tasktracker', 'worldwide']) {
+      const cells = bindingRow(appId).querySelectorAll('td');
+      expect(cells[0].textContent).toContain(strings.identityNoName);
+      expect(cells[1].textContent).toContain(appId);
+      expect(button(`Unbind ${appId}`)).toBeInTheDocument();
+    }
+  });
+
+  it('renders an app request with no app id without a label or actions', async () => {
+    renderNamed(
+      buildClient({
+        listIdentityRequests: vi
+          .fn()
+          .mockResolvedValue([
+            buildRequest({ id: 7, appId: null, githubRepository: '4IRL/ghost' }),
+          ]),
+      }),
+    );
+    await screen.findAllByRole('table');
+
+    const lead = requestRow(7).querySelector('.admin-table__lead');
+    expect(lead?.querySelector('.app-label__id') === null).toBe(true);
+    expect(lead?.querySelector('.app-label__name') === null).toBe(true);
+    expect(screen.queryAllByRole('button', { name: /identity request for/ })).toHaveLength(0);
+  });
 });

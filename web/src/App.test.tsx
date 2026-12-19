@@ -864,6 +864,19 @@ describe('App', () => {
       expect(within(peopleSection()).queryByText(strings.ntfyNotYet)).toBeNull();
     });
 
+    it('lists provisioned people on the single-page layout (no delivery client, no tabs)', async () => {
+      const personClient = buildFakePersonClient({
+        listPeople: vi.fn().mockResolvedValue([ALICE]),
+      });
+      render(<App client={buildFakeClient()} personClient={personClient} />);
+
+      await screen.findByText('alice@example.com');
+      expect(screen.queryByRole('tablist')).toBeNull();
+      expect(within(peopleSection()).getAllByRole('row')).toHaveLength(2);
+      expect(within(peopleSection()).getByText(strings.ntfyProvisioned)).toBeInTheDocument();
+      expect(within(peopleSection()).queryByText(strings.ntfyNotYet)).toBeNull();
+    });
+
     it('still deletes a person through the person client with the hash', async () => {
       const { client } = renderApp({ people: [ALICE] });
 
