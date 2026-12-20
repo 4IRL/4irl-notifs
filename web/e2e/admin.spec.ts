@@ -3886,13 +3886,24 @@ test.describe('admin UI task tabs', () => {
     }
 
     // App identities (no Owner column): the "approved ... UTC" sub-line under the app id is
-    // wholly visible at scroll 0, clear of the sticky kebab column.
+    // wholly visible once the App ID cell is scrolled clear of the pinned App name column,
+    // and clear of the sticky kebab column. The name and id columns are split on the phone too
+    // (horizontal scroll accepted), so scroll 0 does not show the whole line.
     await openTab({ page, name: 'Apps' });
     const bindingsWrapper = page
       .locator('.app-identities__scroll')
       .filter({ has: page.locator('tr[data-app-id="tasktracker"]') });
     await bindingsWrapper.scrollIntoViewIfNeeded();
-    expect(await bindingsWrapper.evaluate((element) => element.scrollLeft)).toBe(0);
+    await bindingsWrapper.evaluate((wrapper) => {
+      const row = wrapper.querySelector('tr[data-app-id="tasktracker"]');
+      const idCell = row?.querySelector('td.app-identities__id-cell');
+      const nameCell = row?.querySelector('td.admin-table__lead');
+      if (idCell === null || idCell === undefined || nameCell === null || nameCell === undefined) {
+        throw new Error('tasktracker name or id cell not found');
+      }
+      wrapper.scrollLeft +=
+        idCell.getBoundingClientRect().left - nameCell.getBoundingClientRect().right;
+    });
     const approved = bindingsWrapper
       .locator('tbody .app-identities__sub')
       .filter({ hasText: /^approved .+ UTC$/ });
