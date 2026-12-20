@@ -875,7 +875,15 @@ test.describe('website probe checks at 390px', () => {
             lastPingKind: null,
             probe: { external: true, lastResult: OK_RESULT() },
           }),
+          heartbeatWire({
+            id: 5,
+            name: 'access_row',
+            lastPingAt: null,
+            lastPingKind: null,
+            probe: { url: PROBE_URL, external: true, lastResult: OK_RESULT() },
+          }),
         ],
+        accessHosts: [{ host: 'status.example.com' }],
       },
     });
 
@@ -981,6 +989,31 @@ test.describe('website probe checks at 390px', () => {
       expect(box?.height ?? 0).toBeGreaterThanOrEqual(44);
       expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(MOBILE.width);
     }
+    await expectNoPageOverflow(page);
+
+    // An Access-registered check opens with the toggle ticked, touch sized; unticking shows the hint.
+    await editForm.getByRole('button', { name: 'Cancel replace', exact: true }).click();
+    await editForm.locator('button.destination-form__button--ghost', { hasText: 'Close' }).click();
+    await expect(editForm).toBeHidden();
+    const accessMenu = await openRowMenu({ page, row: 'urls4irl/access_row' });
+    await accessMenu
+      .getByRole('menuitem', { name: 'Edit urls4irl/access_row', exact: true })
+      .click();
+    const accessEditForm = page.getByRole('dialog', {
+      name: 'Edit urls4irl/access_row',
+      exact: true,
+    });
+    await expect(accessEditForm).toBeVisible();
+    const editAccessToggle = accessEditForm.getByRole('checkbox', { name: ACCESS_TOGGLE });
+    await expect(editAccessToggle).toBeChecked();
+    await expectTouchTarget(accessEditForm.locator('label', { hasText: ACCESS_TOGGLE }));
+    await editAccessToggle.uncheck();
+    const untickHint = accessEditForm.locator('.destination-form__hint', {
+      hasText: 'Unticking does not unregister the host',
+    });
+    await expect(untickHint).toBeVisible();
+    const hintBox = await untickHint.boundingBox();
+    expect((hintBox?.x ?? 0) + (hintBox?.width ?? 0)).toBeLessThanOrEqual(MOBILE.width);
     await expectNoPageOverflow(page);
     expect(mock.unmocked).toEqual([]);
   });

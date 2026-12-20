@@ -206,9 +206,8 @@ describe('Heartbeats Add with an access host', () => {
     expect(client.createHeartbeat).not.toHaveBeenCalled();
     expect(onListChanged).not.toHaveBeenCalled();
     expect(onAccessHostRegistered).not.toHaveBeenCalled();
-    // The Add form receives no submitting prop from the owner, so this is a proxy: a stuck
-    // addSubmitting would make the Add toggle ignore the click (formLocked), not close the form.
-    // Not locked: the Add toggle closes the open form again.
+    // Proxy for the Add form not being left locked: a stuck addSubmitting would make the Add
+    // toggle ignore this click, so the form closing shows it is unlocked.
     await user.click(screen.getByRole('button', { name: strings.addHeartbeatAction }));
     expect(screen.queryByRole('button', { name: 'stub submit' })).toBeNull();
   });
