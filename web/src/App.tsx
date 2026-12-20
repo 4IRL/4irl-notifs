@@ -141,6 +141,9 @@ function App({
   const [accessHostsSignal, setAccessHostsSignal] = useState(0);
   // Bumped after a check is added, edited, paused, resumed or deleted: the host counts follow.
   const [heartbeatsChangedSignal, setHeartbeatsChangedSignal] = useState(0);
+  // Bumped when a check save may have registered an Access host without completing: only the
+  // Access hosts list reloads.
+  const [accessHostRegisteredSignal, setAccessHostRegisteredSignal] = useState(0);
   // Bumped after a People delete, which removes that person's personal destinations server-side.
   const [personDeletedSignal, setPersonDeletedSignal] = useState(0);
   // appIds with a removal running: the ref dedupes synchronously, the state drives rendering.
@@ -976,13 +979,18 @@ function App({
                       destinationsState={destinations.state}
                       refreshSignal={appRemovedSignal + accessHostsSignal}
                       onListChanged={() => setHeartbeatsChangedSignal((value) => value + 1)}
+                      onAccessHostRegistered={() =>
+                        setAccessHostRegisteredSignal((value) => value + 1)
+                      }
                       knownApps={knownApps}
                       reloadKnownApps={reloadKnownApps}
                     />
                     <AccessHosts
                       client={deliveryClient}
                       onChanged={() => setAccessHostsSignal((value) => value + 1)}
-                      refreshSignal={appRemovedSignal + heartbeatsChangedSignal}
+                      refreshSignal={
+                        appRemovedSignal + heartbeatsChangedSignal + accessHostRegisteredSignal
+                      }
                     />
                   </>
                 ),

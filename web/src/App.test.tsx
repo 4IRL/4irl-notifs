@@ -106,7 +106,7 @@ function buildFakeDeliveryClient(overrides: Partial<DeliveryApiClient> = {}): De
     pauseHeartbeat: vi.fn(),
     resumeHeartbeat: vi.fn(),
     listAccessHosts: vi.fn().mockResolvedValue([]),
-    registerAccessHost: vi.fn(),
+    registerAccessHost: vi.fn().mockResolvedValue({ host: 'example.com', externalCheckCount: 0 }),
     removeAccessHost: vi.fn(),
     listIdentityRequests: vi.fn().mockResolvedValue([]),
     approveIdentityRequest: vi.fn(),

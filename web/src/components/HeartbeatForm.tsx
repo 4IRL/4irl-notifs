@@ -46,10 +46,12 @@ import './DestinationForm.css';
 import './RouteForm.css';
 
 /** What the add form hands to its owner: every field of a new check. */
-export type HeartbeatAddSubmission = CreateHeartbeatParams;
+export type HeartbeatAddSubmission = CreateHeartbeatParams & { accessHost?: string };
 
 /** What the edit form hands to its owner: only the changed fields (app and name are immutable). */
-export type HeartbeatEditSubmission = Partial<Omit<UpdateHeartbeatParams, 'id'>>;
+export type HeartbeatEditSubmission = Partial<Omit<UpdateHeartbeatParams, 'id'>> & {
+  accessHost?: string;
+};
 
 interface HeartbeatFormBaseProps {
   /** Destinations from the owner's last successful load (empty while loading/failed). */

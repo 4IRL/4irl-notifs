@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -2473,6 +2473,10 @@ describe('change destination kind', () => {
 
     await waitFor(() => expect(client.listDestinations).toHaveBeenCalledTimes(3));
     await waitFor(() => expect(screen.queryByText(strings.editRowGone)).toBeNull());
+    // Let the settled update's continuation flush before asserting the absence of an announcement.
+    await act(async () => {
+      await pending.promise;
+    });
     expect(screen.queryByText(kindChangedText(healthLabel))).toBeNull();
   });
 
