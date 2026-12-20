@@ -12,6 +12,17 @@ export interface PersonSummary {
   createdAt: string;
 }
 
+/**
+ * One People table row: a provisioned person, or a webhook-only person known only by hash
+ * (no email, no created time, no ntfy account).
+ */
+export interface PersonRow {
+  personHash: string;
+  email: string | null;
+  createdAt: string | null;
+  provisioned: boolean;
+}
+
 /** A registered app as recorded in the app registry. */
 export interface AppSummary {
   appId: string;

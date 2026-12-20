@@ -52,6 +52,7 @@ import { AddAppForm, type AddAppResult } from './components/AddAppForm';
 import { AppsTable } from './components/AppsTable';
 import { UnregisteredApps } from './components/UnregisteredApps';
 import { strings } from './strings';
+import { buildPersonRows } from './personRows';
 import { tabVisibility } from './tabVisibility';
 import './App.css';
 
@@ -172,6 +173,7 @@ function App({
     setErrorState((previous) => (previous?.source === 'users-load' ? null : previous));
   }, []);
   const [people, setPeople] = useState<PersonSummary[]>([]);
+  const [personalHashes, setPersonalHashes] = useState<string[]>([]);
   const [peopleLoading, setPeopleLoading] = useState(personClient !== undefined);
   const [peopleError, setPeopleError] = useState<string | null>(null);
   const appsSectionEnabled = personClient !== undefined && appsEnabled;
@@ -421,10 +423,19 @@ function App({
     setVisitedTabs((previous) => (previous.has(tabId) ? previous : new Set(previous).add(tabId)));
   }, []);
 
-  // Join key: a ntfy userId is "u_" + personHash. Built fresh each render from
-  // `people`; empty when there is no personClient, so UsersTable always falls
+  // Join key: a ntfy userId is "u_" + personHash. Memoised on
+  // `people`, which is empty when there is no personClient, so UsersTable always falls
   // back to displaying the raw userId in that case.
-  const emailByPersonHash = new Map(people.map((person) => [person.personHash, person.email]));
+  const emailByPersonHash = useMemo(
+    () => new Map(people.map((person) => [person.personHash, person.email])),
+    [people],
+  );
+  // People lists person-service people plus hashes seen only on personal destinations
+  // (reported up by PersonalDestinations, so no extra delivery call).
+  const personRows = useMemo(
+    () => buildPersonRows({ people, personalHashes }),
+    [people, personalHashes],
+  );
 
   // app_id -> registry display name, for the test-notification title. Empty
   // without a registry (no personClient), so the title falls back to the app_id.
@@ -795,7 +806,7 @@ function App({
       )}
       {personClient !== undefined && (
         <PeopleTable
-          people={people}
+          people={personRows}
           loading={peopleLoading}
           error={peopleError}
           onDelete={handleDeletePerson}
@@ -925,7 +936,7 @@ function App({
                     />
                     {personClient !== undefined && (
                       <PeopleTable
-                        people={people}
+                        people={personRows}
                         loading={peopleLoading}
                         error={peopleError}
                         onDelete={handleDeletePerson}
@@ -934,6 +945,8 @@ function App({
                     {personalDestinationsEnabled && (
                       <PersonalDestinations
                         client={deliveryClient}
+                        emailByPersonHash={emailByPersonHash}
+                        onPersonHashes={setPersonalHashes}
                         refreshSignal={appRemovedSignal + personDeletedSignal}
                       />
                     )}
