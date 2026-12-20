@@ -49,38 +49,6 @@
   color: var(--danger);
 }
 
-.access-hosts__steps {
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: var(--space-2) var(--space-3);
-  margin: 0 0 var(--space-3);
-  background: var(--bg);
-}
-
-.access-hosts__steps summary {
-  color: var(--text-h);
-  font-weight: 600;
-  font-size: 0.875rem;
-  min-height: 2.75rem;
-  display: flex;
-  align-items: center;
-  cursor: pointer;
-}
-
-.access-hosts__steps code {
-  font-family: var(--mono);
-  color: var(--text-h);
-}
-
-.access-hosts__steps ol {
-  margin: 0 0 var(--space-2);
-  padding-left: 1.25rem;
-  font-size: 0.8125rem;
-  display: grid;
-  gap: var(--space-1);
-  overflow-wrap: anywhere;
-}
-
 .admin-table td.access-hosts__host,
 .access-hosts__host {
   white-space: normal;

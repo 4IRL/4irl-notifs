@@ -1066,6 +1066,21 @@ export const strings = {
   probeAccessHintTokenMissing:
     '403: the endpoint may be behind Cloudflare Access. Edit the check and add credentials.',
   heartbeatExternalToggle: 'Also probe from outside (watchdog)',
+  heartbeatAccessToggle: 'App is behind Cloudflare Access',
+  heartbeatAccessHint:
+    "Registers this URL's host as an Access host and turns on outside probing, so the watchdog can reach it with its Access token.",
+  heartbeatAccessHostPreview: ({ host }: { host: string }): string =>
+    `Saving registers ${host} as an Access host. It stays registered if you untick this later.`,
+  heartbeatAccessHostRegistered: ({ host }: { host: string }): string =>
+    `${host} is registered as an Access host.`,
+  heartbeatAccessUnavailableUrl:
+    'Needs an https URL with a hostname on the default port (not an IP or localhost).',
+  heartbeatAccessEnterUrl: 'Enter the check URL to see which host would be registered.',
+  heartbeatExternalForcedByAccess: 'On because the app is behind Cloudflare Access.',
+  heartbeatAccessUntickHint:
+    'Unticking does not unregister the host or turn outside probing off. Untick "Also probe from outside" to stop outside probing.',
+  heartbeatAccessRegisteredNote:
+    'The Access host was registered, but the check was not saved. Saving again is safe.',
   heartbeatExternalHint:
     'The Cloudflare watchdog also requests this URL every 5 minutes from outside the VPS, so a VPS or tunnel outage is still caught. It alerts in Discord and sends an Access token only to hosts registered under Access hosts. Up to 12 checks.',
   heartbeatExternalAccessNote:
