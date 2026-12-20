@@ -3886,23 +3886,35 @@ test.describe('admin UI task tabs', () => {
     }
 
     // App identities (no Owner column): the "approved ... UTC" sub-line under the app id is
-    // wholly visible at scroll 0, clear of the sticky kebab column.
+    // reachable by scrolling and clear of the sticky kebab column once its end is scrolled
+    // into view. The App name and App ID columns are split on the phone too (horizontal
+    // scroll accepted), so how much of the line shows at scroll 0 depends on the font.
     await openTab({ page, name: 'Apps' });
     const bindingsWrapper = page
       .locator('.app-identities__scroll')
       .filter({ has: page.locator('tr[data-app-id="tasktracker"]') });
     await bindingsWrapper.scrollIntoViewIfNeeded();
-    expect(await bindingsWrapper.evaluate((element) => element.scrollLeft)).toBe(0);
     const approved = bindingsWrapper
       .locator('tbody .app-identities__sub')
       .filter({ hasText: /^approved .+ UTC$/ });
     await expect(approved).toHaveCount(1);
-    const approvedBox = await approved.boundingBox();
-    const kebabBox = await rowKebab({ page, row: 'tasktracker' }).boundingBox();
-    if (approvedBox === null || kebabBox === null) {
+    const kebab = rowKebab({ page, row: 'tasktracker' });
+    const kebabBox = await kebab.boundingBox();
+    const approvedBoxAtStart = await approved.boundingBox();
+    if (approvedBoxAtStart === null || kebabBox === null) {
       throw new Error('approved line or kebab has no bounding box');
     }
-    expect(approvedBox.x).toBeGreaterThanOrEqual(0);
+    // The line starts in view, to the right of the pinned name column's start edge.
+    expect(approvedBoxAtStart.x).toBeGreaterThanOrEqual(0);
+    // Scroll the end of the line out from under the kebab, then it clears it.
+    const overshoot = approvedBoxAtStart.x + approvedBoxAtStart.width - kebabBox.x;
+    await bindingsWrapper.evaluate((element, distance) => {
+      element.scrollLeft += Math.max(0, distance);
+    }, overshoot);
+    const approvedBox = await approved.boundingBox();
+    if (approvedBox === null) {
+      throw new Error('approved line has no bounding box after scrolling');
+    }
     expect(approvedBox.x + approvedBox.width).toBeLessThanOrEqual(kebabBox.x);
     // Nothing (the sticky kebab column included) is painted over the end of the line.
     expect(
