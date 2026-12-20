@@ -44,6 +44,12 @@ export interface DeliveryMockSeed {
   accessHostsListError?: { status: number; message: string };
   /** Makes `POST /v1/admin/access-hosts` fail. */
   accessHostRegisterError?: { status: number; message: string };
+  /**
+   * When true, an external probe (a create with `external`, or a patch whose probe block sets or keeps it) is
+   * refused with the server's Access-gated 400 unless its URL's host is already in the mutable
+   * `accessHosts` list, so a save that runs before the host POST fails (default off).
+   */
+  heartbeatCreateRequiresHost?: boolean;
   /** Makes `GET /v1/admin/routes` fail. */
   routesListError?: { status: number; message: string };
   /** When true the list answers `shared_with: null` on every row (the sharing lookup failed). */
@@ -1191,6 +1197,17 @@ export async function mockDelivery(
     };
   }
 
+  /** The server's refusal of an external probe on a host that is not registered. */
+  const ACCESS_GATED_REFUSAL =
+    'probe.external is unavailable: this URL needs Cloudflare Access sign-in, so it cannot be probed from outside';
+  function refusesUnregisteredExternal(probe: Json | undefined): boolean {
+    return (
+      seed.heartbeatCreateRequiresHost === true &&
+      probe?.external === true &&
+      !matchesAccessHost({ probe, hosts: accessHosts })
+    );
+  }
+
   /** Mocked external probe checks on a registered host (paused or not). */
   function externalCheckCount(host: string): number {
     return heartbeats.filter(
@@ -1742,6 +1759,10 @@ export async function mockDelivery(
         await reply({ route, status: 400, body: { error: 'invalid probe.url' } });
         return;
       }
+      if (refusesUnregisteredExternal(body.probe)) {
+        await reply({ route, status: 400, body: { error: ACCESS_GATED_REFUSAL } });
+        return;
+      }
       const embedded = embeddedDestinations(body.destinations);
       if (embedded === null) {
         await reply({ route, status: 400, body: { error: 'unknown destination' } });
@@ -1856,6 +1877,10 @@ export async function mockDelivery(
           if (effectiveChange) {
             mergedProbe.consecutive_failures = 0;
             mergedProbe.last_result = null;
+          }
+          if (refusesUnregisteredExternal(mergedProbe)) {
+            await reply({ route, status: 400, body: { error: ACCESS_GATED_REFUSAL } });
+            return;
           }
         }
         // The identity is immutable: the real endpoint rejects any attempt to send it.

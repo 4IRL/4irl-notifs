@@ -1242,7 +1242,7 @@ export const strings = {
   accessHostsHeading: 'Access hosts',
   accessHostsRefresh: 'Refresh Access hosts',
   accessHostsIntro:
-    "Outside probes send the watchdog's dedicated Access token only to hosts registered here. Register a host only after its Cloudflare Access app admits that token. Counts are external checks on the host, paused or not, as of the last load.",
+    'Outside probes send the watchdog\'s dedicated Access token only to hosts registered here. Register a host only after its Cloudflare Access app admits that token. Ticking "App is behind Cloudflare Access" in Add check registers the host for you; this section is for registering by hand and for cleanup. Counts are external checks on the host, paused or not, as of the last load.',
   accessHostsStepsSummary: 'Set up an app behind Cloudflare Access',
   // Each step is [text, emphasis, text, code, text]: odd parts render bold or mono (the mock).
   accessHostsStepOpenApp: [
@@ -1260,7 +1260,11 @@ export const strings = {
     ' (never notifs-watchdog).',
   ],
   accessHostsStepRegister: 'Register the hostname below (hostname only, no https:// or path).',
-  accessHostsStepTick: ['Edit each check on that host and tick ', 'Also probe from outside', '.'],
+  accessHostsStepTick: [
+    'Then tick ',
+    'App is behind Cloudflare Access',
+    ' in Add check or Edit for each check on that host.',
+  ],
   accessHostsFieldPlaceholder: 'app.example.com',
   accessHostsRegisterHeading: 'Register a host',
   accessHostsFieldLabel: 'Hostname',

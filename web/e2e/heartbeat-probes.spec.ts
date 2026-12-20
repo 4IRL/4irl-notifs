@@ -20,6 +20,7 @@ import type { DeliveryMockSeed } from './support/adminMocks';
 const PROBE_URL = 'https://status.example.com/health';
 const MOBILE = { width: 390, height: 844 };
 const EXTERNAL_TOGGLE = 'Also probe from outside (watchdog)';
+const ACCESS_TOGGLE = 'App is behind Cloudflare Access';
 
 /** A probe result stamped "now", so the row is never stale and the list is not reloaded. */
 function resultNow({
@@ -452,6 +453,137 @@ test.describe('website probe checks', () => {
     expect(mock.unmocked).toEqual([]);
   });
 
+  async function fillProbeAddForm({ form, url }: { form: Locator; url: string }) {
+    await form.getByLabel('App ID').selectOption('minecrafting');
+    await form.getByLabel('Check name').fill('site_up');
+    await form.getByLabel('URL').fill(url);
+    await form.getByRole('checkbox', { name: /^hook1/ }).check();
+  }
+
+  test('add with the Access toggle on an unregistered host registers it, then creates the check', async ({
+    page,
+  }) => {
+    const { mock, section } = await openHeartbeats({
+      page,
+      seed: { heartbeatCreateRequiresHost: true },
+    });
+    const accessHosts = page.getByRole('region', { name: 'Access hosts' });
+    // Wait for the list to load so the empty check below is meaningful.
+    await expect(accessHosts.getByPlaceholder('app.example.com')).toBeVisible();
+    await expect(accessHosts.getByText('status.example.com')).toHaveCount(0);
+
+    const form = await openProbeAddForm(section);
+    await fillProbeAddForm({ form, url: PROBE_URL });
+    await form.getByRole('checkbox', { name: ACCESS_TOGGLE }).check();
+    await form.getByRole('button', { name: 'Add check', exact: true }).click();
+
+    await expect(section.getByText('Added minecrafting/site_up.')).toBeVisible();
+    // The mock refuses an external create before the host exists, so this order is enforced.
+    const posts = mock.mutations.filter((request) => request.method === 'POST');
+    expect(posts.map((request) => request.pathname)).toEqual([
+      '/delivery/v1/admin/access-hosts',
+      '/delivery/v1/admin/heartbeats',
+    ]);
+    expect(posts[0].body).toEqual({ host: 'status.example.com' });
+    expect((posts[1].body as { probe: { external: boolean } }).probe.external).toBe(true);
+    const createdRow = section.getByRole('row', { name: /minecrafting\s*\/\s*site_up/ });
+    await expect(createdRow.getByText('Watched from outside only')).toBeVisible();
+    // The Access hosts list refreshed without a manual reload.
+    await expect(accessHosts.getByText('status.example.com')).toBeVisible();
+    expect(mock.unmocked).toEqual([]);
+  });
+
+  test('add with the Access toggle on an already registered host (409) still saves', async ({
+    page,
+  }) => {
+    const { mock, section } = await openHeartbeats({
+      page,
+      seed: {
+        heartbeatCreateRequiresHost: true,
+        accessHosts: [{ host: 'status.example.com' }],
+      },
+    });
+
+    const form = await openProbeAddForm(section);
+    await fillProbeAddForm({ form, url: PROBE_URL });
+    await form.getByRole('checkbox', { name: ACCESS_TOGGLE }).check();
+    await form.getByRole('button', { name: 'Add check', exact: true }).click();
+
+    await expect(section.getByText('Added minecrafting/site_up.')).toBeVisible();
+    const posts = mock.mutations.filter((request) => request.method === 'POST');
+    expect(posts.map((request) => request.pathname)).toEqual([
+      '/delivery/v1/admin/access-hosts',
+      '/delivery/v1/admin/heartbeats',
+    ]);
+    expect(mock.unmocked).toEqual([]);
+  });
+
+  test('a register failure shows the alert and creates nothing', async ({ page }) => {
+    const message = 'access hosts unavailable';
+    const { mock, section } = await openHeartbeats({
+      page,
+      seed: {
+        heartbeatCreateRequiresHost: true,
+        accessHostRegisterError: { status: 503, message },
+      },
+    });
+
+    const form = await openProbeAddForm(section);
+    await fillProbeAddForm({ form, url: PROBE_URL });
+    await form.getByRole('checkbox', { name: ACCESS_TOGGLE }).check();
+    await form.getByRole('button', { name: 'Add check', exact: true }).click();
+
+    await expect(form.getByRole('alert')).toContainText(message);
+    await expect(form).toBeVisible();
+    await expect(section.getByText('Added minecrafting/site_up.')).toHaveCount(0);
+    const posts = mock.mutations.filter((request) => request.method === 'POST');
+    expect(posts.map((request) => request.pathname)).toEqual(['/delivery/v1/admin/access-hosts']);
+    expect(mock.unmocked).toEqual([]);
+  });
+
+  test('edit: ticking the Access toggle on an existing check registers the host before the PATCH', async ({
+    page,
+  }) => {
+    const { mock, section } = await openHeartbeats({
+      page,
+      seed: {
+        heartbeatCreateRequiresHost: true,
+        heartbeats: [
+          heartbeatWire({
+            id: 1,
+            name: 'plain',
+            lastPingAt: null,
+            lastPingKind: null,
+            probe: { url: PROBE_URL, lastResult: OK_RESULT() },
+          }),
+        ],
+      },
+    });
+
+    await section.getByRole('button', { name: 'Edit urls4irl/plain', exact: true }).click();
+    const form = page.getByRole('dialog', { name: 'Edit urls4irl/plain', exact: true });
+    await form.getByRole('checkbox', { name: ACCESS_TOGGLE }).check();
+    await form.getByRole('button', { name: 'Save', exact: true }).click();
+
+    await expect(section.getByText('Saved urls4irl/plain.')).toBeVisible();
+    const writes = mock.mutations.filter((request) => request.method !== 'GET');
+    expect(writes.map((request) => `${request.method} ${request.pathname}`)).toEqual([
+      'POST /delivery/v1/admin/access-hosts',
+      'PATCH /delivery/v1/admin/heartbeats/1',
+    ]);
+    expect(writes[0].body).toEqual({ host: 'status.example.com' });
+    expect(mock.unmocked).toEqual([]);
+  });
+
+  test('the setup steps are collapsed by default and open on click', async ({ page }) => {
+    const { section } = await openHeartbeats({ page, seed: {} });
+    const form = await openProbeAddForm(section);
+    const details = form.locator('details.access-setup-steps');
+    await expect(details).not.toHaveAttribute('open', '');
+    await details.locator('summary').click();
+    await expect(details).toHaveAttribute('open', '');
+  });
+
   test('edit: toggling only the outside option sends the exact PATCH body and keeps the result', async ({
     page,
   }) => {
@@ -816,6 +948,16 @@ test.describe('website probe checks at 390px', () => {
       expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(MOBILE.width);
     }
     await expectNoPageOverflow(page);
+    // The Access toggle and its setup-steps summary are touch sized and inside the viewport.
+    const accessToggleLabel = addForm.locator('label', { hasText: ACCESS_TOGGLE });
+    await expectTouchTarget(accessToggleLabel);
+    const stepsSummary = addForm.locator('details.access-setup-steps > summary');
+    await expectTouchTarget(stepsSummary);
+    await stepsSummary.click();
+    await expect(addForm.locator('details.access-setup-steps')).toHaveAttribute('open', '');
+    await expectNoPageOverflow(page);
+    const summaryBox = await stepsSummary.boundingBox();
+    expect((summaryBox?.x ?? 0) + (summaryBox?.width ?? 0)).toBeLessThanOrEqual(MOBILE.width);
     await addForm.getByRole('button', { name: 'Cancel', exact: true }).click();
 
     // The edit form's credential controls are touch sized in every staged state.
