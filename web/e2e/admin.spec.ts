@@ -1648,6 +1648,41 @@ test.describe('admin UI task tabs', () => {
     await mockProvisioning(page);
   });
 
+  for (const { kind, label, name } of [
+    { kind: 'business', label: 'Business', name: 'biz_hook' },
+    { kind: 'health', label: 'Health', name: 'health_hook' },
+  ]) {
+    test(`add destination sends kind ${kind} and the row shows ${label}`, async ({ page }) => {
+      const mock = await mockDelivery(page);
+      await page.goto('/#routing');
+      await expect(page.getByText('No destinations yet.')).toBeVisible();
+
+      await page.getByRole('button', { name: 'Add destination', exact: true }).click();
+      const addForm = page.getByRole('region', { name: 'Add destination' });
+      await addForm.getByLabel('Name', { exact: true }).fill(name);
+      await addForm.getByLabel('Type', { exact: true }).selectOption('webhook');
+      const kindSelect = addForm.getByLabel('Kind', { exact: true });
+      await expectTouchTarget(kindSelect);
+      if (kind === 'business') {
+        await kindSelect.selectOption('business');
+      }
+      await addForm.getByLabel('Webhook URL').fill('https://hooks.example.com/in');
+      await addForm.getByLabel('Signing secret').fill('s'.repeat(40));
+      await addForm.getByRole('button', { name: 'Add destination', exact: true }).click();
+      await expect(page.getByRole('cell', { name, exact: true })).toBeVisible();
+
+      const create = mock.mutations.find(
+        (request) =>
+          request.method === 'POST' && request.pathname === '/delivery/v1/admin/destinations',
+      );
+      expect((create?.body as { kind?: string }).kind).toBe(kind);
+      await expect(
+        page.locator('.destinations__table').getByRole('cell', { name: label, exact: true }),
+      ).toBeVisible();
+      expect(mock.unmocked).toEqual([]);
+    });
+  }
+
   test('status card, destination create, send-test, rotate and disable', async ({ page }) => {
     const mock = await mockDelivery(page);
 
@@ -1677,6 +1712,7 @@ test.describe('admin UI task tabs', () => {
     expect(create?.body).toEqual({
       name: 'hook1',
       type: 'webhook',
+      kind: 'health',
       config: {},
       secrets: { url: 'https://hooks.example.com/in', signing_secret: 's'.repeat(40) },
     });

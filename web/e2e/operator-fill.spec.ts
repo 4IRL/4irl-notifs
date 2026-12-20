@@ -4,8 +4,10 @@ import type { Locator, Page } from '@playwright/test';
 import {
   destinationWire,
   expectDialogInViewport,
+  expectNoPageOverflow,
   expectTouchTarget,
   heartbeatWire,
+  maxRenderedLines,
   mockDelivery,
   mockProvisioning,
   openRowMenu,
@@ -205,6 +207,17 @@ test.describe('operator fill on desktop', () => {
     expect(Math.abs(setUrl.y - remove.y)).toBeLessThan(1);
     expect(remove.x).toBeGreaterThan(setUrl.x + setUrl.width);
     expect(remove.x + remove.width).toBeLessThanOrEqual(scroller.x + scroller.width);
+  });
+
+  test('Waiting rows stay on one line at 1280px and the page does not overflow', async ({
+    page,
+  }) => {
+    const mock = await setup(page);
+    const waiting = waitingSection(page);
+    await expect(waiting.getByRole('row')).toHaveCount(3);
+    expect(await maxRenderedLines({ root: waiting.locator('table') })).toBe(1);
+    await expectNoPageOverflow(page);
+    expect(mock.unmocked).toEqual([]);
   });
 
   test('Send test to an app-owned destination sends as its owning app', async ({ page }) => {
@@ -563,6 +576,68 @@ test.describe('operator fill at 420px', () => {
     await expectTouchTarget(dialog.getByRole('button', { name: 'Save URL', exact: true }));
     await expectTouchTarget(dialog.getByRole('button', { name: 'Cancel', exact: true }));
     expect(methodRequests({ mock, method: 'PATCH' })).toHaveLength(0);
+    expect(mock.unmocked).toEqual([]);
+  });
+
+  test('the Waiting table has its own columns, one line per row, and scrolls with the kebab pinned', async ({
+    page,
+  }) => {
+    const disabledName = 'off_hook';
+    const mock = await setup(page, {
+      extra: [
+        destinationWire({
+          name: disabledName,
+          type: 'webhook',
+          kind: 'health',
+          pending: true,
+          enabled: false,
+          waiting_count: 2,
+          oldest_waiting_at: '2026-10-17T08:00:00Z',
+          ownerKind: 'app',
+          ownerAppId: 'urls4irl',
+        }),
+      ],
+    });
+    const waiting = waitingSection(page);
+    const wrapper = waiting.locator('.destinations__scroll');
+    await expect(wrapper).toBeVisible();
+
+    // header + 3 rows
+    await expect(waiting.getByRole('row')).toHaveCount(4);
+    const headers = waiting.locator('thead th');
+    for (const header of ['Owner', 'Kind', 'Type', 'Status']) {
+      await expect(headers.getByText(header, { exact: true })).toHaveCount(1);
+    }
+    // maxRenderedLines only sees wrapping inside a text node, so also prove the secondary notes
+    // (waiting since, Disabled by) sit inline instead of stacked under their main text.
+    const subs = waiting.locator('.destinations__sub');
+    expect(await subs.count()).toBeGreaterThan(0);
+    for (const sub of await subs.all()) {
+      expect(await sub.evaluate((element) => getComputedStyle(element).display)).toBe('inline');
+    }
+    expect(await maxRenderedLines({ root: waiting.locator('table') })).toBe(1);
+    await expectNoPageOverflow(page);
+
+    const metrics = await wrapper.evaluate((element) => ({
+      scrollWidth: element.scrollWidth,
+      clientWidth: element.clientWidth,
+    }));
+    expect(metrics.scrollWidth).toBeGreaterThan(metrics.clientWidth);
+
+    const kebabs = waiting.locator('td.admin-table__kebab button');
+    await expect(kebabs).toHaveCount(3);
+    for (const kebab of await kebabs.all()) {
+      await expect(kebab).toBeInViewport({ ratio: 1 });
+    }
+
+    await wrapper.evaluate((element) => {
+      element.scrollLeft = element.scrollWidth;
+    });
+    expect(await wrapper.evaluate((element) => element.scrollLeft)).toBeGreaterThan(0);
+    expect(await page.evaluate(() => document.documentElement.scrollLeft)).toBe(0);
+    for (const kebab of await kebabs.all()) {
+      await expect(kebab).toBeInViewport({ ratio: 1 });
+    }
     expect(mock.unmocked).toEqual([]);
   });
 

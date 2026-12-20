@@ -135,11 +135,11 @@ export function WaitingDestinations({
                 <th scope="col" className="admin-table__lead">
                   {strings.columnDestName}
                 </th>
-                {!compact && <th scope="col">{strings.columnOwner}</th>}
-                {!compact && <th scope="col">{strings.columnWaitingKind}</th>}
-                {!compact && <th scope="col">{strings.columnDestType}</th>}
+                <th scope="col">{strings.columnOwner}</th>
+                <th scope="col">{strings.columnWaitingKind}</th>
+                <th scope="col">{strings.columnDestType}</th>
                 <th scope="col">{strings.columnWaitingMessages}</th>
-                {!compact && <th scope="col">{strings.columnDestStatus}</th>}
+                <th scope="col">{strings.columnDestStatus}</th>
                 <th
                   scope="col"
                   className={actionsCellClass}
@@ -192,46 +192,25 @@ export function WaitingDestinations({
                   <tr key={destination.id}>
                     <td className="admin-table__lead destinations__name" title={name}>
                       {name}
-                      {compact && (
-                        <>
-                          <span className="admin-table__owner-line">
-                            <OwnerBadge
-                              ownerKind={destination.ownerKind}
-                              ownerAppId={destination.ownerAppId}
-                            />
-                          </span>
-                          <span className="admin-table__sub">{kindLabel}</span>
-                          <span className="admin-table__sub">{typeLabel}</span>
-                          <span className="admin-table__sub">
-                            <StatusCell destination={destination} />
-                          </span>
-                        </>
-                      )}
                     </td>
-                    {!compact && (
-                      <td>
-                        <OwnerBadge
-                          ownerKind={destination.ownerKind}
-                          ownerAppId={destination.ownerAppId}
-                        />
-                      </td>
-                    )}
-                    {!compact && (
-                      <td>
-                        <span className="destinations__pill destinations__pill--neutral">
-                          {kindLabel}
-                        </span>
-                      </td>
-                    )}
-                    {!compact && <td>{typeLabel}</td>}
+                    <td>
+                      <OwnerBadge
+                        ownerKind={destination.ownerKind}
+                        ownerAppId={destination.ownerAppId}
+                      />
+                    </td>
+                    <td>
+                      <span className="destinations__pill destinations__pill--neutral">
+                        {kindLabel}
+                      </span>
+                    </td>
+                    <td>{typeLabel}</td>
                     <td>
                       <WaitingMessages destination={destination} now={now} />
                     </td>
-                    {!compact && (
-                      <td>
-                        <StatusCell destination={destination} />
-                      </td>
-                    )}
+                    <td>
+                      <StatusCell destination={destination} />
+                    </td>
                     <td className={actionsCellClass}>
                       {compact ? (
                         <RowActionsMenu

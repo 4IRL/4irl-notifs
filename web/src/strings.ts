@@ -625,6 +625,9 @@ export const strings = {
   addingDestination: 'Adding…',
   destNameLabel: 'Name',
   destTypeLabel: 'Type',
+  destKindLabel: 'Kind',
+  destKindHint:
+    'Health destinations count toward the pending-health alert and apps cannot edit or delete their URL; business destinations are the reverse.',
   destNamePlaceholder: 'ops_discord',
   destTopicLabel: 'ntfy topic',
   destAccessTokenLabel: 'Access token (optional)',

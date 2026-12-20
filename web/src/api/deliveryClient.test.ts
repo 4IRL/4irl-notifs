@@ -522,6 +522,29 @@ describe('delivery api client', () => {
     expect(created.name).toBe('ops_webhook');
   });
 
+  it('createDestination includes kind in the body when given', async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse({ status: 201, body: { destination: destinationWire } }),
+    );
+
+    await makeClient().createDestination({
+      name: 'ops_webhook',
+      type: 'webhook',
+      kind: 'business',
+      config: { url: 'https://example.com/hook' },
+      secrets: {},
+    });
+
+    const { init } = lastCall();
+    expect(JSON.parse(init.body as string)).toEqual({
+      name: 'ops_webhook',
+      type: 'webhook',
+      kind: 'business',
+      config: { url: 'https://example.com/hook' },
+      secrets: {},
+    });
+  });
+
   it('updateDestination with only enabled sends exactly {"enabled":false}', async () => {
     fetchMock.mockResolvedValue(jsonResponse({ body: { destination: destinationWire } }));
 
