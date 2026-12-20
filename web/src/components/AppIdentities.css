@@ -190,15 +190,6 @@
   padding-inline-start: var(--space-2);
 }
 
-/* On a phone the "Approved ..." line wraps inside a bounded width, so the App ID cell stays
-   clear of the pinned kebab column at scroll 0 whatever the font's text width. */
-@media (max-width: 30rem) {
-  .app-identities__id-cell .app-identities__sub {
-    max-width: 12rem;
-    white-space: normal;
-  }
-}
-
 .app-identities__sub {
   display: block;
   margin-top: var(--space-1);
