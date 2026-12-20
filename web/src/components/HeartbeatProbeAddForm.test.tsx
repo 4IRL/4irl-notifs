@@ -771,3 +771,257 @@ describe('add form: outside probing toggle', () => {
     await waitFor(() => expect(screen.queryByRole('form')).toBeNull());
   });
 });
+
+function accessToggle(form: HTMLElement): HTMLInputElement {
+  return within(form).getByRole('checkbox', {
+    name: strings.heartbeatAccessToggle,
+  }) as HTMLInputElement;
+}
+
+function accessStatus(): HTMLElement {
+  const element = document.getElementById('heartbeat-new-cf-access-status');
+  if (element === null) {
+    throw new Error('access status line not found');
+  }
+  return element;
+}
+
+function accessPreview(): HTMLElement | null {
+  return document.getElementById('heartbeat-new-cf-access-preview');
+}
+
+describe('add form: Cloudflare Access toggle', () => {
+  const HOST_PREVIEW = strings.heartbeatAccessHostPreview({ host: 'host.example' });
+
+  async function probeForm(client: DeliveryApiClient) {
+    const opened = await openAddForm(client);
+    await chooseProbe(opened);
+    await fillCommon(opened);
+    await fillProbe(opened);
+    return opened;
+  }
+
+  async function replaceUrl({ user, form, text }: { user: User; form: HTMLElement; text: string }) {
+    const input = field(form, strings.heartbeatProbeUrlLabel);
+    await user.clear(input);
+    if (text !== '') {
+      await user.type(input, text);
+    }
+  }
+
+  it('is absent on push and present on probe, closed steps expand on click', async () => {
+    const { user, form } = await openAddForm(buildClient());
+    expect(within(form).queryByRole('checkbox', { name: strings.heartbeatAccessToggle })).toBe(
+      null,
+    );
+    await chooseProbe({ user, form });
+    expect(accessToggle(form)).not.toBeChecked();
+    const details = form.querySelector('details');
+    expect(details).not.toBeNull();
+    expect(details).not.toHaveAttribute('open');
+    await user.click(within(form).getByText(strings.accessHostsStepsSummary));
+    expect(details).toHaveAttribute('open');
+  });
+
+  it('ticking forces outside probing on and locks the existing toggle with the reason first', async () => {
+    const { user, form } = await probeForm(buildClient());
+    await user.click(accessToggle(form));
+    expect(accessToggle(form)).toBeChecked();
+    expect(externalToggle(form)).toBeChecked();
+    expect(externalToggle(form)).toHaveAttribute('aria-disabled', 'true');
+    expect(describedTexts(externalToggle(form))).toEqual([
+      strings.heartbeatExternalForcedByAccess,
+      strings.heartbeatExternalHint,
+      strings.heartbeatExternalAccessNote,
+    ]);
+    await user.click(externalToggle(form));
+    expect(externalToggle(form)).toBeChecked();
+    externalToggle(form).focus();
+    await user.keyboard(' ');
+    expect(externalToggle(form)).toBeChecked();
+  });
+
+  it('shows a visible preview following keystrokes while the hidden status line updates only on tick and blur', async () => {
+    const { user, form } = await probeForm(buildClient());
+    expect(accessStatus()).toHaveAttribute('role', 'status');
+    expect(accessStatus()).toHaveClass('visually-hidden');
+    expect(accessStatus()).toBeEmptyDOMElement();
+    await user.click(accessToggle(form));
+    expect(accessPreview()).toHaveTextContent(HOST_PREVIEW);
+    expect(accessPreview()).toHaveAttribute('aria-hidden', 'true');
+    expect(describedTexts(accessToggle(form))).toContain(HOST_PREVIEW);
+    expect(accessStatus()).toHaveTextContent(
+      `${HOST_PREVIEW} ${strings.heartbeatExternalForcedByAccess}`,
+    );
+    await replaceUrl({ user, form, text: 'https://other.example/x' });
+    expect(accessPreview()).toHaveTextContent(
+      strings.heartbeatAccessHostPreview({ host: 'other.example' }),
+    );
+    expect(accessStatus()).toHaveTextContent(
+      `${HOST_PREVIEW} ${strings.heartbeatExternalForcedByAccess}`,
+    );
+    await user.tab();
+    expect(accessStatus()).toHaveTextContent(
+      strings.heartbeatAccessHostPreview({ host: 'other.example' }),
+    );
+    expect(accessStatus()).not.toHaveTextContent(strings.heartbeatExternalForcedByAccess);
+  });
+
+  it.each([
+    ['http scheme', 'http://host.example/x'],
+    ['non-default port', 'https://host.example:8443/x'],
+    ['an IP', 'https://10.0.0.1/x'],
+  ])('is blocked for %s with the reason described', async (_label, url) => {
+    const { user, form } = await openAddForm(buildClient());
+    await chooseProbe({ user, form });
+    await user.type(field(form, strings.heartbeatProbeUrlLabel), url);
+    const toggle = accessToggle(form);
+    expect(toggle).toHaveAttribute('aria-disabled', 'true');
+    expect(describedTexts(toggle)[0]).toBe(strings.heartbeatAccessUnavailableUrl);
+    expect(accessPreview()).toBeNull();
+    await user.click(toggle);
+    expect(toggle).not.toBeChecked();
+    expect(externalToggle(form)).not.toBeChecked();
+  });
+
+  it('is blocked with an empty URL and with typed credentials', async () => {
+    const { user, form } = await openAddForm(buildClient());
+    await chooseProbe({ user, form });
+    expect(accessToggle(form)).toHaveAttribute('aria-disabled', 'true');
+    expect(describedTexts(accessToggle(form))[0]).toBe(strings.heartbeatAccessEnterUrl);
+    await fillProbe({ user, form });
+    expect(accessToggle(form)).not.toHaveAttribute('aria-disabled');
+    await user.type(field(form, strings.heartbeatCredentialsClientIdLabel), 'id1');
+    expect(accessToggle(form)).toHaveAttribute('aria-disabled', 'true');
+    expect(describedTexts(accessToggle(form))[0]).toBe(strings.heartbeatExternalUnavailable);
+    await user.click(accessToggle(form));
+    expect(accessToggle(form)).not.toBeChecked();
+  });
+
+  it('ticked then invalid keeps the box ticked, marks it invalid and refuses submit', async () => {
+    const client = buildClient();
+    const { user, form } = await probeForm(client);
+    await user.click(accessToggle(form));
+    const before = accessStatus().textContent;
+    await replaceUrl({ user, form, text: 'http://x.example' });
+    expect(accessToggle(form)).toBeChecked();
+    expect(accessToggle(form)).toHaveAttribute('aria-invalid', 'true');
+    expect(describedTexts(accessToggle(form))).toEqual([
+      strings.heartbeatAccessUnavailableUrl,
+      strings.heartbeatAccessHint,
+    ]);
+    expect(accessPreview()).toBeNull();
+    expect(externalToggle(form)).toBeChecked();
+    expect(accessStatus().textContent).toBe(before);
+    await user.tab();
+    expect(accessStatus()).toHaveTextContent(strings.heartbeatAccessUnavailableUrl);
+    await user.click(submit(form));
+    expect(client.createHeartbeat).not.toHaveBeenCalled();
+    expect(client.registerAccessHost).not.toHaveBeenCalled();
+    expect(field(form, strings.heartbeatProbeUrlLabel)).toHaveAttribute('aria-invalid', 'true');
+  });
+
+  it('submit with the URL cleared sets the enter-URL error', async () => {
+    const client = buildClient();
+    const { user, form } = await probeForm(client);
+    await user.click(accessToggle(form));
+    await replaceUrl({ user, form, text: '' });
+    await user.click(submit(form));
+    expect(client.createHeartbeat).not.toHaveBeenCalled();
+    expect(document.getElementById('heartbeat-probe-url-new-error')).toHaveTextContent(
+      strings.heartbeatAccessEnterUrl,
+    );
+    expect(field(form, strings.heartbeatProbeUrlLabel)).toHaveFocus();
+  });
+
+  it('registers once with the host and sends external true with no accessHost key', async () => {
+    const client = buildClient();
+    const { user, form } = await probeForm(client);
+    await user.click(accessToggle(form));
+    await user.click(submit(form));
+    await waitFor(() => expect(client.createHeartbeat).toHaveBeenCalledTimes(1));
+    expect(client.registerAccessHost).toHaveBeenCalledTimes(1);
+    expect(client.registerAccessHost).toHaveBeenCalledWith({ host: 'host.example' });
+    const sent = lastCreate(client);
+    expect(sent).toMatchObject({ kind: 'probe', probe: { external: true } });
+    expect('accessHost' in sent).toBe(false);
+  });
+
+  it('tick then untick restores outside probing and registers nothing', async () => {
+    const client = buildClient();
+    const { user, form } = await probeForm(client);
+    await user.click(accessToggle(form));
+    await user.click(accessToggle(form));
+    expect(externalToggle(form)).not.toBeChecked();
+    expect(externalToggle(form)).not.toHaveAttribute('aria-disabled');
+    expect(accessStatus()).toBeEmptyDOMElement();
+    await user.click(submit(form));
+    await waitFor(() => expect(client.createHeartbeat).toHaveBeenCalledTimes(1));
+    expect(client.registerAccessHost).not.toHaveBeenCalled();
+    const sent = lastCreate(client);
+    expect(sent.kind === 'probe' && 'external' in sent.probe).toBe(false);
+  });
+
+  it('keeps outside probing ticked when it was ticked before the Access tick', async () => {
+    const { user, form } = await probeForm(buildClient());
+    await user.click(externalToggle(form));
+    await user.click(accessToggle(form));
+    await user.click(accessToggle(form));
+    expect(externalToggle(form)).toBeChecked();
+  });
+
+  it('resets when switching to push and back', async () => {
+    const { user, form } = await probeForm(buildClient());
+    await user.click(accessToggle(form));
+    await user.click(radio(form, strings.heartbeatKindPush));
+    await chooseProbe({ user, form });
+    expect(accessToggle(form)).not.toBeChecked();
+    expect(externalToggle(form)).not.toBeChecked();
+    expect(accessStatus()).toBeEmptyDOMElement();
+  });
+
+  it('keeps the existing toggle described-by list and Tab order, new box after it', async () => {
+    const { user, form } = await openAddForm(buildClient());
+    await chooseProbe({ user, form });
+    expect(describedTexts(externalToggle(form))).toEqual([
+      strings.heartbeatExternalHint,
+      strings.heartbeatExternalAccessNote,
+    ]);
+    field(form, strings.heartbeatProbeTimeoutLabel).focus();
+    await user.tab();
+    expect(externalToggle(form)).toHaveFocus();
+    await user.tab();
+    expect(accessToggle(form)).toHaveFocus();
+  });
+
+  it('Space ticks when available, not when blocked, and unticks even when blocked', async () => {
+    const { user, form } = await probeForm(buildClient());
+    accessToggle(form).focus();
+    await user.keyboard(' ');
+    expect(accessToggle(form)).toBeChecked();
+    await replaceUrl({ user, form, text: 'http://x.example' });
+    accessToggle(form).focus();
+    await user.keyboard(' ');
+    expect(accessToggle(form)).not.toBeChecked();
+    await user.keyboard(' ');
+    expect(accessToggle(form)).not.toBeChecked();
+  });
+
+  it('is aria-disabled while a submit is in flight', async () => {
+    let release: (value: HeartbeatCheck) => void = () => undefined;
+    const createHeartbeat = vi.fn().mockReturnValue(
+      new Promise<HeartbeatCheck>((resolve) => {
+        release = resolve;
+      }),
+    );
+    const { user, form } = await probeForm(buildClient({ createHeartbeat }));
+    await user.click(accessToggle(form));
+    await user.click(submit(form));
+    await waitFor(() => expect(createHeartbeat).toHaveBeenCalledTimes(1));
+    expect(accessToggle(form)).toHaveAttribute('aria-disabled', 'true');
+    await user.click(accessToggle(form));
+    expect(accessToggle(form)).toBeChecked();
+    release(CREATED);
+    await waitFor(() => expect(screen.queryByRole('form')).toBeNull());
+  });
+});

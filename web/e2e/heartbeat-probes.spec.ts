@@ -510,9 +510,10 @@ test.describe('website probe checks', () => {
     const toggle = form.getByRole('checkbox', { name: EXTERNAL_TOGGLE });
     await expect(toggle).toHaveAttribute('aria-disabled', 'true');
     await expect(toggle).not.toBeChecked();
-    await expect(
-      form.getByText('Unavailable while Access credentials are set. Clear them first.'),
-    ).toBeVisible();
+    // The Cloudflare Access toggle below shows the same reason, so target the outside block's own.
+    await expect(form.locator('#heartbeat-1-external-unavailable')).toHaveText(
+      'Unavailable while Access credentials are set. Clear them first.',
+    );
     // An aria-disabled toggle ignores the keyboard, and Save sends nothing.
     await toggle.focus();
     await page.keyboard.press('Space');

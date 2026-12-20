@@ -39,11 +39,13 @@ import type { DurationInput } from './heartbeatDuration';
 import { HeartbeatProbeFields } from './HeartbeatProbeFields';
 import type { ProbeFieldValues } from './HeartbeatProbeFields';
 import { probeAccessHintOf } from './heartbeatRowState';
-import { withHttpsScheme } from './probeUrl';
+import { AccessSetupSteps } from './AccessSetupSteps';
+import { accessHostOf, withHttpsScheme } from './probeUrl';
 import { ProbeCredentialsField } from './ProbeCredentialsField';
 import type { CredentialsStaged } from './ProbeCredentialsField';
 import './DestinationForm.css';
 import './RouteForm.css';
+import './visuallyHidden.css';
 
 /** What the add form hands to its owner: every field of a new check. */
 export type HeartbeatAddSubmission = CreateHeartbeatParams & { accessHost?: string };
@@ -234,6 +236,12 @@ export function HeartbeatForm({
     probe: check?.probe ?? null,
     hasAccessToken: check?.probe?.hasAccessToken === true,
     external: check?.probe?.external === true,
+    // Edit opens ticked only when the stored state is exactly what the toggle produces.
+    accessOn:
+      check?.probe?.external === true &&
+      check.accessHostAllowlisted &&
+      !check.probe.hasAccessToken &&
+      accessHostOf(check.probe.url) !== null,
     credentialsHint: check === undefined ? null : credentialsHintOf(check),
   }));
   const baselineProbe = baseline.probe;
@@ -267,6 +275,11 @@ export function HeartbeatForm({
   const [clientId, setClientId] = useState('');
   const [clientSecret, setClientSecret] = useState('');
   const [external, setExternal] = useState(baseline.external);
+  const [accessOn, setAccessOn] = useState(baseline.accessOn);
+  // The outside-probing value to restore when Access is unticked.
+  const [preTickExternal, setPreTickExternal] = useState(baseline.external);
+  // Announce-only text for the hidden status line; the latest event replaces the earlier one.
+  const [announcement, setAnnouncement] = useState('');
   const [selected, setSelected] = useState<string[]>(baseline.destinations);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors<FormField>>({});
   const [error, setError] = useState<string | null>(null);
@@ -306,6 +319,39 @@ export function HeartbeatForm({
   const externalAccessId = `${externalFieldId}-access`;
   const externalReasonId = `${externalFieldId}-unavailable`;
   const externalBlocked = !external && externalUnavailable;
+  const accessFieldId = `heartbeat-${idSuffix}-cf-access`;
+  const accessHintId = `${accessFieldId}-hint`;
+  const accessReasonId = `${accessFieldId}-unavailable`;
+  const accessPreviewId = `${accessFieldId}-preview`;
+  const accessUntickId = `${accessFieldId}-untick`;
+  const accessStepsId = `${accessFieldId}-steps`;
+  const accessStatusId = `${accessFieldId}-status`;
+  const accessHost = accessHostOf(probe.url);
+  const accessUnavailable = externalUnavailable || accessHost === null;
+  const accessReasonShown = accessUnavailable && (!accessOn || accessHost === null);
+  const accessPreviewShown = accessOn && accessHost !== null;
+  const accessUntickShown = isEdit && baseline.accessOn && !accessOn;
+
+  /** Why the toggle cannot work for this URL (credentials first, then an empty or bad URL). */
+  function accessReasonOf(url: string): string {
+    if (externalUnavailable) {
+      return strings.heartbeatExternalUnavailable;
+    }
+    return url.trim() === ''
+      ? strings.heartbeatAccessEnterUrl
+      : strings.heartbeatAccessUnavailableUrl;
+  }
+
+  /** Whether saving would register this host: always on Add, else only a new or changed host. */
+  function registersHost(host: string): boolean {
+    return !isEdit || !baseline.accessOn || host !== accessHostOf(baseline.probe?.url ?? '');
+  }
+
+  function accessHostLine(host: string): string {
+    return registersHost(host)
+      ? strings.heartbeatAccessHostPreview({ host })
+      : strings.heartbeatAccessHostRegistered({ host });
+  }
 
   // Blocked (aria-disabled, still focusable) while loading or with nothing to choose.
   const appBlocked = knownApps.status === 'loading' || knownApps.options.length === 0;
@@ -388,7 +434,9 @@ export function HeartbeatForm({
         staged !== 'untouched' ||
         clientId !== '' ||
         clientSecret !== '';
-      dirty = restartsCounting || external !== baseline.external;
+      // Turning Access on is a change; a pure untick of a baseline-ticked toggle is not.
+      dirty =
+        restartsCounting || external !== baseline.external || (accessOn && !baseline.accessOn);
     } else {
       dirty =
         toSeconds(period) !== baseline.periodSeconds || toSeconds(grace) !== baseline.graceSeconds;
@@ -475,6 +523,9 @@ export function HeartbeatForm({
       setClientId('');
       setClientSecret('');
       setExternal(false);
+      setAccessOn(false);
+      setPreTickExternal(baseline.external);
+      setAnnouncement('');
       clearFieldErrors(PROBE_FIELDS);
     } else {
       clearFieldErrors(PUSH_FIELDS);
@@ -483,10 +534,40 @@ export function HeartbeatForm({
 
   function changeExternal(next: boolean) {
     // Fail closed: never turn the opt-in on beside credentials; untick always works.
-    if (submitting || saving || (next && externalUnavailable)) {
+    // While Access is ticked outside probing is forced on (aria-disabled alone does not stop this).
+    if (submitting || saving || (next && externalUnavailable) || (!next && accessOn)) {
       return;
     }
     setExternal(next);
+  }
+
+  function changeAccess(next: boolean) {
+    // Fail closed: ticking is refused while blocked; unticking always works.
+    if (submitting || saving || next === accessOn) {
+      return;
+    }
+    if (next) {
+      const host = accessHost;
+      if (host === null || accessUnavailable) {
+        return;
+      }
+      setPreTickExternal(external);
+      setAccessOn(true);
+      setExternal(true);
+      setAnnouncement(`${accessHostLine(host)} ${strings.heartbeatExternalForcedByAccess}`);
+      return;
+    }
+    setAccessOn(false);
+    setExternal(preTickExternal);
+    setAnnouncement(isEdit && baseline.accessOn ? strings.heartbeatAccessUntickHint : '');
+  }
+
+  function announceUrlBlur(url: string) {
+    if (!accessOn) {
+      return;
+    }
+    const host = accessHostOf(url);
+    setAnnouncement(host !== null ? accessHostLine(host) : accessReasonOf(url));
   }
 
   function changeStaged(next: CredentialsStaged) {
@@ -667,6 +748,15 @@ export function HeartbeatForm({
         ? validateProbe({ url: submitUrl, intervalSeconds, timeoutSeconds })
         : validatePush({ periodSeconds, graceSeconds }),
     );
+    // Submit defence (fail closed): a ticked Access toggle never goes out for a URL that cannot
+    // carry the token. The url field carries the more specific reason.
+    const submitAccessHost = isProbe && accessOn ? accessHostOf(submitUrl) : null;
+    if (isProbe && accessOn && submitAccessHost === null) {
+      errors.url = accessReasonOf(submitUrl);
+    }
+    // The host to register: always on Add, else only a newly ticked or changed host.
+    const handOffHost =
+      submitAccessHost !== null && registersHost(submitAccessHost) ? submitAccessHost : undefined;
     if (selected.length > MAX_HEARTBEAT_DESTINATIONS) {
       errors.destinations = strings.heartbeatTooManyDestinations;
     }
@@ -738,6 +828,7 @@ export function HeartbeatForm({
         },
         ...(clientId !== '' ? { accessToken: { clientId, clientSecret } } : {}),
         ...(trimmedLabel !== '' ? { label: trimmedLabel } : {}),
+        ...(handOffHost !== undefined ? { accessHost: handOffHost } : {}),
       });
     } else if (check === undefined) {
       if (periodSeconds === null || graceSeconds === null) {
@@ -795,6 +886,9 @@ export function HeartbeatForm({
       }
       if (!sameSet({ left: orderedSelected, right: baseline.destinations })) {
         changes.destinations = orderedSelected;
+      }
+      if (handOffHost !== undefined) {
+        changes.accessHost = handOffHost;
       }
       if (Object.keys(changes).length === 0) {
         setError(null);
@@ -1069,6 +1163,7 @@ export function HeartbeatForm({
             }}
             onChange={changeProbe}
             normaliseUrl={normaliseProbeUrl}
+            onUrlBlur={announceUrlBlur}
             intervalHint={intervalHint}
           />
           <div className="heartbeat-form__external">
@@ -1078,8 +1173,9 @@ export function HeartbeatForm({
                   id={externalFieldId}
                   type="checkbox"
                   checked={external}
-                  aria-disabled={inFlight || externalBlocked ? 'true' : undefined}
+                  aria-disabled={inFlight || externalBlocked || accessOn ? 'true' : undefined}
                   aria-describedby={[
+                    accessOn ? `${accessFieldId}-forced` : null,
                     externalBlocked ? externalReasonId : null,
                     externalHintId,
                     externalAccessId,
@@ -1091,6 +1187,11 @@ export function HeartbeatForm({
                 {strings.heartbeatExternalToggle}
               </label>
             </div>
+            {accessOn && (
+              <span id={`${accessFieldId}-forced`} className="destination-form__hint">
+                {strings.heartbeatExternalForcedByAccess}
+              </span>
+            )}
             {externalBlocked && (
               <span id={externalReasonId} className="destination-form__hint">
                 {strings.heartbeatExternalUnavailable}
@@ -1102,6 +1203,53 @@ export function HeartbeatForm({
             <span id={externalAccessId} className="destination-form__hint">
               {strings.heartbeatExternalAccessNote}
             </span>
+          </div>
+          <div className="heartbeat-form__external heartbeat-form__access">
+            <div className="route-form__checks">
+              <label htmlFor={accessFieldId}>
+                <input
+                  id={accessFieldId}
+                  type="checkbox"
+                  checked={accessOn}
+                  aria-disabled={inFlight || accessUnavailable ? 'true' : undefined}
+                  aria-invalid={accessOn && accessHost === null ? 'true' : undefined}
+                  aria-describedby={[
+                    accessReasonShown ? accessReasonId : null,
+                    accessHintId,
+                    accessPreviewShown ? accessPreviewId : null,
+                    accessUntickShown ? accessUntickId : null,
+                  ]
+                    .filter((id) => id !== null)
+                    .join(' ')}
+                  onChange={(event) => changeAccess(event.target.checked)}
+                />
+                {strings.heartbeatAccessToggle}
+              </label>
+            </div>
+            {accessReasonShown && (
+              <span id={accessReasonId} className="destination-form__hint">
+                {accessReasonOf(probe.url)}
+              </span>
+            )}
+            <span id={accessHintId} className="destination-form__hint">
+              {strings.heartbeatAccessHint}
+            </span>
+            {accessHost !== null && accessPreviewShown && (
+              <span id={accessPreviewId} aria-hidden="true" className="destination-form__hint">
+                {accessHostLine(accessHost)}
+              </span>
+            )}
+            {accessUntickShown && (
+              <span id={accessUntickId} className="destination-form__hint">
+                {strings.heartbeatAccessUntickHint}
+              </span>
+            )}
+            <div id={accessStepsId}>
+              <AccessSetupSteps host={accessHost ?? undefined} />
+            </div>
+            <p role="status" id={accessStatusId} className="visually-hidden">
+              {announcement}
+            </p>
           </div>
           <ProbeCredentialsField
             idSuffix={idSuffix}

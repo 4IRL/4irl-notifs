@@ -1211,3 +1211,182 @@ describe('edit form: display label', () => {
     expect(field(form, strings.heartbeatPeriodLabel)).toHaveFocus();
   });
 });
+
+function accessToggle(form: HTMLElement): HTMLInputElement {
+  return within(form).getByRole('checkbox', {
+    name: strings.heartbeatAccessToggle,
+  }) as HTMLInputElement;
+}
+
+function accessStatus(): HTMLElement {
+  const element = document.getElementById('heartbeat-7-cf-access-status');
+  if (element === null) {
+    throw new Error('access status line not found');
+  }
+  return element;
+}
+
+describe('probe edit form: Cloudflare Access toggle', () => {
+  const HOST = 'host.example';
+  const registeredCheck = () =>
+    probeCheck({ check: { accessHostAllowlisted: true }, probe: { external: true } });
+
+  it('opens ticked only for external, allowlisted, no token and a registerable URL', async () => {
+    const { form } = await openEditor({ check: registeredCheck() });
+    expect(accessToggle(form)).toBeChecked();
+    expect(document.getElementById('heartbeat-7-cf-access-preview')).toHaveTextContent(
+      strings.heartbeatAccessHostRegistered({ host: HOST }),
+    );
+  });
+
+  it('opens unticked for an allowlisted external check on a :8443 URL and saves unrelated edits', async () => {
+    const check = probeCheck({
+      check: { accessHostAllowlisted: true },
+      probe: { external: true, url: 'https://host.example:8443/health' },
+    });
+    const { user, form, api } = await openEditor({ check });
+    expect(accessToggle(form)).not.toBeChecked();
+    await replaceText({
+      user,
+      input: field(form, strings.heartbeatProbeStatusesLabel),
+      text: '200',
+    });
+    await save(user, form);
+    await waitFor(() => expect(api.updateHeartbeat).toHaveBeenCalledTimes(1));
+    expect(api.registerAccessHost).not.toHaveBeenCalled();
+  });
+
+  it('opens unticked with a stored token or when not external', async () => {
+    const withToken = await openEditor({
+      check: probeCheck({
+        check: { accessHostAllowlisted: true },
+        probe: { external: true, hasAccessToken: true },
+      }),
+    });
+    expect(accessToggle(withToken.form)).not.toBeChecked();
+    expect(accessToggle(withToken.form)).toHaveAttribute('aria-disabled', 'true');
+    expect(describedTexts(accessToggle(withToken.form))[0]).toBe(
+      strings.heartbeatExternalUnavailable,
+    );
+    await withToken.user.click(accessToggle(withToken.form));
+    expect(accessToggle(withToken.form)).not.toBeChecked();
+    cleanup();
+    const plain = await openEditor({
+      check: probeCheck({ check: { accessHostAllowlisted: true }, probe: { external: false } }),
+    });
+    expect(accessToggle(plain.form)).not.toBeChecked();
+  });
+
+  it('a pure untick is not dirty, shows and announces the hint, and sends nothing', async () => {
+    const { user, form, api } = await openEditor({ check: registeredCheck() });
+    await user.click(accessToggle(form));
+    expect(accessToggle(form)).not.toBeChecked();
+    expect(externalToggle(form)).toBeChecked();
+    expect(document.getElementById('heartbeat-7-cf-access-untick')).toHaveTextContent(
+      strings.heartbeatAccessUntickHint,
+    );
+    expect(accessStatus()).toHaveTextContent(strings.heartbeatAccessUntickHint);
+    await save(user, form);
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: `Edit ${LABEL}` })).toBeNull());
+    expect(api.updateHeartbeat).not.toHaveBeenCalled();
+    expect(api.registerAccessHost).not.toHaveBeenCalled();
+  });
+
+  it('re-ticking overwrites the untick hint in the status line', async () => {
+    const { user, form } = await openEditor({ check: registeredCheck() });
+    await user.click(accessToggle(form));
+    await user.click(accessToggle(form));
+    expect(accessStatus()).not.toHaveTextContent(strings.heartbeatAccessUntickHint);
+    expect(accessStatus()).toHaveTextContent(strings.heartbeatExternalForcedByAccess);
+  });
+
+  it('ticking on a baseline-off check marks dirty, shows no restart note and registers only', async () => {
+    const { user, form, api } = await openEditor({
+      check: probeCheck({ check: { accessHostAllowlisted: false }, probe: { external: true } }),
+    });
+    await user.click(accessToggle(form));
+    expect(form).not.toHaveTextContent(strings.heartbeatProbeEditRestartNote);
+    await save(user, form);
+    await waitFor(() => expect(api.registerAccessHost).toHaveBeenCalledTimes(1));
+    expect(api.registerAccessHost).toHaveBeenCalledWith({ host: HOST });
+    expect(api.updateHeartbeat).not.toHaveBeenCalled();
+  });
+
+  it('tick on a baseline-off check sends external true once, registers once, no accessHost key', async () => {
+    const { user, form, api } = await openEditor();
+    await user.click(accessToggle(form));
+    await save(user, form);
+    await waitFor(() => expect(api.updateHeartbeat).toHaveBeenCalledTimes(1));
+    expect(api.registerAccessHost).toHaveBeenCalledTimes(1);
+    expect(lastUpdate(api)).toEqual({ id: 7, probe: { external: true } });
+  });
+
+  it('tick then untick on a baseline-off check is clean again', async () => {
+    const { user, form, api } = await openEditor();
+    await user.click(accessToggle(form));
+    await user.click(accessToggle(form));
+    expect(externalToggle(form)).not.toBeChecked();
+    await save(user, form);
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: `Edit ${LABEL}` })).toBeNull());
+    expect(api.updateHeartbeat).not.toHaveBeenCalled();
+    expect(api.registerAccessHost).not.toHaveBeenCalled();
+  });
+
+  it('an unchanged host on a reopened ticked check does not register, a changed host does', async () => {
+    const first = await openEditor({ check: registeredCheck() });
+    await replaceText({
+      user: first.user,
+      input: field(first.form, strings.heartbeatProbeStatusesLabel),
+      text: '200',
+    });
+    await save(first.user, first.form);
+    await waitFor(() => expect(first.api.updateHeartbeat).toHaveBeenCalledTimes(1));
+    expect(first.api.registerAccessHost).not.toHaveBeenCalled();
+    cleanup();
+
+    const second = await openEditor({ check: registeredCheck() });
+    await replaceText({
+      user: second.user,
+      input: field(second.form, strings.heartbeatProbeUrlLabel),
+      text: 'https://moved.example/health',
+    });
+    expect(document.getElementById('heartbeat-7-cf-access-preview')).toHaveTextContent(
+      strings.heartbeatAccessHostPreview({ host: 'moved.example' }),
+    );
+    await save(second.user, second.form);
+    await waitFor(() => expect(second.api.updateHeartbeat).toHaveBeenCalledTimes(1));
+    expect(second.api.registerAccessHost).toHaveBeenCalledWith({ host: 'moved.example' });
+  });
+
+  it('ticked then the URL edited to an unregisterable host stays ticked, invalid, and refuses save', async () => {
+    const { user, form, api } = await openEditor({ check: registeredCheck() });
+    await replaceText({
+      user,
+      input: field(form, strings.heartbeatProbeUrlLabel),
+      text: 'http://host.example/health',
+    });
+    expect(accessToggle(form)).toBeChecked();
+    expect(accessToggle(form)).toHaveAttribute('aria-invalid', 'true');
+    expect(document.getElementById('heartbeat-7-cf-access-preview')).toBeNull();
+    await save(user, form);
+    expect(api.updateHeartbeat).not.toHaveBeenCalled();
+    expect(api.registerAccessHost).not.toHaveBeenCalled();
+    expect(field(form, strings.heartbeatProbeUrlLabel)).toHaveAttribute('aria-invalid', 'true');
+  });
+
+  it('a stored token staged for clearing does not block ticking and the save clears it', async () => {
+    const { user, form, api } = await openEditor({
+      check: probeCheck({ probe: { hasAccessToken: true } }),
+    });
+    expect(accessToggle(form)).toHaveAttribute('aria-disabled', 'true');
+    await user.click(
+      within(form).getByRole('button', { name: new RegExp(strings.heartbeatCredentialsClear) }),
+    );
+    expect(accessToggle(form)).not.toHaveAttribute('aria-disabled');
+    await user.click(accessToggle(form));
+    await save(user, form);
+    await waitFor(() => expect(api.updateHeartbeat).toHaveBeenCalledTimes(1));
+    expect(lastUpdate(api)).toEqual({ id: 7, accessToken: null, probe: { external: true } });
+    expect(api.registerAccessHost).toHaveBeenCalledWith({ host: HOST });
+  });
+});

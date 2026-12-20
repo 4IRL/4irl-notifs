@@ -39,6 +39,8 @@ interface HeartbeatProbeFieldsProps {
   intervalHint: string;
   /** Normalises the URL on blur; the form supplies one that leaves an untouched saved URL alone. */
   normaliseUrl?: (url: string) => string;
+  /** Called after every URL blur with the normalised URL. */
+  onUrlBlur?: (url: string) => void;
 }
 
 interface TextFieldProps {
@@ -112,6 +114,7 @@ export function HeartbeatProbeFields({
   onChange,
   intervalHint,
   normaliseUrl = withHttpsScheme,
+  onUrlBlur,
 }: HeartbeatProbeFieldsProps): JSX.Element {
   return (
     <fieldset className="route-form__fieldset heartbeat-form__probe">
@@ -131,6 +134,7 @@ export function HeartbeatProbeFields({
             if (normalised !== values.url) {
               onChange({ url: normalised });
             }
+            onUrlBlur?.(normalised);
           }}
           type="url"
           fullWidth
