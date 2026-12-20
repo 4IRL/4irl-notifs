@@ -17,3 +17,19 @@
 .waiting__actions .destinations__row-error {
   flex-basis: 100%;
 }
+
+/*
+ * Keep each Waiting row on one line: the secondary notes ("waiting since ...", "Disabled by ...")
+ * sit beside their main text here. Scoped to .waiting because .destinations__sub stays a block
+ * line in the All-destinations table.
+ */
+.waiting .destinations__sub {
+  display: inline;
+  margin-top: 0;
+  margin-inline-start: var(--space-2);
+}
+
+.waiting .destinations__sub::before {
+  content: '·';
+  margin-inline-end: var(--space-2);
+}

@@ -2,7 +2,11 @@ import { useEffect, useRef, useState } from 'react';
 import type { FormEvent, JSX } from 'react';
 
 import { ApiError } from '../api/client';
-import type { CreateDestinationParams, DestinationType } from '../api/deliveryClient';
+import type {
+  CreateDestinationParams,
+  DestinationKind,
+  DestinationType,
+} from '../api/deliveryClient';
 import { useLowercaseInput } from '../hooks/useLowercaseInput';
 import { strings } from '../strings';
 import { isValidDestinationName } from '../validation';
@@ -10,6 +14,8 @@ import { fieldsFor, generateSigningSecret, validateField } from './destinationFi
 import './DestinationForm.css';
 
 const DESTINATION_TYPES: DestinationType[] = ['ntfy', 'discord', 'webhook'];
+/** Health first because it is the default (the Edit form's list is the opposite order). */
+const ADD_KIND_OPTIONS: readonly DestinationKind[] = ['health', 'business'];
 const SIGNING_SECRET_KEY = 'signing_secret';
 
 /** What the form hands to its owner: the create call and any generated secret to reveal. */
@@ -34,6 +40,7 @@ export function AddDestinationForm({ onAdd, onCancel }: AddDestinationFormProps)
   const [rawName, setName] = useState('');
   const nameInput = useLowercaseInput({ setValue: setName });
   const [type, setType] = useState<DestinationType>('ntfy');
+  const [kind, setKind] = useState<DestinationKind>('health');
   const [values, setValues] = useState<Record<string, string>>({});
   const [generatedSecret, setGeneratedSecret] = useState<string | null>(null);
   const [signingVisible, setSigningVisible] = useState(false);
@@ -98,7 +105,7 @@ export function AddDestinationForm({ onAdd, onCancel }: AddDestinationFormProps)
     setError(null);
     setSubmitting(true);
     setSigningVisible(false);
-    onAdd({ params: { name: trimmedName, type, config, secrets }, generatedSecret: revealed })
+    onAdd({ params: { name: trimmedName, type, kind, config, secrets }, generatedSecret: revealed })
       .catch((rejection: unknown) => {
         setError(rejection instanceof ApiError ? rejection.message : strings.genericError);
       })
@@ -142,6 +149,29 @@ export function AddDestinationForm({ onAdd, onCancel }: AddDestinationFormProps)
                 </option>
               ))}
             </select>
+          </div>
+          <div className="destination-form__field">
+            <label htmlFor="add-dest-kind">{strings.destKindLabel}</label>
+            <select
+              id="add-dest-kind"
+              aria-describedby="add-dest-kind-hint"
+              value={kind}
+              onChange={(event) => {
+                const picked = ADD_KIND_OPTIONS.find((option) => option === event.target.value);
+                if (picked !== undefined) {
+                  setKind(picked);
+                }
+              }}
+            >
+              {ADD_KIND_OPTIONS.map((option) => (
+                <option key={option} value={option}>
+                  {strings.fillKindLabels[option]}
+                </option>
+              ))}
+            </select>
+            <p id="add-dest-kind-hint" className="destination-form__hint">
+              {strings.destKindHint}
+            </p>
           </div>
           {fields.map((field) => {
             const inputId = `add-dest-${field.key}`;

@@ -334,6 +334,38 @@ describe('Waiting list rows', () => {
     expect(screen.queryByRole('menuitem', { name: /^Enable / })).toBeNull();
   });
 
+  it('keeps owner, kind, type and status as their own columns in the compact layout', async () => {
+    setCompactViewport(true);
+    const client = buildClient({
+      listDestinations: vi.fn().mockResolvedValue([buildPending('ops_discord')]),
+    });
+    await renderSection(client);
+
+    const waiting = await findWaitingRegion();
+    const headers = within(waiting)
+      .getAllByRole('columnheader')
+      .map((header) => header.textContent);
+    expect(headers).toEqual([
+      strings.columnDestName,
+      strings.columnOwner,
+      strings.columnWaitingKind,
+      strings.columnDestType,
+      strings.columnWaitingMessages,
+      strings.columnDestStatus,
+      '',
+    ]);
+    const row = within(waiting).getByText('ops_discord').closest('tr');
+    expect(row).not.toBeNull();
+    const cells = within(row as HTMLElement).getAllByRole('cell');
+    expect(cells).toHaveLength(7);
+    expect(cells[0]?.textContent).toBe('ops_discord');
+    expect(cells[1]?.textContent).not.toBe('');
+    expect(cells[2]?.textContent).toBe(strings.fillKindLabels.business);
+    expect(cells[3]?.textContent).toBe(strings.destinationTypeLabels.discord);
+    expect(row?.querySelector('.admin-table__owner-line, .admin-table__sub')).toBeNull();
+    expect(cells[5]?.textContent).toContain(strings.fillMetaWaiting);
+  });
+
   it('tones the row-menu note by manifest form: neutral for runtime only', async () => {
     setCompactViewport(true);
     const forms = [

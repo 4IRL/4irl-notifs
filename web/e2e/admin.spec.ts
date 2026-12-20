@@ -1501,7 +1501,13 @@ async function expectPinnedTable({ wrapper }: { wrapper: Locator }): Promise<voi
   for (const lead of bodyLeads) {
     // The full value travels in `title`, for the one that is cut off to be readable.
     expect(lead.title ?? '').not.toBe('');
-    expect(lead.text).toContain(lead.title ?? '');
+    // The title holds the full value; an Approved apps name cell shows only the name (or
+    // "No name") of the "Name (app_id)" title.
+    if (lead.text !== 'No name') {
+      const title = lead.title ?? '';
+      const isNamedApp = title.startsWith(`${lead.text} (`) && title.endsWith(')');
+      expect(isNamedApp || lead.text.includes(title)).toBe(true);
+    }
     if (lead.text.includes('very_long_identifier')) {
       expect((lead.title ?? '').length).toBeGreaterThan(80);
     }
@@ -1642,6 +1648,41 @@ test.describe('admin UI task tabs', () => {
     await mockProvisioning(page);
   });
 
+  for (const { kind, label, name } of [
+    { kind: 'business', label: 'Business', name: 'biz_hook' },
+    { kind: 'health', label: 'Health', name: 'health_hook' },
+  ]) {
+    test(`add destination sends kind ${kind} and the row shows ${label}`, async ({ page }) => {
+      const mock = await mockDelivery(page);
+      await page.goto('/#routing');
+      await expect(page.getByText('No destinations yet.')).toBeVisible();
+
+      await page.getByRole('button', { name: 'Add destination', exact: true }).click();
+      const addForm = page.getByRole('region', { name: 'Add destination' });
+      await addForm.getByLabel('Name', { exact: true }).fill(name);
+      await addForm.getByLabel('Type', { exact: true }).selectOption('webhook');
+      const kindSelect = addForm.getByLabel('Kind', { exact: true });
+      await expectTouchTarget(kindSelect);
+      if (kind === 'business') {
+        await kindSelect.selectOption('business');
+      }
+      await addForm.getByLabel('Webhook URL').fill('https://hooks.example.com/in');
+      await addForm.getByLabel('Signing secret').fill('s'.repeat(40));
+      await addForm.getByRole('button', { name: 'Add destination', exact: true }).click();
+      await expect(page.getByRole('cell', { name, exact: true })).toBeVisible();
+
+      const create = mock.mutations.find(
+        (request) =>
+          request.method === 'POST' && request.pathname === '/delivery/v1/admin/destinations',
+      );
+      expect((create?.body as { kind?: string }).kind).toBe(kind);
+      await expect(
+        page.locator('.destinations__table').getByRole('cell', { name: label, exact: true }),
+      ).toBeVisible();
+      expect(mock.unmocked).toEqual([]);
+    });
+  }
+
   test('status card, destination create, send-test, rotate and disable', async ({ page }) => {
     const mock = await mockDelivery(page);
 
@@ -1671,6 +1712,7 @@ test.describe('admin UI task tabs', () => {
     expect(create?.body).toEqual({
       name: 'hook1',
       type: 'webhook',
+      kind: 'health',
       config: {},
       secrets: { url: 'https://hooks.example.com/in', signing_secret: 's'.repeat(40) },
     });
@@ -2801,18 +2843,18 @@ test.describe('admin UI task tabs', () => {
 
     await section
       .getByRole('button', {
-        name: 'Disable personal destination Alpha of 76gzqgp4byjl6dje',
+        name: 'Disable personal destination Alpha #1 of 76gzqgp4byjl6dje',
         exact: true,
       })
       .click();
     await page
       .getByRole('button', {
-        name: 'Confirm disable personal destination Alpha of 76gzqgp4byjl6dje',
+        name: 'Confirm disable personal destination Alpha #1 of 76gzqgp4byjl6dje',
         exact: true,
       })
       .click();
     const enable = section.getByRole('button', {
-      name: 'Enable personal destination Alpha of 76gzqgp4byjl6dje',
+      name: 'Enable personal destination Alpha #1 of 76gzqgp4byjl6dje',
       exact: true,
     });
     await expect(enable).toBeFocused();
@@ -2821,27 +2863,27 @@ test.describe('admin UI task tabs', () => {
     await enable.click();
     await expect(
       section.getByRole('button', {
-        name: 'Disable personal destination Alpha of 76gzqgp4byjl6dje',
+        name: 'Disable personal destination Alpha #1 of 76gzqgp4byjl6dje',
         exact: true,
       }),
     ).toBeFocused();
 
     await section
       .getByRole('button', {
-        name: 'Delete personal destination Alpha of 76gzqgp4byjl6dje',
+        name: 'Delete personal destination Alpha #1 of 76gzqgp4byjl6dje',
         exact: true,
       })
       .click();
     await page
       .getByRole('button', {
-        name: 'Confirm delete personal destination Alpha of 76gzqgp4byjl6dje',
+        name: 'Confirm delete personal destination Alpha #1 of 76gzqgp4byjl6dje',
         exact: true,
       })
       .click();
     await expect(section.getByText('Alpha', { exact: true })).toHaveCount(0);
     await expect(
       section.getByRole('button', {
-        name: 'Disable personal destination Beta of 76gzqgp4byjl6dje',
+        name: 'Disable personal destination Beta #2 of 76gzqgp4byjl6dje',
         exact: true,
       }),
     ).toBeFocused();
@@ -3880,23 +3922,36 @@ test.describe('admin UI task tabs', () => {
     }
 
     // App identities (no Owner column): the "approved ... UTC" sub-line under the app id is
-    // wholly visible at scroll 0, clear of the sticky kebab column.
+    // reachable by scrolling and clear of the sticky kebab column once its end is scrolled
+    // into view. The App name and App ID columns are split on the phone too (horizontal
+    // scroll accepted), so how much of the line shows at scroll 0 depends on the font.
     await openTab({ page, name: 'Apps' });
     const bindingsWrapper = page
       .locator('.app-identities__scroll')
       .filter({ has: page.locator('tr[data-app-id="tasktracker"]') });
     await bindingsWrapper.scrollIntoViewIfNeeded();
-    expect(await bindingsWrapper.evaluate((element) => element.scrollLeft)).toBe(0);
     const approved = bindingsWrapper
       .locator('tbody .app-identities__sub')
       .filter({ hasText: /^approved .+ UTC$/ });
     await expect(approved).toHaveCount(1);
-    const approvedBox = await approved.boundingBox();
-    const kebabBox = await rowKebab({ page, row: 'tasktracker' }).boundingBox();
-    if (approvedBox === null || kebabBox === null) {
+    const kebab = rowKebab({ page, row: 'tasktracker' });
+    const kebabBox = await kebab.boundingBox();
+    const approvedBoxAtStart = await approved.boundingBox();
+    if (approvedBoxAtStart === null || kebabBox === null) {
       throw new Error('approved line or kebab has no bounding box');
     }
-    expect(approvedBox.x).toBeGreaterThanOrEqual(0);
+    // The line starts in view, to the right of the pinned name column's start edge.
+    expect(approvedBoxAtStart.x).toBeGreaterThanOrEqual(0);
+    // Scroll the end of the line out from under the kebab, then it clears it.
+    const overshoot = approvedBoxAtStart.x + approvedBoxAtStart.width - kebabBox.x;
+    await bindingsWrapper.evaluate((element, distance) => {
+      // scrollLeft is whole pixels: round the fractional overshoot up, plus one for the rounding.
+      element.scrollLeft += distance > 0 ? Math.ceil(distance) + 1 : 0;
+    }, overshoot);
+    const approvedBox = await approved.boundingBox();
+    if (approvedBox === null) {
+      throw new Error('approved line has no bounding box after scrolling');
+    }
     expect(approvedBox.x + approvedBox.width).toBeLessThanOrEqual(kebabBox.x);
     // Nothing (the sticky kebab column included) is painted over the end of the line.
     expect(
@@ -4398,6 +4453,18 @@ test.describe('admin UI task tabs', () => {
     page,
   }) => {
     const mock = await mockDelivery(page, manyRowsSeed(16));
+    // The pinned first column of Approved apps is the display name, so the pathological row
+    // carries a long name (its full "Name (app_id)" travels in `title`).
+    await mockProvisioning(page, {
+      apps: [
+        {
+          app_id: `bound_${'very_long_identifier_'.repeat(4)}4`,
+          display_name: `${'very_long_identifier_'.repeat(4)}name`,
+          description: null,
+          created_at: '2026-01-01T00:00:00Z',
+        },
+      ],
+    });
 
     await page.setViewportSize({ width: 800, height: 1000 });
     await page.goto('/#routing');

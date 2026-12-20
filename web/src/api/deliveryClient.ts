@@ -171,6 +171,7 @@ export interface CreateDestinationParams {
   name: string;
   type: DestinationType;
   enabled?: boolean;
+  kind?: DestinationKind;
   config: Record<string, string>;
   secrets: Record<string, string>;
 }
@@ -1685,12 +1686,16 @@ export function createDeliveryApiClient({
       name,
       type,
       enabled,
+      kind,
       config,
       secrets,
     }: CreateDestinationParams): Promise<DestinationSummary> {
       const body: Record<string, unknown> = { name, type, config, secrets };
       if (enabled !== undefined) {
         body.enabled = enabled;
+      }
+      if (kind !== undefined) {
+        body.kind = kind;
       }
       const wire = (await request({
         path: '/v1/admin/destinations',

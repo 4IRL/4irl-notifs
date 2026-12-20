@@ -1105,12 +1105,54 @@ describe('add destination', () => {
       expect(client.createDestination).toHaveBeenCalledWith({
         name: 'family_ntfy',
         type: 'ntfy',
+        kind: 'health',
         config: { topic: 'family_alerts' },
         secrets: {},
       }),
     );
     expect(await screen.findByText('ntfy · topic: family_alerts')).toBeInTheDocument();
     expect(screen.queryByRole('region', { name: strings.addDestinationHeading })).toBeNull();
+  });
+
+  it('shows a Kind select after Type with Health then Business, Health selected, described by a hint', async () => {
+    const user = userEvent.setup();
+    renderSection(buildClient());
+
+    await user.click(await screen.findByRole('button', { name: strings.addDestinationAction }));
+
+    const select = screen.getByLabelText(strings.destKindLabel);
+    expect(select).toHaveValue('health');
+    const labels = within(select)
+      .getAllByRole('option')
+      .map((option) => option.textContent);
+    expect(labels).toEqual(['Health', 'Business']);
+    expect(select).toHaveAccessibleDescription(strings.destKindHint);
+  });
+
+  it('sends kind business when picked, and keeps it after changing Type', async () => {
+    const user = userEvent.setup();
+    const created = buildDestination({ name: 'biz_hook' });
+    const client = buildClient({
+      listDestinations: vi.fn().mockResolvedValueOnce([]).mockResolvedValue([created]),
+      createDestination: vi.fn().mockResolvedValue(created),
+    });
+    renderSection(client);
+
+    await user.click(await screen.findByRole('button', { name: strings.addDestinationAction }));
+    await user.type(screen.getByLabelText(strings.destNameLabel), 'biz_hook');
+    await user.selectOptions(screen.getByLabelText(strings.destKindLabel), 'business');
+    await user.selectOptions(screen.getByLabelText(strings.destTypeLabel), 'webhook');
+    expect(screen.getByLabelText(strings.destKindLabel)).toHaveValue('business');
+    await user.type(screen.getByLabelText(strings.destWebhookUrlLabel), 'https://example.com/hook');
+    await user.type(screen.getByLabelText('Signing secret'), 's'.repeat(40));
+    const form = screen.getByRole('region', { name: strings.addDestinationHeading });
+    await user.click(within(form).getByRole('button', { name: strings.addDestinationAction }));
+
+    await waitFor(() =>
+      expect(client.createDestination).toHaveBeenCalledWith(
+        expect.objectContaining({ name: 'biz_hook', type: 'webhook', kind: 'business' }),
+      ),
+    );
   });
 
   it('shows an inline error for a bad name and for a secret with surrounding whitespace', async () => {
@@ -1190,6 +1232,7 @@ describe('add destination', () => {
       expect(client.createDestination).toHaveBeenCalledWith({
         name: 'chores_hook',
         type: 'webhook',
+        kind: 'health',
         config: {},
         secrets: { url: 'https://chores.4irl.app/hook', signing_secret: generated },
       }),
