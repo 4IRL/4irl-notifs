@@ -3909,7 +3909,8 @@ test.describe('admin UI task tabs', () => {
     // Scroll the end of the line out from under the kebab, then it clears it.
     const overshoot = approvedBoxAtStart.x + approvedBoxAtStart.width - kebabBox.x;
     await bindingsWrapper.evaluate((element, distance) => {
-      element.scrollLeft += Math.max(0, distance);
+      // scrollLeft is whole pixels: round the fractional overshoot up, plus one for the rounding.
+      element.scrollLeft += distance > 0 ? Math.ceil(distance) + 1 : 0;
     }, overshoot);
     const approvedBox = await approved.boundingBox();
     if (approvedBox === null) {
