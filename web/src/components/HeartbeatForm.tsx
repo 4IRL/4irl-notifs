@@ -31,6 +31,7 @@ import {
   trimHeartbeatLabel,
 } from '../validation';
 import type { ProbeUrlProblem } from '../validation';
+import { AccessSetupSteps } from './AccessSetupSteps';
 import { DurationField } from './DurationField';
 import { describedBy, fieldErrorId, focusFirstInvalid } from './fieldErrors';
 import type { FieldErrors } from './fieldErrors';
@@ -39,7 +40,6 @@ import type { DurationInput } from './heartbeatDuration';
 import { HeartbeatProbeFields } from './HeartbeatProbeFields';
 import type { ProbeFieldValues } from './HeartbeatProbeFields';
 import { probeAccessHintOf } from './heartbeatRowState';
-import { AccessSetupSteps } from './AccessSetupSteps';
 import { accessHostOf, withHttpsScheme } from './probeUrl';
 import { ProbeCredentialsField } from './ProbeCredentialsField';
 import type { CredentialsStaged } from './ProbeCredentialsField';
@@ -324,7 +324,6 @@ export function HeartbeatForm({
   const accessReasonId = `${accessFieldId}-unavailable`;
   const accessPreviewId = `${accessFieldId}-preview`;
   const accessUntickId = `${accessFieldId}-untick`;
-  const accessStepsId = `${accessFieldId}-steps`;
   const accessStatusId = `${accessFieldId}-status`;
   const accessHost = accessHostOf(probe.url);
   const accessUnavailable = externalUnavailable || accessHost === null;
@@ -1234,7 +1233,7 @@ export function HeartbeatForm({
             <span id={accessHintId} className="destination-form__hint">
               {strings.heartbeatAccessHint}
             </span>
-            {accessHost !== null && accessPreviewShown && (
+            {accessPreviewShown && accessHost !== null && (
               <span id={accessPreviewId} aria-hidden="true" className="destination-form__hint">
                 {accessHostLine(accessHost)}
               </span>
@@ -1244,9 +1243,7 @@ export function HeartbeatForm({
                 {strings.heartbeatAccessUntickHint}
               </span>
             )}
-            <div id={accessStepsId}>
-              <AccessSetupSteps host={accessHost ?? undefined} />
-            </div>
+            <AccessSetupSteps host={accessHost ?? undefined} />
             <p role="status" id={accessStatusId} className="visually-hidden">
               {announcement}
             </p>

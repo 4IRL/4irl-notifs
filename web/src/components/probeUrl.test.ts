@@ -66,6 +66,9 @@ describe('accessHostOf', () => {
     ['https://user:pw@chores.4irl.app'],
     ['https://@chores.4irl.app'],
     ['https://exa mple.com'],
+    ['https://my_host.example/x'],
+    ['https://-bad.example/x'],
+    ['https://bad-.example/x'],
     [''],
   ])('returns null for %s', (url) => {
     expect(accessHostOf(url)).toBeNull();

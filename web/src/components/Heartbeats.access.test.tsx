@@ -11,8 +11,8 @@ import { TEST_KNOWN_APPS } from '../test-known-apps';
 import { Heartbeats } from './Heartbeats';
 import type { DestinationsLoadState } from './RoutesSection';
 
-// The real form cannot send `accessHost` until the toggle exists, so the owner is driven through
-// a stub whose submit buttons hand the owner an `accessHost`.
+// The stub isolates the owner from the form, so the register/save ordering can be driven directly
+// through submit buttons that hand the owner an `accessHost`.
 vi.mock('./HeartbeatForm', () => ({
   HeartbeatForm: function HeartbeatFormStub(props: {
     check?: HeartbeatCheck;

@@ -24,6 +24,8 @@ export function withHttpsScheme(url: string): string {
 
 const NON_ASCII_PATTERN = /\P{ASCII}/u;
 const NUMERIC_LABEL_PATTERN = /^\d+$/;
+// The server's host charset: [a-z0-9-] labels that neither start nor end with a hyphen.
+const HOST_CHARSET_PATTERN = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/;
 
 /**
  * The host a typed probe URL would register as an Access host, or null when it could not carry
@@ -52,6 +54,9 @@ export function accessHostOf(url: string): string | null {
     return null;
   }
   if (hostname === 'localhost' || hostname.endsWith('.localhost')) {
+    return null;
+  }
+  if (!HOST_CHARSET_PATTERN.test(hostname)) {
     return null;
   }
   const labels = hostname.split('.');

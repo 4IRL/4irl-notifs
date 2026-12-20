@@ -811,13 +811,13 @@ describe('add form: Cloudflare Access toggle', () => {
 
   it('is absent on push and present on probe, closed steps expand on click', async () => {
     const { user, form } = await openAddForm(buildClient());
-    expect(within(form).queryByRole('checkbox', { name: strings.heartbeatAccessToggle })).toBe(
-      null,
-    );
+    expect(
+      within(form).queryAllByRole('checkbox', { name: strings.heartbeatAccessToggle }).length,
+    ).toBe(0);
     await chooseProbe({ user, form });
     expect(accessToggle(form)).not.toBeChecked();
     const details = form.querySelector('details');
-    expect(details).not.toBeNull();
+    expect(form.querySelectorAll('details').length).toBe(1);
     expect(details).not.toHaveAttribute('open');
     await user.click(within(form).getByText(strings.accessHostsStepsSummary));
     expect(details).toHaveAttribute('open');
@@ -878,7 +878,7 @@ describe('add form: Cloudflare Access toggle', () => {
     const toggle = accessToggle(form);
     expect(toggle).toHaveAttribute('aria-disabled', 'true');
     expect(describedTexts(toggle)[0]).toBe(strings.heartbeatAccessUnavailableUrl);
-    expect(accessPreview()).toBeNull();
+    expect(accessPreview() === null).toBe(true);
     await user.click(toggle);
     expect(toggle).not.toBeChecked();
     expect(externalToggle(form)).not.toBeChecked();
@@ -910,7 +910,7 @@ describe('add form: Cloudflare Access toggle', () => {
       strings.heartbeatAccessUnavailableUrl,
       strings.heartbeatAccessHint,
     ]);
-    expect(accessPreview()).toBeNull();
+    expect(accessPreview() === null).toBe(true);
     expect(externalToggle(form)).toBeChecked();
     expect(accessStatus().textContent).toBe(before);
     await user.tab();

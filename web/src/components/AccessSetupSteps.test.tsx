@@ -7,11 +7,10 @@ import { AccessSetupSteps } from './AccessSetupSteps';
 describe('AccessSetupSteps', () => {
   it('renders a closed details with both Service Auth steps', () => {
     const { container } = render(<AccessSetupSteps />);
-    const details = container.querySelector('details');
-    expect(details).not.toBeNull();
-    expect(details?.open).toBe(false);
+    expect(container.querySelectorAll('details').length).toBe(1);
+    expect(container.querySelector('details')?.open === false).toBe(true);
     expect(screen.getByText(strings.accessHostsStepsSummary)).toBeTruthy();
-    expect(container.querySelectorAll('ol > li')).toHaveLength(2);
+    expect(container.querySelectorAll('ol > li').length).toBe(2);
     expect(screen.getByText('Service Auth')).toBeTruthy();
   });
 
@@ -32,7 +31,7 @@ describe('AccessSetupSteps', () => {
         <li>extra step</li>
       </AccessSetupSteps>,
     );
-    expect(container.querySelectorAll('ol > li')).toHaveLength(3);
+    expect(container.querySelectorAll('ol > li').length).toBe(3);
     expect(screen.getByText('extra step')).toBeTruthy();
   });
 });
