@@ -55,8 +55,9 @@ jobs:
         run: make backup-lint
 
       - name: Install frontend dependencies
-        working-directory: web
-        run: npm ci
+        uses: ./.github/actions/node-deps
+        with:
+          working-directory: web
 
       - name: Verify TypeScript with ESLint
         working-directory: web
@@ -70,8 +71,9 @@ jobs:
           cache-dependency-path: setup-web/package-lock.json
 
       - name: Install setup-web dependencies
-        working-directory: setup-web
-        run: npm ci
+        uses: ./.github/actions/node-deps
+        with:
+          working-directory: setup-web
 
       - name: Verify setup-web TypeScript with ESLint
         working-directory: setup-web

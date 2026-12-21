@@ -5,7 +5,9 @@ permissions:
 
 # Tests only run through pull requests, so the e2e jobs save the Playwright cache under their own
 # refs/pull/N/merge scope, which no other PR can read. A cache saved on main is readable by every
-# PR, so this workflow keeps one there and a new PR's first e2e run starts warm.
+# PR, so this workflow keeps one there and a new PR's first e2e run starts warm. It warms both
+# caches on main: the Playwright cache and the node_modules cache (.github/actions/node-deps), and
+# its paths filter includes the lockfiles and the node-deps composite.
 on:
   # Refill whenever the cache key or its contents could change: the @playwright/test pin lives in
   # each package.json, and the key, paths and install steps live in the composite action.
@@ -14,7 +16,10 @@ on:
     paths:
       - web/package.json
       - setup-web/package.json
+      - web/package-lock.json
+      - setup-web/package-lock.json
       - .github/actions/setup-playwright/**
+      - .github/actions/node-deps/**
       - .github/workflows/playwright-cache-warm.yml
   # Manual refill, e.g. after deleting the cache entry by hand.
   workflow_dispatch:
@@ -47,10 +52,12 @@ jobs:
           cache: npm
           cache-dependency-path: ${{ matrix.working-directory }}/package-lock.json
 
-      # Same install as the e2e jobs, so the npx-resolved Playwright matches the cache key.
+      # Same install as the e2e jobs, so the npx-resolved Playwright matches the cache key. The
+      # composite also saves the node_modules cache on main for every PR to restore.
       - name: Install frontend dependencies
-        working-directory: ${{ matrix.working-directory }}
-        run: npm ci
+        uses: ./.github/actions/node-deps
+        with:
+          working-directory: ${{ matrix.working-directory }}
 
       - name: Install Playwright browsers (cached apt deps + browsers)
         uses: ./.github/actions/setup-playwright

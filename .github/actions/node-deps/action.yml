@@ -1,0 +1,67 @@
+name: 'node deps'
+description: >-
+  Restores `<working-directory>/node_modules` from the Actions cache on an exact lockfile match, and
+  otherwise runs `npm ci` and saves the result. Run actions/setup-node first: the cache key embeds
+  `node --version`, so the Node on PATH must be the one the job uses.
+
+# Why there are no restore-keys: a partial match would restore a stale tree that `npm ci` never runs
+# over (a hit skips the install), so only an exact lockfile match may restore.
+# Why the save is split out of the restore: the save runs right after the install, so a later
+# failing step in the job cannot lose the entry (same shape as setup-playwright).
+# `v1` in the key is the schema tag: bump it on a layout change. The key also embeds the full node
+# version, so a runner Node patch bump can cost up to a week of first-run cache misses (each PR's
+# first run reinstalls and re-saves); that is accepted.
+# Recovery for a corrupt or bad restore: bump `v1`, or delete the entry with `gh-bot.sh cache delete`.
+# A duplicate save of one key (two jobs, or a re-run) is only a warning and never fails the job.
+# The path text must stay byte-identical between the restore and save steps (it is part of the
+# cache version hash; a mismatch is a silent miss).
+
+inputs:
+  working-directory:
+    description: >-
+      Directory holding package.json and package-lock.json (e.g. `web`, `setup-web`). setup-node must
+      have run first so `node --version` matches the job's Node.
+    required: true
+
+outputs:
+  cache-hit:
+    description: "'true' when the exact node_modules cache key was restored"
+    value: ${{ steps.node-modules.outputs.cache-hit }}
+
+runs:
+  using: composite
+  steps:
+    - name: Check lockfile
+      shell: bash
+      env:
+        WORKING_DIRECTORY: ${{ inputs.working-directory }}
+      run: |
+        if [[ ! -f "$WORKING_DIRECTORY/package-lock.json" ]]; then
+          echo "::error::$WORKING_DIRECTORY/package-lock.json not found"
+          exit 1
+        fi
+
+    - name: Read node version
+      id: node-version
+      shell: bash
+      run: echo "version=$(node --version)" >> "$GITHUB_OUTPUT"
+
+    - name: Restore node_modules
+      id: node-modules
+      uses: actions/cache/restore@8b402f58fbc84540c8b491a91e594a4576fec3d7 # v5.0.2
+      with:
+        path: ${{ inputs.working-directory }}/node_modules
+        key: ${{ runner.os }}-${{ runner.arch }}-node-modules-v1-${{ steps.node-version.outputs.version }}-${{ inputs.working-directory }}-${{ hashFiles(format('{0}/package-lock.json', inputs.working-directory)) }}
+
+    - name: Install dependencies
+      if: steps.node-modules.outputs.cache-hit != 'true'
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      run: npm ci
+
+    - name: Save node_modules
+      if: steps.node-modules.outputs.cache-hit != 'true'
+      uses: actions/cache/save@8b402f58fbc84540c8b491a91e594a4576fec3d7 # v5.0.2
+      with:
+        path: ${{ inputs.working-directory }}/node_modules
+        key: ${{ steps.node-modules.outputs.cache-primary-key }}
