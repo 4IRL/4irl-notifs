@@ -32,8 +32,9 @@ const (
 	// heartbeatAppPrefix starts every app_id these tests register checks under.
 	heartbeatAppPrefix = "ithb_"
 	heartbeatCheckName = "nightly"
-	// heartbeatAlertTimeout covers one full checker interval (30 s) plus the first
-	// delivery attempt, with headroom for a loaded host.
+	// heartbeatAlertTimeout is the ceiling for the alert: it appears after one
+	// checker interval (2 s in CI, 30 s on a default stack) plus the first delivery
+	// attempt, so 90 s keeps a default local stack passing with headroom.
 	heartbeatAlertTimeout  = 90 * time.Second
 	heartbeatAlertInterval = time.Second
 )

@@ -22,7 +22,7 @@ Guidance for Claude Code when working in this repository.
 - **Commands:** (Makefile-first — always prefer `make <target>`; raw command shown for reference)
   | Purpose | Command |
   |---|---|
-  | Local stack up / down / logs | `make local-up` / `make local-down` / `make local-logs` |
+  | Local stack up / down / logs | `make local-up` / `make local-down` / `make local-logs` (set `DELIVERY_HEARTBEAT_CHECK_INTERVAL_SECONDS=2` on a local stack, 1-30, to shorten `TestHeartbeatCheckPingFailAndDownAlert` from up to 30 s to a few seconds) |
   | Dev/CI OIDC signing keys | `make dev-oidc-keys` (`node scripts/dev-oidc-keys.mjs`; writes gitignored `.local/dev-oidc/`; `make local-up` runs it first) |
   | Go tests | `make go-test` (`go test ./...` in `provisioning-api/`) |
   | Go integration tests | `make go-integration-test` (needs local stack up; sends `NOTIFS_INTERNAL_CREDENTIAL`, auto-read from the running provisioning-api container or exported to override) |

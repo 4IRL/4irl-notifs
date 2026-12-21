@@ -490,6 +490,10 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 	if maxScheduledTotalErr != nil {
 		return maxScheduledTotalErr
 	}
+	heartbeatCheckInterval, heartbeatCheckIntervalErr := heartbeat.CheckerIntervalFromEnv(os.Getenv)
+	if heartbeatCheckIntervalErr != nil {
+		return heartbeatCheckIntervalErr
+	}
 	hold, holdErr := holdSettingsFromEnv(os.Getenv)
 	if holdErr != nil {
 		return holdErr
@@ -669,7 +673,7 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 		func(backgroundCtx context.Context) {
 			heartbeat.RunChecker(backgroundCtx, heartbeat.CheckerConfig{
 				Service:   heartbeatService,
-				Interval:  heartbeat.DefaultCheckerInterval,
+				Interval:  heartbeatCheckInterval,
 				Logger:    logger,
 				Freshness: heartbeatFreshness,
 			})

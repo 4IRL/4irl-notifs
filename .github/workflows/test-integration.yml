@@ -120,6 +120,9 @@ jobs:
           # with NOTIFS_DELIVERY_MAX_SCHEDULED below; the other live scheduled tests hold at most 2
           # scheduled messages per app at once.
           DELIVERY_MAX_SCHEDULED_PER_APP: "2"
+          # Shortens the heartbeat checker tick (default 30 s) so TestHeartbeatCheckPingFailAndDownAlert
+          # waits seconds, not up to 30 s. Set on all three delivery-api starts in this job.
+          DELIVERY_HEARTBEAT_CHECK_INTERVAL_SECONDS: "2"
         run: docker compose --project-directory . -f docker-compose.yml up -d --build
 
       - name: Wait for provisioning-api to be healthy
@@ -185,6 +188,7 @@ jobs:
         id: hold_recreate
         env:
           DELIVERY_MAX_SCHEDULED_PER_APP: "2"
+          DELIVERY_HEARTBEAT_CHECK_INTERVAL_SECONDS: "2"
           DELIVERY_HOLD_UNROUTED: "1"
           # Keep in sync with NOTIFS_DELIVERY_MAX_HELD in the next step (the live hold cap test fills it).
           DELIVERY_MAX_HELD_PER_APP: "3"
@@ -221,6 +225,7 @@ jobs:
       - name: Recreate delivery-api with the hold flag off
         env:
           DELIVERY_MAX_SCHEDULED_PER_APP: "2"
+          DELIVERY_HEARTBEAT_CHECK_INTERVAL_SECONDS: "2"
           DELIVERY_HOLD_UNROUTED: "0"
         run: |
           docker compose --project-directory . -f docker-compose.yml up -d --build delivery-api

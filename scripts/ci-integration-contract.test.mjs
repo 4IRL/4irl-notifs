@@ -613,3 +613,73 @@ describe('CI wiring of the delivery-api integration split', () => {
     );
   });
 });
+
+const CHECK_INTERVAL_VAR = 'DELIVERY_HEARTBEAT_CHECK_INTERVAL_SECONDS';
+const CHECK_INTERVAL_STEPS = [
+  'Start local stack',
+  HOLD_ON_STEP,
+  'Recreate delivery-api with the hold flag off',
+];
+const COMPOSE_CHECK_INTERVAL_LINE = `- ${CHECK_INTERVAL_VAR}=\${${CHECK_INTERVAL_VAR}:-}`;
+
+function assertCheckIntervalSetInSteps(workflow) {
+  const steps = stepsOf(workflow, 'Integration');
+  for (const name of CHECK_INTERVAL_STEPS) {
+    assert.match(
+      steps[stepIndex(steps, name)],
+      new RegExp(`^ {10}${CHECK_INTERVAL_VAR}: "2"$`, 'm'),
+      `${name} sets ${CHECK_INTERVAL_VAR} to 2`,
+    );
+  }
+}
+
+function assertComposePassesCheckInterval(compose) {
+  assert.ok(
+    compose.split('\n').some((line) => line.trim() === COMPOSE_CHECK_INTERVAL_LINE),
+    'docker-compose.yml delivery-api env passes the checker interval through with an empty default',
+  );
+}
+
+function assertProdComposeLacksCheckInterval(prodCompose) {
+  assert.ok(
+    !prodCompose.includes(CHECK_INTERVAL_VAR),
+    'docker-compose.prod.yml never sets the checker interval',
+  );
+}
+
+describe('CI wiring of the shortened heartbeat checker interval', () => {
+  const prodCompose = readRepo('docker-compose.prod.yml');
+
+  it('the three delivery-api starts set the interval to 2', () => {
+    assertCheckIntervalSetInSteps(WORKFLOW);
+  });
+
+  it('control: removing it from any one step fails', () => {
+    for (const name of CHECK_INTERVAL_STEPS) {
+      const steps = stepsOf(WORKFLOW, 'Integration');
+      const step = steps[stepIndex(steps, name)];
+      const stripped = step.replace(new RegExp(`^ {10}${CHECK_INTERVAL_VAR}: "2"\\n`, 'm'), '');
+      assert.notEqual(stripped, step, `mutation removed the variable from ${name}`);
+      assertFails(assertCheckIntervalSetInSteps, stripComments(WORKFLOW).replace(step, stripped));
+    }
+  });
+
+  it('docker-compose.yml passes the interval through with an empty default', () => {
+    assertComposePassesCheckInterval(COMPOSE);
+  });
+
+  it('control: a misspelled compose line fails', () => {
+    assertFails(
+      assertComposePassesCheckInterval,
+      mutate(COMPOSE, COMPOSE_CHECK_INTERVAL_LINE, `- ${CHECK_INTERVAL_VAR}=\${${CHECK_INTERVAL_VAR}:-}X`),
+    );
+  });
+
+  it('docker-compose.prod.yml does not set the interval', () => {
+    assertProdComposeLacksCheckInterval(prodCompose);
+  });
+
+  it('control: adding it to the prod compose fails', () => {
+    assertFails(assertProdComposeLacksCheckInterval, `${prodCompose}\n      - ${CHECK_INTERVAL_VAR}=2\n`);
+  });
+});

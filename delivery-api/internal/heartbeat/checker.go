@@ -6,12 +6,17 @@ import (
 	"log/slog"
 	"sync/atomic"
 	"time"
+
+	"github.com/4IRL/4irl-notifs/delivery-api/internal/envint"
 )
 
 const (
 	// DefaultCheckerInterval is how often the checker ticks after its immediate
 	// first tick.
 	DefaultCheckerInterval = 30 * time.Second
+	// CheckerIntervalEnvVar optionally shortens the checker interval, in whole
+	// seconds. Used by the local and CI test stacks; production leaves it unset.
+	CheckerIntervalEnvVar = "DELIVERY_HEARTBEAT_CHECK_INTERVAL_SECONDS"
 	// CheckerStaleAfter is how long after its last successful tick the checker
 	// is reported stale: three missed intervals. The prober reuses it, where it
 	// is nine DefaultProberInterval scans.
@@ -67,6 +72,19 @@ type CheckerConfig struct {
 	// Freshness, when set, receives Now() after every successful tick (never
 	// after a failed or panicking one).
 	Freshness *Freshness
+}
+
+// CheckerIntervalFromEnv reads DELIVERY_HEARTBEAT_CHECK_INTERVAL_SECONDS through
+// getenv. An empty value gives DefaultCheckerInterval; anything else must be a
+// whole number of seconds from 1 to the default (a longer interval would let
+// /readyz report the checker stale). The error text never echoes the value.
+func CheckerIntervalFromEnv(getenv func(string) string) (time.Duration, error) {
+	defaultSeconds := int(DefaultCheckerInterval / time.Second)
+	seconds, err := envint.Bounded(getenv, CheckerIntervalEnvVar, defaultSeconds, defaultSeconds)
+	if err != nil {
+		return 0, err
+	}
+	return time.Duration(seconds) * time.Second, nil
 }
 
 // RunChecker ticks immediately and then every config.Interval until ctx is

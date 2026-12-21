@@ -207,6 +207,10 @@ services:
       # default must equal the code default (message.DefaultMaxScheduledPerApp). LOCKSTEP: keep in
       # sync with docker-compose.prod.yml.
       - DELIVERY_MAX_SCHEDULED_PER_APP=${DELIVERY_MAX_SCHEDULED_PER_APP:-1000}
+      # Test-stack only (NOT in docker-compose.prod.yml, an intentional exception to the lockstep above):
+      # heartbeat checker interval in seconds, 1-30; empty means the 30 s code default. CI and local
+      # tests set 2 to shorten TestHeartbeatCheckPingFailAndDownAlert.
+      - DELIVERY_HEARTBEAT_CHECK_INTERVAL_SECONDS=${DELIVERY_HEARTBEAT_CHECK_INTERVAL_SECONDS:-}
       # Service-wide cap on scheduled messages across all apps; a new scheduled submit over it is a 429
       # ("scheduled message capacity reached"). The default must equal the code default
       # (message.DefaultMaxScheduledTotal). LOCKSTEP: keep in sync with docker-compose.prod.yml.

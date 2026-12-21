@@ -26,6 +26,10 @@ const personServiceScript = `fetch('http://127.0.0.1:8787'+process.argv[2],{meth
 	`.then(async r=>{console.log(r.status);console.log(await r.text())})` +
 	`.catch(e=>{console.error(String(e));process.exit(1)})`
 
+// personServiceRestartedBody is the text workerd returns with a 503 when the local worker restarted
+// while a request was in flight.
+const personServiceRestartedBody = "restarted mid-request"
+
 // personServiceRequest sends one request to person-service from inside its container and returns the
 // status and body.
 func personServiceRequest(testInstance *testing.T, method, path string) (int, string) {
@@ -64,6 +68,12 @@ func deletePersonServiceApp(testInstance *testing.T, appID string) {
 		return
 	}
 	status, body := personServiceRequest(testInstance, http.MethodDelete, "/apps/"+appID)
+	// The local wrangler dev worker can restart mid-request; workerd then answers 503 and never
+	// retries a non-GET. The DELETE is idempotent (200 whether or not the row existed), so one retry
+	// is safe, and any other status (or a second 503) still fails the cleanup.
+	if status == http.StatusServiceUnavailable && strings.Contains(body, personServiceRestartedBody) {
+		status, body = personServiceRequest(testInstance, http.MethodDelete, "/apps/"+appID)
+	}
 	if status != http.StatusOK {
 		testInstance.Errorf("cleanup: delete person-service app %s status = %d, body: %s", appID, status, body)
 	}
