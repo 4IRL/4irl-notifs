@@ -42,16 +42,18 @@ jobs:
             watchdog/package-lock.json
 
       - name: Install frontend dependencies
-        working-directory: web
-        run: npm ci
+        uses: ./.github/actions/node-deps
+        with:
+          working-directory: web
 
       - name: Run frontend unit tests (Vitest)
         working-directory: web
         run: npm test
 
       - name: Install setup-web dependencies
-        working-directory: setup-web
-        run: npm ci
+        uses: ./.github/actions/node-deps
+        with:
+          working-directory: setup-web
 
       # A separate, explicit build check so CI fails on a setup-web build break before merge.
       # Independent of the SetupE2E job, whose Playwright webServer builds dist/ itself.
@@ -104,8 +106,9 @@ jobs:
           cache-dependency-path: web/package-lock.json
 
       - name: Install frontend dependencies
-        working-directory: web
-        run: npm ci
+        uses: ./.github/actions/node-deps
+        with:
+          working-directory: web
 
       - name: Install Playwright browsers
         uses: ./.github/actions/setup-playwright
@@ -131,8 +134,9 @@ jobs:
           cache-dependency-path: setup-web/package-lock.json
 
       - name: Install setup-web dependencies
-        working-directory: setup-web
-        run: npm ci
+        uses: ./.github/actions/node-deps
+        with:
+          working-directory: setup-web
 
       - name: Install Playwright browsers
         uses: ./.github/actions/setup-playwright

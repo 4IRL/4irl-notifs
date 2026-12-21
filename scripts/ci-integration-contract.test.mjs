@@ -1,0 +1,615 @@
+// Structural contract test for the split of the delivery-api integration run in test-integration.yml: the Integration
+// job runs only the stack packages (make delivery-integration-test-stack-run) and IntegrationDB runs every other
+// package against a throwaway Postgres (make delivery-integration-test-db), then checks the log for silent skips.
+// Same text-parsing style as backup-ci-contract.test.mjs (no YAML parser: comment-stripped text split into steps at the
+// indent-6 `- ` markers). Every assertion has a mutation control: a minimal change to a fixture STRING (never the
+// real file) must make the same assertion throw.
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const readRepo = (rel) => readFileSync(path.join(ROOT, rel), 'utf8');
+
+const WORKFLOW = readRepo('.github/workflows/test-integration.yml');
+const COMPOSE = readRepo('docker-compose.yml');
+const MAKEFILE = readRepo('Makefile');
+
+const NODE_SETUP_SHA = /uses: actions\/setup-node@[0-9a-f]{40} # v\S+/;
+const TEST_STEP = 'Run delivery-api database integration tests';
+const SKIP_STEP = 'Check no silent skips';
+const PG_LOGS_STEP = 'Show Postgres logs on failure';
+const PG_REMOVE_STEP = 'Remove throwaway Postgres';
+const ONBOARD_STEP = 'Run app onboarding integration test';
+const HOLD_ON_STEP = 'Recreate delivery-api with the hold flag on';
+const RESTORE_STEP = 'Restore delivery-api to the default';
+const WAIT_STEPS = [
+  'Wait for delivery-api to be healthy',
+  HOLD_ON_STEP,
+  'Recreate delivery-api with the hold flag off',
+];
+
+function stripComments(text) {
+  return text
+    .split('\n')
+    .filter((line) => !line.trimStart().startsWith('#'))
+    .join('\n');
+}
+
+/** The comment-stripped lines of one job (`  Name:` at indent 2 up to the next job). */
+function jobText(text, jobName) {
+  const lines = stripComments(text).split('\n');
+  const start = lines.findIndex((line) => line === `  ${jobName}:`);
+  assert.ok(start !== -1, `job ${jobName} exists`);
+  const rest = lines.slice(start + 1);
+  const end = rest.findIndex((line) => /^ {2}\S/.test(line));
+  return [lines[start], ...(end === -1 ? rest : rest.slice(0, end))].join('\n');
+}
+
+/** Steps of one job in file order: the lines of each `      - ` item up to the next one. */
+function stepsOf(text, jobName) {
+  const steps = [];
+  for (const line of jobText(text, jobName).split('\n')) {
+    if (/^ {6}- /.test(line)) steps.push([line]);
+    else if (steps.length > 0 && /^ {8}/.test(line)) steps[steps.length - 1].push(line);
+  }
+  return steps.map((lines) => lines.join('\n'));
+}
+
+const nameOf = (step) => /^ {6}- name: (.+)$/m.exec(step)?.[1].trim();
+
+function stepIndex(steps, name) {
+  const index = steps.findIndex((step) => nameOf(step) === name);
+  assert.ok(index !== -1, `a step is named: ${name}`);
+  return index;
+}
+
+/** The value of a top-level (indent 8) step key, or undefined. */
+const keyOf = (step, key) => new RegExp(`^ {8}${key}: (.+)$`, 'm').exec(step)?.[1].trim();
+
+/** The body of a `run: |` block as trimmed lines, or the single `run:` line. */
+function runLines(step) {
+  const lines = step.split('\n');
+  const start = lines.findIndex((line) => /^ {8}run:/.test(line));
+  assert.ok(start !== -1, 'the step has a run key');
+  const inline = /^ {8}run: (.+)$/.exec(lines[start])?.[1].trim();
+  if (inline && inline !== '|' && inline !== '>-') return [inline];
+  const body = [];
+  for (const line of lines.slice(start + 1)) {
+    if (/^ {10}/.test(line)) body.push(line.trim());
+    else break;
+  }
+  return body;
+}
+
+function composePostgresImage(text) {
+  const match = /^ {2}delivery-postgres:\n(?:(?: {4}.*)?\n)*? {4}image: (\S+)$/m.exec(text);
+  assert.ok(match, 'docker-compose.yml has delivery-postgres with an image');
+  return match[1];
+}
+
+function stackPackages(makefile) {
+  const match = /^DELIVERY_STACK_INTEGRATION_PKGS := (.+)$/m.exec(makefile);
+  assert.ok(match, 'the Makefile defines DELIVERY_STACK_INTEGRATION_PKGS');
+  return match[1].trim().split(/\s+/);
+}
+
+function assertImageMatchesCompose(workflow, compose) {
+  const steps = stepsOf(workflow, 'IntegrationDB');
+  const start = steps[stepIndex(steps, 'Start throwaway Postgres')];
+  const image = /\bpostgres:\S+/.exec(start)?.[0];
+  assert.ok(image, 'the docker run line names a postgres image');
+  assert.equal(
+    image,
+    composePostgresImage(compose),
+    'the throwaway Postgres image equals the compose one',
+  );
+}
+
+function assertStackPackagesExist(makefile) {
+  const packages = stackPackages(makefile);
+  assert.ok(packages.length > 0, 'at least one stack package');
+  for (const pkg of packages) {
+    const dir = path.join(ROOT, 'delivery-api', pkg);
+    assert.ok(existsSync(dir), `${pkg} is a directory under delivery-api/`);
+    const tagged = readdirSync(dir).some(
+      (file) =>
+        file.endsWith('.go') &&
+        /^\/\/go:build (?:.*[^!\w])?integration\b/m.test(
+          readFileSync(path.join(dir, file), 'utf8'),
+        ),
+    );
+    assert.ok(tagged, `${pkg} has a //go:build integration file`);
+  }
+}
+
+function assertSplitCalls(workflow) {
+  const text = stripComments(workflow);
+  assert.match(
+    text,
+    /make delivery-integration-test-stack-run\b/,
+    'the stack job runs the stack target',
+  );
+  assert.match(text, /make delivery-integration-test-db\b/, 'the database job runs the db target');
+  // The provisioning-api step legitimately runs every package of its own module; only delivery-api is split.
+  const bareAll = /go test\b[^\n]*-tags integration[^\n]*\.\/\.\.\./;
+  for (const job of ['IntegrationDB', 'Integration']) {
+    for (const step of stepsOf(workflow, job)) {
+      if (step.includes('cd provisioning-api')) continue;
+      assert.doesNotMatch(
+        step,
+        bareAll,
+        'no step runs go test over every delivery-api package (that would undo the split)',
+      );
+    }
+  }
+}
+
+function assertPipefail(workflow) {
+  const steps = stepsOf(workflow, 'IntegrationDB');
+  const lines = runLines(steps[stepIndex(steps, TEST_STEP)]);
+  const pipefail = lines.indexOf('set -o pipefail');
+  const make = lines.findIndex((line) =>
+    /^make delivery-integration-test-db\b.*\| tee /.test(line),
+  );
+  assert.ok(pipefail !== -1, 'the test step sets pipefail');
+  assert.ok(make !== -1, 'the test step pipes make delivery-integration-test-db into tee');
+  assert.ok(pipefail < make, 'pipefail comes before the make | tee line');
+}
+
+function assertNodeSetupBeforeCheck(workflow) {
+  const steps = stepsOf(workflow, 'IntegrationDB');
+  const check = stepIndex(steps, SKIP_STEP);
+  const setup = steps.findIndex((step) => /^ {6}- name: Setup node$/m.test(step));
+  assert.ok(setup !== -1, 'IntegrationDB has a Setup node step');
+  assert.match(steps[setup], NODE_SETUP_SHA, 'actions/setup-node is pinned to a 40-hex SHA');
+  assert.match(steps[setup], /node-version: '24'/, 'node 24');
+  assert.ok(setup < check, 'Setup node precedes the skip check');
+}
+
+function assertSkipCheckGated(workflow) {
+  const steps = stepsOf(workflow, 'IntegrationDB');
+  const check = steps[stepIndex(steps, SKIP_STEP)];
+  assert.equal(
+    keyOf(check, 'if'),
+    undefined,
+    'the skip check has no if: (runs only after a passing test step)',
+  );
+}
+
+function assertSkipCheckWiring(workflow) {
+  const steps = stepsOf(workflow, 'IntegrationDB');
+  const testIndex = stepIndex(steps, TEST_STEP);
+  const checkIndex = stepIndex(steps, SKIP_STEP);
+  assert.ok(testIndex < checkIndex, 'the skip check follows the test step');
+  const teeLog = /\| tee "([^"]+)"/.exec(steps[testIndex])?.[1];
+  assert.ok(teeLog, 'the test step tees to a quoted log path');
+  const [command] = runLines(steps[checkIndex]);
+  const match = /^node scripts\/check-no-silent-skips\.mjs --log "([^"]+)" --allowlist (\S+)$/.exec(
+    command,
+  );
+  assert.ok(
+    match,
+    'the skip check runs scripts/check-no-silent-skips.mjs with --log and --allowlist',
+  );
+  assert.equal(match[1], teeLog, 'the skip check reads the log the tee writes');
+  assert.ok(existsSync(path.join(ROOT, match[2])), `the allowlist exists: ${match[2]}`);
+  assert.ok(
+    existsSync(path.join(ROOT, 'scripts/check-no-silent-skips.mjs')),
+    'the check script exists',
+  );
+}
+
+function assertCleanupOrder(workflow) {
+  const steps = stepsOf(workflow, 'IntegrationDB');
+  const logs = stepIndex(steps, PG_LOGS_STEP);
+  const remove = stepIndex(steps, PG_REMOVE_STEP);
+  assert.equal(keyOf(steps[logs], 'if'), 'failure()', 'Postgres logs print only on failure');
+  assert.equal(
+    keyOf(steps[remove], 'if'),
+    'always()',
+    'the container is removed even after a failure',
+  );
+  assert.ok(logs < remove, 'the logs print before the container is removed');
+}
+
+function assertNoWorkingDirectoryInStackJob(workflow) {
+  const steps = stepsOf(workflow, 'Integration');
+  const run = steps[stepIndex(steps, 'Run delivery-api integration tests')];
+  assert.equal(
+    keyOf(run, 'working-directory'),
+    undefined,
+    'the stack step runs from the repo root',
+  );
+  assert.deepEqual(runLines(run), ['make delivery-integration-test-stack-run']);
+}
+
+function assertDbJobOrdering(workflow) {
+  const steps = stepsOf(workflow, 'IntegrationDB');
+  const start = stepIndex(steps, 'Start throwaway Postgres');
+  const wait = stepIndex(steps, 'Wait for Postgres');
+  const test = stepIndex(steps, TEST_STEP);
+  const setupGo = steps.findIndex((step) => /^ {6}- name: Setup Go$/m.test(step));
+  assert.ok(setupGo !== -1, 'IntegrationDB has a Setup Go step');
+  assert.ok(start < wait, 'Start Postgres precedes Wait for Postgres');
+  assert.ok(wait < test, 'Wait for Postgres precedes the test step');
+  assert.ok(setupGo < test, 'Setup Go precedes the test step');
+}
+
+function assertDsnPortMatchesMapping(workflow) {
+  const steps = stepsOf(workflow, 'IntegrationDB');
+  const hostPort = /-p 127\.0\.0\.1:(\d+):5432/.exec(
+    steps[stepIndex(steps, 'Start throwaway Postgres')],
+  )?.[1];
+  assert.ok(hostPort, 'the docker run line maps a host port to 5432');
+  const dsnPort = /NOTIFS_DELIVERY_TEST_DSN: \S+@127\.0\.0\.1:(\d+)\//.exec(
+    steps[stepIndex(steps, TEST_STEP)],
+  )?.[1];
+  assert.ok(dsnPort, 'the test step sets a DSN on 127.0.0.1 with a port');
+  assert.equal(dsnPort, hostPort, 'the DSN port equals the mapped host port');
+}
+
+function assertOnboardingBeforeHold(workflow) {
+  const steps = stepsOf(workflow, 'Integration');
+  const onboard = stepIndex(steps, ONBOARD_STEP);
+  assert.ok(
+    stepIndex(steps, 'Run delivery-api integration tests') < onboard,
+    'onboarding follows the stack-package step',
+  );
+  assert.ok(
+    onboard < stepIndex(steps, HOLD_ON_STEP),
+    'onboarding runs on the default stack, before the hold recreate',
+  );
+}
+
+function assertNoRestoreStep(workflow) {
+  const steps = stepsOf(workflow, 'Integration');
+  assert.ok(!steps.map(nameOf).includes(RESTORE_STEP), 'there is no restore recreate step');
+  const recreates = steps.filter((step) => /up -d --build delivery-api\b/.test(step));
+  assert.equal(recreates.length, 2, 'delivery-api is recreated exactly twice (hold on, hold off)');
+}
+
+function assertFlagLinesAsserted(workflow) {
+  const steps = stepsOf(workflow, 'Integration');
+  const flags = [
+    [HOLD_ON_STEP, 'DELIVERY_HOLD_UNROUTED=1'],
+    ['Recreate delivery-api with the hold flag off', 'DELIVERY_HOLD_UNROUTED=0'],
+  ];
+  for (const [name, flag] of flags) {
+    const step = steps[stepIndex(steps, name)];
+    assert.ok(
+      step.indexOf('wait-ready.mjs') < step.indexOf(`grep -qx '${flag}'`) &&
+        step.includes(`grep -qx '${flag}'`),
+      `${name} asserts ${flag} after wait-ready`,
+    );
+  }
+}
+
+function assertWaitReadyUsed(workflow) {
+  const steps = stepsOf(workflow, 'Integration');
+  for (const name of WAIT_STEPS) {
+    assert.match(
+      steps[stepIndex(steps, name)],
+      /^ +(?:run: )?node scripts\/wait-ready\.mjs --url http:\/\/127\.0\.0\.1:8300\/readyz --timeout-s 120$/m,
+      `${name} polls /readyz through wait-ready.mjs`,
+    );
+  }
+}
+
+function mutate(text, from, to) {
+  assert.ok(text.includes(from), `mutation target present: ${from}`);
+  return text.replace(from, to);
+}
+
+function assertFails(assertion, ...args) {
+  assert.throws(() => assertion(...args), undefined, 'the mutated fixture must fail the assertion');
+}
+
+describe('CI wiring of the leaner hold-flag choreography', () => {
+  it('onboarding runs before the hold recreate', () => {
+    assertOnboardingBeforeHold(WORKFLOW);
+  });
+
+  it('control: onboarding renamed or after the hold recreate fails', () => {
+    const block =
+      /      - name: Run app onboarding integration test\n(?:        .*\n|\n)*?(?=      - name:|      # )/;
+    const match = block.exec(WORKFLOW);
+    assert.ok(match, 'fixture has the onboarding block');
+    const moved = WORKFLOW.replace(match[0], '').replace(
+      '      # Enforcement is live',
+      `${match[0]}      # Enforcement is live`,
+    );
+    assertFails(assertOnboardingBeforeHold, moved);
+  });
+
+  it('there is no restore step', () => {
+    assertNoRestoreStep(WORKFLOW);
+  });
+
+  it('control: a restore step, under any name, fails', () => {
+    const extra = (name) =>
+      mutate(
+        WORKFLOW,
+        '      - name: Audit provisioning-api',
+        `      - name: ${name}\n        run: docker compose up -d --build delivery-api\n\n      - name: Audit provisioning-api`,
+      );
+    assertFails(assertNoRestoreStep, extra(RESTORE_STEP));
+    assertFails(assertNoRestoreStep, extra('Reset delivery-api'));
+  });
+
+  it('each recreate asserts its flag line after wait-ready', () => {
+    assertFlagLinesAsserted(WORKFLOW);
+  });
+
+  it('control: dropping either flag grep fails', () => {
+    assertFails(
+      assertFlagLinesAsserted,
+      mutate(WORKFLOW, "grep -qx 'DELIVERY_HOLD_UNROUTED=1'", 'true'),
+    );
+    assertFails(
+      assertFlagLinesAsserted,
+      mutate(WORKFLOW, "grep -qx 'DELIVERY_HOLD_UNROUTED=0'", 'true'),
+    );
+  });
+
+  it('every delivery-api wait calls wait-ready.mjs', () => {
+    assertWaitReadyUsed(WORKFLOW);
+  });
+
+  it('control: any wait reverting to the docker health loop fails', () => {
+    for (const name of WAIT_STEPS) {
+      const steps = stepsOf(WORKFLOW, 'Integration');
+      const step = steps[stepIndex(steps, name)];
+      const reverted = step.replace('node scripts/wait-ready.mjs', 'echo wait-ready');
+      // Mutate the comment-stripped text: a step can contain comment lines the stripped `step` lacks.
+      assertFails(assertWaitReadyUsed, stripComments(WORKFLOW).replace(step, reverted));
+    }
+  });
+});
+
+describe('CI wiring of the delivery-api integration split', () => {
+  it('IntegrationDB runs the same Postgres image as docker-compose.yml', () => {
+    assertImageMatchesCompose(WORKFLOW, COMPOSE);
+  });
+
+  it('control: a different image fails', () => {
+    assertFails(
+      assertImageMatchesCompose,
+      mutate(WORKFLOW, 'postgres:17.11-alpine3.23', 'postgres:16.0-alpine'),
+      COMPOSE,
+    );
+    assertFails(
+      assertImageMatchesCompose,
+      WORKFLOW,
+      mutate(COMPOSE, 'postgres:17.11-alpine3.23', 'postgres:16.0-alpine'),
+    );
+  });
+
+  it('every stack package is a directory with a //go:build integration file', () => {
+    assertStackPackagesExist(MAKEFILE);
+  });
+
+  it('control: a renamed stack package fails', () => {
+    assertFails(
+      assertStackPackagesExist,
+      mutate(
+        MAKEFILE,
+        'PKGS := ./integration ./internal/migrate ',
+        'PKGS := ./integration ./internal/migratex ',
+      ),
+    );
+    assertFails(
+      assertStackPackagesExist,
+      mutate(MAKEFILE, ' ./internal/readiness\n', ' ./internal/nope\n'),
+    );
+  });
+
+  it('the workflow calls both new targets and never go-tests every package', () => {
+    assertSplitCalls(WORKFLOW);
+  });
+
+  it('control: dropping a target or adding a bare all-packages run fails', () => {
+    assertFails(
+      assertSplitCalls,
+      mutate(WORKFLOW, 'make delivery-integration-test-stack-run', 'echo skipped'),
+    );
+    assertFails(
+      assertSplitCalls,
+      mutate(WORKFLOW, 'make delivery-integration-test-db', 'echo skipped'),
+    );
+    assertFails(
+      assertSplitCalls,
+      mutate(
+        WORKFLOW,
+        'run: make delivery-integration-test-stack-run',
+        'run: go test -p 1 -tags integration ./...',
+      ),
+    );
+  });
+
+  it('the stack step runs from the repo root with the stack target', () => {
+    assertNoWorkingDirectoryInStackJob(WORKFLOW);
+  });
+
+  it('control: a working-directory on the stack step fails', () => {
+    assertFails(
+      assertNoWorkingDirectoryInStackJob,
+      mutate(
+        WORKFLOW,
+        '      - name: Run delivery-api integration tests\n',
+        '      - name: Run delivery-api integration tests\n        working-directory: delivery-api\n',
+      ),
+    );
+  });
+
+  it('the database test step sets pipefail before make | tee', () => {
+    assertPipefail(WORKFLOW);
+  });
+
+  it('control: removing or moving pipefail fails', () => {
+    assertFails(
+      assertPipefail,
+      mutate(
+        WORKFLOW,
+        '          set -o pipefail\n          make delivery-integration-test-db',
+        '          make delivery-integration-test-db',
+      ),
+    );
+    assertFails(
+      assertPipefail,
+      mutate(
+        WORKFLOW,
+        '          set -o pipefail\n          make delivery-integration-test-db DELIVERY_DB_TEST_PARALLEL=4 2>&1 | tee "$RUNNER_TEMP/delivery-db-integration.log"',
+        '          make delivery-integration-test-db DELIVERY_DB_TEST_PARALLEL=4 2>&1 | tee "$RUNNER_TEMP/delivery-db-integration.log"\n          set -o pipefail',
+      ),
+    );
+  });
+
+  it('IntegrationDB sets up a pinned node 24 before the skip check', () => {
+    assertNodeSetupBeforeCheck(WORKFLOW);
+  });
+
+  it('control: no node setup, an unpinned one, or one after the check fails', () => {
+    const setupBlock =
+      "      - name: Setup node\n        uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0\n        with:\n          node-version: '24'\n\n";
+    const dbJob = WORKFLOW.slice(
+      WORKFLOW.indexOf('  IntegrationDB:'),
+      WORKFLOW.indexOf('  Integration:\n'),
+    );
+    assert.ok(dbJob.includes(setupBlock), 'fixture contains the setup block');
+    const withoutSetup = WORKFLOW.replace(dbJob, dbJob.replace(setupBlock, ''));
+    assertFails(assertNodeSetupBeforeCheck, withoutSetup);
+    const removeTail = '        run: docker rm -f delivery-pgtest || true\n';
+    const moved = WORKFLOW.replace(dbJob, dbJob.replace(setupBlock, '')).replace(
+      removeTail,
+      `${removeTail}\n${setupBlock.trimEnd()}\n`,
+    );
+    assertFails(assertNodeSetupBeforeCheck, moved);
+    assertFails(
+      assertNodeSetupBeforeCheck,
+      mutate(
+        WORKFLOW,
+        'actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238',
+        'actions/setup-node@v6',
+      ),
+    );
+    assertFails(
+      assertNodeSetupBeforeCheck,
+      WORKFLOW.replace(dbJob, dbJob.replace("node-version: '24'", "node-version: '20'")),
+    );
+  });
+
+  it('the skip check has no if:', () => {
+    assertSkipCheckGated(WORKFLOW);
+  });
+
+  it('control: if: always() on the skip check fails', () => {
+    assertFails(
+      assertSkipCheckGated,
+      mutate(
+        WORKFLOW,
+        `      - name: ${SKIP_STEP}\n`,
+        `      - name: ${SKIP_STEP}\n        if: always()\n`,
+      ),
+    );
+  });
+
+  it('the skip check follows the test step and reads the tee log and an existing allowlist', () => {
+    assertSkipCheckWiring(WORKFLOW);
+  });
+
+  it('control: a wrong log path or a missing allowlist fails', () => {
+    assertFails(
+      assertSkipCheckWiring,
+      mutate(
+        WORKFLOW,
+        '--log "$RUNNER_TEMP/delivery-db-integration.log"',
+        '--log "$RUNNER_TEMP/other.log"',
+      ),
+    );
+    assertFails(
+      assertSkipCheckWiring,
+      mutate(
+        WORKFLOW,
+        'scripts/integration-db-skip-allowlist.txt',
+        'scripts/no-such-allowlist.txt',
+      ),
+    );
+  });
+
+  it('IntegrationDB orders Setup Go and Postgres start/wait before the test step', () => {
+    assertDbJobOrdering(WORKFLOW);
+  });
+
+  it('control: swapped start/wait or Setup Go after the test step fails', () => {
+    const startBlock =
+      /      - name: Start throwaway Postgres\n(?:        .*\n|\n)*?(?=      # TCP|      - name:)/.exec(
+        WORKFLOW,
+      );
+    assert.ok(startBlock, 'fixture has the start block');
+    const startAfterWait = WORKFLOW.replace(startBlock[0], '').replace(
+      '      # pipefail keeps',
+      `${startBlock[0]}      # pipefail keeps`,
+    );
+    assertFails(assertDbJobOrdering, startAfterWait);
+    const goBlock = /      - name: Setup Go\n(?:        .*\n|\n)*?(?=      # The image tag)/.exec(
+      WORKFLOW,
+    );
+    assert.ok(goBlock, 'fixture has the Setup Go block');
+    const goAfterTest = WORKFLOW.replace(goBlock[0], '').replace(
+      '      - name: Setup node\n',
+      `${goBlock[0]}      - name: Setup node\n`,
+    );
+    assertFails(assertDbJobOrdering, goAfterTest);
+  });
+
+  it('the DSN port equals the host port in the -p mapping', () => {
+    assertDsnPortMatchesMapping(WORKFLOW);
+  });
+
+  it('control: a DSN or mapping port that differs fails', () => {
+    assertFails(
+      assertDsnPortMatchesMapping,
+      mutate(WORKFLOW, '@127.0.0.1:55432/', '@127.0.0.1:55433/'),
+    );
+    assertFails(
+      assertDsnPortMatchesMapping,
+      mutate(WORKFLOW, '-p 127.0.0.1:55432:5432', '-p 127.0.0.1:55433:5432'),
+    );
+  });
+
+  it('Postgres logs print on failure before the always() removal', () => {
+    assertCleanupOrder(WORKFLOW);
+  });
+
+  it('control: swapped order or changed conditions fail', () => {
+    const logsBlock = `      - name: ${PG_LOGS_STEP}\n        if: failure()\n        run: docker logs --tail 200 delivery-pgtest || true\n\n`;
+    const removeBlock = `      - name: ${PG_REMOVE_STEP}\n        if: always()\n        run: docker rm -f delivery-pgtest || true\n`;
+    assert.ok(
+      WORKFLOW.includes(logsBlock + removeBlock),
+      'fixture has the two cleanup steps adjacent',
+    );
+    assertFails(
+      assertCleanupOrder,
+      WORKFLOW.replace(logsBlock + removeBlock, `${removeBlock}\n${logsBlock.trimEnd()}\n`),
+    );
+    assertFails(
+      assertCleanupOrder,
+      mutate(
+        WORKFLOW,
+        'if: failure()\n        run: docker logs',
+        'if: always()\n        run: docker logs',
+      ),
+    );
+    assertFails(
+      assertCleanupOrder,
+      mutate(
+        WORKFLOW,
+        'if: always()\n        run: docker rm -f delivery-pgtest',
+        'if: failure()\n        run: docker rm -f delivery-pgtest',
+      ),
+    );
+  });
+});

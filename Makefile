@@ -1,6 +1,6 @@
 .PHONY: help lint test backup-lint backup-test backup-test-live host-backup host-backup-status local-up local-down local-logs dev-oidc-keys dev-web dev-web-bg dev-web-stop notif-smoke-test \
 	go-test go-test-race go-integration-test go-lint go-fmt golangci-pin-check \
-	delivery-test delivery-integration-test delivery-integration-test-hold delivery-integration-test-hold-run delivery-integration-test-hold-off delivery-integration-test-hold-off-run delivery-lint delivery-vet-integration delivery-fmt workflows-lint \
+	delivery-test delivery-integration-test delivery-integration-test-stack-run delivery-integration-test-db delivery-integration-test-hold delivery-integration-test-hold-run delivery-integration-test-hold-off delivery-integration-test-hold-off-run delivery-lint delivery-vet-integration delivery-fmt workflows-lint \
 	web-test web-e2e web-build web-lint web-format dev-pages \
 	setup-web-dev setup-web-test setup-web-e2e setup-web-build setup-web-lint setup-web-format setup-web-pages-dev \
 	worker-test worker-build worker-deploy watchdog-test watchdog-build watchdog-deploy watchdog-tail scripts-test scripts-lint scripts-format worktree-ports worktree-new worktree-rm \
@@ -196,7 +196,40 @@ delivery-test: ## Run delivery-api Go unit tests
 # DELIVERY_MAX_SCHEDULED_PER_APP for `make local-up` and this target) so the live 429 test
 # can fill a small cap; it skips when the cap is not small.
 delivery-integration-test: ## Run delivery-api integration tests (local stack must be up)
-	@C="$$($(COMPOSE) ps -q delivery-api)"; D="$$($(COMPOSE) ps -q delivery-postgres)"; cd delivery-api && NOTIFS_DELIVERY_CONTAINER="$$C" NOTIFS_DELIVERY_DB_CONTAINER="$$D" NOTIFS_DELIVERY_MAX_SCHEDULED="$${DELIVERY_MAX_SCHEDULED_PER_APP:-1000}" NOTIFS_DELIVERY_HOLD_UNROUTED="$${DELIVERY_HOLD_UNROUTED:-$(DELIVERY_HOLD_DEFAULT)}" NOTIFS_DELIVERY_MAX_HELD="$${DELIVERY_MAX_HELD_PER_APP:-1000}" NOTIFS_DELIVERY_URL=$(DELIVERY_URL) NOTIFS_NTFY_URL=$(NTFY_URL) NOTIFS_DELIVERY_TEST_DSN="postgres://delivery:delivery-local-dev@127.0.0.1:$(DELIVERY_DB_PORT_HOST)/delivery?sslmode=disable" go test -p 1 -tags integration ./...
+	@C="$$($(COMPOSE) ps -q delivery-api)"; D="$$($(COMPOSE) ps -q delivery-postgres)"; cd delivery-api && NOTIFS_DELIVERY_CONTAINER="$$C" NOTIFS_DELIVERY_DB_CONTAINER="$$D" NOTIFS_DELIVERY_MAX_SCHEDULED="$${DELIVERY_MAX_SCHEDULED_PER_APP:-1000}" NOTIFS_DELIVERY_HOLD_UNROUTED="$${DELIVERY_HOLD_UNROUTED:-$(DELIVERY_HOLD_DEFAULT)}" NOTIFS_DELIVERY_MAX_HELD="$${DELIVERY_MAX_HELD_PER_APP:-1000}" NOTIFS_DELIVERY_URL=$(DELIVERY_URL) NOTIFS_NTFY_URL=$(NTFY_URL) NOTIFS_DELIVERY_TEST_DSN="postgres://delivery:delivery-local-dev@127.0.0.1:$(DELIVERY_DB_PORT_HOST)/delivery?sslmode=disable" go test -count=1 -p 1 -tags integration ./...
+
+# The integration packages that cannot share a bare Postgres; CI runs them against the full stack and every
+# other integration package in the database-only job. Each needs the stack or the public schema:
+#   ./integration       drives the live delivery-api over HTTP (plus ntfy and the containers);
+#   ./internal/migrate  writes a public `schema_migration_failures` row and uses fixed schema names;
+#   ./internal/readiness reads the live public schema.
+DELIVERY_STACK_INTEGRATION_PKGS := ./integration ./internal/migrate ./internal/readiness
+
+# Runner only (CI's Integration job): the caller exports NOTIFS_DELIVERY_URL, NOTIFS_DELIVERY_MAX_SCHEDULED,
+# NOTIFS_DELIVERY_TEST_DSN and, when set, the container env, as for the -hold-run targets.
+# -p 1: these packages share the stack's one database, and the pgstore test writes a transient failure row
+# that /readyz would report.
+delivery-integration-test-stack-run: ## Live-stack delivery-api integration packages only; runner only, env passed by the caller as in the -hold-run targets
+	cd delivery-api && go test -count=1 -p 1 -tags integration $(DELIVERY_STACK_INTEGRATION_PKGS)
+
+# Every other integration package runs in its own pgtest_<hex> schema, so a bare Postgres is enough. The set
+# is `go list` minus the stack packages, so a new package lands here by default (and fails loudly if it needs
+# the stack). All comparisons use go-list-resolved import paths, never the relative spelling.
+# -p 1 is safe against the local compose Postgres (max_connections=20); CI passes 4 against a bigger one.
+DELIVERY_DB_TEST_PARALLEL ?= 1
+
+delivery-integration-test-db: ## delivery-api integration packages that need only Postgres (pgtest schemas); NOTIFS_DELIVERY_TEST_DSN required
+	@if [ -z "$$NOTIFS_DELIVERY_TEST_DSN" ]; then echo "delivery-integration-test-db: NOTIFS_DELIVERY_TEST_DSN is required (a Postgres the tests may create pgtest_* schemas in); it is deliberately not defaulted to the local stack's database" >&2; exit 1; fi; \
+	cd delivery-api || exit 1; \
+	ALL="$$(go list -tags integration ./...)" || exit 1; \
+	for PKG in $(DELIVERY_STACK_INTEGRATION_PKGS); do \
+		RESOLVED="$$(go list -tags integration "$$PKG" 2>/dev/null)" || { echo "delivery-integration-test-db: stack package $$PKG does not resolve (renamed or removed? update DELIVERY_STACK_INTEGRATION_PKGS)" >&2; exit 1; }; \
+		printf '%s\n' "$$ALL" | grep -qxF "$$RESOLVED" || { echo "delivery-integration-test-db: stack package $$PKG ($$RESOLVED) is missing from go list -tags integration ./... (update DELIVERY_STACK_INTEGRATION_PKGS)" >&2; exit 1; }; \
+		STACK="$$STACK$$RESOLVED\n"; \
+	done; \
+	DB_PKGS="$$(printf '%s\n' "$$ALL" | grep -vxF "$$(printf "$$STACK")")" || { echo "delivery-integration-test-db: no database-only packages left" >&2; exit 1; }; \
+	echo "delivery-integration-test-db: $$(printf '%s\n' "$$DB_PKGS" | wc -l) packages, -p $(DELIVERY_DB_TEST_PARALLEL)"; \
+	go test -v -count=1 -p $(DELIVERY_DB_TEST_PARALLEL) -tags integration $$DB_PKGS
 
 # Live hold tests (delivery-api/integration/held_integration_test.go, names start with TestHold) and the
 # onboard verify unrouted case need a stack with DELIVERY_HOLD_UNROUTED on (the default) and, for the two
