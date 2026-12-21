@@ -577,6 +577,7 @@ export const strings = {
   columnDestTarget: 'Target',
   columnDestStatus: 'Status',
   columnDestLastChanged: 'Last changed',
+  columnDestFilledBy: 'URL set by',
   columnDestActions: 'Actions',
   destinationTypeLabels: { ntfy: 'ntfy', discord: 'Discord', webhook: 'Webhook' },
   destinationTarget: ({ topic }: { topic: string }): string => `topic: ${topic}`,
@@ -597,6 +598,7 @@ export const strings = {
   destinationWaitingForUrl: 'Waiting for a URL',
   destinationLastChanged: ({ by, when }: { by: string; when: string }): string =>
     `Last changed by ${by} · ${when}`,
+  destinationNotFilled: 'No URL set yet',
   destinationUrlSetByApp: 'URL set by app ·',
   destinationDisabledBy: ({ by }: { by: string }): string => `Disabled by ${by}`,
   destinationActorUnknown: 'unknown',

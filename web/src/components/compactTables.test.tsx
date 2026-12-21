@@ -204,9 +204,10 @@ describe('Destinations table, narrow layout', () => {
       strings.columnDestLastChanged,
       strings.columnDestTarget,
       strings.columnDestSharedWith,
+      strings.columnDestFilledBy,
       strings.columnDestActions,
     ]);
-    expect(columnTitles()).toHaveLength(8);
+    expect(columnTitles()).toHaveLength(9);
     // The kebab is the whole Actions cell.
     expect(kebab('family_ntfy').closest('td')?.children).toHaveLength(1);
   });
@@ -470,6 +471,33 @@ describe('Destinations pending target and history, narrow layout', () => {
     expect(screen.getByText(/Last changed by app/)).toBeInTheDocument();
     expect(screen.getByText(new RegExp(`^${strings.destinationUrlSetByApp}`))).toBeInTheDocument();
   });
+
+  it('shows who set each URL in the URL set by column', async () => {
+    const client = buildClient({
+      listDestinations: vi
+        .fn()
+        .mockResolvedValue([
+          buildDestination({ name: 'by_operator', filledBy: 'operator' }),
+          buildDestination({ name: 'by_app', filledBy: 'app' }),
+          buildDestination({ name: 'unset', filledBy: null }),
+        ]),
+    });
+    renderDestinations(client);
+    await screen.findByRole('button', { name: 'Actions for by_operator' });
+
+    const table = within(screen.getByText('by_operator').closest('table') as HTMLElement);
+    const column = table
+      .getAllByRole('columnheader')
+      .findIndex((header) => header.textContent === strings.columnDestFilledBy);
+    expect(column).toBeGreaterThan(-1);
+    const cellText = (name: string): string =>
+      within(table.getByText(name).closest('tr') as HTMLElement)
+        .getAllByRole('cell')
+        [column].textContent?.trim() ?? '';
+    expect(cellText('by_operator')).toBe('operator');
+    expect(cellText('by_app')).toBe('app');
+    expect(cellText('unset')).toContain(strings.destinationNotFilled);
+  });
 });
 
 describe('Destinations table, roomy layout', () => {
@@ -511,7 +539,7 @@ describe('Destinations table, roomy layout', () => {
     await screen.findByRole('button', { name: 'Actions for family_ntfy' });
 
     expect(columnTitles()).toContain(strings.columnDestKind);
-    expect(columnTitles()).toHaveLength(8);
+    expect(columnTitles()).toHaveLength(9);
     const kindColumn = columnTitles().indexOf(strings.columnDestKind);
     const kindTexts = Array.from(document.querySelectorAll('tbody tr')).map(
       (row) => row.querySelectorAll('td')[kindColumn]?.textContent ?? '',
@@ -1642,7 +1670,7 @@ describe('Owner badge, narrow layout', () => {
     await chooseItem({ user, name: 'Edit row_a' });
     expect(screen.getByRole('dialog', { name: 'Edit destination row_a' })).toBeInTheDocument();
     expect(document.querySelectorAll('tbody tr')).toHaveLength(1);
-    expect(columnTitles()).toHaveLength(8);
+    expect(columnTitles()).toHaveLength(9);
   });
 
   it('the Routes edit dialog adds no editor row to the narrow table', async () => {
@@ -1733,7 +1761,7 @@ describe('Owner badge, roomy layout', () => {
     await chooseItem({ user, name: 'Edit row_a' });
     expect(screen.getByRole('dialog', { name: 'Edit destination row_a' })).toBeInTheDocument();
     expect(document.querySelectorAll('tbody tr')).toHaveLength(1);
-    expect(columnTitles()).toHaveLength(8);
+    expect(columnTitles()).toHaveLength(9);
     destinations.unmount();
 
     const routes = renderRoutes(
