@@ -1199,6 +1199,9 @@ describe('add destination', () => {
     const webhookUrl = screen.getByLabelText(strings.destWebhookUrlLabel);
     expect(webhookUrl).toHaveAttribute('type', 'text');
     expect(webhookUrl).toHaveAttribute('inputmode', 'url');
+    expect(webhookUrl).toHaveAttribute('autocapitalize', 'none');
+    expect(webhookUrl).toHaveAttribute('autocorrect', 'off');
+    expect(webhookUrl).toHaveAttribute('spellcheck', 'false');
     expect(screen.getByLabelText(strings.destSigningSecretLabel)).toHaveAttribute(
       'type',
       'password',
@@ -1212,6 +1215,16 @@ describe('add destination', () => {
     await user.click(within(form).getByRole('button', { name: strings.addDestinationAction }));
 
     expect(await within(form).findByRole('alert')).toHaveTextContent('destination already exists');
+  });
+
+  it('keeps the ntfy access token masked on add', async () => {
+    const user = userEvent.setup();
+    renderSection(buildClient());
+
+    await user.click(await screen.findByRole('button', { name: strings.addDestinationAction }));
+    const token = screen.getByLabelText(strings.destAccessTokenLabel);
+    expect(token).toHaveAttribute('type', 'password');
+    expect(token).toHaveAttribute('autocomplete', 'new-password');
   });
 
   it('keeps a generated signing secret visible, reveals it once after create and dismisses it', async () => {
@@ -1460,6 +1473,47 @@ describe('edit destination', () => {
       'type',
       'password',
     );
+  });
+
+  it('keeps the ntfy access token masked on edit', async () => {
+    const user = userEvent.setup();
+    const client = buildClient({
+      listDestinations: vi
+        .fn()
+        .mockResolvedValue([buildDestination({ name: 'ops', secrets: { access_token: '****' } })]),
+    });
+    renderSection(client);
+
+    await chooseRowAction({ user, row: 'ops', name: 'Edit ops' });
+    const token = screen.getByLabelText(strings.destAccessTokenLabel);
+    expect(token).toHaveAttribute('type', 'password');
+    expect(token).toHaveAttribute('autocomplete', 'new-password');
+  });
+
+  it('shows the Discord URL as plain text on edit, with no signing secret', async () => {
+    const user = userEvent.setup();
+    const client = buildClient({
+      listDestinations: vi.fn().mockResolvedValue([
+        buildDestination({
+          name: 'ops_discord',
+          type: 'discord',
+          config: {},
+          secrets: { webhook_url: 'https://discord.com/****' },
+        }),
+      ]),
+    });
+    renderSection(client);
+
+    await chooseRowAction({ user, row: 'ops_discord', name: 'Edit ops_discord' });
+    const url = screen.getByLabelText(strings.destDiscordUrlLabel);
+    expect(url).toHaveAttribute('type', 'text');
+    expect(url).toHaveAttribute('inputmode', 'url');
+    expect(url).toHaveAttribute('autocomplete', 'off');
+    expect(url).toHaveAttribute(
+      'placeholder',
+      `https://discord.com/**** ${strings.destLeaveBlank}`,
+    );
+    expect(screen.queryByLabelText(strings.destSigningSecretLabel)).toBeNull();
   });
 
   it('runs the same validators on edit, including the whitespace rule', async () => {

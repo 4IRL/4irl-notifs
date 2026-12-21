@@ -91,7 +91,8 @@ function hasUnsavedEdits({
 
 /**
  * Edit form for one destination, rendered inside the shared edit dialog. Config fields are prefilled; secrets are
- * write-only (blank = keep, masked value only in the placeholder). The baseline
+ * write-only (blank = keep, masked value only in the placeholder); the webhook and Discord URL
+ * inputs are plain text but still write-only. The baseline
  * the changed-keys diff is computed against is snapshotted when the editor
  * opens and a list refresh never touches typed values. The single exception is
  * a successful Rotate: only untouched config fields and the baseline re-sync
