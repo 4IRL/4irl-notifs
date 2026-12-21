@@ -218,6 +218,62 @@ function assertNoWorkingDirectoryInStackJob(workflow) {
   assert.deepEqual(runLines(run), ['make delivery-integration-test-stack-run']);
 }
 
+const ONBOARD_STEP = 'Run app onboarding integration test';
+const HOLD_ON_STEP = 'Recreate delivery-api with the hold flag on';
+const RESTORE_STEP = 'Restore delivery-api to the default';
+const WAIT_STEPS = [
+  'Wait for delivery-api to be healthy',
+  HOLD_ON_STEP,
+  'Recreate delivery-api with the hold flag off',
+];
+
+function assertOnboardingBeforeHold(workflow) {
+  const steps = stepsOf(workflow, 'Integration');
+  const onboard = stepIndex(steps, ONBOARD_STEP);
+  assert.ok(
+    stepIndex(steps, 'Run delivery-api integration tests') < onboard,
+    'onboarding follows the stack-package step',
+  );
+  assert.ok(
+    onboard < stepIndex(steps, HOLD_ON_STEP),
+    'onboarding runs on the default stack, before the hold recreate',
+  );
+}
+
+function assertNoRestoreStep(workflow) {
+  const steps = stepsOf(workflow, 'Integration');
+  assert.ok(!steps.map(nameOf).includes(RESTORE_STEP), 'there is no restore recreate step');
+  const recreates = steps.filter((step) => /up -d --build delivery-api\b/.test(step));
+  assert.equal(recreates.length, 2, 'delivery-api is recreated exactly twice (hold on, hold off)');
+}
+
+function assertFlagLinesAsserted(workflow) {
+  const steps = stepsOf(workflow, 'Integration');
+  const flags = [
+    [HOLD_ON_STEP, 'DELIVERY_HOLD_UNROUTED=1'],
+    ['Recreate delivery-api with the hold flag off', 'DELIVERY_HOLD_UNROUTED=0'],
+  ];
+  for (const [name, flag] of flags) {
+    const step = steps[stepIndex(steps, name)];
+    assert.ok(
+      step.indexOf('wait-ready.mjs') < step.indexOf(`grep -qx '${flag}'`) &&
+        step.includes(`grep -qx '${flag}'`),
+      `${name} asserts ${flag} after wait-ready`,
+    );
+  }
+}
+
+function assertWaitReadyUsed(workflow) {
+  const steps = stepsOf(workflow, 'Integration');
+  for (const name of WAIT_STEPS) {
+    assert.match(
+      steps[stepIndex(steps, name)],
+      /^ +(?:run: )?node scripts\/wait-ready\.mjs --url http:\/\/127\.0\.0\.1:8300\/readyz --timeout-s 120$/m,
+      `${name} polls /readyz through wait-ready.mjs`,
+    );
+  }
+}
+
 function mutate(text, from, to) {
   assert.ok(text.includes(from), `mutation target present: ${from}`);
   return text.replace(from, to);
@@ -226,6 +282,68 @@ function mutate(text, from, to) {
 function assertFails(assertion, ...args) {
   assert.throws(() => assertion(...args), undefined, 'the mutated fixture must fail the assertion');
 }
+
+describe('CI wiring of the leaner hold-flag choreography', () => {
+  it('onboarding runs before the hold recreate', () => {
+    assertOnboardingBeforeHold(WORKFLOW);
+  });
+
+  it('control: onboarding renamed or after the hold recreate fails', () => {
+    const block =
+      /      - name: Run app onboarding integration test\n(?:        .*\n|\n)*?(?=      - name:|      # )/;
+    const match = block.exec(WORKFLOW);
+    assert.ok(match, 'fixture has the onboarding block');
+    const moved = WORKFLOW.replace(match[0], '').replace(
+      '      # Enforcement is live',
+      `${match[0]}      # Enforcement is live`,
+    );
+    assertFails(assertOnboardingBeforeHold, moved);
+  });
+
+  it('there is no restore step', () => {
+    assertNoRestoreStep(WORKFLOW);
+  });
+
+  it('control: a restore step, under any name, fails', () => {
+    const extra = (name) =>
+      mutate(
+        WORKFLOW,
+        '      - name: Audit provisioning-api',
+        `      - name: ${name}\n        run: docker compose up -d --build delivery-api\n\n      - name: Audit provisioning-api`,
+      );
+    assertFails(assertNoRestoreStep, extra(RESTORE_STEP));
+    assertFails(assertNoRestoreStep, extra('Reset delivery-api'));
+  });
+
+  it('each recreate asserts its flag line after wait-ready', () => {
+    assertFlagLinesAsserted(WORKFLOW);
+  });
+
+  it('control: dropping either flag grep fails', () => {
+    assertFails(
+      assertFlagLinesAsserted,
+      mutate(WORKFLOW, "grep -qx 'DELIVERY_HOLD_UNROUTED=1'", 'true'),
+    );
+    assertFails(
+      assertFlagLinesAsserted,
+      mutate(WORKFLOW, "grep -qx 'DELIVERY_HOLD_UNROUTED=0'", 'true'),
+    );
+  });
+
+  it('every delivery-api wait calls wait-ready.mjs', () => {
+    assertWaitReadyUsed(WORKFLOW);
+  });
+
+  it('control: any wait reverting to the docker health loop fails', () => {
+    for (const name of WAIT_STEPS) {
+      const steps = stepsOf(WORKFLOW, 'Integration');
+      const step = steps[stepIndex(steps, name)];
+      const reverted = step.replace('node scripts/wait-ready.mjs', 'echo wait-ready');
+      // Mutate the comment-stripped text: a step can contain comment lines the stripped `step` lacks.
+      assertFails(assertWaitReadyUsed, stripComments(WORKFLOW).replace(step, reverted));
+    }
+  });
+});
 
 describe('CI wiring of the delivery-api integration split', () => {
   it('IntegrationDB runs the same Postgres image as docker-compose.yml', () => {
