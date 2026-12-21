@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { JSX } from 'react';
 
+import { ApiError } from '../api/client';
 import type { DeliveryApiClient, HeartbeatCheck, HeartbeatProbe } from '../api/deliveryClient';
+import { isUnknownAppRejection } from '../heartbeatErrors';
 import { useExclusive } from '../hooks/useExclusive';
 import { useFocusRegistry } from '../hooks/useFocusRegistry';
 import { useCompactTable } from '../hooks/useCompactTable';
@@ -57,6 +59,11 @@ interface HeartbeatsProps {
    * quiet reload), so the Access hosts counts can follow.
    */
   onListChanged?: () => void;
+  /**
+   * Called when a save may have registered an Access host without completing (partial failure
+   * or an ambiguous register failure), so only the Access hosts list reloads.
+   */
+  onAccessHostRegistered?: () => void;
   /**
    * The destinations list the Destinations section last reported (lifted to App
    * so there is one shared fetch). It gates "Add check" and feeds the form's
@@ -456,6 +463,7 @@ export function Heartbeats({
   destinationsState,
   refreshSignal,
   onListChanged,
+  onAccessHostRegistered,
   knownApps,
   reloadKnownApps,
 }: HeartbeatsProps): JSX.Element {
@@ -724,11 +732,57 @@ export function Heartbeats({
     }
   }
 
+  /**
+   * Registers the Access host ahead of a save. Resolves true when this call newly registered it,
+   * false when it was already registered (409). Any other failure rejects; an ambiguous one
+   * (network error or 5xx, the host may be committed) also reloads the Access hosts list.
+   */
+  async function registerAccessHostFirst(host: string): Promise<boolean> {
+    try {
+      await client.registerAccessHost({ host });
+      return true;
+    } catch (rejection: unknown) {
+      if (rejection instanceof ApiError && rejection.status === 409) {
+        return false;
+      }
+      if (!(rejection instanceof ApiError) || rejection.status >= 500) {
+        onAccessHostRegistered?.();
+      }
+      throw rejection;
+    }
+  }
+
+  /** The error for a save that failed after the host was newly registered; tells the operator. */
+  function partialFailureOf(rejection: unknown): unknown {
+    onAccessHostRegistered?.();
+    // The form matches this rejection's exact message to mark the App ID field.
+    if (isUnknownAppRejection(rejection)) {
+      return rejection;
+    }
+    const note = strings.heartbeatAccessRegisteredNote;
+    if (rejection instanceof ApiError) {
+      return new ApiError({
+        status: rejection.status,
+        message: `${rejection.message} ${note}`,
+        code: rejection.code,
+        retryAfterSeconds: rejection.retryAfterSeconds,
+      });
+    }
+    return new ApiError({ status: 0, message: `${strings.genericError} ${note}` });
+  }
+
   async function handleAdd(submission: HeartbeatAddSubmission): Promise<void> {
+    const { accessHost, ...params } = submission;
     setAddSubmitting(true);
     let created: HeartbeatCheck;
     try {
-      created = await client.createHeartbeat(submission);
+      const freshlyRegistered =
+        accessHost !== undefined && (await registerAccessHostFirst(accessHost));
+      try {
+        created = await client.createHeartbeat(params);
+      } catch (rejection: unknown) {
+        throw freshlyRegistered ? partialFailureOf(rejection) : rejection;
+      }
     } finally {
       setAddSubmitting(false);
     }
@@ -752,15 +806,37 @@ export function Heartbeats({
     await exclusive({
       key: `save:${id}`,
       work: async () => {
-        const updated = await client.updateHeartbeat({
-          id,
-          label: changes.label,
-          periodSeconds: changes.periodSeconds,
-          graceSeconds: changes.graceSeconds,
-          destinations: changes.destinations,
-          probe: changes.probe,
-          accessToken: changes.accessToken,
-        });
+        const { accessHost, ...patch } = changes;
+        const freshlyRegistered =
+          accessHost !== undefined && (await registerAccessHostFirst(accessHost));
+        // Only keys with a value count: a form may emit `{ label: undefined, accessHost }`.
+        const patchIsEmpty = Object.values(patch).every((value) => value === undefined);
+        if (accessHost !== undefined && patchIsEmpty) {
+          // Access-only edit: nothing to patch, so the row stays as it is.
+          onListChanged?.();
+          const current = checksRef.current.find((candidate) => candidate.id === id);
+          if (current === undefined) {
+            return;
+          }
+          setNow(Date.now());
+          saved.label = labelOf(current);
+          void loadList({ quiet: true });
+          return;
+        }
+        let updated: HeartbeatCheck;
+        try {
+          updated = await client.updateHeartbeat({
+            id,
+            label: patch.label,
+            periodSeconds: patch.periodSeconds,
+            graceSeconds: patch.graceSeconds,
+            destinations: patch.destinations,
+            probe: patch.probe,
+            accessToken: patch.accessToken,
+          });
+        } catch (rejection: unknown) {
+          throw freshlyRegistered ? partialFailureOf(rejection) : rejection;
+        }
         onListChanged?.();
         // The row was deleted while this was in flight: nothing to update or announce.
         if (!checksRef.current.some((candidate) => candidate.id === id)) {

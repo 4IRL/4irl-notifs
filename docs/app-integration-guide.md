@@ -482,7 +482,8 @@ for an app on another host, a website probe check from the VPS is already an out
 public health URL, a website probe check with "Also probe from outside" is the simpler route: no watchdog
 change, but no token either (outside probes send no credentials, except the operator-registered Access
 host exception: the watchdog sends its dedicated Access token, never a health token, to hosts registered
-under Access hosts).
+under Access hosts; the operator registers one by ticking "App is behind Cloudflare Access" in the Add
+check or Edit form, and the Access hosts section is the manual and cleanup view).
 
 - **Request:** `GET https://<app host>/health/deep` (any fixed path works) with header
   `X-Health-Token: <token>`. No cookie, no CSRF token and no Access application in front of it; the app
@@ -1023,7 +1024,7 @@ VPS through the watchdog Worker: it is refused with an `access_token` (400 `prob
 with access_token`), capped at 12 checks (400 `at most 12 probe checks can be probed from outside`), and
 refused for a URL behind Cloudflare Access sign-in (400 `probe.external is unavailable: this URL needs
 Cloudflare Access sign-in, so it cannot be probed from outside`), unless its host is registered under
-Access hosts (operator-only; registered hosts are exempt from that refusal). Admin heartbeat views of a
+Access hosts (operator-only; registered hosts are exempt from that refusal; the admin form's "App is behind Cloudflare Access" checkbox registers the host first, then saves the check). Admin heartbeat views of a
 probe check carry the admin-only boolean `access_host_allowlisted` (the URL's host is registered). A probe check's view adds a `probe` block
 `{"url","expected_statuses","body_match","timeout_seconds","interval_seconds","consecutive_failures","failure_threshold","has_access_token","external","last_result":{"at","status","reason"}|null}`
 (push checks have no `probe` key). `failure_threshold` is the number of consecutive failed probes that

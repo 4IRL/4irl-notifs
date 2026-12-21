@@ -128,7 +128,7 @@ function buildClient(overrides: Partial<DeliveryApiClient> = {}): DeliveryApiCli
     pauseHeartbeat: vi.fn(),
     resumeHeartbeat: vi.fn(),
     listAccessHosts: vi.fn().mockResolvedValue([]),
-    registerAccessHost: vi.fn(),
+    registerAccessHost: vi.fn().mockResolvedValue({ host: 'example.com', externalCheckCount: 0 }),
     removeAccessHost: vi.fn(),
     listIdentityRequests: vi.fn().mockResolvedValue([]),
     approveIdentityRequest: vi.fn(),

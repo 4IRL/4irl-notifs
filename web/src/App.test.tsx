@@ -106,7 +106,7 @@ function buildFakeDeliveryClient(overrides: Partial<DeliveryApiClient> = {}): De
     pauseHeartbeat: vi.fn(),
     resumeHeartbeat: vi.fn(),
     listAccessHosts: vi.fn().mockResolvedValue([]),
-    registerAccessHost: vi.fn(),
+    registerAccessHost: vi.fn().mockResolvedValue({ host: 'example.com', externalCheckCount: 0 }),
     removeAccessHost: vi.fn(),
     listIdentityRequests: vi.fn().mockResolvedValue([]),
     approveIdentityRequest: vi.fn(),
@@ -5155,6 +5155,162 @@ describe('App Access hosts coupling', () => {
     await waitFor(() => expect(hostCalls(deliveryClient)).toBe(before.hosts + 1));
     await settle();
     expect(hostCalls(deliveryClient)).toBe(before.hosts + 1);
+  });
+});
+
+describe('App Access toggle in the Add check form', () => {
+  const HOST = 'chores.4irl.app';
+  const urls4irlApp = {
+    appId: 'urls4irl',
+    displayName: 'URLs4IRL',
+    description: null,
+    createdAt: '2026-07-25T10:00:00Z',
+  };
+  const created = {
+    id: 9,
+    appId: 'urls4irl',
+    name: 'site',
+    label: null,
+    periodSeconds: 60,
+    graceSeconds: 60,
+    paused: false,
+    state: 'up' as const,
+    lastPingAt: null,
+    lastPingKind: null,
+    downSince: null,
+    deadlineAt: null,
+    destinations: [],
+    ownerKind: 'operator' as const,
+    ownerAppId: null,
+    downReason: null,
+    probe: {
+      url: `https://${HOST}/health`,
+      expectedStatuses: [200],
+      bodyMatch: null,
+      timeoutSeconds: 5,
+      intervalSeconds: 300,
+      consecutiveFailures: 0,
+      failureThreshold: 3,
+      hasAccessToken: false,
+      external: true,
+      lastResult: null,
+    },
+    accessHostAllowlisted: true,
+    createdAt: '2026-10-17T10:00:00Z',
+    updatedAt: '2026-10-18T08:01:00Z',
+  };
+
+  beforeEach(() => {
+    window.history.replaceState(null, '', '/');
+  });
+
+  afterEach(() => {
+    window.history.replaceState(null, '', '/');
+  });
+
+  function counts(deliveryClient: DeliveryApiClient) {
+    return {
+      heartbeats: vi.mocked(deliveryClient.listHeartbeats).mock.calls.length,
+      hosts: vi.mocked(deliveryClient.listAccessHosts).mock.calls.length,
+    };
+  }
+
+  async function fillTickedForm(overrides: Partial<DeliveryApiClient>) {
+    const deliveryClient = buildFakeDeliveryClient(overrides);
+    const user = userEvent.setup();
+    render(
+      <App
+        client={buildFakeClient()}
+        personClient={buildFakePersonClient({ listApps: vi.fn().mockResolvedValue([urls4irlApp]) })}
+        deliveryClient={deliveryClient}
+        appsEnabled
+        destinationsEnabled
+        heartbeatsEnabled
+      />,
+    );
+    await user.click(screen.getByRole('tab', { name: strings.tabHeartbeats }));
+    await screen.findByText(strings.heartbeatsEmpty);
+    await screen.findByText(strings.accessHostsHeading);
+    await settle();
+    const before = counts(deliveryClient);
+    await user.click(screen.getByRole('button', { name: strings.addHeartbeatAction }));
+    const form = screen.getByRole('form', { name: strings.addHeartbeatHeading });
+    await user.click(within(form).getByRole('radio', { name: strings.heartbeatKindProbe }));
+    await waitFor(() =>
+      expect(within(form).getByLabelText(strings.heartbeatAppIdLabel)).toContainElement(
+        within(form).getByRole('option', { name: 'URLs4IRL (urls4irl)' }),
+      ),
+    );
+    await user.selectOptions(within(form).getByLabelText(strings.heartbeatAppIdLabel), 'urls4irl');
+    await user.type(within(form).getByLabelText(strings.heartbeatNameLabel), 'site');
+    await user.type(within(form).getByLabelText(strings.heartbeatProbeUrlLabel), `${HOST}/health`);
+    await user.click(within(form).getByRole('checkbox', { name: strings.heartbeatAccessToggle }));
+    const submitButton = within(form)
+      .getAllByRole('button', { name: strings.addHeartbeatAction })
+      .find((element) => element.getAttribute('type') === 'submit');
+    if (submitButton === undefined) {
+      throw new Error('submit button not found');
+    }
+    return { deliveryClient, user, form, before, submitButton };
+  }
+
+  it('a ticked save registers once and reloads each list exactly once', async () => {
+    const { deliveryClient, user, before, submitButton } = await fillTickedForm({
+      createHeartbeat: vi.fn().mockResolvedValue(created),
+    });
+    await user.click(submitButton);
+    await waitFor(() => expect(counts(deliveryClient).hosts).toBe(before.hosts + 1));
+    await settle();
+    expect(deliveryClient.registerAccessHost).toHaveBeenCalledWith({ host: HOST });
+    expect(deliveryClient.createHeartbeat).toHaveBeenCalledTimes(1);
+    expect(counts(deliveryClient).hosts).toBe(before.hosts + 1);
+    expect(counts(deliveryClient).heartbeats).toBe(before.heartbeats + 1);
+  });
+
+  it('a register that succeeds then a create that fails shows the note and reloads only the hosts', async () => {
+    const { deliveryClient, user, form, before, submitButton } = await fillTickedForm({
+      createHeartbeat: vi
+        .fn()
+        .mockRejectedValue(new ApiError({ status: 422, message: 'create refused' })),
+    });
+    await user.click(submitButton);
+    await within(form).findByText(/create refused/);
+    expect(within(form).getByRole('alert')).toHaveTextContent(
+      strings.heartbeatAccessRegisteredNote,
+    );
+    await settle();
+    expect(counts(deliveryClient).hosts).toBe(before.hosts + 1);
+    expect(counts(deliveryClient).heartbeats).toBe(before.heartbeats);
+  });
+
+  it('a register that rejects with a 503 shows the error without the note and reloads only the hosts', async () => {
+    const { deliveryClient, user, form, before, submitButton } = await fillTickedForm({
+      registerAccessHost: vi
+        .fn()
+        .mockRejectedValue(new ApiError({ status: 503, message: 'register unavailable' })),
+    });
+    await user.click(submitButton);
+    await within(form).findByText(/register unavailable/);
+    expect(within(form).getByRole('alert')).not.toHaveTextContent(
+      strings.heartbeatAccessRegisteredNote,
+    );
+    await settle();
+    expect(deliveryClient.createHeartbeat).not.toHaveBeenCalled();
+    expect(counts(deliveryClient).hosts).toBe(before.hosts + 1);
+    expect(counts(deliveryClient).heartbeats).toBe(before.heartbeats);
+  });
+
+  it('a register that rejects with a 400 reloads neither list', async () => {
+    const { deliveryClient, user, form, before, submitButton } = await fillTickedForm({
+      registerAccessHost: vi
+        .fn()
+        .mockRejectedValue(new ApiError({ status: 400, message: 'bad host' })),
+    });
+    await user.click(submitButton);
+    await within(form).findByText(/bad host/);
+    await settle();
+    expect(deliveryClient.createHeartbeat).not.toHaveBeenCalled();
+    expect(counts(deliveryClient)).toEqual(before);
   });
 });
 

@@ -65,6 +65,12 @@
   grid-column: 1 / -1;
 }
 
+/* A blocked (aria-disabled) Access checkbox reads as unavailable but stays focusable. */
+.heartbeat-form__external .route-form__checks label:has(input[aria-disabled='true']) {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
 .heartbeat-form__creds-state {
   margin: 0;
   font-size: 0.875rem;

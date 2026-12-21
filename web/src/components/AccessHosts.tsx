@@ -8,6 +8,7 @@ import { useExclusive } from '../hooks/useExclusive';
 import { useFocusRegistry } from '../hooks/useFocusRegistry';
 import { useLatestRequest } from '../hooks/useLatestRequest';
 import { strings } from '../strings';
+import { AccessSetupSteps } from './AccessSetupSteps';
 import { ConfirmButton } from './ConfirmButton';
 import { RefreshButton } from './RefreshButton';
 import { messageOf } from './rowState';
@@ -329,15 +330,10 @@ export function AccessHosts({ client, onChanged, refreshSignal }: AccessHostsPro
         />
       </div>
       <p className="access-hosts__hint">{strings.accessHostsIntro}</p>
-      <details className="access-hosts__steps">
-        <summary>{strings.accessHostsStepsSummary}</summary>
-        <ol>
-          <li>{renderStep(strings.accessHostsStepOpenApp)}</li>
-          <li>{renderStep(strings.accessHostsStepPolicy)}</li>
-          <li>{strings.accessHostsStepRegister}</li>
-          <li>{renderStep(strings.accessHostsStepTick)}</li>
-        </ol>
-      </details>
+      <AccessSetupSteps>
+        <li>{strings.accessHostsStepRegister}</li>
+        <li>{renderStep(strings.accessHostsStepTick)}</li>
+      </AccessSetupSteps>
       {/* Both result regions are always rendered so they exist before their first write. */}
       <p id={STATUS_ID} role="status" aria-live="polite" className="access-hosts__result">
         {status}

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { strings } from '../strings';
-import { displayProbeUrl, withHttpsScheme } from './probeUrl';
+import { accessHostOf, displayProbeUrl, withHttpsScheme } from './probeUrl';
 
 describe('withHttpsScheme', () => {
   it.each([
@@ -40,5 +40,37 @@ describe('displayProbeUrl', () => {
   it('fails closed on an unparsable value', () => {
     expect(displayProbeUrl('not a url token=SECRET')).toBe(strings.noValue);
     expect(displayProbeUrl('')).toBe(strings.noValue);
+  });
+});
+
+describe('accessHostOf', () => {
+  it.each([
+    ['https://chores.4irl.app/healthz', 'chores.4irl.app'],
+    ['https://Chores.4irl.app./healthz', 'chores.4irl.app'],
+    ['chores.4irl.app', 'chores.4irl.app'],
+    ['https://chores.4irl.app:443/x', 'chores.4irl.app'],
+    ['HTTPS://CHORES.4IRL.APP', 'chores.4irl.app'],
+  ])('returns the host for %s', (url, expected) => {
+    expect(accessHostOf(url)).toBe(expected);
+  });
+
+  it.each([
+    ['https://chores.4irl.app:8443/x'],
+    ['http://chores.4irl.app/x'],
+    ['https://192.168.1.10/x'],
+    ['https://[::1]/x'],
+    ['https://localhost/x'],
+    ['https://app.localhost/x'],
+    ['https://intranet/x'],
+    ['https://bücher.example/x'],
+    ['https://user:pw@chores.4irl.app'],
+    ['https://@chores.4irl.app'],
+    ['https://exa mple.com'],
+    ['https://my_host.example/x'],
+    ['https://-bad.example/x'],
+    ['https://bad-.example/x'],
+    [''],
+  ])('returns null for %s', (url) => {
+    expect(accessHostOf(url)).toBeNull();
   });
 });

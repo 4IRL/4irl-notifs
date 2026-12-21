@@ -1078,10 +1078,25 @@ export const strings = {
   probeAccessHintTokenMissing:
     '403: the endpoint may be behind Cloudflare Access. Edit the check and add credentials.',
   heartbeatExternalToggle: 'Also probe from outside (watchdog)',
+  heartbeatAccessToggle: 'App is behind Cloudflare Access',
+  heartbeatAccessHint:
+    "Registers this URL's host as an Access host and turns on outside probing, so the watchdog can reach it with its Access token.",
+  heartbeatAccessHostPreview: ({ host }: { host: string }): string =>
+    `Saving registers ${host} as an Access host. It stays registered if you untick this later.`,
+  heartbeatAccessHostRegistered: ({ host }: { host: string }): string =>
+    `${host} is registered as an Access host.`,
+  heartbeatAccessUnavailableUrl:
+    'Needs an https URL with a hostname on the default port (not an IP or localhost).',
+  heartbeatAccessEnterUrl: 'Enter the check URL to see which host would be registered.',
+  heartbeatExternalForcedByAccess: 'On because the app is behind Cloudflare Access.',
+  heartbeatAccessUntickHint:
+    'Unticking does not unregister the host or turn outside probing off. Untick "Also probe from outside" to stop outside probing.',
+  heartbeatAccessRegisteredNote:
+    'The Access host was registered, but the check was not saved. Saving again is safe.',
   heartbeatExternalHint:
     'The Cloudflare watchdog also requests this URL every 5 minutes from outside the VPS, so a VPS or tunnel outage is still caught. It alerts in Discord and sends an Access token only to hosts registered under Access hosts. Up to 12 checks.',
   heartbeatExternalAccessNote:
-    'Hosts registered under Access hosts are accepted; others are refused on save.',
+    'Hosts registered under Access hosts are accepted. Ticking Cloudflare Access below registers one for you.',
   probeOutsideOnlyNote:
     "Registered Access host: this check is probed only by the outside watchdog, with its Access token. The VPS doesn't probe it, so no VPS result is expected.",
   heartbeatOutsideOnlyStatus: 'Watched from outside only',
@@ -1090,14 +1105,14 @@ export const strings = {
   probeAccessHintExternalNotHttps:
     "This host is registered under Access hosts, but outside probes only send the Access token to https URLs on the default port. Change this check's URL to https on the default port.",
   probeAccessHintAllowlistedOptIn:
-    'This host is registered under Access hosts. Tick "Also probe from outside" so the watchdog probes it with its Access token, or give this check its own Access credentials.',
+    'This host is registered under Access hosts. Edit the check and tick "App is behind Cloudflare Access" (or "Also probe from outside") so the watchdog probes it with its Access token, or give this check its own Access credentials.',
   heartbeatExternalUnavailable: 'Unavailable while Access credentials are set. Clear them first.',
   probeCredentialsLockedByExternal:
-    'Locked while "Also probe from outside" is ticked: a check probed from outside can\'t also hold its own Access credentials.',
+    'Locked while "Also probe from outside" or "App is behind Cloudflare Access" is ticked: a check probed from outside can\'t also hold its own Access credentials.',
   probeCredentialsUndoBlockedByExternal:
-    'Untick Also probe from outside first to keep the stored credentials.',
+    'Untick App is behind Cloudflare Access, then Also probe from outside, first to keep the stored credentials.',
   probeAccessHintExternalBlocked:
-    'Outside probes can\'t sign in to this check. Either its host isn\'t registered under Access hosts (register it), or its URL uses a non-default port, which outside probes never send the Access token to (use https on the default port). Otherwise untick "Also probe from outside", or point this check at a public health path.',
+    'Outside probes can\'t sign in to this check. Either its host isn\'t registered under Access hosts (edit the check and tick "App is behind Cloudflare Access" to register it), or its URL uses a non-default port, which outside probes never send the Access token to (use https on the default port). Otherwise untick "Also probe from outside", or point this check at a public health path.',
   heartbeatExternalPill: 'Outside',
   heartbeatExternalLabel: ({ targetId }: { targetId: string }): string =>
     `Probed from outside by the watchdog as ${targetId}`,
@@ -1239,7 +1254,7 @@ export const strings = {
   accessHostsHeading: 'Access hosts',
   accessHostsRefresh: 'Refresh Access hosts',
   accessHostsIntro:
-    "Outside probes send the watchdog's dedicated Access token only to hosts registered here. Register a host only after its Cloudflare Access app admits that token. Counts are external checks on the host, paused or not, as of the last load.",
+    'Outside probes send the watchdog\'s dedicated Access token only to hosts registered here. Register a host only after its Cloudflare Access app admits that token. Ticking "App is behind Cloudflare Access" in Add check registers the host for you; this section is for registering by hand and for cleanup. Counts are external checks on the host, paused or not, as of the last load.',
   accessHostsStepsSummary: 'Set up an app behind Cloudflare Access',
   // Each step is [text, emphasis, text, code, text]: odd parts render bold or mono (the mock).
   accessHostsStepOpenApp: [
@@ -1257,7 +1272,11 @@ export const strings = {
     ' (never notifs-watchdog).',
   ],
   accessHostsStepRegister: 'Register the hostname below (hostname only, no https:// or path).',
-  accessHostsStepTick: ['Edit each check on that host and tick ', 'Also probe from outside', '.'],
+  accessHostsStepTick: [
+    'Then tick ',
+    'App is behind Cloudflare Access',
+    ' in Add check or Edit for each check on that host.',
+  ],
   accessHostsFieldPlaceholder: 'app.example.com',
   accessHostsRegisterHeading: 'Register a host',
   accessHostsFieldLabel: 'Hostname',
