@@ -92,6 +92,8 @@ describe('wait-ready.mjs', () => {
       ['--url', 'file:///etc/hosts', '--timeout-s', '5'],
       ['--url', 'http://127.0.0.1:1/', '--timeout-s', '0'],
       ['--url', 'http://127.0.0.1:1/', '--timeout-s', '5', '--bogus', 'x'],
+      ['--url', 'http://127.0.0.1:1/', '--timeout-s', '5', '--interval-ms', '0'],
+      ['--url', 'http://127.0.0.1:1/', '--timeout-s', '5', '--interval-ms', 'abc'],
     ]) {
       const result = await run(args);
       assert.equal(result.code, 2, `${args.join(' ')}: ${result.output}`);

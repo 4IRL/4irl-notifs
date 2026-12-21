@@ -4,7 +4,6 @@
 # "stale allowlist entry" notice. A skip not listed fails the job: fix the cause (a stack-dependent test belongs in
 # DELIVERY_STACK_INTEGRATION_PKGS in the Makefile) or add the name here with a reason.
 # A local run (all 29 packages, 2026-12-20) had no skips; entries below are the known environment-dependent ones.
-# After the first CI run, diff its `--- SKIP:` names against this file and add any CI-only skip with a reason.
 
 # internal/broadcastlimit: skips when the oldest row expired before Reserve ran; load-dependent, likelier at -p 4.
 TestReservePrunesOldRowsAndRoundsRetryAfterUpToOneSecond

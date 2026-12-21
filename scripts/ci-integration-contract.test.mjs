@@ -22,6 +22,14 @@ const TEST_STEP = 'Run delivery-api database integration tests';
 const SKIP_STEP = 'Check no silent skips';
 const PG_LOGS_STEP = 'Show Postgres logs on failure';
 const PG_REMOVE_STEP = 'Remove throwaway Postgres';
+const ONBOARD_STEP = 'Run app onboarding integration test';
+const HOLD_ON_STEP = 'Recreate delivery-api with the hold flag on';
+const RESTORE_STEP = 'Restore delivery-api to the default';
+const WAIT_STEPS = [
+  'Wait for delivery-api to be healthy',
+  HOLD_ON_STEP,
+  'Recreate delivery-api with the hold flag off',
+];
 
 function stripComments(text) {
   return text
@@ -218,14 +226,30 @@ function assertNoWorkingDirectoryInStackJob(workflow) {
   assert.deepEqual(runLines(run), ['make delivery-integration-test-stack-run']);
 }
 
-const ONBOARD_STEP = 'Run app onboarding integration test';
-const HOLD_ON_STEP = 'Recreate delivery-api with the hold flag on';
-const RESTORE_STEP = 'Restore delivery-api to the default';
-const WAIT_STEPS = [
-  'Wait for delivery-api to be healthy',
-  HOLD_ON_STEP,
-  'Recreate delivery-api with the hold flag off',
-];
+function assertDbJobOrdering(workflow) {
+  const steps = stepsOf(workflow, 'IntegrationDB');
+  const start = stepIndex(steps, 'Start throwaway Postgres');
+  const wait = stepIndex(steps, 'Wait for Postgres');
+  const test = stepIndex(steps, TEST_STEP);
+  const setupGo = steps.findIndex((step) => /^ {6}- name: Setup Go$/m.test(step));
+  assert.ok(setupGo !== -1, 'IntegrationDB has a Setup Go step');
+  assert.ok(start < wait, 'Start Postgres precedes Wait for Postgres');
+  assert.ok(wait < test, 'Wait for Postgres precedes the test step');
+  assert.ok(setupGo < test, 'Setup Go precedes the test step');
+}
+
+function assertDsnPortMatchesMapping(workflow) {
+  const steps = stepsOf(workflow, 'IntegrationDB');
+  const hostPort = /-p 127\.0\.0\.1:(\d+):5432/.exec(
+    steps[stepIndex(steps, 'Start throwaway Postgres')],
+  )?.[1];
+  assert.ok(hostPort, 'the docker run line maps a host port to 5432');
+  const dsnPort = /NOTIFS_DELIVERY_TEST_DSN: \S+@127\.0\.0\.1:(\d+)\//.exec(
+    steps[stepIndex(steps, TEST_STEP)],
+  )?.[1];
+  assert.ok(dsnPort, 'the test step sets a DSN on 127.0.0.1 with a port');
+  assert.equal(dsnPort, hostPort, 'the DSN port equals the mapped host port');
+}
 
 function assertOnboardingBeforeHold(workflow) {
   const steps = stepsOf(workflow, 'Integration');
@@ -512,6 +536,47 @@ describe('CI wiring of the delivery-api integration split', () => {
         'scripts/integration-db-skip-allowlist.txt',
         'scripts/no-such-allowlist.txt',
       ),
+    );
+  });
+
+  it('IntegrationDB orders Setup Go and Postgres start/wait before the test step', () => {
+    assertDbJobOrdering(WORKFLOW);
+  });
+
+  it('control: swapped start/wait or Setup Go after the test step fails', () => {
+    const startBlock =
+      /      - name: Start throwaway Postgres\n(?:        .*\n|\n)*?(?=      # TCP|      - name:)/.exec(
+        WORKFLOW,
+      );
+    assert.ok(startBlock, 'fixture has the start block');
+    const startAfterWait = WORKFLOW.replace(startBlock[0], '').replace(
+      '      # pipefail keeps',
+      `${startBlock[0]}      # pipefail keeps`,
+    );
+    assertFails(assertDbJobOrdering, startAfterWait);
+    const goBlock = /      - name: Setup Go\n(?:        .*\n|\n)*?(?=      # The image tag)/.exec(
+      WORKFLOW,
+    );
+    assert.ok(goBlock, 'fixture has the Setup Go block');
+    const goAfterTest = WORKFLOW.replace(goBlock[0], '').replace(
+      '      - name: Setup node\n',
+      `${goBlock[0]}      - name: Setup node\n`,
+    );
+    assertFails(assertDbJobOrdering, goAfterTest);
+  });
+
+  it('the DSN port equals the host port in the -p mapping', () => {
+    assertDsnPortMatchesMapping(WORKFLOW);
+  });
+
+  it('control: a DSN or mapping port that differs fails', () => {
+    assertFails(
+      assertDsnPortMatchesMapping,
+      mutate(WORKFLOW, '@127.0.0.1:55432/', '@127.0.0.1:55433/'),
+    );
+    assertFails(
+      assertDsnPortMatchesMapping,
+      mutate(WORKFLOW, '-p 127.0.0.1:55432:5432', '-p 127.0.0.1:55433:5432'),
     );
   });
 

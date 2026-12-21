@@ -99,6 +99,25 @@ describe('check-no-silent-skips', () => {
     assert.match(result.stderr, /log file missing/);
   });
 
+  it('exits 1 when the allowlist file is missing', () => {
+    const result = run([
+      '--log',
+      tempFile(PASSING_LOG),
+      '--allowlist',
+      path.join(dir, 'no-allowlist.txt'),
+    ]);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /allowlist file missing/);
+  });
+
+  it('reports a skip repeated in the log once', () => {
+    const log = `${PASSING_LOG}--- SKIP: TestTwice (0.00s)\n--- SKIP: TestTwice (0.00s)\n`;
+    const result = run(['--log', tempFile(log), '--allowlist', tempFile(EMPTY_ALLOWLIST)]);
+    assert.equal(result.status, 1);
+    const reports = result.stderr.split('\n').filter((line) => line.includes('TestTwice'));
+    assert.equal(reports.length, 1, result.stderr);
+  });
+
   it('exits 1 when the log is empty', () => {
     const result = run(['--log', tempFile(''), '--allowlist', tempFile(EMPTY_ALLOWLIST)]);
     assert.equal(result.status, 1);
