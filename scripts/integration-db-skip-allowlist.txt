@@ -1,0 +1,20 @@
+# Tests that may legitimately skip in the IntegrationDB job (delivery-api packages that need only Postgres).
+# One full test name per line (`go test -v` subtest names use underscores for spaces); `#` starts a comment.
+# Read by scripts/check-no-silent-skips.mjs. A name here that did not skip prints a non-failing
+# "stale allowlist entry" notice. A skip not listed fails the job: fix the cause (a stack-dependent test belongs in
+# DELIVERY_STACK_INTEGRATION_PKGS in the Makefile) or add the name here with a reason.
+# A local run (all 29 packages, 2026-12-20) had no skips; entries below are the known environment-dependent ones.
+# After the first CI run, diff its `--- SKIP:` names against this file and add any CI-only skip with a reason.
+
+# internal/broadcastlimit: skips when the oldest row expired before Reserve ran; load-dependent, likelier at -p 4.
+TestReservePrunesOldRowsAndRoundsRetryAfterUpToOneSecond
+
+# internal/transport: skip when the runner has no IPv6.
+TestDefaultConfigBlocksDangerousTargets/ipv6_loopback
+TestDefaultConfigBlocksDangerousTargets/v4-mapped_loopback
+TestDefaultConfigBlocksDangerousTargets/v4-mapped_metadata
+TestDefaultConfigBlocksDangerousTargets/ipv6_link-local
+
+# internal/transport: skip when localhost does not resolve to a loopback address.
+TestDefaultConfigBlocksDangerousTargets/hostname_to_loopback
+TestAllowAddrReceivesTheResolvedAddress

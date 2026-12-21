@@ -7,9 +7,13 @@ on:
   workflow_call:
 
 jobs:
-  Integration:
-    name: Integration
+  # The delivery-api packages that need only a Postgres (pgtest_<hex> schemas) and the backup live round trip run here,
+  # beside the full-stack job below instead of after it. The package split lives in the Makefile
+  # (DELIVERY_STACK_INTEGRATION_PKGS); the Integration job runs the stack packages.
+  IntegrationDB:
+    name: Integration (database packages)
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout code
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -19,11 +23,78 @@ jobs:
         run: bash ops/backup/fetch-pinned.sh restic --dest .local/bin
 
       # Real backup.sh + restore.sh round trip against throwaway Postgres, sqlite and a local restic repo. Runs before
-      # the compose stack so the two never compete for memory; CI fails (not skips) when docker or restic is missing.
+      # the throwaway delivery Postgres below so the two never compete for memory; CI fails (not skips) when docker or
+      # restic is missing.
       - name: Backup live round trip
         env:
           REQUIRE_DOCKER: "1"
         run: make backup-test-live
+
+      - name: Setup Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: provisioning-api/go.mod
+          cache-dependency-path: |
+            provisioning-api/go.sum
+            delivery-api/go.sum
+
+      # The image tag must equal delivery-postgres in docker-compose.yml (scripts/ci-integration-contract.test.mjs
+      # checks it). max_connections covers -p 4 packages each opening several pools; fsync off is safe for a throwaway.
+      - name: Start throwaway Postgres
+        run: >-
+          docker run -d --name delivery-pgtest -p 127.0.0.1:55432:5432
+          -e POSTGRES_USER=delivery -e POSTGRES_PASSWORD=delivery-local-dev -e POSTGRES_DB=delivery
+          postgres:17.11-alpine3.23
+          -c max_connections=200 -c fsync=off -c synchronous_commit=off -c full_page_writes=off
+
+      # TCP, not the unix socket: the image's init-time temporary server listens on the socket only, so a socket
+      # probe can report ready before the real server is up.
+      - name: Wait for Postgres
+        run: |
+          for TRY in $(seq 1 60); do
+            if docker exec delivery-pgtest pg_isready -h 127.0.0.1 -U delivery -d delivery; then
+              echo "postgres ready after ${TRY}s"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "postgres did not become ready in 60s"
+          docker logs delivery-pgtest
+          exit 1
+
+      # pipefail keeps go test's exit status through the tee; the saved log feeds the skip check below.
+      - name: Run delivery-api database integration tests
+        env:
+          NOTIFS_DELIVERY_TEST_DSN: postgres://delivery:delivery-local-dev@127.0.0.1:55432/delivery?sslmode=disable
+        run: |
+          set -o pipefail
+          make delivery-integration-test-db DELIVERY_DB_TEST_PARALLEL=4 2>&1 | tee "$RUNNER_TEMP/delivery-db-integration.log"
+
+      - name: Setup node
+        uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+        with:
+          node-version: '24'
+
+      # No `if:`, so it runs only when the tests passed. A package that quietly skips its stack-dependent tests for
+      # lack of a live stack would otherwise pass green.
+      - name: Check no silent skips
+        run: node scripts/check-no-silent-skips.mjs --log "$RUNNER_TEMP/delivery-db-integration.log" --allowlist scripts/integration-db-skip-allowlist.txt
+
+      # Before the removal step, so the container still exists; steps 2-4 run before it is created, hence `|| true`.
+      - name: Show Postgres logs on failure
+        if: failure()
+        run: docker logs --tail 200 delivery-pgtest || true
+
+      - name: Remove throwaway Postgres
+        if: always()
+        run: docker rm -f delivery-pgtest || true
+
+  Integration:
+    name: Integration
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
 
       - name: Setup node
         uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
@@ -95,14 +166,15 @@ jobs:
 
       # The stack is on the default (hold on): TestHold* run, the cap tests skip (no small caps here).
       - name: Run delivery-api integration tests
-        working-directory: delivery-api
         env:
           NOTIFS_DELIVERY_URL: http://127.0.0.1:8300
           # Must equal DELIVERY_MAX_SCHEDULED_PER_APP on the stack started above.
           NOTIFS_DELIVERY_MAX_SCHEDULED: "2"
           NOTIFS_DELIVERY_TEST_DSN: postgres://delivery:delivery-local-dev@127.0.0.1:18300/delivery?sslmode=disable
-        # -p 1: the packages share one database, and the pgstore test writes a transient failure row that /readyz would report
-        run: go test -p 1 -tags integration ./...
+        # Only the three stack packages (./integration, ./internal/migrate, ./internal/readiness) run here, -p 1: they
+        # share the stack's one database, and the migrate test writes a transient failure row that /readyz would
+        # report. Every other package runs in IntegrationDB.
+        run: make delivery-integration-test-stack-run
 
       # The plain run above is on the default stack (hold on), so it already runs TestHold* except the
       # cap tests, which skip. The capped run: recreate delivery-api with small held caps, run the hold
