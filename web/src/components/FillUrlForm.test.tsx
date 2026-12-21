@@ -178,11 +178,12 @@ function lastDirty(harness: Harness): boolean {
 }
 
 describe('FillUrlForm', () => {
-  it('masks the URL input, labels it and sends the trimmed Discord URL', async () => {
+  it('shows the URL input as plain text, labels it and sends the trimmed Discord URL', async () => {
     const user = userEvent.setup();
     const harness = renderForm({ row: buildRow() });
     const input = screen.getByLabelText(strings.destDiscordUrlLabel);
-    expect(input).toHaveAttribute('type', 'password');
+    expect(input).toHaveAttribute('type', 'text');
+    expect(input).toHaveAttribute('inputmode', 'url');
 
     await user.type(input, `  ${FILL_URL}  `);
     await user.click(screen.getByRole('button', { name: strings.fillSaveAction }));

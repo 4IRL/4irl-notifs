@@ -8,7 +8,7 @@ import type {
   RotateSecretResult,
 } from '../api/deliveryClient';
 import { strings } from '../strings';
-import { fieldsFor, validateField } from './destinationFields';
+import { fieldsFor, inputAttributesFor, validateField } from './destinationFields';
 import type { ConfirmStep } from './EditModal';
 import './DestinationForm.css';
 
@@ -91,7 +91,8 @@ function hasUnsavedEdits({
 
 /**
  * Edit form for one destination, rendered inside the shared edit dialog. Config fields are prefilled; secrets are
- * write-only (blank = keep, masked value only in the placeholder). The baseline
+ * write-only (blank = keep, masked value only in the placeholder); the webhook and Discord URL
+ * inputs are plain text but still write-only. The baseline
  * the changed-keys diff is computed against is snapshotted when the editor
  * opens and a list refresh never touches typed values. The single exception is
  * a successful Rotate: only untouched config fields and the baseline re-sync
@@ -337,14 +338,14 @@ export function EditDestinationForm({
             const inputId = `edit-dest-${field.key}-${destination.name}`;
             const isSecret = field.section === 'secret';
             const masked = destination.secrets[field.key];
+            const inputAttributes = inputAttributesFor({ field, masked: isSecret });
             return (
               <div key={field.key} className="destination-form__field">
                 <label htmlFor={inputId}>{field.label}</label>
                 <input
                   ref={index === 0 ? firstFieldRef : undefined}
                   id={inputId}
-                  type={isSecret ? 'password' : 'text'}
-                  autoComplete={isSecret ? 'new-password' : 'off'}
+                  {...inputAttributes}
                   placeholder={
                     isSecret && masked !== undefined
                       ? `${masked} ${strings.destLeaveBlank}`

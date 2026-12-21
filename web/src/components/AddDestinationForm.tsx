@@ -10,7 +10,12 @@ import type {
 import { useLowercaseInput } from '../hooks/useLowercaseInput';
 import { strings } from '../strings';
 import { isValidDestinationName } from '../validation';
-import { fieldsFor, generateSigningSecret, validateField } from './destinationFields';
+import {
+  fieldsFor,
+  generateSigningSecret,
+  inputAttributesFor,
+  validateField,
+} from './destinationFields';
 import './DestinationForm.css';
 
 const DESTINATION_TYPES: DestinationType[] = ['ntfy', 'discord', 'webhook'];
@@ -32,7 +37,8 @@ interface AddDestinationFormProps {
 
 /**
  * Add-destination form. Fields depend on the type. Secret inputs are masked
- * (`autocomplete="new-password"`) except that Generate fills the signing secret
+ * (`autocomplete="new-password"`), except the webhook and Discord URLs, which are
+ * plain text inputs, and Generate, which fills the signing secret
  * and shows it as plain text until the form is submitted or cancelled. The
  * parent collapses the form on success and renders any reveal outside it.
  */
@@ -178,14 +184,14 @@ export function AddDestinationForm({ onAdd, onCancel }: AddDestinationFormProps)
             const isSigning = field.key === SIGNING_SECRET_KEY;
             const isSecret = field.section === 'secret';
             const masked = isSecret && !(isSigning && signingVisible);
+            const inputAttributes = inputAttributesFor({ field, masked });
             return (
               <div key={field.key} className="destination-form__field">
                 <label htmlFor={inputId}>{field.label}</label>
                 <div className="destination-form__row">
                   <input
                     id={inputId}
-                    type={masked ? 'password' : 'text'}
-                    autoComplete={isSecret ? 'new-password' : 'off'}
+                    {...inputAttributes}
                     placeholder={isSigning ? strings.destSigningSecretPlaceholder : undefined}
                     value={values[field.key] ?? ''}
                     onChange={(event) => setValue({ key: field.key, value: event.target.value })}

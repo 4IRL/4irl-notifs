@@ -63,6 +63,48 @@ export function fieldsFor(type: DestinationType): DestinationField[] {
 const URL_SECRET_KEYS = new Set(['webhook_url', 'url']);
 
 /**
+ * True for the webhook and Discord URL fields. They are stored as secrets, but the operator needs
+ * to read them as URLs, so the forms render them as plain text, not password inputs.
+ */
+export function isUrlField(field: DestinationField): boolean {
+  return field.section === 'secret' && URL_SECRET_KEYS.has(field.key);
+}
+
+/**
+ * Attributes for a plain-text URL input. `type="url"` is avoided on purpose: browsers strip
+ * surrounding whitespace from its value, which would defeat the whitespace rejection in
+ * `validateField`.
+ */
+export const URL_INPUT_ATTRIBUTES = {
+  type: 'text',
+  inputMode: 'url',
+  autoComplete: 'off',
+  autoCapitalize: 'none',
+  autoCorrect: 'off',
+  spellCheck: false,
+} as const;
+
+/**
+ * The input attributes for a field: the plain-text URL set for URL fields, else password or text
+ * by `masked`, with `new-password` autocomplete for any secret.
+ */
+export function inputAttributesFor({
+  field,
+  masked,
+}: {
+  field: DestinationField;
+  masked: boolean;
+}): { type: string; autoComplete: string } | typeof URL_INPUT_ATTRIBUTES {
+  if (isUrlField(field)) {
+    return URL_INPUT_ATTRIBUTES;
+  }
+  return {
+    type: masked ? 'password' : 'text',
+    autoComplete: field.section === 'secret' ? 'new-password' : 'off',
+  };
+}
+
+/**
  * Validates one field value, returning an inline error message or null. Config
  * text is judged after trimming (callers send the trimmed value); a secret with
  * leading/trailing whitespace is rejected, never silently trimmed. An empty
