@@ -9,6 +9,8 @@ permissions:
 # 10 GB cache limit until the 7-day idle eviction, and when the limit is hit GitHub evicts the
 # least recently used entries first, which can include the ones saved on main that every PR reads.
 # Deleting a closed PR's caches keeps main's entries warm. Caches on main are never touched here.
+# Fork PRs are skipped: their token is read-only, so the delete would fail with a 403 and show a red
+# run; their caches are left to the 7-day idle eviction.
 on:
   pull_request:
     types: [closed]
@@ -16,6 +18,7 @@ on:
 jobs:
   DeletePullRequestCaches:
     name: Delete caches for the closed PR
+    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
