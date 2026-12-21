@@ -1,0 +1,33 @@
+name: Clean Up PR Caches
+
+permissions:
+  actions: write
+
+# Tests only run through pull requests, so every PR saves its caches (setup-node's ~/.npm, the
+# node_modules cache, Docker layers, Go) under its own refs/pull/N/merge scope, which no other PR can
+# read. Once the PR is closed nobody can restore them, but they still count against the repository's
+# 10 GB cache limit until the 7-day idle eviction, and when the limit is hit GitHub evicts the
+# least recently used entries first, which can include the ones saved on main that every PR reads.
+# Deleting a closed PR's caches keeps main's entries warm. Caches on main are never touched here.
+# Fork PRs are skipped: their token is read-only, so the delete would fail with a 403 and show a red
+# run; their caches are left to the 7-day idle eviction.
+on:
+  pull_request:
+    types: [closed]
+
+jobs:
+  DeletePullRequestCaches:
+    name: Delete caches for the closed PR
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # No checkout: gh needs only the repository (GH_REPO) and a token. The PR number goes through
+      # env, never into the script text.
+      - name: Delete this PR's caches
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PULL_REQUEST_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          gh cache delete --all --succeed-on-no-caches --ref "refs/pull/${PULL_REQUEST_NUMBER}/merge"
