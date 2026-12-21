@@ -23,7 +23,7 @@ function makeTarget({ dsn, vars = [] }) {
 }
 
 describe('make delivery-integration-test-db guards', () => {
-  it('exits 1 naming the DSN when NOTIFS_DELIVERY_TEST_DSN is unset', () => {
+  it('fails (make exit 2) naming the DSN when NOTIFS_DELIVERY_TEST_DSN is unset', () => {
     const result = makeTarget({});
     assert.equal(result.status, 2, 'make reports a failed recipe as exit 2');
     assert.match(result.stderr, /NOTIFS_DELIVERY_TEST_DSN is required/);

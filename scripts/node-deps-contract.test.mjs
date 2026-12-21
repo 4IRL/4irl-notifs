@@ -260,6 +260,8 @@ describe('node-deps composite action', () => {
   });
 });
 
+// The pages, worker and watchdog deploy workflows intentionally keep their own bare `npm ci`; only
+// the format, lint, test and cache-warm workflows are guarded here.
 describe('node-deps consumers', () => {
   it('no format, lint, test or warm job runs a bare npm ci for a composite-managed package', () => {
     assertNoBareNpmCi(WORKFLOWS);
