@@ -1179,7 +1179,7 @@ describe('add destination', () => {
     expect(client.createDestination).not.toHaveBeenCalled();
   });
 
-  it('masks secret inputs and shows the server error inline', async () => {
+  it('shows the webhook URL as plain text, keeps the signing secret masked and shows the server error inline', async () => {
     const user = userEvent.setup();
     const client = buildClient({
       createDestination: vi
@@ -1192,10 +1192,23 @@ describe('add destination', () => {
     const form = screen.getByRole('region', { name: strings.addDestinationHeading });
     await user.selectOptions(screen.getByLabelText(strings.destTypeLabel), 'discord');
     const url = screen.getByLabelText(strings.destDiscordUrlLabel);
-    expect(url).toHaveAttribute('type', 'password');
-    expect(url).toHaveAttribute('autocomplete', 'new-password');
+    expect(url).toHaveAttribute('type', 'text');
+    expect(url).toHaveAttribute('inputmode', 'url');
+    expect(url).toHaveAttribute('autocomplete', 'off');
+    await user.selectOptions(screen.getByLabelText(strings.destTypeLabel), 'webhook');
+    const webhookUrl = screen.getByLabelText(strings.destWebhookUrlLabel);
+    expect(webhookUrl).toHaveAttribute('type', 'text');
+    expect(webhookUrl).toHaveAttribute('inputmode', 'url');
+    expect(screen.getByLabelText(strings.destSigningSecretLabel)).toHaveAttribute(
+      'type',
+      'password',
+    );
+    await user.selectOptions(screen.getByLabelText(strings.destTypeLabel), 'discord');
     await user.type(screen.getByLabelText(strings.destNameLabel), 'ops_discord');
-    await user.type(url, 'https://discord.com/api/webhooks/1/abc');
+    await user.type(
+      screen.getByLabelText(strings.destDiscordUrlLabel),
+      'https://discord.com/api/webhooks/1/abc',
+    );
     await user.click(within(form).getByRole('button', { name: strings.addDestinationAction }));
 
     expect(await within(form).findByRole('alert')).toHaveTextContent('destination already exists');
@@ -1425,6 +1438,28 @@ describe('edit destination', () => {
       }),
     );
     await waitFor(() => expect(kebabOf('ops')).toHaveFocus());
+  });
+
+  it('shows the webhook URL as plain text on edit while the signing secret stays masked', async () => {
+    const user = userEvent.setup();
+    const client = buildClient({
+      listDestinations: vi.fn().mockResolvedValue([buildWebhook()]),
+    });
+    renderSection(client);
+
+    await chooseRowAction({ user, row: 'chores_hook', name: 'Edit chores_hook' });
+    const url = screen.getByLabelText(strings.destWebhookUrlLabel);
+    expect(url).toHaveAttribute('type', 'text');
+    expect(url).toHaveAttribute('inputmode', 'url');
+    expect(url).toHaveAttribute('autocomplete', 'off');
+    expect(url).toHaveAttribute(
+      'placeholder',
+      `https://chores.4irl.app/**** ${strings.destLeaveBlank}`,
+    );
+    expect(screen.getByLabelText(strings.destSigningSecretLabel)).toHaveAttribute(
+      'type',
+      'password',
+    );
   });
 
   it('runs the same validators on edit, including the whitespace rule', async () => {
@@ -2649,7 +2684,8 @@ describe('fill dialog (Set URL / Replace URL)', () => {
     expect(screen.getByText(strings.fillNoticeWaiting)).toBeVisible();
     expect(screen.queryByText(strings.fillNoticeDisabled)).toBeNull();
     const input = screen.getByLabelText(strings.destDiscordUrlLabel);
-    expect(input).toHaveAttribute('type', 'password');
+    expect(input).toHaveAttribute('type', 'text');
+    expect(input).toHaveAttribute('inputmode', 'url');
     expect(input).toHaveFocus();
     await user.type(input, `  ${FILL_URL}  `);
     await user.click(screen.getByRole('button', { name: strings.fillSaveAction }));

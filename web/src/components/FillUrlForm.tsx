@@ -12,7 +12,12 @@ import { useLatestRequest } from '../hooks/useLatestRequest';
 import { strings } from '../strings';
 import { actorLabel } from './actorLabel';
 import { targetLabelOfUrl } from './destinationTarget';
-import { fieldsFor, generateSigningSecret, validateField } from './destinationFields';
+import {
+  fieldsFor,
+  generateSigningSecret,
+  URL_INPUT_ATTRIBUTES,
+  validateField,
+} from './destinationFields';
 import { formatDateTimeZone } from './formatLocalTime';
 import { formatRelativePast } from './formatRelative';
 import { OwnerBadge } from './OwnerBadge';
@@ -616,8 +621,7 @@ export function FillUrlForm({
             <input
               ref={firstFieldRef}
               id={`${idBase}-url`}
-              type="password"
-              autoComplete="off"
+              {...URL_INPUT_ATTRIBUTES}
               value={url}
               readOnly={readOnly}
               aria-invalid={urlError !== null ? true : undefined}

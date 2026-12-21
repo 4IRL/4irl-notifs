@@ -8,7 +8,7 @@ import type {
   RotateSecretResult,
 } from '../api/deliveryClient';
 import { strings } from '../strings';
-import { fieldsFor, validateField } from './destinationFields';
+import { fieldsFor, isUrlField, URL_INPUT_ATTRIBUTES, validateField } from './destinationFields';
 import type { ConfirmStep } from './EditModal';
 import './DestinationForm.css';
 
@@ -337,14 +337,19 @@ export function EditDestinationForm({
             const inputId = `edit-dest-${field.key}-${destination.name}`;
             const isSecret = field.section === 'secret';
             const masked = destination.secrets[field.key];
+            const inputAttributes = isUrlField(field)
+              ? URL_INPUT_ATTRIBUTES
+              : {
+                  type: isSecret ? 'password' : 'text',
+                  autoComplete: isSecret ? 'new-password' : 'off',
+                };
             return (
               <div key={field.key} className="destination-form__field">
                 <label htmlFor={inputId}>{field.label}</label>
                 <input
                   ref={index === 0 ? firstFieldRef : undefined}
                   id={inputId}
-                  type={isSecret ? 'password' : 'text'}
-                  autoComplete={isSecret ? 'new-password' : 'off'}
+                  {...inputAttributes}
                   placeholder={
                     isSecret && masked !== undefined
                       ? `${masked} ${strings.destLeaveBlank}`
