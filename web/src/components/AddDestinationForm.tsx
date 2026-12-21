@@ -13,8 +13,7 @@ import { isValidDestinationName } from '../validation';
 import {
   fieldsFor,
   generateSigningSecret,
-  isUrlField,
-  URL_INPUT_ATTRIBUTES,
+  inputAttributesFor,
   validateField,
 } from './destinationFields';
 import './DestinationForm.css';
@@ -185,12 +184,7 @@ export function AddDestinationForm({ onAdd, onCancel }: AddDestinationFormProps)
             const isSigning = field.key === SIGNING_SECRET_KEY;
             const isSecret = field.section === 'secret';
             const masked = isSecret && !(isSigning && signingVisible);
-            const inputAttributes = isUrlField(field)
-              ? URL_INPUT_ATTRIBUTES
-              : {
-                  type: masked ? 'password' : 'text',
-                  autoComplete: isSecret ? 'new-password' : 'off',
-                };
+            const inputAttributes = inputAttributesFor({ field, masked });
             return (
               <div key={field.key} className="destination-form__field">
                 <label htmlFor={inputId}>{field.label}</label>

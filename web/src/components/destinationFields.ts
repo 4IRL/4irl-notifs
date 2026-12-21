@@ -85,6 +85,26 @@ export const URL_INPUT_ATTRIBUTES = {
 } as const;
 
 /**
+ * The input attributes for a field: the plain-text URL set for URL fields, else password or text
+ * by `masked`, with `new-password` autocomplete for any secret.
+ */
+export function inputAttributesFor({
+  field,
+  masked,
+}: {
+  field: DestinationField;
+  masked: boolean;
+}): { type: string; autoComplete: string } | typeof URL_INPUT_ATTRIBUTES {
+  if (isUrlField(field)) {
+    return URL_INPUT_ATTRIBUTES;
+  }
+  return {
+    type: masked ? 'password' : 'text',
+    autoComplete: field.section === 'secret' ? 'new-password' : 'off',
+  };
+}
+
+/**
  * Validates one field value, returning an inline error message or null. Config
  * text is judged after trimming (callers send the trimmed value); a secret with
  * leading/trailing whitespace is rejected, never silently trimmed. An empty
