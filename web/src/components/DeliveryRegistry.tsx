@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { JSX } from 'react';
 
 import type { DeliveryApiClient, DestinationSummary } from '../api/deliveryClient';
+import type { KnownApps } from '../knownApps';
 import { DestinationsSection } from './DestinationsSection';
 import { RoutesSection } from './RoutesSection';
 import type { DestinationsLoadState } from './RoutesSection';
@@ -13,6 +14,8 @@ interface DeliveryRegistryProps {
   destinationsError: string | null;
   reloadDestinations: () => Promise<boolean>;
   latestDestinations: () => DestinationSummary[];
+  /** The apps the operator can pick for an "Also usable by" share; absent means none known. */
+  knownApps?: KnownApps;
   /** Bumped by App when the server-side registry may have changed (an app was removed). */
   refreshSignal?: number;
 }
@@ -28,6 +31,7 @@ export function DeliveryRegistry({
   destinationsError,
   reloadDestinations,
   latestDestinations,
+  knownApps,
   refreshSignal = 0,
 }: DeliveryRegistryProps): JSX.Element {
   const [routesRefresh, setRoutesRefresh] = useState(0);
@@ -40,6 +44,7 @@ export function DeliveryRegistry({
         errorMessage={destinationsError}
         reload={reloadDestinations}
         latestDestinations={latestDestinations}
+        knownApps={knownApps}
         onDestinationDeleted={() => setRoutesRefresh((tick) => tick + 1)}
       />
       <RoutesSection

@@ -208,9 +208,10 @@ describe('Destinations table, narrow layout', () => {
       strings.columnDestTarget,
       strings.columnDestSharedWith,
       strings.columnDestFilledBy,
+      strings.columnDestAlsoUsableBy,
       strings.columnDestActions,
     ]);
-    expect(columnTitles()).toHaveLength(9);
+    expect(columnTitles()).toHaveLength(10);
     // The kebab is the whole Actions cell.
     expect(kebab('family_ntfy').closest('td')?.children).toHaveLength(1);
   });
@@ -480,6 +481,34 @@ async function expectFilledByColumn(): Promise<void> {
   expect(cellText('waiting')).toContain(strings.destinationNotFilled);
 }
 
+describe('Destinations also-usable-by pill, narrow layout', () => {
+  beforeEach(() => {
+    setCompactViewport(true);
+  });
+
+  it('shows the pill with its count and a full aria-label only for a shared row', async () => {
+    const apps = ['a_app', 'b_app'];
+    renderDestinations(
+      buildClient({
+        listDestinations: vi
+          .fn()
+          .mockResolvedValue([
+            buildDestination({ name: 'shared_row', ...APP_OWNED, sharedApps: apps }),
+            buildDestination({ name: 'solo_row', id: 2, ...APP_OWNED }),
+          ]),
+      }),
+    );
+    await screen.findByRole('button', { name: 'Actions for shared_row' });
+
+    const labelled = screen.getAllByLabelText(strings.alsoUsableByPillLabel({ apps }));
+    const pills = labelled.filter((el) => el.className.includes('also-usable__pill'));
+    expect(pills).toHaveLength(1);
+    expect(pills[0].textContent).toBe(strings.alsoUsableByPill({ count: 2 }));
+    expect(pills[0].getAttribute('aria-label')).toBe('Also usable by 2 apps: a_app, b_app');
+    expect(document.querySelectorAll('.also-usable__pill')).toHaveLength(1);
+  });
+});
+
 describe('Destinations pending target and history, narrow layout', () => {
   beforeEach(() => {
     setCompactViewport(true);
@@ -535,9 +564,10 @@ describe('Destinations table, roomy layout', () => {
     expect(allKebabs()).toHaveLength(1);
     expect(screen.queryByRole('button', { name: 'Send test to family_ntfy' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Delete family_ntfy' })).toBeNull();
-    expect(columnTitles().slice(0, 7)).toEqual([
+    expect(columnTitles().slice(0, 8)).toEqual([
       strings.columnDestName,
       strings.columnOwner,
+      strings.columnDestAlsoUsableBy,
       strings.columnDestKind,
       strings.columnDestTarget,
       strings.columnDestFingerprint,
@@ -562,7 +592,7 @@ describe('Destinations table, roomy layout', () => {
     await screen.findByRole('button', { name: 'Actions for family_ntfy' });
 
     expect(columnTitles()).toContain(strings.columnDestKind);
-    expect(columnTitles()).toHaveLength(9);
+    expect(columnTitles()).toHaveLength(10);
     const kindColumn = columnTitles().indexOf(strings.columnDestKind);
     const kindTexts = Array.from(document.querySelectorAll('tbody tr')).map(
       (row) => row.querySelectorAll('td')[kindColumn]?.textContent ?? '',
@@ -1700,7 +1730,7 @@ describe('Owner badge, narrow layout', () => {
     await chooseItem({ user, name: 'Edit row_a' });
     expect(screen.getByRole('dialog', { name: 'Edit destination row_a' })).toBeInTheDocument();
     expect(document.querySelectorAll('tbody tr')).toHaveLength(1);
-    expect(columnTitles()).toHaveLength(9);
+    expect(columnTitles()).toHaveLength(10);
   });
 
   it('the Routes edit dialog adds no editor row to the narrow table', async () => {
@@ -1791,7 +1821,7 @@ describe('Owner badge, roomy layout', () => {
     await chooseItem({ user, name: 'Edit row_a' });
     expect(screen.getByRole('dialog', { name: 'Edit destination row_a' })).toBeInTheDocument();
     expect(document.querySelectorAll('tbody tr')).toHaveLength(1);
-    expect(columnTitles()).toHaveLength(9);
+    expect(columnTitles()).toHaveLength(10);
     destinations.unmount();
 
     const routes = renderRoutes(

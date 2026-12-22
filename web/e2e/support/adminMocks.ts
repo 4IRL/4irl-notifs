@@ -34,6 +34,8 @@ export interface DeliveryMockSeed {
   cancelError?: { status: number; message: string };
   /** When set, PATCH of any destination fails with this status, message and optional code. */
   destinationPatchError?: { status: number; message: string; code?: string };
+  /** When set, DELETE of any destination's shared app fails with this status, message and optional code. */
+  sharedAppRemoveError?: { status: number; message: string; code?: string };
   /** When set, GET of any destination's url-suggestions fails with this status and message. */
   urlSuggestionsError?: { status: number; message: string };
   /** Makes `GET /v1/admin/heartbeats` fail. */
@@ -195,6 +197,7 @@ export function destinationWire({
   oldest_waiting_at = null,
   fingerprint,
   shared_with = null,
+  shared_apps = [],
   manifest_form = null,
   ...owner
 }: {
@@ -219,6 +222,8 @@ export function destinationWire({
   fingerprint?: string | null;
   /** Explicit list value; null (default) lets the mock's list compute it from equal fingerprints. */
   shared_with?: DestinationWire['shared_with'];
+  /** Other apps the operator lets use this app-owned destination. */
+  shared_apps?: string[];
   /** The manifest form the hub reports: `env`, `runtime` or null (unknown). */
   manifest_form?: string | null;
 } & OwnerWireSeed): DestinationWire {
@@ -259,6 +264,7 @@ export function destinationWire({
           ? null
           : defaultFingerprint({ name, type }),
     shared_with,
+    shared_apps,
   };
 }
 
@@ -1421,6 +1427,43 @@ export async function mockDelivery(
     }
     const destinationMatch =
       /^\/delivery\/v1\/admin\/destinations\/([^/]+)(\/rotate-secret)?$/.exec(pathname);
+    const sharedAppsMatch =
+      /^\/delivery\/v1\/admin\/destinations\/([^/]+)\/shared-apps(?:\/([^/]+))?$/.exec(pathname);
+    if (sharedAppsMatch !== null) {
+      const sharedTarget = destinations.find((candidate) => candidate.name === sharedAppsMatch[1]);
+      if (sharedTarget === undefined) {
+        await reply({ route, status: 404, body: { error: 'destination does not exist' } });
+        return;
+      }
+      const current = (sharedTarget.shared_apps as string[] | undefined) ?? [];
+      if (method === 'POST' && sharedAppsMatch[2] === undefined) {
+        const { app_id: appId } = recorded.body as { app_id: string };
+        if (!current.includes(appId)) {
+          sharedTarget.shared_apps = [...current, appId].sort();
+        }
+        sharedTarget.last_changed_by = 'operator';
+        sharedTarget.last_changed_at = nextChangeAt();
+        await reply({ route, body: { destination: sharedTarget } });
+        return;
+      }
+      if (method === 'DELETE' && sharedAppsMatch[2] !== undefined) {
+        if (seed.sharedAppRemoveError !== undefined) {
+          const { status, message, code } = seed.sharedAppRemoveError;
+          await reply({
+            route,
+            status,
+            body: code === undefined ? { error: message } : { error: message, code },
+          });
+          return;
+        }
+        const appId = decodeURIComponent(sharedAppsMatch[2]);
+        sharedTarget.shared_apps = current.filter((existing) => existing !== appId);
+        sharedTarget.last_changed_by = 'operator';
+        sharedTarget.last_changed_at = nextChangeAt();
+        await reply({ route, body: { destination: sharedTarget } });
+        return;
+      }
+    }
     if (destinationMatch !== null) {
       const target = destinations.find((candidate) => candidate.name === destinationMatch[1]);
       if (target === undefined) {

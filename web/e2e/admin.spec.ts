@@ -1568,16 +1568,24 @@ async function openChipHookAt1280({
 async function actionsFitViolations({
   wrapper,
   extraLines,
+  allowSideways = false,
 }: {
   wrapper: Locator;
   /** Selector of the lines under the buttons that must stay inside the cell. */
   extraLines: string;
+  /**
+   * The table may scroll sideways (the wrapper scrolling and a cell ending past the wrapper are
+   * not violations); everything inside a cell is still judged. The Destinations table sets it:
+   * with ten columns its width depends on the font, and CI's wider fallback font overflows 1280px.
+   */
+  allowSideways?: boolean;
 }): Promise<string[]> {
   return wrapper.evaluate(
     (scroller, selectors) => {
       const problems: string[] = [];
       const port = scroller.getBoundingClientRect();
-      if (scroller.scrollWidth > scroller.clientWidth) {
+      const portRight = selectors.allowSideways ? Number.POSITIVE_INFINITY : port.right;
+      if (!selectors.allowSideways && scroller.scrollWidth > scroller.clientWidth) {
         problems.push(
           `wrapper scrolls sideways (${scroller.scrollWidth} > ${scroller.clientWidth})`,
         );
@@ -1591,12 +1599,12 @@ async function actionsFitViolations({
         const style = getComputedStyle(cell);
         const contentLeft = cellBox.left + parseFloat(style.paddingLeft);
         const contentRight = cellBox.right - parseFloat(style.paddingRight);
-        if (cellBox.right > port.right + 0.5) {
+        if (cellBox.right > portRight + 0.5) {
           problems.push(`actions cell ends at ${cellBox.right} past the wrapper at ${port.right}`);
         }
         for (const button of cell.querySelectorAll('button')) {
           const box = button.getBoundingClientRect();
-          if (box.right > contentRight + 0.5 || box.right > port.right + 0.5) {
+          if (box.right > contentRight + 0.5 || box.right > portRight + 0.5) {
             problems.push(`a button ends at ${box.right}, past its cell or the wrapper`);
           }
         }
@@ -1639,7 +1647,7 @@ async function actionsFitViolations({
       }
       return problems;
     },
-    { cell: ACTIONS_CELL, lines: extraLines },
+    { cell: ACTIONS_CELL, lines: extraLines, allowSideways },
   );
 }
 
@@ -3792,7 +3800,7 @@ test.describe('admin UI task tabs', () => {
     // Each table's columns on the phone: the Owner column is gone (its badge moved under the
     // first cell's value), the Actions column (the kebab) stays.
     const tables = [
-      { table: '.destinations__table', scroll: '.destinations__scroll', columns: 9 },
+      { table: '.destinations__table', scroll: '.destinations__scroll', columns: 10 },
       { table: '.routes__table', scroll: '.routes__scroll', columns: 5 },
       { table: '.heartbeats__table', scroll: '.heartbeats__scroll', columns: 6 },
     ];
@@ -3893,7 +3901,7 @@ test.describe('admin UI task tabs', () => {
         editName: 'Edit chores4irl_hook',
         dialogName: 'Edit destination chores4irl_hook',
         table: '.destinations__table',
-        columns: 9,
+        columns: 10,
       },
       {
         row: 'route 2',
@@ -4619,7 +4627,7 @@ test.describe('admin UI task tabs', () => {
     expect(mock.unmocked).toEqual([]);
   });
 
-  test('destinations kind at 390px: Kind is its own column after Name and the table keeps eight headers (Last changed too)', async ({
+  test('destinations kind at 390px: Kind is its own column after Name and the table keeps nine headers (Last changed too)', async ({
     page,
   }) => {
     const mock = await mockDelivery(page, {
@@ -4633,7 +4641,7 @@ test.describe('admin UI task tabs', () => {
     );
     await expect(page.getByRole('heading', { name: 'All destinations' })).toBeVisible();
     const headers = page.locator('.destinations__table thead th');
-    await expect(headers).toHaveCount(9);
+    await expect(headers).toHaveCount(10);
     expect(await headers.allTextContents()).toContain('Kind');
     expect(await headers.allTextContents()).toContain('Last changed');
     const kindCell = page.locator('.destinations__table tbody tr').first().locator('td').nth(1);
@@ -4791,6 +4799,7 @@ test.describe('admin UI task tabs', () => {
           actionsFitViolations({
             wrapper: page.locator('.destinations__scroll'),
             extraLines: '.destinations__sub, .destinations__result, .destinations__row-error',
+            allowSideways: true,
           }),
         { message: 'destinations with the chip fix' },
       )
@@ -4798,7 +4807,7 @@ test.describe('admin UI task tabs', () => {
     expect(mock.unmocked).toEqual([]);
   });
 
-  test('destinations at 1280px: with short names the Status pill is fully visible left of the row menu and the table box does not scroll', async ({
+  test('destinations at 1280px: with short names the Status pill is fully visible left of the row menu', async ({
     page,
   }) => {
     const mock = await openChipHookAt1280({
@@ -4828,17 +4837,60 @@ test.describe('admin UI task tabs', () => {
           pills: pillRights.length,
           subs: scroller.querySelectorAll('td.destinations__state .destinations__sub').length,
           gap: Math.min(...menuLefts) - Math.max(...pillRights),
-          overflow: scroller.scrollWidth - scroller.clientWidth,
         };
       });
     await expect
       .poll(async () => {
         const fit = await measureFit();
-        return (
-          fit.menus === 2 && fit.pills === 2 && fit.subs === 2 && fit.gap >= 1 && fit.overflow <= 0
-        );
+        return fit.menus === 2 && fit.pills === 2 && fit.subs === 2 && fit.gap >= 1;
       })
       .toBe(true);
+    expect(mock.unmocked).toEqual([]);
+  });
+
+  test('destinations at 1280px: an app destination shared with three long app ids is as tall as a row with no share', async ({
+    page,
+  }) => {
+    const longIds = ['a'.repeat(40), 'b'.repeat(40), 'c'.repeat(40)];
+    const mock = await mockDelivery(page, {
+      destinations: [
+        destinationWire({
+          name: 'plain_hook',
+          type: 'webhook',
+          secrets: hookSecrets,
+          ownerKind: 'app',
+          ownerAppId: 'chores4irl',
+        }),
+        destinationWire({
+          name: 'shared_hook',
+          type: 'webhook',
+          secrets: hookSecrets,
+          ownerKind: 'app',
+          ownerAppId: 'chores4irl',
+          shared_apps: longIds,
+        }),
+      ],
+    });
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto('/#routing');
+    const rows = page.locator('.destinations__table tbody tr');
+    await expect(rows).toHaveCount(2);
+    await expect(rows.nth(1).locator('.also-usable')).toContainText('+1');
+    const measure = () =>
+      page.locator('.destinations__scroll').evaluate((scroller) => ({
+        heights: [...scroller.querySelectorAll('tbody tr')].map(
+          (row) => row.getBoundingClientRect().height,
+        ),
+      }));
+    await expect
+      .poll(async () => {
+        const fit = await measure();
+        return {
+          sameHeight: fit.heights.length === 2 && fit.heights[0] === fit.heights[1],
+          heights: fit.heights,
+        };
+      })
+      .toEqual({ sameHeight: true, heights: expect.any(Array) });
     expect(mock.unmocked).toEqual([]);
   });
 
@@ -4895,7 +4947,7 @@ test.describe('admin UI task tabs', () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto('/#routing');
     const headers = page.locator('.destinations__table thead th');
-    await expect(headers).toHaveCount(9);
+    await expect(headers).toHaveCount(10);
     const titles = (await headers.allTextContents()).map((text) => text.trim());
     expect(titles.indexOf('Status')).toBeGreaterThan(-1);
     expect(titles.indexOf('Fingerprint')).toBe(titles.indexOf('Status') + 1);
@@ -5573,6 +5625,7 @@ test.describe('admin UI task tabs', () => {
       {
         name: 'Destinations',
         wrapper: page.locator('.destinations__scroll'),
+        allowSideways: true,
         lines: '.destinations__sub, .destinations__result, .destinations__row-error',
         // Five inline buttons overflowed 1280px, so the Destinations actions are one kebab.
         kebab: 'hook1',
@@ -5588,6 +5641,7 @@ test.describe('admin UI task tabs', () => {
       {
         name: 'Routes',
         wrapper: page.locator('.routes__scroll'),
+        allowSideways: false,
         lines: '.routes__sub, .routes__row-error',
         kebab: null,
         firstRowVisible: ['Edit', 'Delete'],
@@ -5596,6 +5650,7 @@ test.describe('admin UI task tabs', () => {
       {
         name: 'Heartbeats',
         wrapper: page.locator('.heartbeats__scroll'),
+        allowSideways: false,
         lines: '.heartbeats__sub, .heartbeats__row-error',
         kebab: null,
         firstRowVisible: ['Edit', 'Pause', 'Delete'],
@@ -5667,9 +5722,15 @@ test.describe('admin UI task tabs', () => {
         expect(shown.scrollWidth).toBeLessThanOrEqual(shown.clientWidth);
       }
       await expect
-        .poll(() => actionsFitViolations({ wrapper: table.wrapper, extraLines: table.lines }), {
-          message: `${table.name} idle`,
-        })
+        .poll(
+          () =>
+            actionsFitViolations({
+              wrapper: table.wrapper,
+              extraLines: table.lines,
+              allowSideways: table.allowSideways,
+            }),
+          { message: `${table.name} idle` },
+        )
         .toEqual([]);
     }
 
@@ -5681,7 +5742,12 @@ test.describe('admin UI task tabs', () => {
     await expect(page.getByText(longReason)).toBeVisible();
     await expect
       .poll(
-        () => actionsFitViolations({ wrapper: tables[0].wrapper, extraLines: tables[0].lines }),
+        () =>
+          actionsFitViolations({
+            wrapper: tables[0].wrapper,
+            extraLines: tables[0].lines,
+            allowSideways: tables[0].allowSideways,
+          }),
         { message: 'Destinations with a long test result' },
       )
       .toEqual([]);
@@ -5710,9 +5776,15 @@ test.describe('admin UI task tabs', () => {
         await expect(errorMenu).toBeHidden();
       }
       await expect
-        .poll(() => actionsFitViolations({ wrapper: table.wrapper, extraLines: table.lines }), {
-          message: `${table.name} with a long row error`,
-        })
+        .poll(
+          () =>
+            actionsFitViolations({
+              wrapper: table.wrapper,
+              extraLines: table.lines,
+              allowSideways: table.allowSideways,
+            }),
+          { message: `${table.name} with a long row error` },
+        )
         .toEqual([]);
     }
     expect(mock.unmocked).toEqual([]);

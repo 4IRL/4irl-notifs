@@ -7,8 +7,12 @@ import type {
   DestinationSummary,
   RotateSecretResult,
 } from '../api/deliveryClient';
+import { NO_KNOWN_APPS } from '../knownApps';
+import type { KnownApps } from '../knownApps';
 import { strings } from '../strings';
 import { fieldsFor, inputAttributesFor, validateField } from './destinationFields';
+import { DestinationSharedApps } from './DestinationSharedApps';
+import type { SharedAppMode, SharedAppOutcome } from './DestinationSharedApps';
 import type { ConfirmStep } from './EditModal';
 import './DestinationForm.css';
 
@@ -56,6 +60,18 @@ interface EditDestinationFormProps {
   onRotated?: (outcome: { dirty: boolean }) => void;
   /** The dialog's initial-focus target: the first field. */
   firstFieldRef?: RefObject<HTMLInputElement | null>;
+  /** The live row of the reloaded list; the "Also usable by" section renders from it. */
+  liveDestination?: DestinationSummary;
+  /** The apps an operator can pick for a share; absent means none known (no controls). */
+  knownApps?: KnownApps;
+  /** A share add or remove is in flight for this destination. */
+  sharing?: boolean;
+  /** Adds or removes a share; absent means the section shows no controls. */
+  onChangeSharedApp?: (params: {
+    name: string;
+    appId: string;
+    mode: SharedAppMode;
+  }) => Promise<SharedAppOutcome>;
 }
 
 type Values = Record<string, string>;
@@ -113,6 +129,10 @@ export function EditDestinationForm({
   onDirtyChange,
   onRotated,
   firstFieldRef: firstFieldRefProp,
+  liveDestination,
+  knownApps = NO_KNOWN_APPS,
+  sharing = false,
+  onChangeSharedApp,
 }: EditDestinationFormProps): JSX.Element {
   const fields = fieldsFor(destination.type);
   const [baselineConfig, setBaselineConfig] = useState<Record<string, string>>(
@@ -127,7 +147,7 @@ export function EditDestinationForm({
   const [baselineKind, setBaselineKind] = useState<DestinationKind>(destination.kind);
   const [pickedKind, setPickedKind] = useState<DestinationKind>(destination.kind);
   const [kindStatus, setKindStatus] = useState('');
-  const busy = saving || rotating || changingKind;
+  const busy = saving || rotating || changingKind || sharing;
   const rowGoneRef = useRef(rowGone);
   const touchedConfig = useRef(new Set<string>());
   const localFirstFieldRef = useRef<HTMLInputElement | null>(null);
@@ -468,6 +488,16 @@ export function EditDestinationForm({
             </p>
           )}
         </div>
+
+        {onChangeSharedApp !== undefined && (
+          <DestinationSharedApps
+            destination={liveDestination ?? destination}
+            knownApps={knownApps}
+            busy={busy}
+            onChangeSharedApp={onChangeSharedApp}
+            onRequestConfirm={onRequestConfirm}
+          />
+        )}
       </form>
     </div>
   );

@@ -969,6 +969,7 @@ function App({
                         destinationsError={destinations.errorMessage}
                         reloadDestinations={destinations.reload}
                         latestDestinations={destinations.latestDestinations}
+                        knownApps={knownApps}
                         refreshSignal={appRemovedSignal}
                       />
                     )}
