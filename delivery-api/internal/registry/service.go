@@ -108,6 +108,8 @@ type Service struct {
 	// sharedSource lists non-registry destinations for the admin list's shared_with; nil means shared_with
 	// is null on every row.
 	sharedSource SharedURLSource
+	// apps is the known-app lookup AddSharedApp checks; nil means sharing fails closed.
+	apps AppLookup
 }
 
 // WithParkedReleased sets the callback run after a destination write commits and released at least one

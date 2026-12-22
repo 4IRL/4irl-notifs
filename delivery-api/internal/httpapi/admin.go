@@ -50,6 +50,13 @@ const (
 	errMsgDestinationAlreadyFilled = "destination already has a URL"
 	errMsgCopySourceUnavailable    = "source destination cannot be copied"
 
+	errMsgOperatorDestinationNotShareable = "operator destinations are usable by every app"
+	errMsgSharedAppIsOwner                = "the owner app already uses this destination"
+
+	errCodeOperatorDestinationNotShareable = "operator_destination_not_shareable"
+	errCodeSharedAppIsOwner                = "shared_app_is_owner"
+	errCodeSharedAppInUse                  = "shared_app_in_use"
+
 	errCodeDestinationAlreadyFilled = "destination_already_filled"
 	errCodeCopySourceUnavailable    = "copy_source_unavailable"
 	errCodeDestinationPending       = "destination_pending"
@@ -567,9 +574,22 @@ func writeErrorCode(responseWriter http.ResponseWriter, statusCode int, code, me
 // body) and answered with a generic 500 so no internal detail leaks.
 func (server *Server) writeServiceError(responseWriter http.ResponseWriter, request *http.Request, err error) {
 	var validationErr *registry.ValidationError
+	var sharedAppInUse *registry.SharedAppInUseError
 	switch {
 	case errors.As(err, &validationErr):
 		writeError(responseWriter, http.StatusBadRequest, validationErr.Message)
+	case errors.As(err, &sharedAppInUse):
+		// 409, never 401/403: the Pages proxy turns those into a 502.
+		writeErrorCode(responseWriter, http.StatusConflict, errCodeSharedAppInUse, sharedAppInUse.Error())
+	case errors.Is(err, registry.ErrUnknownApp):
+		writeError(responseWriter, http.StatusBadRequest, errMsgUnknownApp)
+	case errors.Is(err, registry.ErrAppLookupUnavailable):
+		writeError(responseWriter, http.StatusServiceUnavailable, errMsgAppLookupUnavailable)
+	case errors.Is(err, registry.ErrOperatorDestinationNotShareable):
+		writeErrorCode(responseWriter, http.StatusBadRequest, errCodeOperatorDestinationNotShareable,
+			errMsgOperatorDestinationNotShareable)
+	case errors.Is(err, registry.ErrSharedAppIsOwner):
+		writeErrorCode(responseWriter, http.StatusBadRequest, errCodeSharedAppIsOwner, errMsgSharedAppIsOwner)
 	case errors.Is(err, registry.ErrDestinationNotFound):
 		writeError(responseWriter, http.StatusNotFound, errMsgDestinationNotFound)
 	case errors.Is(err, registry.ErrRotationUnsupported):
