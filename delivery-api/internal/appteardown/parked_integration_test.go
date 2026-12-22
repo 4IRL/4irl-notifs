@@ -163,7 +163,7 @@ func TestDeleteOwnedObjectsWaitsForAParkInFlightAndOrphansNothing(testInstance *
 		var waiting int
 		if err := pool.QueryRow(ctx,
 			`SELECT count(*) FROM pg_stat_activity
-WHERE wait_event_type = 'Lock' AND query LIKE '%FROM destinations WHERE owner_kind%FOR UPDATE%'`).Scan(&waiting); err != nil {
+WHERE wait_event_type = 'Lock' AND query LIKE '%FROM destinations%destination_shared_apps%FOR UPDATE%'`).Scan(&waiting); err != nil {
 			testInstance.Fatalf("poll lock waits: %v", err)
 		}
 		if waiting > 0 {

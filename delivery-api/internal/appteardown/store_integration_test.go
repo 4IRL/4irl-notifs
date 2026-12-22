@@ -227,3 +227,99 @@ func TestDeleteOwnedObjectsRejectsInvalidAppIDs(testInstance *testing.T) {
 		}
 	}
 }
+
+func TestDeleteOwnedObjectsCountsAnOwnerHitByBothLinkDeletionsOnce(testInstance *testing.T) {
+	ctx := context.Background()
+	pool := pgtest.IsolatedPool(ctx, testInstance)
+	store := NewPGStore(pool)
+
+	// One operator check links a destination owned by urls4irl and one shared with urls4irl: deleting the
+	// owned destination and unlinking the shared one both touch it.
+	owned := insertDestination(ctx, testInstance, pool, "urls4irl_hook", "urls4irl")
+	foreign := insertDestination(ctx, testInstance, pool, "chores4irl_hook", "chores4irl")
+	execSQL(ctx, testInstance, pool, `INSERT INTO destination_shared_apps VALUES ($1, 'urls4irl')`, foreign)
+	check := insertCheck(ctx, testInstance, pool, "urls4irl", "nightly", "")
+	execSQL(ctx, testInstance, pool, `INSERT INTO heartbeat_check_destinations VALUES ($1, $2)`, check, owned)
+	execSQL(ctx, testInstance, pool, `INSERT INTO heartbeat_check_destinations VALUES ($1, $2)`, check, foreign)
+
+	deleted, err := store.DeleteOwnedObjects(ctx, "urls4irl")
+	if err != nil {
+		testInstance.Fatalf("DeleteOwnedObjects: %v", err)
+	}
+	if deleted.Destinations != 1 || deleted.RemovedShares != 1 || deleted.OrphanedChecks != 1 {
+		testInstance.Fatalf("deleted = %+v, want 1 destination, 1 removed share and the check orphaned once", deleted)
+	}
+	if got := count(ctx, testInstance, pool,
+		`SELECT count(*) FROM heartbeat_check_destinations WHERE check_id = $1`, check); got != 0 {
+		testInstance.Fatalf("check links left = %d, want 0", got)
+	}
+}
+
+func TestDeleteOwnedObjectsUnlinksAGranteeCheckFromAGrantedDestination(testInstance *testing.T) {
+	ctx := context.Background()
+	pool := pgtest.IsolatedPool(ctx, testInstance)
+	store := NewPGStore(pool)
+
+	// An operator check with app_id = urls4irl whose only destination is chores4irl's, shared with
+	// urls4irl: the grantee's teardown drops the grant and the check's link, and counts the check.
+	foreign := insertDestination(ctx, testInstance, pool, "chores4irl_hook", "chores4irl")
+	execSQL(ctx, testInstance, pool, `INSERT INTO destination_shared_apps VALUES ($1, 'urls4irl')`, foreign)
+	granteeCheck := insertCheck(ctx, testInstance, pool, "urls4irl", "nightly", "")
+	execSQL(ctx, testInstance, pool, `INSERT INTO heartbeat_check_destinations VALUES ($1, $2)`, granteeCheck, foreign)
+	ownerCheck := insertCheck(ctx, testInstance, pool, "chores4irl", "nightly", "chores4irl")
+	execSQL(ctx, testInstance, pool, `INSERT INTO heartbeat_check_destinations VALUES ($1, $2)`, ownerCheck, foreign)
+
+	deleted, err := store.DeleteOwnedObjects(ctx, "urls4irl")
+	if err != nil {
+		testInstance.Fatalf("DeleteOwnedObjects: %v", err)
+	}
+	if want := (Deleted{RemovedShares: 1, OrphanedChecks: 1}); deleted != want {
+		testInstance.Fatalf("deleted = %+v, want %+v", deleted, want)
+	}
+	if got := count(ctx, testInstance, pool,
+		`SELECT count(*) FROM heartbeat_check_destinations WHERE check_id = $1`, ownerCheck); got != 1 {
+		testInstance.Fatalf("owner check links = %d, want 1 (untouched)", got)
+	}
+}
+
+func TestDeleteOwnedObjectsCountsAnotherAppsCheckLeftWithNoDestination(testInstance *testing.T) {
+	ctx := context.Background()
+	pool := pgtest.IsolatedPool(ctx, testInstance)
+	store := NewPGStore(pool)
+
+	owned := insertDestination(ctx, testInstance, pool, "urls4irl_hook", "urls4irl")
+	otherCheck := insertCheck(ctx, testInstance, pool, "chores4irl", "nightly", "chores4irl")
+	execSQL(ctx, testInstance, pool, `INSERT INTO heartbeat_check_destinations VALUES ($1, $2)`, otherCheck, owned)
+
+	deleted, err := store.DeleteOwnedObjects(ctx, "urls4irl")
+	if err != nil {
+		testInstance.Fatalf("DeleteOwnedObjects: %v", err)
+	}
+	if deleted.Destinations != 1 || deleted.OrphanedChecks != 1 {
+		testInstance.Fatalf("deleted = %+v, want 1 destination and 1 orphaned check", deleted)
+	}
+}
+
+func TestDeleteOwnedObjectsRemovedSharesEqualsTheGranteeRows(testInstance *testing.T) {
+	ctx := context.Background()
+	pool := pgtest.IsolatedPool(ctx, testInstance)
+	store := NewPGStore(pool)
+
+	first := insertDestination(ctx, testInstance, pool, "chores4irl_one", "chores4irl")
+	second := insertDestination(ctx, testInstance, pool, "chores4irl_two", "chores4irl")
+	for _, destination := range []int64{first, second} {
+		execSQL(ctx, testInstance, pool, `INSERT INTO destination_shared_apps VALUES ($1, 'urls4irl')`, destination)
+		execSQL(ctx, testInstance, pool, `INSERT INTO destination_shared_apps VALUES ($1, 'other_app')`, destination)
+	}
+
+	deleted, err := store.DeleteOwnedObjects(ctx, "urls4irl")
+	if err != nil {
+		testInstance.Fatalf("DeleteOwnedObjects: %v", err)
+	}
+	if deleted.RemovedShares != 2 {
+		testInstance.Fatalf("RemovedShares = %d, want 2", deleted.RemovedShares)
+	}
+	if got := count(ctx, testInstance, pool, `SELECT count(*) FROM destination_shared_apps`); got != 2 {
+		testInstance.Fatalf("remaining grants = %d, want the other app's 2", got)
+	}
+}

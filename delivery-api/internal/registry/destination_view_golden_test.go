@@ -15,7 +15,7 @@ const goldenDiscordFingerprint = `"052467e1"`
 // fingerprint is the JSON literal of the fingerprint key; shared_with is always null on a single-row view.
 func adminGolden(appGolden string, waitingCount int, oldestWaitingAt, fingerprint string) string {
 	suffix := `,"waiting_count":` + string(rune('0'+waitingCount)) + `,"oldest_waiting_at":` + oldestWaitingAt +
-		`,"fingerprint":` + fingerprint + `,"shared_with":null}`
+		`,"fingerprint":` + fingerprint + `,"shared_with":null,"shared_apps":[]}`
 	return strings.TrimSuffix(appGolden, "}") + suffix
 }
 
@@ -135,6 +135,7 @@ func TestAppDestinationViewCarriesNoWaitingKeys(testInstance *testing.T) {
 	fixture.createDiscord(testInstance, "owned_hook")
 	row := fixture.store.destinations["owned_hook"]
 	row.OwnerKind, row.OwnerAppID = OwnerApp, strPtr("billing")
+	row.SharedApps = []string{"grantee_app"}
 	fixture.store.destinations["owned_hook"] = row
 	oldest := time.Date(2026, 11, 20, 1, 2, 3, 0, time.UTC)
 	fixture.store.parked = map[int64]ParkedSummary{row.ID: {WaitingCount: 2, OldestWaitingAt: &oldest}}
@@ -153,7 +154,8 @@ func TestAppDestinationViewCarriesNoWaitingKeys(testInstance *testing.T) {
 			testInstance.Fatalf("marshal %s: %v", label, marshalErr)
 		}
 		if strings.Contains(string(encoded), "waiting_count") || strings.Contains(string(encoded), "oldest_waiting_at") ||
-			strings.Contains(string(encoded), "fingerprint") || strings.Contains(string(encoded), "shared_with") {
+			strings.Contains(string(encoded), "fingerprint") || strings.Contains(string(encoded), "shared_with") ||
+			strings.Contains(string(encoded), "shared_apps") || strings.Contains(string(encoded), "grantee_app") {
 			testInstance.Errorf("app %s JSON carries an operator-only key: %s", label, encoded)
 		}
 	}
@@ -176,7 +178,7 @@ func TestAdminDestinationViewShowsParkedSummary(testInstance *testing.T) {
 	if marshalErr != nil {
 		testInstance.Fatalf("marshal: %v", marshalErr)
 	}
-	if !strings.HasSuffix(string(encoded), `,"waiting_count":2,"oldest_waiting_at":"2026-11-20T01:02:03Z","fingerprint":`+goldenDiscordFingerprint+`,"shared_with":null}`) {
+	if !strings.HasSuffix(string(encoded), `,"waiting_count":2,"oldest_waiting_at":"2026-11-20T01:02:03Z","fingerprint":`+goldenDiscordFingerprint+`,"shared_with":null,"shared_apps":[]}`) {
 		testInstance.Errorf("waiting view JSON = %s", encoded)
 	}
 	idle, idleErr := fixture.service.GetDestination(ctx, "idle_hook")
@@ -187,7 +189,7 @@ func TestAdminDestinationViewShowsParkedSummary(testInstance *testing.T) {
 	if idleMarshalErr != nil {
 		testInstance.Fatalf("marshal idle: %v", idleMarshalErr)
 	}
-	if !strings.HasSuffix(string(idleEncoded), `,"waiting_count":0,"oldest_waiting_at":null,"fingerprint":`+goldenDiscordFingerprint+`,"shared_with":null}`) {
+	if !strings.HasSuffix(string(idleEncoded), `,"waiting_count":0,"oldest_waiting_at":null,"fingerprint":`+goldenDiscordFingerprint+`,"shared_with":null,"shared_apps":[]}`) {
 		testInstance.Errorf("idle view JSON = %s", idleEncoded)
 	}
 }

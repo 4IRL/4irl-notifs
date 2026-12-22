@@ -62,13 +62,25 @@ func MatchRoutes(routes []StoredRoute, appID, channel string) []DestinationMatch
 // inconsistent row), an app owner with no owner id, and an empty appID
 // against an app-owned destination are all unusable. appID is compared
 // literally, so a route's wildcard pattern ("*", "prefix*") never matches an
-// app-owned destination.
-func DestinationUsableBy(ownerKind string, ownerAppID *string, appID string) bool {
+// app-owned destination. An app-owned destination is also usable by every app
+// literally named in sharedApps (the operator's "also usable by" list); an
+// empty appID or one containing "*" never matches a share, and a share list on
+// an operator-owned or unknown-owner row grants nothing.
+func DestinationUsableBy(ownerKind string, ownerAppID *string, sharedApps []string, appID string) bool {
 	switch ownerKind {
 	case OwnerOperator:
 		return ownerAppID == nil
 	case OwnerApp:
-		return ownerAppID != nil && *ownerAppID != "" && *ownerAppID == appID
+		if ownerAppID == nil || *ownerAppID == "" {
+			return false
+		}
+		if *ownerAppID == appID {
+			return true
+		}
+		if appID == "" || strings.Contains(appID, wildcardPattern) {
+			return false
+		}
+		return slices.Contains(sharedApps, appID)
 	default:
 		return false
 	}
@@ -77,5 +89,5 @@ func DestinationUsableBy(ownerKind string, ownerAppID *string, appID string) boo
 // UsableBy reports whether the destination may carry traffic for appID; see
 // DestinationUsableBy.
 func (destination StoredDestination) UsableBy(appID string) bool {
-	return DestinationUsableBy(destination.OwnerKind, destination.OwnerAppID, appID)
+	return DestinationUsableBy(destination.OwnerKind, destination.OwnerAppID, destination.SharedApps, appID)
 }

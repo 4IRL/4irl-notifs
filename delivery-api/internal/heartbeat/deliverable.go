@@ -13,7 +13,9 @@ import "sort"
 // check, so a destination message.Submit would reject as
 // registry.ErrUnknownDestination still counts as deliverable and the readyz
 // count can rarely undercount (creation validates ownership, so this is an
-// edge case).
+// edge case). A destination shared with the check's app is linkable only while
+// the share exists, and unsharing is refused while a check links it, so a
+// linked shared destination stays deliverable by the same rule.
 func Deliverable(destination DestinationRef, supportedTypes map[string]bool) bool {
 	return destination.Enabled && supportedTypes[destination.Type]
 }

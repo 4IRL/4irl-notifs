@@ -217,7 +217,7 @@ func sampleDestinationView() registry.AdminDestinationView {
 		OwnerKind:     registry.OwnerOperator,
 		CreatedAt:     adminTimestamp,
 		UpdatedAt:     adminTimestamp,
-	}, Fingerprint: &sampleFingerprint}
+	}, Fingerprint: &sampleFingerprint, SharedApps: []string{}}
 }
 
 const sampleDestinationJSON = `{"id":7,"name":"ops_ntfy","type":"ntfy","state":"active","pending":false,` +
@@ -225,7 +225,7 @@ const sampleDestinationJSON = `{"id":7,"name":"ops_ntfy","type":"ntfy","state":"
 	`"last_changed_by":"operator","last_changed_at":"` + adminTimestampJSON + `",` +
 	`"config":{"topic":"ops"},"secrets":{"token":"****abcd"},"owner_kind":"operator","owner_app_id":null,` +
 	`"manifest_declared":false,"manifest_form":null,"created_at":"` + adminTimestampJSON + `","updated_at":"` + adminTimestampJSON + `",` +
-	`"waiting_count":0,"oldest_waiting_at":null,"fingerprint":"ab12cd34","shared_with":null}`
+	`"waiting_count":0,"oldest_waiting_at":null,"fingerprint":"ab12cd34","shared_with":null,"shared_apps":[]}`
 
 func sampleRouteView() registry.RouteView {
 	return registry.RouteView{
