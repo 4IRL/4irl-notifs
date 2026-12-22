@@ -132,7 +132,11 @@ function assertSplitCalls(workflow) {
     /make delivery-integration-test-stack-run\b/,
     'the stack job runs the stack target',
   );
-  assert.match(text, /make delivery-integration-test-db\b/, 'the database job runs the db target');
+  assert.match(
+    text,
+    /make delivery-integration-test-db(?=\s|$)/,
+    'the database job runs the db target (not the -list target)',
+  );
   // The provisioning-api step legitimately runs every package of its own module; only delivery-api is split.
   const bareAll = /go test\b[^\n]*-tags integration[^\n]*\.\/\.\.\./;
   for (const job of ['IntegrationDB', 'Integration']) {
@@ -152,7 +156,7 @@ function assertPipefail(workflow) {
   const lines = runLines(steps[stepIndex(steps, TEST_STEP)]);
   const pipefail = lines.indexOf('set -o pipefail');
   const make = lines.findIndex((line) =>
-    /^make delivery-integration-test-db\b.*\| tee /.test(line),
+    /^make delivery-integration-test-db(?=\s).*\| tee /.test(line),
   );
   assert.ok(pipefail !== -1, 'the test step sets pipefail');
   assert.ok(make !== -1, 'the test step pipes make delivery-integration-test-db into tee');
@@ -538,6 +542,25 @@ describe('CI wiring of the delivery-api integration split', () => {
         WORKFLOW,
         'run: make delivery-integration-test-stack-run',
         'run: go test -p 1 -tags integration ./...',
+      ),
+    );
+  });
+
+  it('control: a -list occurrence does not satisfy the db-target patterns', () => {
+    assertFails(
+      assertSplitCalls,
+      mutate(
+        WORKFLOW,
+        'make delivery-integration-test-db',
+        'make delivery-integration-test-db-list',
+      ),
+    );
+    assertFails(
+      assertPipefail,
+      mutate(
+        WORKFLOW,
+        'make delivery-integration-test-db DELIVERY_DB_TEST_PARALLEL=4 2>&1',
+        'make delivery-integration-test-db-list DELIVERY_DB_TEST_PARALLEL=4 2>&1',
       ),
     );
   });

@@ -8,12 +8,14 @@ import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { assertGoAvailable, detectGo, goCaseOptions } from './go-availability.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const MAKEFILE = readFileSync(path.join(ROOT, 'Makefile'), 'utf8');
 const TARGET = 'delivery-integration-test-db';
 
-const hasGo = spawnSync('go', ['version'], { encoding: 'utf8' }).status === 0;
+const hasGo = detectGo();
+const goOptions = goCaseOptions({ hasGo, ci: process.env.CI });
 
 function makeTarget({ dsn, vars = [] }) {
   const env = { ...process.env };
@@ -23,28 +25,28 @@ function makeTarget({ dsn, vars = [] }) {
 }
 
 describe('make delivery-integration-test-db guards', () => {
+  it('has Go available when CI is set (a missing toolchain fails instead of skipping)', () => {
+    assertGoAvailable({ hasGo, ci: process.env.CI });
+  });
+
   it('fails (make exit 2) naming the DSN when NOTIFS_DELIVERY_TEST_DSN is unset', () => {
     const result = makeTarget({});
     assert.equal(result.status, 2, 'make reports a failed recipe as exit 2');
     assert.match(result.stderr, /NOTIFS_DELIVERY_TEST_DSN is required/);
   });
 
-  it(
-    'exits non-zero naming the package when a stack package does not resolve',
-    { skip: !hasGo },
-    () => {
-      const result = makeTarget({
-        dsn: 'postgres://unused@127.0.0.1:1/none?sslmode=disable',
-        vars: ['DELIVERY_STACK_INTEGRATION_PKGS=./internal/does-not-exist'],
-      });
-      assert.notEqual(result.status, 0);
-      assert.match(result.stderr, /stack package \.\/internal\/does-not-exist does not resolve/);
-    },
-  );
+  it('exits non-zero naming the package when a stack package does not resolve', goOptions, () => {
+    const result = makeTarget({
+      dsn: 'postgres://unused@127.0.0.1:1/none?sslmode=disable',
+      vars: ['DELIVERY_STACK_INTEGRATION_PKGS=./internal/does-not-exist'],
+    });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /stack package \.\/internal\/does-not-exist does not resolve/);
+  });
 
   it(
     'the stack packages are a strict, resolvable subset of the integration packages',
-    { skip: !hasGo },
+    goOptions,
     () => {
       const declared = /^DELIVERY_STACK_INTEGRATION_PKGS := (.+)$/m.exec(MAKEFILE);
       assert.ok(declared, 'the Makefile defines DELIVERY_STACK_INTEGRATION_PKGS');
