@@ -414,31 +414,51 @@ func TestDeleteAppDestinationHealthMatrix(testInstance *testing.T) {
 	}
 }
 
+// secretCreateInputs returns one app create input per destination type, each carrying that type's secrets.
+func secretCreateInputs() map[string]DestinationInput {
+	return map[string]DestinationInput{
+		TypeWebhook: webhookInput("app_a_health"),
+		TypeDiscord: {
+			Name: "app_a_health", Type: TypeDiscord,
+			Secrets: map[string]string{"webhook_url": testDiscordURL},
+		},
+		TypeNtfy: {
+			Name: "app_a_health", Type: TypeNtfy, Config: map[string]string{"topic": "app_a-alerts"},
+			Secrets: map[string]string{"access_token": testNtfyToken},
+		},
+	}
+}
+
 func TestCreateAppDestinationRefusesHealthWithSecrets(testInstance *testing.T) {
-	for _, kind := range []string{KindHealth, ""} {
-		fixture, checker := newAppFixture(testInstance)
-		input := webhookInput("app_a_health")
-		input.Kind = kind
-		_, err := fixture.service.CreateAppDestination(context.Background(), appA, input)
-		if !errors.Is(err, ErrHealthSecretOperatorOnly) {
-			testInstance.Fatalf("kind %q: err = %v, want ErrHealthSecretOperatorOnly", kind, err)
-		}
-		if len(fixture.store.destinations) != 0 {
-			testInstance.Fatalf("kind %q: a refused create stored a row", kind)
-		}
-		if len(checker.calls) != 0 {
-			testInstance.Fatalf("kind %q: a refused create ran the URL check: %+v", kind, checker.calls)
+	for destinationType, baseInput := range secretCreateInputs() {
+		for _, kind := range []string{KindHealth, ""} {
+			fixture, checker := newAppFixture(testInstance)
+			input := baseInput
+			input.Kind = kind
+			_, err := fixture.service.CreateAppDestination(context.Background(), appA, input)
+			if !errors.Is(err, ErrHealthSecretOperatorOnly) {
+				testInstance.Fatalf("%s kind %q: err = %v, want ErrHealthSecretOperatorOnly", destinationType, kind, err)
+			}
+			if len(fixture.store.destinations) != 0 {
+				testInstance.Fatalf("%s kind %q: a refused create stored a row", destinationType, kind)
+			}
+			if len(checker.calls) != 0 {
+				testInstance.Fatalf("%s kind %q: a refused create ran the URL check: %+v", destinationType, kind, checker.calls)
+			}
 		}
 	}
 }
 
 func TestCreateAppDestinationBusinessWithSecretsIsFilledByApp(testInstance *testing.T) {
-	fixture, _ := newAppFixture(testInstance)
-	input := webhookInput("app_a_biz")
-	input.Kind = KindBusiness
-	view, err := fixture.service.CreateAppDestination(context.Background(), appA, input)
-	if err != nil || view.FilledBy == nil || *view.FilledBy != ActorApp {
-		testInstance.Fatalf("business create with secrets: %+v %v", view, err)
+	for destinationType, baseInput := range secretCreateInputs() {
+		fixture, _ := newAppFixture(testInstance)
+		input := baseInput
+		input.Name = "app_a_biz"
+		input.Kind = KindBusiness
+		view, err := fixture.service.CreateAppDestination(context.Background(), appA, input)
+		if err != nil || view.FilledBy == nil || *view.FilledBy != ActorApp {
+			testInstance.Fatalf("%s business create with secrets: %+v %v", destinationType, view, err)
+		}
 	}
 }
 
