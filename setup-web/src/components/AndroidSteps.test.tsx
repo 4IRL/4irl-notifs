@@ -388,6 +388,24 @@ describe('AndroidSteps shared content', () => {
     const steps = screen.getAllByRole('listitem');
     const shot = within(steps[0]).getByRole('img', { name: screenshots.androidAddUser.alt });
     expect(shot).toHaveAttribute('src', screenshots.androidAddUser.src);
-    expect(screen.getAllByRole('img')).toHaveLength(1);
+    expect(screen.getAllByRole('img')).toHaveLength(2);
   });
+
+  it.each([true, false])(
+    'renders the Subscribe to topic screenshot in step 2 (oneTap=%s)',
+    (oneTap) => {
+      renderSteps({ oneTap });
+
+      const steps = screen.getAllByRole('listitem');
+      const shot = within(steps[1]).getByRole('img', { name: screenshots.androidSubscribe.alt });
+      expect(shot).toHaveAttribute('src', screenshots.androidSubscribe.src);
+      expect(shot).toHaveAttribute('width', String(screenshots.androidSubscribe.width));
+      expect(shot).toHaveAttribute('height', String(screenshots.androidSubscribe.height));
+      // It closes the step, after the topic fields and the fallback note.
+      expect(steps[1].lastElementChild).toBe(shot);
+      expect(
+        within(steps[0]).queryByRole('img', { name: screenshots.androidSubscribe.alt }),
+      ).toBeNull();
+    },
+  );
 });

@@ -4,9 +4,10 @@
 // size (<= 200 KB) and real PNG dimensions against the width/height recorded here,
 // so the <img> reserves layout space (no shift when the image loads).
 //
-// All five images are real phone captures (four iPhone, one Android) with the
-// status bar (and, on Android, the on-screen keyboard) cropped off, metadata
-// stripped and resized to 720px wide.
+// All six images are real captures (four iPhone, two Android) with the status
+// bar (and, on Android, the on-screen keyboard) cropped off, metadata stripped
+// and resized to 720px wide. `androidSubscribe` comes from an Android 15
+// emulator rather than a phone, with a placeholder topic.
 
 export interface ScreenshotAsset {
   src: string;
@@ -16,7 +17,12 @@ export interface ScreenshotAsset {
 }
 
 export type ScreenshotKey =
-  'iosDefaultServer' | 'iosAddUser' | 'iosSubscribeButton' | 'iosSubscribeTopic' | 'androidAddUser';
+  | 'iosDefaultServer'
+  | 'iosAddUser'
+  | 'iosSubscribeButton'
+  | 'iosSubscribeTopic'
+  | 'androidAddUser'
+  | 'androidSubscribe';
 
 export const screenshots: Record<ScreenshotKey, ScreenshotAsset> = {
   iosDefaultServer: {
@@ -48,5 +54,11 @@ export const screenshots: Record<ScreenshotKey, ScreenshotAsset> = {
     alt: 'ntfy Add user screen on Android with the Service URL, Username and Password fields',
     width: 720,
     height: 648,
+  },
+  androidSubscribe: {
+    src: '/screenshots/android-subscribe.png',
+    alt: 'ntfy Subscribe to topic screen on Android with the Topic name field and the Use another server box ticked, showing the server address field',
+    width: 720,
+    height: 660,
   },
 };

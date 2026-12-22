@@ -87,6 +87,7 @@ export function AndroidSteps({
             oneTap
             intro={strings.androidOneTapChannelsIntro}
           />
+          <Screenshot name="androidSubscribe" />
         </Step>
       ) : (
         <Step number={2} title={strings.androidCopyTitle}>
@@ -106,6 +107,7 @@ export function AndroidSteps({
             intro={strings.androidChannelsIntro}
           />
           <p className="setup-page__fallback">{strings.androidCopyOnPhoneNote}</p>
+          <Screenshot name="androidSubscribe" />
         </Step>
       )}
       <Step number={3} title={strings.testItTitle}>

@@ -823,9 +823,11 @@ for return links. The URL contract is in
   requests. Its screenshots are first-party, same-origin assets.
 - **Screenshots go stale.** `setup-web/public/screenshots/` holds real captures of the ntfy iOS and
   Android apps, taken by hand: on iPhone the default server, add user, the topic list with the **+**
-  button and the Add subscription sheet; on Android the add user screen. When ntfy changes its UI they drift from reality; re-capture them (the
-  manifest test in `setup-web/src/screenshots.test.ts` checks the files and their dimensions, not that
-  they still match the app).
+  button and the Add subscription sheet; on Android the add user screen and the Subscribe to topic
+  screen (`android-subscribe.png`, captured on an Android 15 emulator with a placeholder topic).
+  When ntfy changes its UI they drift from reality; re-capture them (the manifest test in
+  `setup-web/src/screenshots.test.ts` checks the files and their dimensions, not that they still
+  match the app).
 - **Deploy:** `prod-build-and-deploy.yml` fans out `deploy-setup-page` (`setup-pages-deploy.yml`,
   `wrangler pages deploy` to `notifs-setup`, production branch `main`) next to the admin UI deploy.
   The Pages project and the custom domain `notifs-setup.4irl.app` are **dashboard-managed operator

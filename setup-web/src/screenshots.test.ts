@@ -36,6 +36,7 @@ describe('screenshot manifest', () => {
   it('has exactly the expected keys', () => {
     expect(Object.keys(screenshots).sort()).toEqual([
       'androidAddUser',
+      'androidSubscribe',
       'iosAddUser',
       'iosDefaultServer',
       'iosSubscribeButton',
