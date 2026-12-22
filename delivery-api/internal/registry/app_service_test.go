@@ -52,7 +52,7 @@ func newAppFixture(testInstance *testing.T) (serviceFixture, *stubURLChecker) {
 
 func webhookInput(name string) DestinationInput {
 	return DestinationInput{
-		Name: name, Type: TypeWebhook,
+		Name: name, Type: TypeWebhook, Kind: KindBusiness,
 		Secrets: map[string]string{"url": testWebhookURL, "signing_secret": testSigningSecret},
 	}
 }
@@ -96,7 +96,7 @@ func requireValidationError(testInstance *testing.T, label string, err error, wa
 func TestCreateAppDestinationIsOwnedByTheCallingAppAndNeverTheOperator(testInstance *testing.T) {
 	inputs := []DestinationInput{
 		webhookInput("app_a_hook"),
-		{Name: "app_a_chat", Type: TypeDiscord, Secrets: map[string]string{"webhook_url": testDiscordURL}},
+		{Name: "app_a_chat", Type: TypeDiscord, Kind: KindBusiness, Secrets: map[string]string{"webhook_url": testDiscordURL}},
 		{Name: "app_a_push", Type: TypeNtfy, Config: map[string]string{"topic": "app_a-alerts"}},
 	}
 	for _, input := range inputs {
@@ -250,7 +250,7 @@ func TestCreateAppDestinationRunsTheURLCheckAfterValidationAndBeforeTheInsert(te
 
 	discordFixture, discordChecker := newAppFixture(testInstance)
 	_, err := discordFixture.service.CreateAppDestination(context.Background(), appA, DestinationInput{
-		Name: "app_a_chat", Type: TypeDiscord, Secrets: map[string]string{"webhook_url": testDiscordURL},
+		Name: "app_a_chat", Type: TypeDiscord, Kind: KindBusiness, Secrets: map[string]string{"webhook_url": testDiscordURL},
 	})
 	if err != nil {
 		testInstance.Fatalf("create discord: %v", err)
@@ -292,7 +292,7 @@ func TestCreateAppDestinationValidatesFieldsBeforeTheURLCheck(testInstance *test
 	// A discord URL on a host outside the discord allow-list is refused by ValidateDestinationFields,
 	// which must run before any DNS lookup.
 	_, err := fixture.service.CreateAppDestination(context.Background(), appA, DestinationInput{
-		Name: "app_a_chat", Type: TypeDiscord,
+		Name: "app_a_chat", Type: TypeDiscord, Kind: KindBusiness,
 		Secrets: map[string]string{"webhook_url": "https://internal.example.com/api/webhooks/1/abc"},
 	})
 
@@ -514,7 +514,7 @@ func TestUpdateAppDestinationDiscordURLChecksTheWebhookURLKey(testInstance *test
 	fixture, checker := newAppFixture(testInstance)
 	ctx := context.Background()
 	if _, err := fixture.service.CreateAppDestination(ctx, appA, DestinationInput{
-		Name: "app_a_chat", Type: TypeDiscord, Secrets: map[string]string{"webhook_url": testDiscordURL},
+		Name: "app_a_chat", Type: TypeDiscord, Kind: KindBusiness, Secrets: map[string]string{"webhook_url": testDiscordURL},
 	}); err != nil {
 		testInstance.Fatalf("create discord: %v", err)
 	}

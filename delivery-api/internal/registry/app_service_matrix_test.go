@@ -37,14 +37,19 @@ type matrixRow struct {
 func seedMatrixRow(testInstance *testing.T, fixture serviceFixture, checker *stubURLChecker, state matrixRow) {
 	testInstance.Helper()
 	input := webhookInput("app_a_hook")
+	// A health row with secrets cannot come from the app create path, so it is created as business and the
+	// stored kind is set directly below; a pending health row is a valid app create.
 	input.Kind = state.kind
 	if state.pending {
 		input.Secrets = nil
+	} else {
+		input.Kind = KindBusiness
 	}
 	if _, err := fixture.service.CreateAppDestination(context.Background(), appA, input); err != nil {
 		testInstance.Fatalf("seed: %v", err)
 	}
 	row := fixture.store.destinations["app_a_hook"]
+	row.Kind = state.kind
 	row.FilledBy = state.filledBy
 	row.Enabled = state.enabled
 	row.DisabledBy = state.disabledBy

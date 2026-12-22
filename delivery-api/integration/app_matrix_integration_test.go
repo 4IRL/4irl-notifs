@@ -125,9 +125,12 @@ func TestAppIsRefusedHealthSecretWritesItDidNotFill(testInstance *testing.T) {
 
 	// An operator-filled health row: the app can neither replace its URL nor rotate its secret.
 	filledName := rig.appA + "_hfill"
-	rig.createKind(rig.appA, filledName, registry.KindHealth, webhookBody(filledName, publicWebhookURL)["secrets"])
+	rig.createKind(rig.appA, filledName, registry.KindHealth, nil)
 	status, body = adminRequest(testInstance, http.MethodPatch, "/destinations/"+filledName,
-		map[string]any{"secrets": map[string]string{"url": "https://8.8.8.8/operator/FILLED"}})
+		map[string]any{"secrets": map[string]string{
+			"url":            "https://8.8.8.8/operator/FILLED",
+			"signing_secret": webhookBody(filledName, "")["secrets"].(map[string]string)["signing_secret"],
+		}})
 	requireStatus(testInstance, "operator fills", status, http.StatusOK, body)
 	filledBefore := adminRow(testInstance, filledName)
 	status, body = rig.as(rig.appA, http.MethodPatch, "/"+filledName, map[string]any{"secrets": secrets})
@@ -159,10 +162,13 @@ func TestAppCannotDeleteAFilledHealthRowButCanDeleteAPendingOne(testInstance *te
 	testInstance.Parallel()
 	rig := newAppDestinationsRig(testInstance)
 	filledName := rig.appA + "_hdel"
-	rig.createKind(rig.appA, filledName, registry.KindHealth, webhookBody(filledName, publicWebhookURL)["secrets"])
+	rig.createKind(rig.appA, filledName, registry.KindHealth, nil)
+	status, body := adminRequest(testInstance, http.MethodPatch, "/destinations/"+filledName,
+		map[string]any{"secrets": webhookBody(filledName, publicWebhookURL)["secrets"]})
+	requireStatus(testInstance, "operator fills health", status, http.StatusOK, body)
 	before := adminRow(testInstance, filledName)
 
-	status, body := rig.as(rig.appA, http.MethodDelete, "/"+filledName, nil)
+	status, body = rig.as(rig.appA, http.MethodDelete, "/"+filledName, nil)
 	requireCoded403(testInstance, "app deletes filled health", status, body,
 		"health_delete_operator_only", matrixMsgHealthDeleteOperator)
 	requireRowUnchanged(testInstance, filledName, before)

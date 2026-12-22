@@ -63,7 +63,7 @@ func (rig appDestinationsRig) as(app, method, subpath string, body any) (int, []
 
 func webhookBody(name, url string) map[string]any {
 	return map[string]any{
-		"name": name, "type": registry.TypeWebhook,
+		"name": name, "type": registry.TypeWebhook, "kind": registry.KindBusiness,
 		"secrets": map[string]string{
 			"url":            url,
 			"signing_secret": ("sign" + strings.Repeat("y", signingSecretLength))[:signingSecretLength],
@@ -406,7 +406,7 @@ func TestAppDestinationURLsAreCheckedOnCreatePatchAndRotate(testInstance *testin
 
 	// A refused discord URL: the host allow-list answers before any lookup.
 	status, body = rig.as(rig.appA, http.MethodPost, "", map[string]any{
-		"name": rig.appA + "_chat", "type": registry.TypeDiscord,
+		"name": rig.appA + "_chat", "type": registry.TypeDiscord, "kind": registry.KindBusiness,
 		"secrets": map[string]string{"webhook_url": "https://10.0.0.5/api/webhooks/1/abc"},
 	})
 	rig.requireRefused("create discord with a private host", status, body, http.StatusBadRequest, "invalid secrets.webhook_url")

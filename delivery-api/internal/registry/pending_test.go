@@ -135,7 +135,7 @@ func TestCreateWithEnabledFalseRecordsTheCreatingActorAsDisabler(testInstance *t
 		Name: "op_off", Type: TypeWebhook, Enabled: &disabled,
 	})
 	appView, appErr := fixture.service.CreateAppDestination(context.Background(), appA, DestinationInput{
-		Name: "app_a_off", Type: TypeWebhook, Enabled: &disabled, Secrets: map[string]string{
+		Name: "app_a_off", Type: TypeWebhook, Kind: KindBusiness, Enabled: &disabled, Secrets: map[string]string{
 			"url": testWebhookURL, "signing_secret": testSigningSecret,
 		},
 	})
