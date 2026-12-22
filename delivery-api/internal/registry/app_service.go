@@ -182,6 +182,7 @@ func (service *Service) UpdateAppDestination(
 // DeleteAppDestination removes the named destination when app appID owns it, in one statement that carries
 // the owner. It returns ErrDestinationNotFound when the destination is absent or owned by anyone else, and
 // ErrDestinationInUse when a route or heartbeat check still references it or a delivery is parked on it.
+// It returns ErrHealthDeleteOperatorOnly for a filled row that is not a business row (health, empty or unknown kind).
 func (service *Service) DeleteAppDestination(ctx context.Context, appID, name string) error {
 	if err := validateOwnerAppID(appID); err != nil {
 		return err
@@ -190,7 +191,8 @@ func (service *Service) DeleteAppDestination(ctx context.Context, appID, name st
 		if !ownedByApp(locked, appID) {
 			return ErrDestinationNotFound
 		}
-		if locked.Kind == KindHealth && !locked.Pending() {
+		// Fail closed: only a business row, or a pending row of any kind, is deletable with the app key.
+		if locked.Kind != KindBusiness && !locked.Pending() {
 			return ErrHealthDeleteOperatorOnly
 		}
 		return nil

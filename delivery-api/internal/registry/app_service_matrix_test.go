@@ -395,6 +395,8 @@ func TestDeleteAppDestinationHealthMatrix(testInstance *testing.T) {
 		{"operator-filled health row", operatorFilledHealth(), ErrHealthDeleteOperatorOnly},
 		{"pending health row", matrixRow{kind: KindHealth, pending: true, enabled: true}, nil},
 		{"business row", matrixRow{kind: KindBusiness, filledBy: strPtr(ActorApp), enabled: true}, nil},
+		{"filled row with empty kind", matrixRow{kind: "", filledBy: strPtr(ActorApp), enabled: true}, ErrHealthDeleteOperatorOnly},
+		{"filled row with unknown kind", matrixRow{kind: "other", filledBy: strPtr(ActorApp), enabled: true}, ErrHealthDeleteOperatorOnly},
 	}
 	for _, testCase := range cases {
 		testInstance.Run(testCase.name, func(testInstance *testing.T) {
