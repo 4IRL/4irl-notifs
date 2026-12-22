@@ -278,6 +278,7 @@ function assertStackRecipe(makefile) {
     'the stack recipe passes -parallel',
   );
   assert.match(recipe, /\| tee "\$\(DELIVERY_STACK_TEST_LOG\)"$/, 'the stack recipe tees the log');
+  assert.match(recipe, / 2>&1 \| tee /, 'the stack recipe merges stderr into the teed log');
   assert.ok(
     recipe.indexOf('set -o pipefail') < recipe.indexOf('go test'),
     'pipefail comes before go test',
@@ -289,6 +290,53 @@ function assertProdComposeKeepsNtfyLimiterDefaults(prodCompose) {
     !prodCompose.includes('NTFY_VISITOR_REQUEST_LIMIT'),
     'docker-compose.prod.yml keeps ntfy request limiter defaults',
   );
+}
+
+const NTFY_LIMITER_LINES = [
+  /^\s*NTFY_VISITOR_REQUEST_LIMIT_BURST: "\d+"$/m,
+  /^\s*NTFY_VISITOR_REQUEST_LIMIT_REPLENISH: "[^"]+"$/m,
+];
+
+function assertLocalComposeRaisesNtfyLimiter(compose) {
+  for (const line of NTFY_LIMITER_LINES) {
+    assert.match(
+      compose,
+      line,
+      'docker-compose.yml raises the ntfy request limiter for parallel tests',
+    );
+  }
+}
+
+const SCHEDULED_CAP_TESTS = ['TestScheduledSubmitOverTheCapIs429'];
+
+function allowlistNames(text) {
+  return text
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line !== '' && !line.startsWith('#'));
+}
+
+function integrationFuncNames() {
+  const dir = path.join(ROOT, 'delivery-api', 'integration');
+  const names = new Set();
+  for (const file of readdirSync(dir).filter((entry) => entry.endsWith('_test.go'))) {
+    for (const match of readFileSync(path.join(dir, file), 'utf8').matchAll(/^func (\w+)\(/gm)) {
+      names.add(match[1]);
+    }
+  }
+  return names;
+}
+
+function assertStackAllowlistContents(allowlistText, funcNames) {
+  const names = allowlistNames(allowlistText);
+  assert.ok(names.length > 0, 'the stack allowlist lists tests');
+  for (const name of names) {
+    assert.ok(
+      !SCHEDULED_CAP_TESTS.includes(name),
+      `${name} must not be allowlisted (the env is set)`,
+    );
+    assert.ok(funcNames.has(name), `${name} is a func in delivery-api/integration`);
+  }
 }
 
 function assertDbJobOrdering(workflow) {
@@ -566,6 +614,56 @@ describe('CI wiring of the delivery-api integration split', () => {
       mutate(MAKEFILE, recipe, recipe.replace('-parallel $(DELIVERY_STACK_TEST_PARALLEL) ', '')),
     );
     assertFails(assertStackRecipe, mutate(MAKEFILE, recipe, recipe.replace('| tee', '>')));
+    assertFails(assertStackRecipe, mutate(MAKEFILE, recipe, recipe.replace(' 2>&1 |', ' |')));
+  });
+
+  it('the stack skip check comes after the stack run step', () => {
+    assertStackParallelAndSkipGuard(WORKFLOW, MAKEFILE);
+  });
+
+  it('control: moving the stack skip check before the stack run step fails', () => {
+    const skipBlock =
+      '      - name: Check no silent skips (stack)\n        env:\n          DELIVERY_STACK_TEST_LOG: /tmp/delivery-stack-integration.log\n        run: node scripts/check-no-silent-skips.mjs --log "$DELIVERY_STACK_TEST_LOG" --allowlist scripts/integration-stack-skip-allowlist.txt\n\n';
+    const stackHead = '      - name: Run delivery-api integration tests\n';
+    const moved = mutate(WORKFLOW, skipBlock, '').replace(stackHead, `${skipBlock}${stackHead}`);
+    assertFails(assertStackParallelAndSkipGuard, moved, MAKEFILE);
+  });
+
+  it('the local docker-compose.yml raises the ntfy request limiter', () => {
+    assertLocalComposeRaisesNtfyLimiter(COMPOSE);
+  });
+
+  it('control: removing either local ntfy limiter variable fails', () => {
+    assertFails(
+      assertLocalComposeRaisesNtfyLimiter,
+      mutate(COMPOSE, 'NTFY_VISITOR_REQUEST_LIMIT_BURST', 'NTFY_VISITOR_REQUEST_LIMIT_BURSTX'),
+    );
+    assertFails(
+      assertLocalComposeRaisesNtfyLimiter,
+      mutate(
+        COMPOSE,
+        'NTFY_VISITOR_REQUEST_LIMIT_REPLENISH',
+        'NTFY_VISITOR_REQUEST_LIMIT_REPLENISHX',
+      ),
+    );
+  });
+
+  it('the stack skip allowlist has no scheduled-cap test and only real test funcs', () => {
+    assertStackAllowlistContents(
+      readRepo('scripts/integration-stack-skip-allowlist.txt'),
+      integrationFuncNames(),
+    );
+  });
+
+  it('control: a scheduled-cap name or a nonexistent name in the allowlist fails', () => {
+    const allowlist = readRepo('scripts/integration-stack-skip-allowlist.txt');
+    const funcNames = integrationFuncNames();
+    assertFails(
+      assertStackAllowlistContents,
+      `${allowlist}\nTestScheduledSubmitOverTheCapIs429\n`,
+      funcNames,
+    );
+    assertFails(assertStackAllowlistContents, `${allowlist}\nTestNoSuchTestAnywhere\n`, funcNames);
   });
 
   it('docker-compose.prod.yml keeps ntfy limiter defaults', () => {

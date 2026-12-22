@@ -262,10 +262,10 @@ func getMessage(testInstance *testing.T, appID, messageID string) messageJSON {
 	return decoded.Message
 }
 
+// Serial: it finds its delivery in the global dead-deliveries list (GET /v1/admin/deliveries?state=dead&limit=200, no app
+// filter), which parallel tests would flood with their own dead rows.
 func TestMessagesBlockedAddressReplayAndRejections(testInstance *testing.T) {
 	waitForReady(testInstance)
-
-	testInstance.Parallel()
 
 	suffix := randomSuffix(testInstance)
 	appID := "itmsg_" + suffix

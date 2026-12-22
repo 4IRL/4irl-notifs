@@ -14,9 +14,9 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DELIVERY_API = path.join(ROOT, 'delivery-api');
 const INTEGRATION_DIR = path.join(DELIVERY_API, 'integration');
 
-// Explicit names, searched repo-wide over delivery-api/**/*_test.go. Each is a global-state or global-cap test (see the
-// plan's Research Findings) or, for the last two, a test that is concurrent or timing-sensitive on purpose against the
-// server's process-wide in-flight cap of 2 publisher mints.
+// Explicit names, searched repo-wide over delivery-api/**/*_test.go. The reasons are in the SERIAL RULE header of
+// delivery-api/integration/integration_test.go: global state, a global cap or list, the server's process-wide in-flight
+// cap of 2 publisher mints, or delivery-api's per-IP ntfy request limit.
 export const SERIAL_NAMES = [
   'TestMigrateIsIdempotent',
   'TestFailedMigrationIsReported',
@@ -31,6 +31,28 @@ export const SERIAL_NAMES = [
   'TestHeldMessagesReportsHeldCountsAndUnassignedChecks',
   'TestSameAppMintWhileLockHeldIsRefusedBusy',
   'TestSimultaneousRotatesLeaveAWorkingToken',
+  // Global scheduled list and global dead list (no app filter).
+  'TestAdminScheduledListAndCancel',
+  'TestMessagesBlockedAddressReplayAndRejections',
+  // Flag-off hold tests (also matched by the glob; named so a rename is caught).
+  'TestUnroutedSubmitIsRefusedWhenHoldOff',
+  'TestAnotherAppsDestinationIsRefusedWhenHoldOff',
+  // delivery-api's per-IP ntfy request limit.
+  'TestRecipientDeliveryOnExtraChannel',
+  'TestRecipientBothOnExtraChannel',
+  'TestRotatedPublisherStillDeliversToRecipients',
+  'TestBroadcastReachesOnlyTheAppsSubscribers',
+  'TestBroadcastCapIs10PerHour',
+  'TestBroadcastScheduledLifecycle',
+  'TestRecipientDeliveryThroughNtfy',
+];
+
+// The hold tests the glob must keep finding in delivery-api/integration (a mass rename would otherwise pass silently).
+export const MUST_FIND_GLOB = [
+  'TestHoldPerAppCapIs429',
+  'TestHoldTotalCapIs429',
+  'TestUnroutedSubmitIsRefusedWhenHoldOff',
+  'TestAnotherAppsDestinationIsRefusedWhenHoldOff',
 ];
 
 // Glob-matched names, only in delivery-api/integration/*_test.go (unrelated unit tests elsewhere share the pattern).
@@ -71,7 +93,10 @@ export function functionsOf(source) {
     const match = /^func (\w+)\(/.exec(lines[start]);
     if (!match) continue;
     let end = start;
-    while (end < lines.length && lines[end] !== '}') end += 1;
+    // A signature line that already ends in `}` is a complete one-line function.
+    if (!/\}\s*$/.test(lines[start])) {
+      while (end < lines.length && lines[end] !== '}') end += 1;
+    }
     found.push({ name: match[1], body: stripGoComments(lines.slice(start, end + 1).join('\n')) });
   }
   return found;
@@ -93,6 +118,16 @@ export function auditSerial({ files, names, globInDir }) {
   }
   const missing = names.filter((name) => !seen.has(name));
   return { violations, missing };
+}
+
+/** The must-find names that no glob-matched function in a glob directory file provides. */
+export function missingGlobNames({ files, mustFind, globInDir }) {
+  const found = new Set();
+  for (const { file, source } of files) {
+    if (!globInDir(file)) continue;
+    for (const { name } of functionsOf(source)) if (isGlobSerial(name)) found.add(name);
+  }
+  return mustFind.filter((name) => !found.has(name));
 }
 
 function goTestFiles(dir) {
@@ -132,6 +167,48 @@ describe('integration serial guard', () => {
       globInDir: (file) => path.dirname(path.join(ROOT, file)) === INTEGRATION_DIR,
     });
     assertGuard(audit);
+  });
+
+  it('the TestHold* / *WhenHoldOff glob still finds the known hold tests', () => {
+    const files = goTestFiles(DELIVERY_API).map((file) => ({
+      file: path.relative(ROOT, file),
+      source: readFileSync(file, 'utf8'),
+    }));
+    const missing = missingGlobNames({
+      files,
+      mustFind: MUST_FIND_GLOB,
+      globInDir: (file) => path.dirname(path.join(ROOT, file)) === INTEGRATION_DIR,
+    });
+    assert.deepEqual(missing, [], 'a known hold test was not matched by the glob (renamed?)');
+  });
+
+  it('control: a fixture with none of the hold tests, or only outside the directory, reports them missing', () => {
+    const none = missingGlobNames({
+      files: [{ file: 'fixture_test.go', source: funcWith('TestOther', '\tdoThing()') }],
+      mustFind: MUST_FIND_GLOB,
+      globInDir: () => true,
+    });
+    assert.deepEqual(none, MUST_FIND_GLOB);
+    const allSource = MUST_FIND_GLOB.map((name) => funcWith(name, '\tdoThing()')).join('\n');
+    const outside = missingGlobNames({
+      files: [{ file: 'elsewhere_test.go', source: allSource }],
+      mustFind: MUST_FIND_GLOB,
+      globInDir: () => false,
+    });
+    assert.deepEqual(outside, MUST_FIND_GLOB);
+    const present = missingGlobNames({
+      files: [{ file: 'fixture_test.go', source: allSource }],
+      mustFind: MUST_FIND_GLOB,
+      globInDir: () => true,
+    });
+    assert.deepEqual(present, []);
+  });
+
+  it('control: a one-line function is a complete body and does not swallow the next function', () => {
+    const source = `func TestListed(testInstance *testing.T) { doThing() }\n${funcWith('TestParallelOk', '\tt.Parallel()')}`;
+    assertGuard(fixtureAudit(source));
+    const oneLineParallel = `func TestListed(testInstance *testing.T) { testInstance.Parallel() }\n`;
+    assert.throws(() => assertGuard(fixtureAudit(oneLineParallel)));
   });
 
   it('the header of integration_test.go names the serial rule', () => {
