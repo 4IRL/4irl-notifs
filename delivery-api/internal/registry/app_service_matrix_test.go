@@ -297,6 +297,49 @@ func TestAppSecretWritesOnAnUnknownStoredKindFailClosed(testInstance *testing.T)
 	}
 }
 
+// TestAppSecretWritesRecheckKindInsideTheLock seeds a business row, then flips it to operator-filled health
+// after the pre-lock read and before the row lock (racingStore.beforeUpdate): the in-lock check refuses the
+// app-key patch-with-secrets and the rotate with ErrHealthSecretOperatorOnly and writes nothing.
+func TestAppSecretWritesRecheckKindInsideTheLock(testInstance *testing.T) {
+	writes := map[string]func(service *Service) error{
+		"patch with secrets": func(service *Service) error {
+			_, err := service.UpdateAppDestination(context.Background(), appA, "app_a_hook",
+				DestinationPatch{Secrets: map[string]string{"url": otherWebhookURL}})
+			return err
+		},
+		"rotate": func(service *Service) error {
+			_, _, err := service.RotateAppWebhookSecret(context.Background(), appA, "app_a_hook", 24)
+			return err
+		},
+	}
+	for name, write := range writes {
+		testInstance.Run(name, func(testInstance *testing.T) {
+			fixture, checker := newAppFixture(testInstance)
+			seedMatrixRow(testInstance, fixture, checker,
+				matrixRow{kind: KindBusiness, filledBy: strPtr(ActorApp), enabled: true})
+			var afterFlip StoredDestination
+			racing := &racingStore{fakeStore: fixture.store, beforeUpdate: func() {
+				row := fixture.store.destinations["app_a_hook"]
+				row.Kind = KindHealth
+				row.FilledBy = strPtr(ActorOperator)
+				fixture.store.destinations["app_a_hook"] = row
+				afterFlip = row
+			}}
+			service := NewService(racing, fixture.sealer, nil, WithURLChecker(checker),
+				WithURLFingerprintKey(testFingerprintKey(testInstance)))
+
+			err := write(service)
+
+			if !errors.Is(err, ErrHealthSecretOperatorOnly) {
+				testInstance.Fatalf("err = %v, want ErrHealthSecretOperatorOnly", err)
+			}
+			if after := fixture.store.destinations["app_a_hook"]; !reflect.DeepEqual(afterFlip, after) {
+				testInstance.Fatalf("the refused write changed the row")
+			}
+		})
+	}
+}
+
 func TestRotateAppWebhookSecretAllowedForSystemDisabledBusiness(testInstance *testing.T) {
 	fixture, checker := newAppFixture(testInstance)
 	state := disabledBusiness(strPtr(ActorSystem))
