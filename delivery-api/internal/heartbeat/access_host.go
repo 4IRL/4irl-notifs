@@ -160,7 +160,12 @@ func (set AccessHostSet) Matches(rawURL string) bool {
 }
 
 // SendsAccessToken reports whether the outside watchdog may attach the dedicated
-// Access token to a probe of rawURL.
+// Access token to a probe of rawURL, which makes the check watchdog-owned.
+//
+// It is the single ownership predicate and has three callers: the VPS prober (skips the probe, the
+// outside watchdog is the verdict), the watchdog targets handler (send_access_token) and the checker
+// tick (both SettleWatchdogOwned and AdvanceDue leave an owned check alone). Changing this rule changes
+// all three at once; never copy it.
 func (set AccessHostSet) SendsAccessToken(rawURL string, external, hasOwnToken bool) bool {
 	return external && !hasOwnToken && set.CarvesOut(rawURL)
 }

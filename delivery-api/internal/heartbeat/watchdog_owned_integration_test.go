@@ -399,3 +399,44 @@ func TestHostReadFailureCommitsNothing(testInstance *testing.T) {
 		testInstance.Fatalf("idle AdvanceDue = (%+v, %v), want nil error and nothing", idle, idleErr)
 	}
 }
+
+// TestTickOwnershipMatchesTheSharedFixtureTable creates one check per storable fixture, runs a tick far past
+// the deadline and requires "stayed new" to equal the fixture's Owned flag and SendsAccessToken. The prober
+// half of the same slice is TestProberSuppressionMatchesSharedOwnershipTable.
+func TestTickOwnershipMatchesTheSharedFixtureTable(testInstance *testing.T) {
+	stack := newFixture(testInstance)
+	stack.addHost(testInstance, heartbeat.AccessParityHost)
+	stack.destination(testInstance, "ops")
+	hostSet := heartbeat.NewAccessHostSet([]string{heartbeat.AccessParityHost})
+
+	ids := map[string]int64{}
+	for index, fixtureCase := range heartbeat.AccessParityFixtures {
+		if fixtureCase.UnitOnly {
+			continue
+		}
+		var token *heartbeat.AccessToken
+		if fixtureCase.HasOwnToken {
+			token = probeTestToken()
+		}
+		name := fmt.Sprintf("parity_%d", index)
+		ids[fixtureCase.Name] = stack.probeAt(testInstance, name, fixtureCase.URL, fixtureCase.External, token).ID
+	}
+	stack.tick(testInstance, created.Add(ownedFarFuture))
+
+	for _, fixtureCase := range heartbeat.AccessParityFixtures {
+		if fixtureCase.UnitOnly {
+			continue
+		}
+		testInstance.Run(fixtureCase.Name, func(subTest *testing.T) {
+			state := stack.get(subTest, ids[fixtureCase.Name]).State
+			sends := hostSet.SendsAccessToken(fixtureCase.URL, fixtureCase.External, fixtureCase.HasOwnToken)
+			wantState := heartbeat.StateDown
+			if fixtureCase.Owned {
+				wantState = heartbeat.StateNew
+			}
+			if state != wantState || sends != fixtureCase.Owned {
+				subTest.Errorf("state = %s (want %s), SendsAccessToken = %v (want %v)", state, wantState, sends, fixtureCase.Owned)
+			}
+		})
+	}
+}
