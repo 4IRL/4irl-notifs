@@ -108,6 +108,14 @@ jobs:
       - name: Generate dev OIDC keys
         run: make dev-oidc-keys
 
+      # Build phase, timed apart from the start phase (faster-ci-round-3 Step 7). Services build in
+      # parallel (compose default), like today's cold `up --build`. `--progress=plain` logs a
+      # `#N DONE <seconds>s` line per build step; read each service's own build duration from the
+      # `[service stage]` lines in this step's log (provisioning-api, delivery-api, delivery-migrate,
+      # person-service); parallel builds interleave, so match each line by its `[service ...]` prefix. The step's own duration is the build phase, `Start local stack` the start phase.
+      - name: Build stack images
+        run: docker compose --project-directory . -f docker-compose.yml build --progress=plain
+
       - name: Start local stack
         env:
           # A cap of 2 lets the live per-app 429 test run (it skips on a larger cap). Keep in sync
@@ -118,7 +126,7 @@ jobs:
           # waits seconds, not up to 30 s. This is the job's only delivery-api start (the hold
           # sequence has its own job, IntegrationHold, which sets it on both of its starts).
           DELIVERY_HEARTBEAT_CHECK_INTERVAL_SECONDS: "2"
-        run: docker compose --project-directory . -f docker-compose.yml up -d --build
+        run: docker compose --project-directory . -f docker-compose.yml up -d
 
       - name: Wait for provisioning-api to be healthy
         run: |
@@ -253,6 +261,11 @@ jobs:
       - name: Generate dev OIDC keys
         run: make dev-oidc-keys
 
+      # Build phase, timed apart from the start phase; same shape and log reading as Integration's
+      # `Build stack images` (per-service durations from the `--progress=plain` log).
+      - name: Build stack images
+        run: docker compose --project-directory . -f docker-compose.yml build --progress=plain
+
       - name: Start local stack
         env:
           DELIVERY_MAX_SCHEDULED_PER_APP: "2"
@@ -263,7 +276,7 @@ jobs:
           DELIVERY_MAX_HELD_PER_APP: "3"
           # Keep in sync with NOTIFS_DELIVERY_MAX_HELD_TOTAL in the hold-run step (the live total cap test fills it).
           DELIVERY_MAX_HELD_TOTAL: "20"
-        run: docker compose --project-directory . -f docker-compose.yml up -d --build
+        run: docker compose --project-directory . -f docker-compose.yml up -d
 
       - name: Wait for provisioning-api to be healthy
         run: |

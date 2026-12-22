@@ -1743,3 +1743,169 @@ describe('CI wiring of the sharded database job and its gate', () => {
     );
   });
 });
+
+const BUILD_STEP = 'Build stack images';
+const BUILD_RUN =
+  'docker compose --project-directory . -f docker-compose.yml build --progress=plain';
+const UP_RUN = 'docker compose --project-directory . -f docker-compose.yml up -d';
+const RECREATE_RUN =
+  'docker compose --project-directory . -f docker-compose.yml up -d --build delivery-api';
+
+/**
+ * The stack start is split (faster-ci-round-3 Step 7): a parallel `build --progress=plain` step, then
+ * `up -d` with no `--build` (it reuses the images just built, same project and tags), which keeps the
+ * check-interval env. The IntegrationHold flag-off recreate keeps `--build` with the base file only.
+ */
+function assertBuildThenStart(workflow, jobName) {
+  const steps = stepsOf(workflow, jobName);
+  const build = stepIndex(steps, BUILD_STEP);
+  const start = stepIndex(steps, START_STEP);
+  assert.equal(build + 1, start, `${jobName}: ${BUILD_STEP} directly precedes ${START_STEP}`);
+  assert.deepEqual(runLines(steps[build]), [BUILD_RUN], `${jobName}: build command shape`);
+  assert.deepEqual(runLines(steps[start]), [UP_RUN], `${jobName}: up -d has no --build`);
+  assert.doesNotMatch(
+    steps[build],
+    new RegExp(CHECK_INTERVAL_VAR),
+    `${jobName}: the build step does not carry the check-interval env`,
+  );
+  assert.match(
+    steps[start],
+    new RegExp(`^ {10}${CHECK_INTERVAL_VAR}: "2"$`, 'm'),
+    `${jobName}: the up step keeps the check-interval env`,
+  );
+}
+
+function assertHoldRecreateShape(workflow) {
+  const steps = stepsOf(workflow, HOLD_JOB);
+  assert.deepEqual(
+    runLines(steps[stepIndex(steps, HOLD_OFF_STEP)]).filter((line) =>
+      line.startsWith('docker compose'),
+    ),
+    [RECREATE_RUN],
+    `${HOLD_JOB}: the flag-off recreate keeps --build with the base file only`,
+  );
+}
+
+describe('CI wiring of the split stack start', () => {
+  for (const jobName of Object.keys(JOB_CONTRACT)) {
+    it(`${jobName}: build step, then up -d without --build`, () => {
+      assertBuildThenStart(WORKFLOW, jobName);
+    });
+
+    it(`control: ${jobName}: --build on the up line fails`, () => {
+      assertFailsWith(
+        'up -d has no --build',
+        assertBuildThenStart,
+        mutateJobSlice(WORKFLOW, jobName, (slice) =>
+          mutate(slice, `${UP_RUN}\n`, `${UP_RUN} --build\n`),
+        ),
+        jobName,
+      );
+    });
+
+    it(`control: ${jobName}: dropping the build step fails`, () => {
+      const block = new RegExp(`      - name: ${BUILD_STEP}\\n {8}run: .*\\n\\n`);
+      assertFailsWith(
+        `a step is named: ${BUILD_STEP}`,
+        assertBuildThenStart,
+        mutateJobSlice(WORKFLOW, jobName, (slice) => {
+          assert.ok(block.test(slice), `the ${jobName} slice has the build block`);
+          return slice.replace(block, '');
+        }),
+        jobName,
+      );
+    });
+
+    it(`control: ${jobName}: the check-interval env on the build step fails`, () => {
+      assertFailsWith(
+        'the build step does not carry the check-interval env',
+        assertBuildThenStart,
+        mutateJobSlice(WORKFLOW, jobName, (slice) =>
+          mutate(
+            slice,
+            `      - name: ${BUILD_STEP}\n`,
+            `      - name: ${BUILD_STEP}\n        env:\n          ${CHECK_INTERVAL_VAR}: "2"\n`,
+          ),
+        ),
+        jobName,
+      );
+    });
+
+    it(`control: ${jobName}: a serialised or quiet build fails`, () => {
+      assertFailsWith(
+        'build command shape',
+        assertBuildThenStart,
+        mutateJobSlice(WORKFLOW, jobName, (slice) =>
+          mutate(slice, ' build --progress=plain', ' build --parallel 1'),
+        ),
+        jobName,
+      );
+    });
+
+    it(`control: ${jobName}: the build step moved after the start step fails`, () => {
+      assertFailsWith(
+        'directly precedes',
+        assertBuildThenStart,
+        mutateJobSlice(WORKFLOW, jobName, (slice) => {
+          const buildBlock = new RegExp(`      - name: ${BUILD_STEP}\\n {8}run: .*\\n\\n`).exec(
+            slice,
+          );
+          assert.ok(buildBlock, `the ${jobName} slice has the build block`);
+          const startMarker = '      - name: Wait for provisioning-api to be healthy';
+          assert.ok(slice.includes(startMarker), 'the step after start is present');
+          return slice
+            .replace(buildBlock[0], '')
+            .replace(startMarker, () => `${buildBlock[0]}${startMarker}`);
+        }),
+        jobName,
+      );
+    });
+  }
+
+  it('the IntegrationHold flag-off recreate keeps --build with the base file only', () => {
+    assertHoldRecreateShape(WORKFLOW);
+  });
+
+  it('control: dropping --build from the recreate fails', () => {
+    assertFailsWith(
+      'flag-off recreate keeps --build',
+      assertHoldRecreateShape,
+      mutateJobSlice(WORKFLOW, HOLD_JOB, (slice) =>
+        mutate(
+          slice,
+          RECREATE_RUN,
+          'docker compose --project-directory . -f docker-compose.yml up -d delivery-api',
+        ),
+      ),
+    );
+  });
+
+  it('control: an override -f on the recreate fails', () => {
+    assertFailsWith(
+      'flag-off recreate keeps --build',
+      assertHoldRecreateShape,
+      mutateJobSlice(WORKFLOW, HOLD_JOB, (slice) =>
+        mutate(
+          slice,
+          RECREATE_RUN,
+          'docker compose --project-directory . -f docker-compose.yml -f docker-compose.ci.yml up -d --build delivery-api',
+        ),
+      ),
+    );
+  });
+
+  it('control: an extra delivery-api recreate in Integration fails the recreate count', () => {
+    assertFailsWith(
+      'recreates delivery-api exactly 0 times',
+      assertNoRestoreStep,
+      mutateJobSlice(WORKFLOW, 'Integration', (slice) =>
+        mutate(
+          slice,
+          '      - name: Audit provisioning-api',
+          `      - name: Recreate again\n        run: ${RECREATE_RUN}\n\n      - name: Audit provisioning-api`,
+        ),
+      ),
+      'Integration',
+    );
+  });
+});
