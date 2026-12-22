@@ -29,7 +29,10 @@ let copyCounter = 0;
 function mutatedCopy(from, to) {
   assert.ok(MAKEFILE.includes(from), `the mutation target is in the Makefile: ${from}`);
   const copy = path.join(scratch, `Makefile.${(copyCounter += 1)}`);
-  writeFileSync(copy, MAKEFILE.replace(from, to));
+  writeFileSync(
+    copy,
+    MAKEFILE.replace(from, () => to),
+  ); // a function replacer keeps `$$` literal (a string replacement would collapse it to `$`)
   return copy;
 }
 
@@ -256,6 +259,66 @@ describe('database job sharding', () => {
     assert.match(dup.stderr, /already in an earlier shard list/);
   });
 
+  it('a named stack package (not database-only) fails naming the guard', goOptions, () => {
+    const result = makeFile(undefined, LIST, [
+      'DELIVERY_DB_SHARD=1/2',
+      'DELIVERY_DB_SHARD1_PKGS=./integration',
+    ]);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /is not a database-only integration package/);
+  });
+
+  it('M=2 with an empty first list fails loudly', goOptions, () => {
+    const result = makeFile(undefined, LIST, ['DELIVERY_DB_SHARD=2/2', 'DELIVERY_DB_SHARD1_PKGS=']);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /DELIVERY_DB_SHARD1_PKGS is undefined or empty/);
+  });
+
+  it('the M=3 remainder excludes both named lists', goOptions, () => {
+    const result = makeFile(undefined, LIST, [
+      'DELIVERY_DB_SHARD=3/3',
+      'DELIVERY_DB_SHARD2_PKGS=./internal/message',
+    ]);
+    assert.equal(result.status, 0, result.stderr);
+    const first = makeFile(undefined, LIST, [
+      'DELIVERY_DB_SHARD=1/3',
+      'DELIVERY_DB_SHARD2_PKGS=./internal/message',
+    ]);
+    assert.equal(first.status, 0, first.stderr);
+    const named = [...lines(first.stdout), MESSAGE];
+    assert.ok(named.includes(HEARTBEAT), 'the default first list is part of the exclusion');
+    const expected = expectedDbPackages().filter((pkg) => !named.includes(pkg));
+    assert.deepEqual(lines(result.stdout).sort(), [...expected].sort());
+  });
+
+  it('an empty remainder shard fails loudly', goOptions, () => {
+    const result = makeFile(undefined, LIST, [
+      'DELIVERY_DB_SHARD=2/2',
+      `DELIVERY_DB_SHARD1_PKGS=${expectedDbPackages().join(' ')}`,
+    ]);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /the remainder shard 2\/2 would be empty/);
+  });
+
+  it(
+    'the run target runs exactly the packages the list target gives for the shard',
+    goOptions,
+    () => {
+      const copy = mutatedCopy(
+        'go test -v -count=1 -p $(DELIVERY_DB_TEST_PARALLEL) -tags integration $$PKGS',
+        'echo GOTEST_PKGS $$PKGS',
+      );
+      const run = makeFile(copy, RUN, ['DELIVERY_DB_SHARD=1/2'], {
+        NOTIFS_DELIVERY_TEST_DSN: DUMMY_DSN,
+      });
+      assert.equal(run.status, 0, run.stderr);
+      const echoed = lines(run.stdout).find((line) => line.startsWith('GOTEST_PKGS '));
+      assert.ok(echoed, 'the go test line ran');
+      const list = makeFile(undefined, LIST, ['DELIVERY_DB_SHARD=1/2']);
+      assert.deepEqual(echoed.slice('GOTEST_PKGS '.length).split(' '), lines(list.stdout));
+    },
+  );
+
   it('the run target calls the list target with both guards', () => {
     assertRunRecipeUsesList(MAKEFILE);
   });
@@ -313,6 +376,22 @@ describe('database job sharding: mutation controls (mutated Makefile copies)', (
       assert.throws(() => assertInvalidValuesFail(copy), /exits non-zero/);
     },
   );
+
+  it('a remainder that drops packages fails the coverage assertion', goOptions, () => {
+    const copy = mutatedCopy(
+      `printf '%s\\n' "$$REMAINDER"`,
+      `printf '%s\\n' "$$REMAINDER" | head -n 1`,
+    );
+    assert.throws(() => assertCoverage(copy), /cover every package exactly once/);
+  });
+
+  it('a remainder that emits a non-path line fails the valid-path assertion', goOptions, () => {
+    const copy = mutatedCopy(
+      `printf '%s\\n' "$$REMAINDER"`,
+      `echo "not a path!"; printf '%s\\n' "$$REMAINDER"`,
+    );
+    assert.throws(() => assertValidPaths(copy), /is an import path/);
+  });
 
   it('removing only `|| exit 1` after the capture fails the text assertion', () => {
     const copy = mutatedCopy(`${LIST})" || exit 1;`, `${LIST})";`);
