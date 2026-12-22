@@ -28,11 +28,25 @@ const RESTORE_STEP = 'Restore delivery-api to the default';
 const DB_LOG_PATH = '$RUNNER_TEMP/delivery-db-integration-shard-${{ matrix.shard }}.log';
 const DB_LOG_ARG = `--log "${DB_LOG_PATH}"`;
 const DB_MAKE_LINE = `make delivery-integration-test-db DELIVERY_DB_SHARD=\${{ matrix.shard }}/2 DELIVERY_DB_TEST_PARALLEL=4 2>&1 | tee "${DB_LOG_PATH}"`;
-const WAIT_STEPS = [
-  'Wait for delivery-api to be healthy',
-  HOLD_ON_STEP,
-  'Recreate delivery-api with the hold flag off',
-];
+const HOLD_OFF_STEP = 'Recreate delivery-api with the hold flag off';
+const AUDIT_STEP = 'Audit provisioning-api for missing internal credentials';
+const CHECK_INTERVAL_VAR = 'DELIVERY_HEARTBEAT_CHECK_INTERVAL_SECONDS';
+
+/**
+ * Per-job constants for the job-parameterised assertions. Step 6 adds the `IntegrationHold` row and
+ * changes `Integration`'s recreate count to 0.
+ */
+const JOB_CONTRACT = {
+  Integration: {
+    recreates: 2,
+    flagLines: [
+      [HOLD_ON_STEP, 'DELIVERY_HOLD_UNROUTED=1'],
+      [HOLD_OFF_STEP, 'DELIVERY_HOLD_UNROUTED=0'],
+    ],
+    waitSteps: ['Wait for delivery-api to be healthy', HOLD_ON_STEP, HOLD_OFF_STEP],
+    checkIntervalSteps: ['Start local stack', HOLD_ON_STEP, HOLD_OFF_STEP],
+  },
+};
 
 function stripComments(text) {
   return text
@@ -59,6 +73,18 @@ function stepsOf(text, jobName) {
     else if (steps.length > 0 && /^ {8}/.test(line)) steps[steps.length - 1].push(line);
   }
   return steps.map((lines) => lines.join('\n'));
+}
+
+/**
+ * The comment-stripped workflow with only `jobName`'s slice rewritten by `transform`, so a mutation of
+ * one job can never be masked (or caused) by another job's text.
+ */
+function mutateJobSlice(workflow, jobName, transform) {
+  const stripped = stripComments(workflow);
+  const slice = jobText(stripped, jobName);
+  const mutated = transform(slice);
+  assert.notEqual(mutated, slice, `mutation changed the ${jobName} slice`);
+  return stripped.replace(slice, () => mutated);
 }
 
 const nameOf = (step) => /^ {6}- name: (.+)$/m.exec(step)?.[1].trim();
@@ -371,32 +397,34 @@ function assertDsnPortMatchesMapping(workflow) {
   assert.equal(dsnPort, hostPort, 'the DSN port equals the mapped host port');
 }
 
-function assertOnboardingBeforeHold(workflow) {
+function assertOnboardingBetweenStackAndAudit(workflow) {
   const steps = stepsOf(workflow, 'Integration');
   const onboard = stepIndex(steps, ONBOARD_STEP);
   assert.ok(
-    stepIndex(steps, 'Run delivery-api integration tests') < onboard,
-    'onboarding follows the stack-package step',
+    stepIndex(steps, STACK_TEST_STEP) < onboard && stepIndex(steps, STACK_SKIP_STEP) < onboard,
+    'onboarding follows the stack-test step and its silent-skip check',
   );
   assert.ok(
-    onboard < stepIndex(steps, HOLD_ON_STEP),
-    'onboarding runs on the default stack, before the hold recreate',
+    onboard < stepIndex(steps, AUDIT_STEP),
+    'onboarding runs before the internal-credential audit',
   );
 }
 
-function assertNoRestoreStep(workflow) {
-  const steps = stepsOf(workflow, 'Integration');
-  assert.ok(!steps.map(nameOf).includes(RESTORE_STEP), 'there is no restore recreate step');
+function assertNoRestoreStep(workflow, jobName) {
+  const steps = stepsOf(workflow, jobName);
+  const { recreates: expected } = JOB_CONTRACT[jobName];
+  assert.ok(!steps.map(nameOf).includes(RESTORE_STEP), `${jobName} has no restore recreate step`);
   const recreates = steps.filter((step) => /up -d --build delivery-api\b/.test(step));
-  assert.equal(recreates.length, 2, 'delivery-api is recreated exactly twice (hold on, hold off)');
+  assert.equal(
+    recreates.length,
+    expected,
+    `${jobName} recreates delivery-api exactly ${expected} times`,
+  );
 }
 
-function assertFlagLinesAsserted(workflow) {
-  const steps = stepsOf(workflow, 'Integration');
-  const flags = [
-    [HOLD_ON_STEP, 'DELIVERY_HOLD_UNROUTED=1'],
-    ['Recreate delivery-api with the hold flag off', 'DELIVERY_HOLD_UNROUTED=0'],
-  ];
+function assertFlagLinesAsserted(workflow, jobName) {
+  const steps = stepsOf(workflow, jobName);
+  const flags = JOB_CONTRACT[jobName].flagLines;
   for (const [name, flag] of flags) {
     const step = steps[stepIndex(steps, name)];
     assert.ok(
@@ -407,9 +435,9 @@ function assertFlagLinesAsserted(workflow) {
   }
 }
 
-function assertWaitReadyUsed(workflow) {
-  const steps = stepsOf(workflow, 'Integration');
-  for (const name of WAIT_STEPS) {
+function assertWaitReadyUsed(workflow, jobName) {
+  const steps = stepsOf(workflow, jobName);
+  for (const name of JOB_CONTRACT[jobName].waitSteps) {
     assert.match(
       steps[stepIndex(steps, name)],
       /^ +(?:run: )?node scripts\/wait-ready\.mjs --url http:\/\/127\.0\.0\.1:8300\/readyz --timeout-s 120$/m,
@@ -427,67 +455,78 @@ function assertFails(assertion, ...args) {
   assert.throws(() => assertion(...args), undefined, 'the mutated fixture must fail the assertion');
 }
 
-describe('CI wiring of the leaner hold-flag choreography', () => {
-  it('onboarding runs before the hold recreate', () => {
-    assertOnboardingBeforeHold(WORKFLOW);
+describe('CI wiring of the onboarding step', () => {
+  it('onboarding runs between the stack tests and the credential audit', () => {
+    assertOnboardingBetweenStackAndAudit(WORKFLOW);
   });
 
-  it('control: onboarding renamed or after the hold recreate fails', () => {
+  it('control: onboarding moved after the audit step fails', () => {
     const block =
-      /      - name: Run app onboarding integration test\n(?:        .*\n|\n)*?(?=      - name:|      # )/;
-    const match = block.exec(WORKFLOW);
-    assert.ok(match, 'fixture has the onboarding block');
-    const moved = WORKFLOW.replace(match[0], '').replace(
-      '      # Enforcement is live',
-      `${match[0]}      # Enforcement is live`,
-    );
-    assertFails(assertOnboardingBeforeHold, moved);
-  });
-
-  it('there is no restore step', () => {
-    assertNoRestoreStep(WORKFLOW);
-  });
-
-  it('control: a restore step, under any name, fails', () => {
-    const extra = (name) =>
-      mutate(
-        WORKFLOW,
-        '      - name: Audit provisioning-api',
-        `      - name: ${name}\n        run: docker compose up -d --build delivery-api\n\n      - name: Audit provisioning-api`,
-      );
-    assertFails(assertNoRestoreStep, extra(RESTORE_STEP));
-    assertFails(assertNoRestoreStep, extra('Reset delivery-api'));
-  });
-
-  it('each recreate asserts its flag line after wait-ready', () => {
-    assertFlagLinesAsserted(WORKFLOW);
-  });
-
-  it('control: dropping either flag grep fails', () => {
-    assertFails(
-      assertFlagLinesAsserted,
-      mutate(WORKFLOW, "grep -qx 'DELIVERY_HOLD_UNROUTED=1'", 'true'),
-    );
-    assertFails(
-      assertFlagLinesAsserted,
-      mutate(WORKFLOW, "grep -qx 'DELIVERY_HOLD_UNROUTED=0'", 'true'),
-    );
-  });
-
-  it('every delivery-api wait calls wait-ready.mjs', () => {
-    assertWaitReadyUsed(WORKFLOW);
-  });
-
-  it('control: any wait reverting to the docker health loop fails', () => {
-    for (const name of WAIT_STEPS) {
-      const steps = stepsOf(WORKFLOW, 'Integration');
-      const step = steps[stepIndex(steps, name)];
-      const reverted = step.replace('node scripts/wait-ready.mjs', 'echo wait-ready');
-      // Mutate the comment-stripped text: a step can contain comment lines the stripped `step` lacks.
-      assertFails(assertWaitReadyUsed, stripComments(WORKFLOW).replace(step, reverted));
-    }
+      /      - name: Run app onboarding integration test\n(?:        .*\n|\n)*?(?=      - name:)/;
+    const moved = mutateJobSlice(WORKFLOW, 'Integration', (slice) => {
+      const match = block.exec(slice);
+      assert.ok(match, 'the Integration slice has the onboarding block');
+      const withoutBlock = slice.replace(match[0], '');
+      const afterAudit = '      - name: Dump container state on failure';
+      assert.ok(withoutBlock.includes(afterAudit), 'the step after the audit is present');
+      return withoutBlock.replace(afterAudit, () => `${match[0]}${afterAudit}`);
+    });
+    assertFails(assertOnboardingBetweenStackAndAudit, moved);
   });
 });
+
+for (const jobName of Object.keys(JOB_CONTRACT)) {
+  const { flagLines, waitSteps } = JOB_CONTRACT[jobName];
+  describe(`CI wiring of the leaner hold-flag choreography (${jobName})`, () => {
+    it('there is no restore step', () => {
+      assertNoRestoreStep(WORKFLOW, jobName);
+    });
+
+    it('control: a restore step, under any name, fails', () => {
+      const extra = (name) =>
+        mutateJobSlice(WORKFLOW, jobName, (slice) =>
+          mutate(
+            slice,
+            '      - name: Audit provisioning-api',
+            `      - name: ${name}\n        run: docker compose up -d --build delivery-api\n\n      - name: Audit provisioning-api`,
+          ),
+        );
+      assertFails(assertNoRestoreStep, extra(RESTORE_STEP), jobName);
+      assertFails(assertNoRestoreStep, extra('Reset delivery-api'), jobName);
+    });
+
+    it('each recreate asserts its flag line after wait-ready', () => {
+      assertFlagLinesAsserted(WORKFLOW, jobName);
+    });
+
+    it('control: dropping any flag grep fails', () => {
+      for (const [, flag] of flagLines) {
+        assertFails(
+          assertFlagLinesAsserted,
+          mutateJobSlice(WORKFLOW, jobName, (slice) => mutate(slice, `grep -qx '${flag}'`, 'true')),
+          jobName,
+        );
+      }
+    });
+
+    it('every delivery-api wait calls wait-ready.mjs', () => {
+      assertWaitReadyUsed(WORKFLOW, jobName);
+    });
+
+    it('control: any wait reverting to the docker health loop fails', () => {
+      for (const name of waitSteps) {
+        const steps = stepsOf(WORKFLOW, jobName);
+        const step = steps[stepIndex(steps, name)];
+        const reverted = step.replace('node scripts/wait-ready.mjs', 'echo wait-ready');
+        assertFails(
+          assertWaitReadyUsed,
+          mutateJobSlice(WORKFLOW, jobName, (slice) => slice.replace(step, () => reverted)),
+          jobName,
+        );
+      }
+    });
+  });
+}
 
 describe('CI wiring of the delivery-api integration split', () => {
   it('IntegrationDB runs the same Postgres image as docker-compose.yml', () => {
@@ -867,17 +906,11 @@ describe('CI wiring of the delivery-api integration split', () => {
   });
 });
 
-const CHECK_INTERVAL_VAR = 'DELIVERY_HEARTBEAT_CHECK_INTERVAL_SECONDS';
-const CHECK_INTERVAL_STEPS = [
-  'Start local stack',
-  HOLD_ON_STEP,
-  'Recreate delivery-api with the hold flag off',
-];
 const COMPOSE_CHECK_INTERVAL_LINE = `- ${CHECK_INTERVAL_VAR}=\${${CHECK_INTERVAL_VAR}:-}`;
 
-function assertCheckIntervalSetInSteps(workflow) {
-  const steps = stepsOf(workflow, 'Integration');
-  for (const name of CHECK_INTERVAL_STEPS) {
+function assertCheckIntervalSetInSteps(workflow, jobName) {
+  const steps = stepsOf(workflow, jobName);
+  for (const name of JOB_CONTRACT[jobName].checkIntervalSteps) {
     assert.match(
       steps[stepIndex(steps, name)],
       new RegExp(`^ {10}${CHECK_INTERVAL_VAR}: "2"$`, 'm'),
@@ -903,19 +936,25 @@ function assertProdComposeLacksCheckInterval(prodCompose) {
 describe('CI wiring of the shortened heartbeat checker interval', () => {
   const prodCompose = readRepo('docker-compose.prod.yml');
 
-  it('the three delivery-api starts set the interval to 2', () => {
-    assertCheckIntervalSetInSteps(WORKFLOW);
-  });
+  for (const jobName of Object.keys(JOB_CONTRACT)) {
+    it(`${jobName}: every delivery-api start sets the interval to 2`, () => {
+      assertCheckIntervalSetInSteps(WORKFLOW, jobName);
+    });
 
-  it('control: removing it from any one step fails', () => {
-    for (const name of CHECK_INTERVAL_STEPS) {
-      const steps = stepsOf(WORKFLOW, 'Integration');
-      const step = steps[stepIndex(steps, name)];
-      const stripped = step.replace(new RegExp(`^ {10}${CHECK_INTERVAL_VAR}: "2"\\n`, 'm'), '');
-      assert.notEqual(stripped, step, `mutation removed the variable from ${name}`);
-      assertFails(assertCheckIntervalSetInSteps, stripComments(WORKFLOW).replace(step, stripped));
-    }
-  });
+    it(`control: ${jobName}: removing it from any one step fails`, () => {
+      for (const name of JOB_CONTRACT[jobName].checkIntervalSteps) {
+        const steps = stepsOf(WORKFLOW, jobName);
+        const step = steps[stepIndex(steps, name)];
+        const stripped = step.replace(new RegExp(`^ {10}${CHECK_INTERVAL_VAR}: "2"\\n`, 'm'), '');
+        assert.notEqual(stripped, step, `mutation removed the variable from ${name}`);
+        assertFails(
+          assertCheckIntervalSetInSteps,
+          mutateJobSlice(WORKFLOW, jobName, (slice) => slice.replace(step, () => stripped)),
+          jobName,
+        );
+      }
+    });
+  }
 
   it('docker-compose.yml passes the interval through with an empty default', () => {
     assertComposePassesCheckInterval(COMPOSE);
