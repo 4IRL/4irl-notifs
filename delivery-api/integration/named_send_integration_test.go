@@ -23,7 +23,8 @@ func TestNamedSendWithWaitDeliversToAnActiveAppOwnedDestination(testInstance *te
 	ntfyName := rig.appA + "_push"
 	topic := rig.appA + "-alerts"
 	status, body := rig.as(rig.appA, http.MethodPost, "", map[string]any{
-		"name": ntfyName, "type": registry.TypeNtfy, "config": map[string]string{"topic": topic},
+		"name": ntfyName, "type": registry.TypeNtfy, "kind": registry.KindBusiness,
+		"config":  map[string]string{"topic": topic},
 		"secrets": map[string]string{"access_token": writableNtfyToken(testInstance)},
 	})
 	if status == http.StatusCreated {

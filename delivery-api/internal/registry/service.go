@@ -370,7 +370,7 @@ func (service *Service) rotateSecret(
 
 // checkRotatable is the rotate refusal order after ownership: a non-webhook row is unsupported (422); for an
 // app key an operator-disabled row is refused (403); a pending webhook row has no secret to rotate (409); for
-// an app key a non-pending health row it did not fill is refused (403). Both rotate paths run it inside the
+// an app key a non-pending health row is refused (403). Both rotate paths run it inside the
 // row lock; the app path also runs it before the lock. The operator has no operator-disabled or health refusal.
 func checkRotatable(current StoredDestination, actor string) error {
 	if current.Type != TypeWebhook {
@@ -382,7 +382,7 @@ func checkRotatable(current StoredDestination, actor string) error {
 	if current.Pending() {
 		return ErrDestinationPending
 	}
-	if actor == ActorApp && current.Kind == KindHealth && !filledByApp(current) {
+	if actor == ActorApp && current.Kind == KindHealth {
 		return ErrHealthSecretOperatorOnly
 	}
 	return nil
@@ -398,11 +398,6 @@ func disabledByOperator(current StoredDestination) bool {
 		return true
 	}
 	return *current.DisabledBy != ActorApp && *current.DisabledBy != ActorSystem
-}
-
-// filledByApp reports whether the row's secrets were last written by an app key.
-func filledByApp(current StoredDestination) bool {
-	return current.FilledBy != nil && *current.FilledBy == ActorApp
 }
 
 // generateSigningSecret returns 32 random bytes as unpadded base64url (43

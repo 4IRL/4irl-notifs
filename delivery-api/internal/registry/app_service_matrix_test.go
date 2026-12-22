@@ -69,6 +69,10 @@ func operatorFilledHealth() matrixRow {
 	return matrixRow{kind: KindHealth, filledBy: strPtr(ActorOperator), enabled: true}
 }
 
+func disabledHealth(disabledBy *string) matrixRow {
+	return matrixRow{kind: KindHealth, filledBy: strPtr(ActorOperator), enabled: false, disabledBy: disabledBy}
+}
+
 func disabledBusiness(disabledBy *string) matrixRow {
 	return matrixRow{kind: KindBusiness, filledBy: strPtr(ActorApp), enabled: false, disabledBy: disabledBy}
 }
@@ -102,6 +106,14 @@ func TestUpdateAppDestinationRefusalMatrix(testInstance *testing.T) {
 			ErrHealthSecretOperatorOnly},
 		{"secrets on an operator-filled health row", operatorFilledHealth(),
 			DestinationPatch{Secrets: newURL}, ErrHealthSecretOperatorOnly},
+		{"kind check precedes the health check", operatorFilledHealth(),
+			DestinationPatch{Kind: strPtr(KindBusiness), Secrets: newURL}, ErrKindImmutable},
+		{"secrets on an app-filled health row", appFilledHealth(),
+			DestinationPatch{Secrets: newURL}, ErrHealthSecretOperatorOnly},
+		{"enable plus secrets on an app-disabled health row", disabledHealth(strPtr(ActorApp)),
+			DestinationPatch{Enabled: boolPtr(true), Secrets: newURL}, ErrHealthSecretOperatorOnly},
+		{"enable plus secrets on a system-disabled health row", disabledHealth(strPtr(ActorSystem)),
+			DestinationPatch{Enabled: boolPtr(true), Secrets: newURL}, ErrHealthSecretOperatorOnly},
 		{"valid form beside a kind change is still refused", matrixRow{kind: KindBusiness, filledBy: strPtr(ActorApp), enabled: true},
 			DestinationPatch{Kind: strPtr(KindHealth), ManifestForm: strPtr(ManifestFormRuntime)}, ErrKindImmutable},
 		{"valid form on an operator-disabled row is refused", disabledBusiness(strPtr(ActorOperator)),
@@ -162,8 +174,10 @@ func TestUpdateAppDestinationAllowedCases(testInstance *testing.T) {
 			DestinationPatch{Enabled: boolPtr(true)}, ActorApp, true},
 		{"re-enable of a system-disabled row", disabledBusiness(strPtr(ActorSystem)),
 			DestinationPatch{Enabled: boolPtr(true)}, ActorApp, true},
-		{"replace of an app-filled health row keeps filled_by app", appFilledHealth(),
-			DestinationPatch{Secrets: map[string]string{"url": otherWebhookURL}}, ActorApp, true},
+		{"enabled-only re-enable of an app-disabled health row", disabledHealth(strPtr(ActorApp)),
+			DestinationPatch{Enabled: boolPtr(true)}, ActorOperator, true},
+		{"enabled-only re-enable of a system-disabled health row", disabledHealth(strPtr(ActorSystem)),
+			DestinationPatch{Enabled: boolPtr(true)}, ActorOperator, true},
 		{"business URL replace of an operator-filled row",
 			matrixRow{kind: KindBusiness, filledBy: strPtr(ActorOperator), enabled: true},
 			DestinationPatch{Secrets: map[string]string{"url": otherWebhookURL}}, ActorApp, true},
@@ -190,6 +204,23 @@ func TestUpdateAppDestinationAllowedCases(testInstance *testing.T) {
 	}
 }
 
+func TestAppReEnableOfAHealthRowLeavesTheStoredSecretsUntouched(testInstance *testing.T) {
+	for _, disabler := range []string{ActorApp, ActorSystem} {
+		fixture, checker := newAppFixture(testInstance)
+		seedMatrixRow(testInstance, fixture, checker, disabledHealth(strPtr(disabler)))
+		before := fixture.store.destinations["app_a_hook"]
+
+		if _, err := fixture.service.UpdateAppDestination(context.Background(), appA, "app_a_hook",
+			DestinationPatch{Enabled: boolPtr(true)}); err != nil {
+			testInstance.Fatalf("%s-disabled re-enable: %v", disabler, err)
+		}
+		after := fixture.store.destinations["app_a_hook"]
+		if !reflect.DeepEqual(before.SealedSecrets, after.SealedSecrets) || !after.Enabled {
+			testInstance.Fatalf("%s-disabled re-enable: sealed secrets changed or row still disabled", disabler)
+		}
+	}
+}
+
 func TestRotateAppWebhookSecretRefusalMatrix(testInstance *testing.T) {
 	cases := []struct {
 		name  string
@@ -202,6 +233,7 @@ func TestRotateAppWebhookSecretRefusalMatrix(testInstance *testing.T) {
 			matrixRow{kind: KindBusiness, pending: true, enabled: false, disabledBy: strPtr(ActorOperator)},
 			ErrOperatorDisabled},
 		{"operator-filled health", operatorFilledHealth(), ErrHealthSecretOperatorOnly},
+		{"app-filled health", appFilledHealth(), ErrHealthSecretOperatorOnly},
 		{"pending health row is destination_pending",
 			matrixRow{kind: KindHealth, pending: true, enabled: true}, ErrDestinationPending},
 	}
@@ -226,13 +258,12 @@ func TestRotateAppWebhookSecretRefusalMatrix(testInstance *testing.T) {
 	}
 }
 
-func TestRotateAppWebhookSecretAllowedForAppFilledHealthAndSystemDisabled(testInstance *testing.T) {
-	for _, state := range []matrixRow{appFilledHealth(), disabledBusiness(strPtr(ActorSystem))} {
-		fixture, checker := newAppFixture(testInstance)
-		seedMatrixRow(testInstance, fixture, checker, state)
-		if _, _, err := fixture.service.RotateAppWebhookSecret(context.Background(), appA, "app_a_hook", 24); err != nil {
-			testInstance.Fatalf("rotate %+v: %v", state, err)
-		}
+func TestRotateAppWebhookSecretAllowedForSystemDisabledBusiness(testInstance *testing.T) {
+	fixture, checker := newAppFixture(testInstance)
+	state := disabledBusiness(strPtr(ActorSystem))
+	seedMatrixRow(testInstance, fixture, checker, state)
+	if _, _, err := fixture.service.RotateAppWebhookSecret(context.Background(), appA, "app_a_hook", 24); err != nil {
+		testInstance.Fatalf("rotate %+v: %v", state, err)
 	}
 }
 
@@ -301,15 +332,37 @@ func TestDeleteAppDestinationHealthMatrix(testInstance *testing.T) {
 	}
 }
 
-func TestCreateAppDestinationAllowsHealthWithSecretsAndPendingOfEitherKind(testInstance *testing.T) {
+func TestCreateAppDestinationRefusesHealthWithSecrets(testInstance *testing.T) {
+	for _, kind := range []string{KindHealth, ""} {
+		fixture, checker := newAppFixture(testInstance)
+		input := webhookInput("app_a_health")
+		input.Kind = kind
+		_, err := fixture.service.CreateAppDestination(context.Background(), appA, input)
+		if !errors.Is(err, ErrHealthSecretOperatorOnly) {
+			testInstance.Fatalf("kind %q: err = %v, want ErrHealthSecretOperatorOnly", kind, err)
+		}
+		if len(fixture.store.destinations) != 0 {
+			testInstance.Fatalf("kind %q: a refused create stored a row", kind)
+		}
+		if len(checker.calls) != 0 {
+			testInstance.Fatalf("kind %q: a refused create ran the URL check: %+v", kind, checker.calls)
+		}
+	}
+}
+
+func TestCreateAppDestinationBusinessWithSecretsIsFilledByApp(testInstance *testing.T) {
+	fixture, _ := newAppFixture(testInstance)
+	input := webhookInput("app_a_biz")
+	input.Kind = KindBusiness
+	view, err := fixture.service.CreateAppDestination(context.Background(), appA, input)
+	if err != nil || view.FilledBy == nil || *view.FilledBy != ActorApp {
+		testInstance.Fatalf("business create with secrets: %+v %v", view, err)
+	}
+}
+
+func TestCreateAppDestinationAllowsPendingOfEitherKind(testInstance *testing.T) {
 	fixture, _ := newAppFixture(testInstance)
 	ctx := context.Background()
-	health := webhookInput("app_a_health")
-	health.Kind = KindHealth
-	if view, err := fixture.service.CreateAppDestination(ctx, appA, health); err != nil ||
-		view.FilledBy == nil || *view.FilledBy != ActorApp {
-		testInstance.Fatalf("health create with secrets: %+v %v", view, err)
-	}
 	for _, kind := range []string{KindHealth, KindBusiness} {
 		pending := DestinationInput{Name: "app_a_pending_" + kind, Type: TypeWebhook, Kind: kind}
 		if view, err := fixture.service.CreateAppDestination(ctx, appA, pending); err != nil || !view.Pending {

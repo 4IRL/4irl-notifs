@@ -62,6 +62,10 @@ func (service *Service) CreateAppDestination(
 	if prepareErr != nil {
 		return DestinationView{}, prepareErr
 	}
+	// Only the operator writes health secrets; an omitted kind is health, so this refuses before any check.
+	if prepared.kind == KindHealth && len(input.Secrets) > 0 {
+		return DestinationView{}, ErrHealthSecretOperatorOnly
+	}
 	if err := validateAppTopic(appID, input.Type, prepared.config); err != nil {
 		return DestinationView{}, err
 	}
@@ -246,7 +250,7 @@ func (service *Service) RotateAppWebhookSecret(
 
 // checkAppPatchAllowed is the app-key refusal matrix for a patch, in order (first match wins): a kind that
 // differs from the stored one, a row the operator disabled (blocks every patch, including re-enable), and a
-// secrets write to a health row that is pending or not filled by the app. The patch kind must already be a
+// secrets write to any health row (only the operator writes health secrets). The patch kind must already be a
 // known kind. It runs on the pre-lock read and again on the locked row.
 func checkAppPatchAllowed(current StoredDestination, patch DestinationPatch) error {
 	if patch.Kind != nil && *patch.Kind != current.Kind {
@@ -255,8 +259,7 @@ func checkAppPatchAllowed(current StoredDestination, patch DestinationPatch) err
 	if disabledByOperator(current) {
 		return ErrOperatorDisabled
 	}
-	// transitional: removed by master Step 12 (an app-filled health row keeps accepting app secrets)
-	if len(patch.Secrets) > 0 && current.Kind == KindHealth && (current.Pending() || !filledByApp(current)) {
+	if len(patch.Secrets) > 0 && current.Kind == KindHealth {
 		return ErrHealthSecretOperatorOnly
 	}
 	return nil

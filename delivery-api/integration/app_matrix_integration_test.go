@@ -109,7 +109,7 @@ func TestAppIsRefusedOnAnOperatorDisabledRow(testInstance *testing.T) {
 	requireRowUnchanged(testInstance, name, before)
 }
 
-func TestAppIsRefusedHealthSecretWritesItDidNotFill(testInstance *testing.T) {
+func TestAppIsRefusedHealthSecretWritesOnPendingRows(testInstance *testing.T) {
 	testInstance.Parallel()
 	rig := newAppDestinationsRig(testInstance)
 	secrets := map[string]string{"url": matrixOtherURL}
@@ -142,19 +142,100 @@ func TestAppIsRefusedHealthSecretWritesItDidNotFill(testInstance *testing.T) {
 	requireRowUnchanged(testInstance, filledName, filledBefore)
 }
 
-func TestAppMayReplaceAnAppFilledHealthRow(testInstance *testing.T) {
+// operatorFilledHealthRow creates a pending health row as app and has the operator fill it.
+func operatorFilledHealthRow(rig appDestinationsRig, name string) {
+	rig.testInstance.Helper()
+	rig.createKind(rig.appA, name, registry.KindHealth, nil)
+	status, body := adminRequest(rig.testInstance, http.MethodPatch, "/destinations/"+name,
+		map[string]any{"secrets": map[string]string{
+			"url":            "https://8.8.8.8/operator/FILLED",
+			"signing_secret": webhookBody(name, "")["secrets"].(map[string]string)["signing_secret"],
+		}})
+	requireStatus(rig.testInstance, "operator fills "+name, status, http.StatusOK, body)
+}
+
+func requireStoredRowUnchanged(testInstance *testing.T, name string, before storedPendingRow) {
+	testInstance.Helper()
+	if after := readStoredRow(testInstance, name); after != before {
+		testInstance.Fatalf("the refused write changed the stored row:\nbefore %+v\nafter  %+v", before, after)
+	}
+}
+
+func TestAppCannotCreateAHealthRowWithAURL(testInstance *testing.T) {
 	testInstance.Parallel()
 	rig := newAppDestinationsRig(testInstance)
-	name := rig.appA + "_happ"
-	rig.createKind(rig.appA, name, registry.KindHealth, webhookBody(name, publicWebhookURL)["secrets"])
+	explicit := rig.appA + "_hcrex"
+	omitted := rig.appA + "_hcrom"
+
+	body := webhookBody(explicit, publicWebhookURL)
+	body["kind"] = registry.KindHealth
+	status, answer := rig.as(rig.appA, http.MethodPost, "", body)
+	requireCoded403(testInstance, "app creates health with a URL", status, answer,
+		"health_secret_operator_only", matrixMsgHealthSecretOperator)
+	status, answer = adminRequest(testInstance, http.MethodGet, "/destinations/"+explicit, nil)
+	requireStatus(testInstance, "admin GET refused health create", status, http.StatusNotFound, answer)
+
+	body = webhookBody(omitted, publicWebhookURL)
+	delete(body, "kind")
+	status, answer = rig.as(rig.appA, http.MethodPost, "", body)
+	requireCoded403(testInstance, "app creates kind-less destination with a URL", status, answer,
+		"health_secret_operator_only", matrixMsgHealthSecretOperator)
+	status, answer = adminRequest(testInstance, http.MethodGet, "/destinations/"+omitted, nil)
+	requireStatus(testInstance, "admin GET refused kind-less create", status, http.StatusNotFound, answer)
+}
+
+func TestAppCannotWriteSecretsOrRotateAnOperatorFilledHealthRow(testInstance *testing.T) {
+	testInstance.Parallel()
+	rig := newAppDestinationsRig(testInstance)
+	name := rig.appA + "_hopf"
+	operatorFilledHealthRow(rig, name)
+	before := adminRow(testInstance, name)
+	storedBefore := readStoredRow(testInstance, name)
 
 	status, body := rig.as(rig.appA, http.MethodPatch, "/"+name,
 		map[string]any{"secrets": map[string]string{"url": matrixOtherURL}})
-	requireStatus(testInstance, "app replaces app-filled health", status, http.StatusOK, body)
-	var patched destinationEnvelope
-	decodeBody(testInstance, "patched", body, &patched)
-	if patched.Destination.FilledBy == nil || *patched.Destination.FilledBy != registry.ActorApp {
-		testInstance.Fatalf("filled_by = %v, want app", patched.Destination.FilledBy)
+	requireCoded403(testInstance, "app patches health secrets", status, body,
+		"health_secret_operator_only", matrixMsgHealthSecretOperator)
+	status, body = rig.as(rig.appA, http.MethodPost, "/"+name+"/rotate-secret", map[string]int{"overlap_hours": 24})
+	requireCoded403(testInstance, "app rotates health secret", status, body,
+		"health_secret_operator_only", matrixMsgHealthSecretOperator)
+	requireRowUnchanged(testInstance, name, before)
+	requireStoredRowUnchanged(testInstance, name, storedBefore)
+}
+
+func TestAppCanReEnableAHealthRowButNotWriteSecretsWithIt(testInstance *testing.T) {
+	testInstance.Parallel()
+	rig := newAppDestinationsRig(testInstance)
+	for _, disabler := range []string{registry.ActorApp, registry.ActorSystem} {
+		name := rig.appA + "_hen" + disabler[:3]
+		operatorFilledHealthRow(rig, name)
+		if disabler == registry.ActorApp {
+			status, body := rig.as(rig.appA, http.MethodPatch, "/"+name, map[string]any{"enabled": false})
+			requireStatus(testInstance, "app disables health", status, http.StatusOK, body)
+		} else {
+			psql(testInstance, "update destinations set enabled = false, disabled_by = 'system', "+
+				"disabled_reason = 'worker 410' where name = '"+name+"'")
+		}
+		storedBefore := readStoredRow(testInstance, name)
+		rowBefore := adminRow(testInstance, name)
+
+		status, body := rig.as(rig.appA, http.MethodPatch, "/"+name,
+			map[string]any{"enabled": true, "secrets": map[string]string{"url": matrixOtherURL}})
+		requireCoded403(testInstance, disabler+"-disabled enable plus secrets", status, body,
+			"health_secret_operator_only", matrixMsgHealthSecretOperator)
+		requireRowUnchanged(testInstance, name, rowBefore)
+		requireStoredRowUnchanged(testInstance, name, storedBefore)
+
+		status, body = rig.as(rig.appA, http.MethodPatch, "/"+name, map[string]any{"enabled": true})
+		requireStatus(testInstance, disabler+"-disabled enabled-only", status, http.StatusOK, body)
+		storedAfter := readStoredRow(testInstance, name)
+		if storedAfter.disabledBy != "-" {
+			testInstance.Fatalf("%s re-enable left disabled_by = %q, want none", disabler, storedAfter.disabledBy)
+		}
+		if storedAfter.sealedMD5 != storedBefore.sealedMD5 || storedAfter.filledBy != registry.ActorOperator {
+			testInstance.Fatalf("%s re-enable changed ciphertext or filled_by: before %+v after %+v",
+				disabler, storedBefore, storedAfter)
+		}
 	}
 }
 
