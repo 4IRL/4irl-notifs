@@ -307,9 +307,10 @@ describe('fingerprint and shared with', () => {
     const titles = within(allDestinationsTable())
       .getAllByRole('columnheader')
       .map((header) => header.textContent ?? '');
-    expect(titles.slice(0, 7)).toEqual([
+    expect(titles.slice(0, 8)).toEqual([
       strings.columnDestName,
       strings.columnOwner,
+      strings.columnDestAlsoUsableBy,
       strings.columnDestKind,
       strings.columnDestTarget,
       strings.columnDestFingerprint,
@@ -861,9 +862,10 @@ describe('owner column', () => {
     await renderOwned();
 
     const headers = screen.getAllByRole('columnheader').map((header) => header.textContent);
-    expect(headers.slice(0, 3)).toEqual([
+    expect(headers.slice(0, 4)).toEqual([
       strings.columnDestName,
       strings.columnOwner,
+      strings.columnDestAlsoUsableBy,
       strings.columnDestKind,
     ]);
   });
@@ -880,10 +882,10 @@ describe('owner column', () => {
     renderSection(client);
     await screen.findByText('pulse');
 
-    expect(within(rowOf('ops')).getAllByRole('cell')[2].textContent).toBe(
+    expect(within(rowOf('ops')).getAllByRole('cell')[3].textContent).toBe(
       strings.fillKindLabels.business,
     );
-    expect(within(rowOf('pulse')).getAllByRole('cell')[2].textContent).toBe(
+    expect(within(rowOf('pulse')).getAllByRole('cell')[3].textContent).toBe(
       strings.fillKindLabels.health,
     );
   });
@@ -1940,7 +1942,7 @@ describe('rotate signing secret', () => {
     expect(secret.closest('.destinations__reveal-row')).not.toBeNull();
     const headerCount = within(screen.getByRole('table')).getAllByRole('columnheader').length;
     expect(cell).toHaveAttribute('colspan', String(headerCount));
-    expect(cell?.getAttribute('colspan')).toBe('9');
+    expect(cell?.getAttribute('colspan')).toBe('10');
 
     // Dismissing with the dialog closed returns focus to the row's Edit button.
     await user.click(button(strings.revealDismiss));
@@ -1948,7 +1950,7 @@ describe('rotate signing secret', () => {
     await waitFor(() => expect(kebabOf('chores_hook')).toHaveFocus());
   });
 
-  it('in the compact layout the reveal row spans all 9 columns', async () => {
+  it('in the compact layout the reveal row spans all 10 columns', async () => {
     const user = userEvent.setup();
     setCompactViewport(true);
     const client = buildClient({
@@ -1967,7 +1969,7 @@ describe('rotate signing secret', () => {
     const cell = secret.closest('td');
     expect(cell).toHaveClass('destinations__reveal-cell');
     const headerCount = within(screen.getByRole('table')).getAllByRole('columnheader').length;
-    expect(headerCount).toBe(9);
+    expect(headerCount).toBe(10);
     expect(cell?.getAttribute('colspan')).toBe(String(headerCount));
   });
 

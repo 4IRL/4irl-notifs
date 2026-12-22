@@ -30,3 +30,49 @@
   background: var(--danger-bg);
   border: 1px solid var(--danger-border);
 }
+
+/* A chip naming an app the operator also lets use a destination ("Also usable by"). */
+.owner-badge--shared {
+  color: var(--text-h);
+  background: var(--surface);
+  border: 1px dashed var(--accent-2-border);
+  font-family: var(--mono);
+}
+
+.also-usable {
+  white-space: nowrap;
+}
+
+/* The compact owner line's "also usable by N apps" pill sits beside the owner badge. */
+.also-usable__pill {
+  margin-left: 0.25rem;
+}
+
+.also-usable__list {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 0.25rem;
+  align-items: center;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  /* Caps the column: long ids shrink with an ellipsis (the full list is in the title and label). */
+  max-width: 9rem;
+}
+
+.also-usable__list > li {
+  min-width: 0;
+  flex: 0 1 auto;
+}
+
+.also-usable__list > li:has(.destinations__pill) {
+  flex-shrink: 0;
+}
+
+.also-usable__list .owner-badge {
+  display: block;
+  max-width: 6rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: middle;
+}

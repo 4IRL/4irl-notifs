@@ -3792,7 +3792,7 @@ test.describe('admin UI task tabs', () => {
     // Each table's columns on the phone: the Owner column is gone (its badge moved under the
     // first cell's value), the Actions column (the kebab) stays.
     const tables = [
-      { table: '.destinations__table', scroll: '.destinations__scroll', columns: 9 },
+      { table: '.destinations__table', scroll: '.destinations__scroll', columns: 10 },
       { table: '.routes__table', scroll: '.routes__scroll', columns: 5 },
       { table: '.heartbeats__table', scroll: '.heartbeats__scroll', columns: 6 },
     ];
@@ -3893,7 +3893,7 @@ test.describe('admin UI task tabs', () => {
         editName: 'Edit chores4irl_hook',
         dialogName: 'Edit destination chores4irl_hook',
         table: '.destinations__table',
-        columns: 9,
+        columns: 10,
       },
       {
         row: 'route 2',
@@ -4619,7 +4619,7 @@ test.describe('admin UI task tabs', () => {
     expect(mock.unmocked).toEqual([]);
   });
 
-  test('destinations kind at 390px: Kind is its own column after Name and the table keeps eight headers (Last changed too)', async ({
+  test('destinations kind at 390px: Kind is its own column after Name and the table keeps nine headers (Last changed too)', async ({
     page,
   }) => {
     const mock = await mockDelivery(page, {
@@ -4633,7 +4633,7 @@ test.describe('admin UI task tabs', () => {
     );
     await expect(page.getByRole('heading', { name: 'All destinations' })).toBeVisible();
     const headers = page.locator('.destinations__table thead th');
-    await expect(headers).toHaveCount(9);
+    await expect(headers).toHaveCount(10);
     expect(await headers.allTextContents()).toContain('Kind');
     expect(await headers.allTextContents()).toContain('Last changed');
     const kindCell = page.locator('.destinations__table tbody tr').first().locator('td').nth(1);
@@ -4842,6 +4842,54 @@ test.describe('admin UI task tabs', () => {
     expect(mock.unmocked).toEqual([]);
   });
 
+  test('destinations at 1280px: an app destination shared with three long app ids is as tall as a row with no share and the table box does not scroll', async ({
+    page,
+  }) => {
+    const longIds = ['a'.repeat(40), 'b'.repeat(40), 'c'.repeat(40)];
+    const mock = await mockDelivery(page, {
+      destinations: [
+        destinationWire({
+          name: 'plain_hook',
+          type: 'webhook',
+          secrets: hookSecrets,
+          ownerKind: 'app',
+          ownerAppId: 'chores4irl',
+        }),
+        destinationWire({
+          name: 'shared_hook',
+          type: 'webhook',
+          secrets: hookSecrets,
+          ownerKind: 'app',
+          ownerAppId: 'chores4irl',
+          shared_apps: longIds,
+        }),
+      ],
+    });
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto('/#routing');
+    const rows = page.locator('.destinations__table tbody tr');
+    await expect(rows).toHaveCount(2);
+    await expect(rows.nth(1).locator('.also-usable')).toContainText('+1');
+    const measure = () =>
+      page.locator('.destinations__scroll').evaluate((scroller) => ({
+        heights: [...scroller.querySelectorAll('tbody tr')].map(
+          (row) => row.getBoundingClientRect().height,
+        ),
+        overflow: scroller.scrollWidth - scroller.clientWidth,
+      }));
+    await expect
+      .poll(async () => {
+        const fit = await measure();
+        return {
+          sameHeight: fit.heights.length === 2 && fit.heights[0] === fit.heights[1],
+          overflow: Math.max(fit.overflow, 0),
+          heights: fit.heights,
+        };
+      })
+      .toEqual({ sameHeight: true, overflow: 0, heights: expect.any(Array) });
+    expect(mock.unmocked).toEqual([]);
+  });
+
   test('destinations at 1280px: a list with shared_with null on fingerprinted rows reads Unavailable', async ({
     page,
   }) => {
@@ -4895,7 +4943,7 @@ test.describe('admin UI task tabs', () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto('/#routing');
     const headers = page.locator('.destinations__table thead th');
-    await expect(headers).toHaveCount(9);
+    await expect(headers).toHaveCount(10);
     const titles = (await headers.allTextContents()).map((text) => text.trim());
     expect(titles.indexOf('Status')).toBeGreaterThan(-1);
     expect(titles.indexOf('Fingerprint')).toBe(titles.indexOf('Status') + 1);

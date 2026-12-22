@@ -10,7 +10,7 @@ import { targetLabelOf } from './destinationTarget';
 import { formatDateTimeZone } from './formatLocalTime';
 import { formatRelativePast } from './formatRelative';
 import { OwnerBadge } from './OwnerBadge';
-import { ownerInlineNoteOf, ownerInlineNoteToneOf, ownerNoteOf } from './ownership';
+import { classifyOwner, ownerInlineNoteOf, ownerInlineNoteToneOf, ownerNoteOf } from './ownership';
 import { RowActionsMenu } from './RowActionsMenu';
 import type { RowMenuItem } from './RowActionsMenu';
 import { destinationActionLabels } from './rowActionLabels';
@@ -22,7 +22,8 @@ import './DestinationFingerprint.css';
 import './visuallyHidden.css';
 
 /** Mutating actions that carry a per-row busy flag. */
-export type DestinationAction = 'test' | 'toggle' | 'delete' | 'save' | 'rotate' | 'fill' | 'kind';
+export type DestinationAction =
+  'test' | 'toggle' | 'delete' | 'save' | 'rotate' | 'fill' | 'kind' | 'share';
 
 /** Outcome of a send-test, shown under the row actions. */
 export type TestResult =
@@ -73,6 +74,7 @@ interface DestinationsTableProps {
 type DestinationColumn =
   | 'name'
   | 'owner'
+  | 'alsoUsableBy'
   | 'kind'
   | 'target'
   | 'fingerprint'
@@ -85,6 +87,7 @@ type DestinationColumn =
 const WIDE_COLUMNS: DestinationColumn[] = [
   'name',
   'owner',
+  'alsoUsableBy',
   'kind',
   'target',
   'fingerprint',
@@ -103,7 +106,53 @@ const COMPACT_COLUMNS: DestinationColumn[] = [
   'target',
   'sharedWith',
   'filledBy',
+  'alsoUsableBy',
 ];
+
+const MAX_ALSO_USABLE_CHIPS = 2;
+
+/** One line: up to two chips of the apps the operator also lets use the row, then "+N". */
+function AlsoUsableByCell({ destination }: { destination: DestinationSummary }): JSX.Element {
+  const apps = destination.sharedApps;
+  if (apps.length === 0) {
+    return (
+      <DashWithReason
+        reason={
+          classifyOwner(destination).kind === 'operator'
+            ? strings.alsoUsableByEveryApp
+            : strings.alsoUsableByNotShared
+        }
+      />
+    );
+  }
+  const shown = apps.slice(0, MAX_ALSO_USABLE_CHIPS);
+  const hidden = apps.slice(MAX_ALSO_USABLE_CHIPS);
+  return (
+    <ul
+      className="also-usable__list"
+      role="list"
+      aria-label={strings.alsoUsableByListLabel({ apps })}
+    >
+      {shown.map((app) => (
+        <li key={app}>
+          <span className="owner-badge owner-badge--shared" title={app}>
+            {app}
+          </span>
+        </li>
+      ))}
+      {hidden.length > 0 && (
+        <li>
+          <span
+            className="destinations__pill destinations__pill--neutral"
+            title={hidden.join(', ')}
+          >
+            {strings.alsoUsableByMore({ count: hidden.length })}
+          </span>
+        </li>
+      )}
+    </ul>
+  );
+}
 
 /** A dash for "no value", with the reason as screen-reader-only text. */
 function DashWithReason({ reason }: { reason: string }): JSX.Element {
@@ -350,6 +399,11 @@ export function DestinationsTable({
         {strings.columnOwner}
       </th>
     ),
+    alsoUsableBy: (
+      <th key="alsoUsableBy" scope="col">
+        {strings.columnDestAlsoUsableBy}
+      </th>
+    ),
     kind: (
       <th key="kind" scope="col">
         {strings.columnDestKind}
@@ -517,8 +571,23 @@ export function DestinationsTable({
                         ownerKind={destination.ownerKind}
                         ownerAppId={destination.ownerAppId}
                       />
+                      {destination.sharedApps.length > 0 && (
+                        <span
+                          className="destinations__pill destinations__pill--neutral also-usable__pill"
+                          aria-label={strings.alsoUsableByPillLabel({
+                            apps: destination.sharedApps,
+                          })}
+                        >
+                          {strings.alsoUsableByPill({ count: destination.sharedApps.length })}
+                        </span>
+                      )}
                     </span>
                   )}
+                </td>
+              ),
+              alsoUsableBy: (
+                <td key="alsoUsableBy" className="also-usable">
+                  <AlsoUsableByCell destination={destination} />
                 </td>
               ),
               filledBy: (

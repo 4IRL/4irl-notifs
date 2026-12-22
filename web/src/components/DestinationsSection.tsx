@@ -10,18 +10,21 @@ import type {
 } from '../api/deliveryClient';
 import { useExclusive } from '../hooks/useExclusive';
 import { useFocusRegistry } from '../hooks/useFocusRegistry';
+import type { KnownApps } from '../knownApps';
 import { strings } from '../strings';
 import { AddDestinationForm } from './AddDestinationForm';
 import type { AddDestinationSubmission } from './AddDestinationForm';
 import { hasUnreadableSecrets } from './destinationFields';
 import { DestinationsTable, RevealBox } from './DestinationsTable';
 import type { DestinationAction, SecretRevealState, TestResult } from './DestinationsTable';
+import type { SharedAppMode, SharedAppOutcome } from './DestinationSharedApps';
 import { EditDestinationForm } from './EditDestinationForm';
 import type { ChangeKindOutcome, EditDestinationSubmission } from './EditDestinationForm';
 import { EditModal } from './EditModal';
 import type { ConfirmStep } from './EditModal';
 import { FillUrlForm } from './FillUrlForm';
 import type { FillSavedOutcome } from './FillUrlForm';
+import { reloadThenFindDestination, reloadUntilApplied } from './refreshAttempts';
 import type { DestinationsLoadState } from './RoutesSection';
 import { messageOf, withoutKey } from './rowState';
 import {
@@ -44,13 +47,14 @@ interface DestinationsSectionProps {
   reload: () => Promise<boolean>;
   /** The newest applied list, readable right after an awaited `reload()` resolves true. */
   latestDestinations: () => DestinationSummary[];
+  /** The apps an operator can pick in the edit dialog's "Also usable by"; absent means none. */
+  knownApps?: KnownApps;
   /** Called after a destination delete (and the list refresh) settles. */
   onDestinationDeleted?: () => void;
 }
 
 const HEADING_KEY = 'heading';
 const ADD_KEY = 'add';
-const MAX_REFRESH_ATTEMPTS = 3;
 const NOW_TICK_MS = 30_000;
 // Stamped on the edit dialog so a focused element inside it resolves to its destination row.
 const ROW_ID_ATTRIBUTE = 'data-destination-name';
@@ -82,6 +86,7 @@ export function DestinationsSection({
   errorMessage: error,
   reload,
   latestDestinations,
+  knownApps,
   onDestinationDeleted,
 }: DestinationsSectionProps): JSX.Element {
   const { destinations } = state;
@@ -356,11 +361,7 @@ export function DestinationsSection({
         await client.updateDestination({ name, config, secrets });
         // A superseded refresh never updates the latest list; re-read (a few times at most) so
         // the close gate below judges the newest list, not a stale one.
-        for (let attempt = 0; attempt < MAX_REFRESH_ATTEMPTS; attempt += 1) {
-          if (await reload()) {
-            break;
-          }
-        }
+        await reloadUntilApplied({ reload });
       },
     });
     // Close only the dialog this save came from, and only while its destination still exists.
@@ -397,14 +398,47 @@ export function DestinationsSection({
         }
         // A superseded refresh never updates the latest list; re-read (a few times at most) so
         // the presence check below judges the newest list, not a stale one.
-        for (let attempt = 0; attempt < MAX_REFRESH_ATTEMPTS; attempt += 1) {
-          if (await reload()) {
-            break;
-          }
-        }
+        await reloadUntilApplied({ reload });
         return latestDestinations().some((candidate) => candidate.name === name)
           ? { rowGone: false, destination }
           : { rowGone: true };
+      },
+    });
+  }
+
+  /**
+   * Adds or removes one app on a destination's "Also usable by" list, then reloads the shared list
+   * so the Heartbeats tab sees it. Confirmed only when the reloaded live row shows the change: a
+   * reload that resolved true after a failed read keeps the old list, which is not a confirmation.
+   */
+  function handleChangeSharedApp({
+    name,
+    appId,
+    mode,
+  }: {
+    name: string;
+    appId: string;
+    mode: SharedAppMode;
+  }): Promise<SharedAppOutcome> {
+    setStatus('');
+    return exclusive({
+      action: 'share',
+      name,
+      work: async (): Promise<SharedAppOutcome> => {
+        if (mode === 'add') {
+          await client.addDestinationSharedApp({ name, appId });
+        } else {
+          await client.removeDestinationSharedApp({ name, appId });
+        }
+        const { applied, row } = await reloadThenFindDestination({
+          reload,
+          latestDestinations,
+          name,
+        });
+        return {
+          confirmed:
+            applied && row !== undefined && row.sharedApps.includes(appId) === (mode === 'add'),
+        };
       },
     });
   }
@@ -526,11 +560,7 @@ export function DestinationsSection({
       refreshed = false;
     }
     try {
-      for (let attempt = 0; attempt < MAX_REFRESH_ATTEMPTS; attempt += 1) {
-        if (await reload()) {
-          break;
-        }
-      }
+      await reloadUntilApplied({ reload });
     } catch {
       refreshed = false;
     }
@@ -642,7 +672,8 @@ export function DestinationsSection({
     editingName !== null &&
     (isBusy({ action: 'save', name: editingName }) ||
       isBusy({ action: 'rotate', name: editingName }) ||
-      isBusy({ action: 'kind', name: editingName }));
+      isBusy({ action: 'kind', name: editingName }) ||
+      isBusy({ action: 'share', name: editingName }));
 
   return (
     <section className="destinations" aria-labelledby="destinations-heading">
@@ -782,6 +813,10 @@ export function DestinationsSection({
                 onDirtyChange={setFormDirty}
                 onRotated={({ dirty }) => handleRotated({ name: editingDestination.name, dirty })}
                 firstFieldRef={firstEditFieldRef}
+                liveDestination={liveEditing}
+                knownApps={knownApps}
+                sharing={isBusy({ action: 'share', name: editingDestination.name })}
+                onChangeSharedApp={handleChangeSharedApp}
               />
             </>
           )
