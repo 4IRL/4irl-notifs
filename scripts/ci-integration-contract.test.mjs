@@ -25,6 +25,9 @@ const PG_REMOVE_STEP = 'Remove throwaway Postgres';
 const ONBOARD_STEP = 'Run app onboarding integration test';
 const HOLD_ON_STEP = 'Recreate delivery-api with the hold flag on';
 const RESTORE_STEP = 'Restore delivery-api to the default';
+const DB_LOG_PATH = '$RUNNER_TEMP/delivery-db-integration-shard-${{ matrix.shard }}.log';
+const DB_LOG_ARG = `--log "${DB_LOG_PATH}"`;
+const DB_MAKE_LINE = `make delivery-integration-test-db DELIVERY_DB_SHARD=\${{ matrix.shard }}/2 DELIVERY_DB_TEST_PARALLEL=4 2>&1 | tee "${DB_LOG_PATH}"`;
 const WAIT_STEPS = [
   'Wait for delivery-api to be healthy',
   HOLD_ON_STEP,
@@ -559,8 +562,8 @@ describe('CI wiring of the delivery-api integration split', () => {
       assertPipefail,
       mutate(
         WORKFLOW,
-        'make delivery-integration-test-db DELIVERY_DB_TEST_PARALLEL=4 2>&1',
-        'make delivery-integration-test-db-list DELIVERY_DB_TEST_PARALLEL=4 2>&1',
+        'make delivery-integration-test-db DELIVERY_DB_SHARD=',
+        'make delivery-integration-test-db-list DELIVERY_DB_SHARD=',
       ),
     );
   });
@@ -715,8 +718,8 @@ describe('CI wiring of the delivery-api integration split', () => {
       assertPipefail,
       mutate(
         WORKFLOW,
-        '          set -o pipefail\n          make delivery-integration-test-db DELIVERY_DB_TEST_PARALLEL=4 2>&1 | tee "$RUNNER_TEMP/delivery-db-integration.log"',
-        '          make delivery-integration-test-db DELIVERY_DB_TEST_PARALLEL=4 2>&1 | tee "$RUNNER_TEMP/delivery-db-integration.log"\n          set -o pipefail',
+        `          set -o pipefail\n          ${DB_MAKE_LINE}`,
+        `          ${DB_MAKE_LINE}\n          set -o pipefail`,
       ),
     );
   });
@@ -777,11 +780,7 @@ describe('CI wiring of the delivery-api integration split', () => {
   it('control: a wrong log path or a missing allowlist fails', () => {
     assertFails(
       assertSkipCheckWiring,
-      mutate(
-        WORKFLOW,
-        '--log "$RUNNER_TEMP/delivery-db-integration.log"',
-        '--log "$RUNNER_TEMP/other.log"',
-      ),
+      mutate(WORKFLOW, DB_LOG_ARG, '--log "$RUNNER_TEMP/other.log"'),
     );
     assertFails(
       assertSkipCheckWiring,
@@ -976,8 +975,12 @@ function assertJobOrder(workflow) {
   const dbStart = workflow.indexOf('  IntegrationDB:\n');
   const stackStart = workflow.indexOf('  Integration:\n');
   const backupStart = workflow.indexOf('  BackupLive:\n');
+  const gateStart = workflow.indexOf('  IntegrationDBGate:\n');
   assert.ok(dbStart !== -1 && stackStart > dbStart, 'IntegrationDB comes before Integration');
   assert.ok(backupStart > stackStart, 'BackupLive is after Integration');
+  assert.ok(gateStart > backupStart, 'IntegrationDBGate is after BackupLive');
+  const afterGate = stripComments(workflow.slice(gateStart)).split('\n').slice(1);
+  assert.ok(!afterGate.some((line) => /^ {2}\S/.test(line)), 'IntegrationDBGate is the last job');
   const between = stripComments(workflow.slice(dbStart, stackStart)).split('\n').slice(1);
   assert.ok(
     !between.some((line) => /^ {2}\S/.test(line)),
@@ -1029,7 +1032,7 @@ describe('CI wiring of the backup live round trip job', () => {
     );
   });
 
-  it('jobs are ordered IntegrationDB, Integration, BackupLive with nothing between the first two', () => {
+  it('jobs are ordered IntegrationDB, Integration, BackupLive, IntegrationDBGate with nothing between the first two', () => {
     assertJobOrder(WORKFLOW);
   });
 
@@ -1039,5 +1042,239 @@ describe('CI wiring of the backup live round trip job', () => {
     const without = WORKFLOW.slice(0, start);
     const moved = mutate(without, '  Integration:\n', `${block}\n  Integration:\n`);
     assertFails(assertJobOrder, moved);
+  });
+
+  it('control: moving the gate before BackupLive or between the db and stack jobs fails', () => {
+    const gateAt = WORKFLOW.indexOf('  # Reports the required `Integration (database packages)`');
+    assert.ok(gateAt !== -1, 'fixture has the gate block');
+    const gateBlock = WORKFLOW.slice(gateAt);
+    const without = WORKFLOW.slice(0, gateAt);
+    assertFails(
+      assertJobOrder,
+      mutate(without, '  BackupLive:\n', `${gateBlock}\n  BackupLive:\n`),
+    );
+    assertFails(
+      assertJobOrder,
+      mutate(without, '  Integration:\n', `${gateBlock}\n  Integration:\n`),
+    );
+    assertFails(assertJobOrder, `${WORKFLOW}\n  Extra:\n    runs-on: ubuntu-latest\n`);
+  });
+});
+
+const GATE_JOB = 'IntegrationDBGate';
+const GATE_NAME = 'Integration (database packages)';
+const SHARD_LEG_NAME = 'Integration (database packages shard ${{ matrix.shard }})';
+
+/** The matrix `shard: [..]` list of IntegrationDB as an array of strings. */
+function matrixShards(workflow) {
+  const match = /^ {8}shard: \[([^\]]*)\]$/m.exec(jobText(workflow, 'IntegrationDB'));
+  assert.ok(match, 'IntegrationDB has a matrix shard list');
+  return match[1]
+    .split(',')
+    .map((value) => value.trim())
+    .filter(Boolean);
+}
+
+function assertDbMatrix(workflow) {
+  const text = jobText(workflow, 'IntegrationDB');
+  assert.match(
+    text,
+    /^ {4}strategy:\n {6}fail-fast: false\n {6}matrix:\n/m,
+    'matrix, fail-fast off',
+  );
+  assert.equal(matrixShards(workflow).length, 2, 'two shards');
+  assert.equal(/^ {4}name: (.+)$/m.exec(text)?.[1].trim(), SHARD_LEG_NAME, 'the leg name template');
+}
+
+function assertShardArgMatchesMatrix(workflow) {
+  const steps = stepsOf(workflow, 'IntegrationDB');
+  const [make] = runLines(steps[stepIndex(steps, TEST_STEP)]).filter((line) =>
+    line.startsWith('make delivery-integration-test-db'),
+  );
+  assert.ok(make, 'the db make line exists');
+  const match = /\bDELIVERY_DB_SHARD=\$\{\{ matrix\.shard \}\}\/(\d+)(?=\s)/.exec(make);
+  assert.ok(match, 'DELIVERY_DB_SHARD has the form ${{ matrix.shard }}/M');
+  const shards = matrixShards(workflow);
+  assert.equal(Number(match[1]), shards.length, 'M equals the matrix shard list length');
+  assert.deepEqual(
+    shards,
+    shards.map((_, index) => String(index + 1)),
+    'the matrix shards are exactly 1..M',
+  );
+  assert.doesNotMatch(
+    jobText(workflow, 'IntegrationDB'),
+    /^ {8}(include|exclude):/m,
+    'the matrix has no include or exclude',
+  );
+}
+
+function assertLogPathsPerShard(workflow) {
+  const steps = stepsOf(workflow, 'IntegrationDB');
+  const teeLog = /\| tee "([^"]+)"/.exec(steps[stepIndex(steps, TEST_STEP)])?.[1];
+  const checkLog = /--log "([^"]+)"/.exec(steps[stepIndex(steps, SKIP_STEP)])?.[1];
+  assert.ok(teeLog?.includes('matrix.shard'), 'the tee path contains matrix.shard');
+  assert.ok(checkLog?.includes('matrix.shard'), 'the skip-check --log path contains matrix.shard');
+}
+
+function assertGateJob(workflow) {
+  const text = jobText(workflow, GATE_JOB);
+  assert.equal(/^ {4}name: (.+)$/m.exec(text)?.[1].trim(), GATE_NAME, 'the gate name');
+  assert.match(text, /^ {4}needs: \[IntegrationDB\]$/m, 'the gate needs exactly IntegrationDB');
+  assert.match(text, /^ {4}if: always\(\)$/m, 'the gate runs even when a shard failed');
+  assert.match(text, /^ {4}timeout-minutes: 5$/m, 'the gate has a timeout');
+  const steps = stepsOf(workflow, GATE_JOB);
+  assert.ok(steps.length >= 3, 'the gate has checkout, node setup and gate steps');
+  assert.match(steps[0], /uses: actions\/checkout@[0-9a-f]{40}/, 'checkout is the first step');
+  const setup = steps.findIndex((step) => /^ {6}- name: Setup node$/m.test(step));
+  assert.ok(setup !== -1, 'the gate has a Setup node step');
+  assert.match(steps[setup], NODE_SETUP_SHA, 'setup-node is pinned');
+  assert.match(steps[setup], /node-version: '24'/, 'node 24');
+  const gate = steps.findIndex(
+    (step) => /^ {8}run:/m.test(step) && runLines(step).includes('node scripts/ci-gate.mjs'),
+  );
+  assert.ok(gate !== -1, 'a step runs node scripts/ci-gate.mjs');
+  assert.ok(setup < gate, 'Setup node precedes the gate step');
+  assert.equal(
+    envOf(steps[gate], 'NEEDS_JSON'),
+    '${{ toJSON(needs) }}',
+    'NEEDS_JSON comes from toJSON(needs)',
+  );
+  assert.equal(
+    runLines(steps[gate]).length,
+    1,
+    'the gate step only runs ci-gate.mjs (no inline comparison)',
+  );
+  assert.ok(existsSync(path.join(ROOT, 'scripts/ci-gate.mjs')), 'the gate script exists');
+}
+
+function assertGateNameUnique(workflow) {
+  const text = stripComments(workflow);
+  const names = [...text.matchAll(/^ {4}name: (.+)$/gm)].map((match) => match[1].trim());
+  assert.equal(
+    names.filter((name) => name === GATE_NAME).length,
+    1,
+    'exactly one job is named like the required context',
+  );
+  assert.notEqual(
+    /^ {4}name: (.+)$/m.exec(jobText(workflow, 'IntegrationDB'))?.[1].trim(),
+    GATE_NAME,
+    'no matrix leg is named like the required context',
+  );
+}
+
+describe('CI wiring of the sharded database job and its gate', () => {
+  it('IntegrationDB is a two-leg matrix with a per-shard leg name', () => {
+    assertDbMatrix(WORKFLOW);
+  });
+
+  it('control: no matrix, fail-fast on, or a renamed leg fails', () => {
+    assertFails(
+      assertDbMatrix,
+      mutate(
+        WORKFLOW,
+        '    strategy:\n      fail-fast: false\n      matrix:\n        shard: [1, 2]\n',
+        '',
+      ),
+    );
+    assertFails(assertDbMatrix, mutate(WORKFLOW, 'fail-fast: false', 'fail-fast: true'));
+    assertFails(
+      assertDbMatrix,
+      mutate(WORKFLOW, 'name: Integration (database packages shard ', 'name: Database shard '),
+    );
+  });
+
+  it('DELIVERY_DB_SHARD is ${{ matrix.shard }}/M with M equal to the matrix length', () => {
+    assertShardArgMatchesMatrix(WORKFLOW);
+  });
+
+  it('control: changing M only, or the arg form, fails', () => {
+    assertFails(
+      assertShardArgMatchesMatrix,
+      mutate(
+        WORKFLOW,
+        'DELIVERY_DB_SHARD=${{ matrix.shard }}/2',
+        'DELIVERY_DB_SHARD=${{ matrix.shard }}/3',
+      ),
+    );
+    assertFails(assertShardArgMatchesMatrix, mutate(WORKFLOW, 'shard: [1, 2]', 'shard: [1, 2, 3]'));
+    assertFails(assertShardArgMatchesMatrix, mutate(WORKFLOW, 'shard: [1, 2]', 'shard: [1, 1]'));
+    assertFails(
+      assertShardArgMatchesMatrix,
+      mutate(
+        WORKFLOW,
+        'shard: [1, 2]\n',
+        'shard: [1, 2]\n        include:\n          - shard: 3\n',
+      ),
+    );
+    assertFails(
+      assertShardArgMatchesMatrix,
+      mutate(WORKFLOW, 'DELIVERY_DB_SHARD=${{ matrix.shard }}/2', 'DELIVERY_DB_SHARD=1/2'),
+    );
+  });
+
+  it('the tee path and the skip-check --log path both contain matrix.shard', () => {
+    assertLogPathsPerShard(WORKFLOW);
+  });
+
+  it('control: removing matrix.shard from either occurrence fails', () => {
+    const plain = '$RUNNER_TEMP/delivery-db-integration.log';
+    assertFails(assertLogPathsPerShard, WORKFLOW.replaceAll(DB_LOG_PATH, plain));
+    assertFails(
+      assertLogPathsPerShard,
+      mutate(WORKFLOW, `| tee "${DB_LOG_PATH}"`, `| tee "${plain}"`),
+    );
+    assertFails(assertLogPathsPerShard, mutate(WORKFLOW, DB_LOG_ARG, `--log "${plain}"`));
+  });
+
+  it('IntegrationDBGate keeps the required name, needs, always() and runs ci-gate.mjs', () => {
+    assertGateJob(WORKFLOW);
+  });
+
+  it('control: each gate property is pinned', () => {
+    const gateAt = WORKFLOW.indexOf('  IntegrationDBGate:\n');
+    const head = WORKFLOW.slice(0, gateAt);
+    const gate = WORKFLOW.slice(gateAt);
+    const withGate = (mutated) => head + mutated;
+    assertFails(assertGateJob, withGate(mutate(gate, '    if: always()\n', '')));
+    assertFails(
+      assertGateJob,
+      withGate(mutate(gate, 'needs: [IntegrationDB]', 'needs: [Integration]')),
+    );
+    assertFails(
+      assertGateJob,
+      withGate(mutate(gate, 'name: Integration (database packages)', 'name: Gate')),
+    );
+    assertFails(assertGateJob, withGate(mutate(gate, 'node scripts/ci-gate.mjs', 'echo ok')));
+    assertFails(assertGateJob, withGate(mutate(gate, '${{ toJSON(needs) }}', '{}')));
+    assertFails(assertGateJob, withGate(mutate(gate, '    timeout-minutes: 5\n', '')));
+    const setupBlock =
+      "      - name: Setup node\n        uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0\n        with:\n          node-version: '24'\n\n";
+    assert.ok(gate.includes(setupBlock), 'fixture has the gate setup block');
+    assertFails(assertGateJob, withGate(gate.replace(setupBlock, '')));
+    const gateStep = '      - name: Check every database shard passed\n';
+    const stepAt = gate.indexOf(gateStep);
+    const reordered = gate.replace(setupBlock, '').trimEnd() + `\n\n${setupBlock.trimEnd()}\n`;
+    assert.ok(stepAt !== -1);
+    assertFails(assertGateJob, withGate(reordered));
+    assertFails(assertGateJob, withGate(mutate(gate, "node-version: '24'", "node-version: '20'")));
+  });
+
+  it('the gate name equals the required context and no leg is named like it', () => {
+    assertGateNameUnique(WORKFLOW);
+  });
+
+  it('control: a leg named like the gate, or a missing gate name, fails', () => {
+    assertFails(
+      assertGateNameUnique,
+      mutate(
+        WORKFLOW,
+        'name: Integration (database packages shard ${{ matrix.shard }}',
+        'name: Integration (database packages',
+      ),
+    );
+    assertFails(
+      assertGateNameUnique,
+      mutate(WORKFLOW, '    name: Integration (database packages)\n', '    name: Gate\n'),
+    );
   });
 });

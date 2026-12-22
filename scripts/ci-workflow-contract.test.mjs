@@ -37,7 +37,13 @@ const REQUIRED_CONTEXTS = [
 ];
 
 // Contexts reported by CI that the ruleset does not require.
-const REPORTED_NOT_REQUIRED = ['Integration Test / Backup live round trip'];
+// The two database shard legs are reported checks of their own; the required `Integration (database packages)` is
+// reported by the gate job (IntegrationDBGate), not by a leg.
+const REPORTED_NOT_REQUIRED = [
+  'Integration Test / Backup live round trip',
+  'Integration Test / Integration (database packages shard 1)',
+  'Integration Test / Integration (database packages shard 2)',
+];
 
 function stripComments(text) {
   return text
@@ -69,22 +75,47 @@ function callerJobs(text) {
   return jobs;
 }
 
-/** Job names defined in a callee workflow (`  Id:` at indent 2 followed by `    name:` at indent 4). */
+/**
+ * Job names defined in a callee workflow (`  Id:` at indent 2 followed by `    name:` at indent 4). A name that
+ * uses `${{ matrix.<key> }}` is expanded over that job's `<key>: [a, b]` matrix list (one name per leg).
+ */
 function calleeJobNames(text) {
   const lines = stripComments(text).split('\n');
   const jobsAt = lines.findIndex((line) => line === 'jobs:');
   assert.ok(jobsAt !== -1, 'callee jobs: exists');
-  const names = [];
-  let inJob = false;
+  const jobs = [];
   for (const line of lines.slice(jobsAt + 1)) {
     if (/^ {2}[A-Za-z0-9_-]+:\s*$/.test(line)) {
-      inJob = true;
+      jobs.push({ name: null, matrix: {} });
       continue;
     }
+    const job = jobs[jobs.length - 1];
+    if (!job) continue;
     const name = /^ {4}name: (.+)$/.exec(line);
-    if (inJob && name) {
-      names.push(name[1].trim());
-      inJob = false;
+    if (name && job.name === null) job.name = name[1].trim();
+    const list = /^ {8}([A-Za-z0-9_-]+): \[([^\]]*)\]\s*$/.exec(line);
+    if (list) {
+      job.matrix[list[1]] = list[2]
+        .split(',')
+        .map((value) => value.trim())
+        .filter(Boolean);
+    }
+  }
+  const names = [];
+  for (const job of jobs) {
+    if (job.name === null) continue;
+    const keys = [...job.name.matchAll(/\$\{\{ matrix\.([A-Za-z0-9_-]+) \}\}/g)].map(
+      (match) => match[1],
+    );
+    if (keys.length === 0) {
+      names.push(job.name);
+      continue;
+    }
+    assert.equal(new Set(keys).size, 1, `one matrix key in the name ${job.name}`);
+    const values = job.matrix[keys[0]];
+    assert.ok(values && values.length > 0, `matrix list for ${keys[0]} in ${job.name}`);
+    for (const value of values) {
+      names.push(job.name.replaceAll(`\${{ matrix.${keys[0]} }}`, value));
     }
   }
   return names;
@@ -165,6 +196,30 @@ describe('CI.yml reports every required context', () => {
     for (const context of REPORTED_NOT_REQUIRED) {
       assert.ok(!REQUIRED_CONTEXTS.includes(context), `not required: ${context}`);
     }
+  });
+
+  it('the reported set is exactly the required plus the recorded not-required contexts', () => {
+    assert.deepEqual(
+      [...reportedContexts(CI)].sort(),
+      [...REQUIRED_CONTEXTS, ...REPORTED_NOT_REQUIRED].sort(),
+    );
+  });
+
+  it('control: renaming the shard leg name template changes the expanded set', () => {
+    const mutatedCallee = (rel) => {
+      const text = readRepo(rel);
+      return rel.endsWith('test-integration.yml')
+        ? text.replace('name: Integration (database packages shard ', 'name: DB shard ')
+        : text;
+    };
+    assert.notEqual(
+      mutatedCallee('.github/workflows/test-integration.yml'),
+      readRepo('.github/workflows/test-integration.yml'),
+    );
+    assert.notDeepEqual(
+      reportedContexts(CI, mutatedCallee).sort(),
+      [...REQUIRED_CONTEXTS, ...REPORTED_NOT_REQUIRED].sort(),
+    );
   });
 
   it('control: a renamed caller drops a required context', () => {
