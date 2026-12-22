@@ -476,6 +476,12 @@ func TestApplyOutsideWatchUnchangedCases(t *testing.T) {
 			t.Fatalf("push %s check changed", state)
 		}
 	}
+	unknown := outsideWatchDown(ReasonMissed)
+	unknown.State = "unknown_state"
+	after, changed := ApplyOutsideWatch(unknown, unknown.AnchorAt.Add(1000*time.Hour))
+	if changed || !reflect.DeepEqual(after, unknown) {
+		t.Fatalf("unknown state check changed")
+	}
 }
 
 // richProbeCheck is probeCheck with every pointer and slice field of the probe state populated,

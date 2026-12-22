@@ -33,12 +33,12 @@ func ownedGrace() time.Duration {
 // tick runs the two passes in the order Service.Tick does, with the same now.
 func (stack fixture) tick(testInstance *testing.T, now time.Time) []heartbeat.StoredCheck {
 	testInstance.Helper()
-	if err := stack.store.SettleWatchdogOwned(stack.ctx, now); err != nil {
-		testInstance.Fatalf("SettleWatchdogOwned: %v", err)
+	if settleErr := stack.store.SettleWatchdogOwned(stack.ctx, now); settleErr != nil {
+		testInstance.Fatalf("SettleWatchdogOwned: %v", settleErr)
 	}
-	advanced, err := stack.store.AdvanceDue(stack.ctx, now)
-	if err != nil {
-		testInstance.Fatalf("AdvanceDue: %v", err)
+	advanced, advanceErr := stack.store.AdvanceDue(stack.ctx, now)
+	if advanceErr != nil {
+		testInstance.Fatalf("AdvanceDue: %v", advanceErr)
 	}
 	return advanced
 }
@@ -49,24 +49,25 @@ func (stack fixture) probeAt(testInstance *testing.T, name, url string, external
 	config := probeTestConfig()
 	config.URL = url
 	config.External = external
-	stored, err := stack.store.Create(stack.ctx, heartbeat.NewCheck{
+	stored, createErr := stack.store.Create(stack.ctx, heartbeat.NewCheck{
 		AppID: "billing", Name: name, Probe: config, AccessToken: token,
 	}, created)
-	if err != nil {
-		testInstance.Fatalf("create probe check %s: %v", name, err)
+	if createErr != nil {
+		testInstance.Fatalf("create probe check %s: %v", name, createErr)
 	}
 	return stored
 }
 
 func (stack fixture) addHost(testInstance *testing.T, host string) {
 	testInstance.Helper()
-	if err := stack.store.AddAccessHost(stack.ctx, host, created); err != nil {
-		testInstance.Fatalf("AddAccessHost %s: %v", host, err)
+	if addErr := stack.store.AddAccessHost(stack.ctx, host, created); addErr != nil {
+		testInstance.Fatalf("AddAccessHost %s: %v", host, addErr)
 	}
 }
 
-// historyColumns renders the columns an owned reset must leave untouched.
-func (stack fixture) historyColumns(testInstance *testing.T, id int64) string {
+// historyColumns renders the columns an owned reset must leave untouched (history) and the down-state
+// columns it may change (downState).
+func (stack fixture) historyColumns(testInstance *testing.T, id int64) (history, downState string) {
 	testInstance.Helper()
 	var (
 		lastPingAt   *time.Time
@@ -89,14 +90,22 @@ func (stack fixture) historyColumns(testInstance *testing.T, id int64) string {
 p.last_result_status, p.last_result_reason, p.last_result_detail, p.next_probe_at, p.consecutive_failures,
 p.down_detail, c.pending_alert, c.down_since, c.down_reason, c.anchor_at, c.state
 FROM heartbeat_checks c JOIN heartbeat_check_probes p ON p.check_id = c.id WHERE c.id = $1`, id)
-	if err := row.Scan(&lastPingAt, &lastPingKind, &alertSeq, &lastResultAt, &lastStatus, &lastReason, &lastDetail,
-		&nextProbeAt, &failures, &downDetail, &pending, &downSince, &downReason, &anchorAt, &state); err != nil {
-		testInstance.Fatalf("read columns: %v", err)
+	if scanErr := row.Scan(&lastPingAt, &lastPingKind, &alertSeq, &lastResultAt, &lastStatus, &lastReason, &lastDetail,
+		&nextProbeAt, &failures, &downDetail, &pending, &downSince, &downReason, &anchorAt, &state); scanErr != nil {
+		testInstance.Fatalf("read columns: %v", scanErr)
 	}
-	history := fmt.Sprintf("ping=%s/%s seq=%d result=%s/%s/%s/%s next=%s", show(lastPingAt), show(lastPingKind), alertSeq,
+	history = fmt.Sprintf("ping=%s/%s seq=%d result=%s/%s/%s/%s next=%s", show(lastPingAt), show(lastPingKind), alertSeq,
 		show(lastResultAt), show(lastStatus), show(lastReason), show(lastDetail), nextProbeAt.UTC())
-	return history + fmt.Sprintf(" | failures=%d down_detail=%s pending=%s since=%s reason=%s anchor=%s state=%s",
+	downState = fmt.Sprintf("failures=%d down_detail=%s pending=%s since=%s reason=%s anchor=%s state=%s",
 		failures, show(downDetail), show(pending), show(downSince), show(downReason), anchorAt.UTC(), state)
+	return history, downState
+}
+
+// allColumns renders every column historyColumns reads, for assertions that nothing changed at all.
+func (stack fixture) allColumns(testInstance *testing.T, id int64) string {
+	testInstance.Helper()
+	history, downState := stack.historyColumns(testInstance, id)
+	return history + " | " + downState
 }
 
 // show renders a nullable column by value, never by pointer address.
@@ -107,31 +116,26 @@ func show[T any](value *T) string {
 	return fmt.Sprintf("%v", *value)
 }
 
-// historyOnly keeps just the part of historyColumns before the "|" (columns a reset must preserve).
-func historyOnly(columns string) string {
-	return strings.SplitN(columns, " | ", 2)[0]
-}
-
 // markDown puts a check into a stored down state with known history values.
 func (stack fixture) markDown(testInstance *testing.T, id int64, reason string, downSince, pingAt time.Time) {
 	testInstance.Helper()
-	if _, err := stack.pool.Exec(stack.ctx, `UPDATE heartbeat_checks SET state = 'down', down_since = $2, down_reason = $3,
+	if _, markErr := stack.pool.Exec(stack.ctx, `UPDATE heartbeat_checks SET state = 'down', down_since = $2, down_reason = $3,
 alert_seq = 1, pending_alert = 'down', last_ping_at = $4, last_ping_kind = $5 WHERE id = $1`,
-		id, downSince, reason, pingAt, heartbeat.PingSuccess); err != nil {
-		testInstance.Fatalf("mark down: %v", err)
+		id, downSince, reason, pingAt, heartbeat.PingSuccess); markErr != nil {
+		testInstance.Fatalf("mark down: %v", markErr)
 	}
-	if _, err := stack.pool.Exec(stack.ctx, `UPDATE heartbeat_check_probes SET down_detail = $2, consecutive_failures = 2,
+	if _, seedErr := stack.pool.Exec(stack.ctx, `UPDATE heartbeat_check_probes SET down_detail = $2, consecutive_failures = 2,
 last_result_at = $3, last_result_status = 503, last_result_reason = 'http_status', last_result_detail = $2 WHERE check_id = $1`,
-		id, ownedMarker, pingAt); err != nil {
-		testInstance.Fatalf("seed probe columns: %v", err)
+		id, ownedMarker, pingAt); seedErr != nil {
+		testInstance.Fatalf("seed probe columns: %v", seedErr)
 	}
 }
 
 func (stack fixture) anchorOf(testInstance *testing.T, id int64) time.Time {
 	testInstance.Helper()
 	var anchor time.Time
-	if err := stack.pool.QueryRow(stack.ctx, `SELECT anchor_at FROM heartbeat_checks WHERE id = $1`, id).Scan(&anchor); err != nil {
-		testInstance.Fatalf("read anchor: %v", err)
+	if anchorErr := stack.pool.QueryRow(stack.ctx, `SELECT anchor_at FROM heartbeat_checks WHERE id = $1`, id).Scan(&anchor); anchorErr != nil {
+		testInstance.Fatalf("read anchor: %v", anchorErr)
 	}
 	return anchor.UTC()
 }
@@ -158,6 +162,29 @@ func TestOwnedCheckIsNeverTakenDownByTheTick(testInstance *testing.T) {
 	}
 	if again := stack.get(testInstance, owned.ID); again.State != heartbeat.StateNew || again.AlertSeq != 0 {
 		testInstance.Fatalf("owned check after second tick = %+v", again)
+	}
+}
+
+func TestKeepAlivePassLogsAtDebugNotInfo(testInstance *testing.T) {
+	stack := newFixture(testInstance)
+	var logs bytes.Buffer
+	stack.store = heartbeat.NewPGStore(stack.pool, stack.sealer, map[string]bool{registry.TypeWebhook: true},
+		slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	stack.addHost(testInstance, ownedHost)
+	stack.probeAt(testInstance, "owned", ownedURL, true, nil)
+
+	stack.tick(testInstance, created.Add(ownedFarFuture))
+
+	lines := strings.Split(strings.TrimSpace(logs.String()), "\n")
+	if len(lines) != 1 {
+		testInstance.Fatalf("log lines = %d (%q), want exactly one keep-alive line", len(lines), logs.String())
+	}
+	var record map[string]any
+	if unmarshalErr := json.Unmarshal([]byte(lines[0]), &record); unmarshalErr != nil {
+		testInstance.Fatalf("log line is not JSON: %v", unmarshalErr)
+	}
+	if record["level"] != "DEBUG" || record["msg"] != "heartbeat watchdog-owned check kept alive" {
+		testInstance.Fatalf("keep-alive log = %s, want one DEBUG keep-alive line and no INFO", lines[0])
 	}
 }
 
@@ -200,16 +227,16 @@ func TestOwnedDownCheckResetsSilentlyKeepingHistory(testInstance *testing.T) {
 			owned := stack.probeAt(subTest, "owned", ownedURL, true, nil)
 			downSince := created.Add(time.Hour)
 			stack.markDown(subTest, owned.ID, reason, downSince, created.Add(30*time.Minute))
-			before := stack.historyColumns(subTest, owned.ID)
+			beforeHistory, _ := stack.historyColumns(subTest, owned.ID)
 
 			now := created.Add(ownedFarFuture)
 			if advanced := stack.tick(subTest, now); len(advanced) != 0 {
 				subTest.Fatalf("tick advanced %+v, want nothing", advanced)
 			}
 
-			after := stack.historyColumns(subTest, owned.ID)
-			if historyOnly(before) != historyOnly(after) {
-				subTest.Fatalf("history columns changed:\nbefore %s\nafter  %s", before, after)
+			afterHistory, _ := stack.historyColumns(subTest, owned.ID)
+			if beforeHistory != afterHistory {
+				subTest.Fatalf("history columns changed:\nbefore %s\nafter  %s", beforeHistory, afterHistory)
 			}
 			got := stack.get(subTest, owned.ID)
 			if got.State != heartbeat.StateNew || got.DownSince != nil || got.DownReason != nil || got.PendingAlert != nil ||
@@ -226,8 +253,8 @@ func TestOwnedDownCheckResetsSilentlyKeepingHistory(testInstance *testing.T) {
 				subTest.Fatalf("log lines = %d (%q), want exactly one reset line", len(lines), logged)
 			}
 			var record map[string]any
-			if err := json.Unmarshal([]byte(lines[0]), &record); err != nil {
-				subTest.Fatalf("log line is not JSON: %v", err)
+			if unmarshalErr := json.Unmarshal([]byte(lines[0]), &record); unmarshalErr != nil {
+				subTest.Fatalf("log line is not JSON: %v", unmarshalErr)
 			}
 			for _, key := range []string{"check_id", "app_id", "check", "down_reason", "down_since"} {
 				if _, present := record[key]; !present {
@@ -259,26 +286,26 @@ func TestPausedOwnedCheckIsNotTouched(testInstance *testing.T) {
 	down := stack.probeAt(testInstance, "down", ownedURL, true, nil)
 	stack.markDown(testInstance, down.ID, heartbeat.ReasonMissed, created.Add(time.Hour), created.Add(30*time.Minute))
 	up := stack.probeAt(testInstance, "up", ownedURL, true, nil)
-	if _, err := stack.pool.Exec(stack.ctx, `UPDATE heartbeat_checks SET state = 'up' WHERE id = $1`, up.ID); err != nil {
-		testInstance.Fatalf("mark up: %v", err)
+	if _, markUpErr := stack.pool.Exec(stack.ctx, `UPDATE heartbeat_checks SET state = 'up' WHERE id = $1`, up.ID); markUpErr != nil {
+		testInstance.Fatalf("mark up: %v", markUpErr)
 	}
 	for _, id := range []int64{stale.ID, down.ID, up.ID} {
-		if _, err := stack.pool.Exec(stack.ctx, `UPDATE heartbeat_checks SET paused = true WHERE id = $1`, id); err != nil {
-			testInstance.Fatalf("pause: %v", err)
+		if _, pauseErr := stack.pool.Exec(stack.ctx, `UPDATE heartbeat_checks SET paused = true WHERE id = $1`, id); pauseErr != nil {
+			testInstance.Fatalf("pause: %v", pauseErr)
 		}
 	}
-	beforeStale, beforeDown := stack.historyColumns(testInstance, stale.ID), stack.historyColumns(testInstance, down.ID)
-	beforeUp := stack.historyColumns(testInstance, up.ID)
+	beforeStale, beforeDown := stack.allColumns(testInstance, stale.ID), stack.allColumns(testInstance, down.ID)
+	beforeUp := stack.allColumns(testInstance, up.ID)
 
 	stack.tick(testInstance, created.Add(ownedFarFuture))
 
-	if after := stack.historyColumns(testInstance, up.ID); after != beforeUp {
+	if after := stack.allColumns(testInstance, up.ID); after != beforeUp {
 		testInstance.Fatalf("paused up check changed:\nbefore %s\nafter  %s", beforeUp, after)
 	}
-	if after := stack.historyColumns(testInstance, stale.ID); after != beforeStale {
+	if after := stack.allColumns(testInstance, stale.ID); after != beforeStale {
 		testInstance.Fatalf("paused stale check changed:\nbefore %s\nafter  %s", beforeStale, after)
 	}
-	if after := stack.historyColumns(testInstance, down.ID); after != beforeDown {
+	if after := stack.allColumns(testInstance, down.ID); after != beforeDown {
 		testInstance.Fatalf("paused down check changed:\nbefore %s\nafter  %s", beforeDown, after)
 	}
 }
@@ -290,15 +317,15 @@ func TestCheckThatStopsBeingOwnedIsNotTakenDownImmediately(testInstance *testing
 	refreshAt := created.Add(ownedFarFuture)
 	stack.tick(testInstance, refreshAt)
 
-	if removed, err := stack.store.RemoveAccessHost(stack.ctx, ownedHost); err != nil || !removed {
-		testInstance.Fatalf("RemoveAccessHost = (%v, %v)", removed, err)
+	if removed, removeErr := stack.store.RemoveAccessHost(stack.ctx, ownedHost); removeErr != nil || !removed {
+		testInstance.Fatalf("RemoveAccessHost = (%v, %v)", removed, removeErr)
 	}
 	deadline := refreshAt.Add(ownedTestPeriod + ownedGrace())
 	if advanced := stack.tick(testInstance, deadline); len(advanced) != 0 {
 		testInstance.Fatalf("tick at the deadline advanced %+v, want nothing", advanced)
 	}
-	if err := stack.store.SettleWatchdogOwned(stack.ctx, deadline); err != nil {
-		testInstance.Fatalf("SettleWatchdogOwned with zero hosts: %v", err)
+	if settleErr := stack.store.SettleWatchdogOwned(stack.ctx, deadline); settleErr != nil {
+		testInstance.Fatalf("SettleWatchdogOwned with zero hosts: %v", settleErr)
 	}
 	if anchor := stack.anchorOf(testInstance, owned.ID); !anchor.Equal(refreshAt) {
 		testInstance.Fatalf("zero-host pass wrote the anchor: %v, want %v", anchor, refreshAt)
@@ -320,16 +347,16 @@ func TestResumedOwnedChecksAreHealedOrKeptAlive(testInstance *testing.T) {
 	down := stack.probeAt(testInstance, "down", ownedURL, true, nil)
 	up := stack.probeAt(testInstance, "up", ownedURL, true, nil)
 	stack.markDown(testInstance, down.ID, heartbeat.ReasonMissed, created.Add(time.Hour), created.Add(30*time.Minute))
-	if _, err := stack.pool.Exec(stack.ctx, `UPDATE heartbeat_checks SET state = 'up' WHERE id = $1`, up.ID); err != nil {
-		testInstance.Fatalf("mark up: %v", err)
+	if _, markUpErr := stack.pool.Exec(stack.ctx, `UPDATE heartbeat_checks SET state = 'up' WHERE id = $1`, up.ID); markUpErr != nil {
+		testInstance.Fatalf("mark up: %v", markUpErr)
 	}
 	resumeAt := created.Add(2 * time.Hour)
 	for _, id := range []int64{down.ID, up.ID} {
-		if _, err := stack.store.Pause(stack.ctx, id, created.Add(90*time.Minute)); err != nil {
-			testInstance.Fatalf("pause %d: %v", id, err)
+		if _, pauseErr := stack.store.Pause(stack.ctx, id, created.Add(90*time.Minute)); pauseErr != nil {
+			testInstance.Fatalf("pause %d: %v", id, pauseErr)
 		}
-		if _, err := stack.store.Resume(stack.ctx, id, resumeAt); err != nil {
-			testInstance.Fatalf("resume %d: %v", id, err)
+		if _, resumeErr := stack.store.Resume(stack.ctx, id, resumeAt); resumeErr != nil {
+			testInstance.Fatalf("resume %d: %v", id, resumeErr)
 		}
 	}
 
@@ -357,9 +384,9 @@ func TestAdvanceDueAloneNeverTakesDownAnOwnedCheck(testInstance *testing.T) {
 	stack.addHost(testInstance, ownedHost)
 	owned := stack.probeAt(testInstance, "owned", ownedURL, true, nil)
 
-	advanced, err := stack.store.AdvanceDue(stack.ctx, created.Add(ownedFarFuture))
-	if err != nil || len(advanced) != 0 {
-		testInstance.Fatalf("AdvanceDue = (%+v, %v), want nothing", advanced, err)
+	advanced, advanceErr := stack.store.AdvanceDue(stack.ctx, created.Add(ownedFarFuture))
+	if advanceErr != nil || len(advanced) != 0 {
+		testInstance.Fatalf("AdvanceDue = (%+v, %v), want nothing", advanced, advanceErr)
 	}
 	if got := stack.get(testInstance, owned.ID); got.State != heartbeat.StateNew || got.AlertSeq != 0 || got.PendingAlert != nil {
 		testInstance.Fatalf("owned check after AdvanceDue alone = %+v, want untouched", got)
@@ -372,10 +399,10 @@ func TestHostReadFailureCommitsNothing(testInstance *testing.T) {
 	owned := stack.probeAt(testInstance, "owned", ownedURL, true, nil)
 	dueProbe := stack.probeAt(testInstance, "due_probe", otherHostURL, false, nil)
 	stack.markDown(testInstance, owned.ID, heartbeat.ReasonMissed, created.Add(time.Hour), created.Add(30*time.Minute))
-	beforeOwned, beforeDue := stack.historyColumns(testInstance, owned.ID), stack.historyColumns(testInstance, dueProbe.ID)
+	beforeOwned, beforeDue := stack.allColumns(testInstance, owned.ID), stack.allColumns(testInstance, dueProbe.ID)
 
-	if _, err := stack.pool.Exec(stack.ctx, `DROP TABLE access_hosts`); err != nil {
-		testInstance.Fatalf("drop access_hosts: %v", err)
+	if _, dropErr := stack.pool.Exec(stack.ctx, `DROP TABLE access_hosts`); dropErr != nil {
+		testInstance.Fatalf("drop access_hosts: %v", dropErr)
 	}
 	now := created.Add(ownedFarFuture)
 	settleErr := stack.store.SettleWatchdogOwned(stack.ctx, now)
@@ -386,10 +413,10 @@ func TestHostReadFailureCommitsNothing(testInstance *testing.T) {
 	if advanceErr == nil || !strings.Contains(advanceErr.Error(), "list access hosts") || len(advanced) != 0 {
 		testInstance.Fatalf("AdvanceDue = (%+v, %v), want an error naming list access hosts", advanced, advanceErr)
 	}
-	if after := stack.historyColumns(testInstance, owned.ID); after != beforeOwned {
+	if after := stack.allColumns(testInstance, owned.ID); after != beforeOwned {
 		testInstance.Fatalf("owned check changed:\nbefore %s\nafter  %s", beforeOwned, after)
 	}
-	if after := stack.historyColumns(testInstance, dueProbe.ID); after != beforeDue {
+	if after := stack.allColumns(testInstance, dueProbe.ID); after != beforeDue {
 		testInstance.Fatalf("due check changed:\nbefore %s\nafter  %s", beforeDue, after)
 	}
 

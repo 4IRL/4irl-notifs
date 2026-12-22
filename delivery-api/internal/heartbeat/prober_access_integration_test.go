@@ -110,9 +110,9 @@ func TestProberSkipsAllowlistedExternalCheckOnTheRealStore(testInstance *testing
 	}
 }
 
-// TestSuppressedOwnedCheckIsNotTakenDownAfterItsDeadline is the assertion the earlier "a flagged check never
-// goes down" promise lacked: scan (suppressed), run time past period + derived grace, run real Service.Ticks,
-// and nothing goes down or is sent, while an unregistered control check in the same run does.
+// TestSuppressedOwnedCheckIsNotTakenDownAfterItsDeadline proves a flagged check never goes down: scan
+// (suppressed), run time past period + derived grace, run real Service.Ticks, and nothing goes down or is
+// sent, while an unregistered control check in the same run does.
 func TestSuppressedOwnedCheckIsNotTakenDownAfterItsDeadline(testInstance *testing.T) {
 	harness := newProberHarness(testInstance)
 	owned := harness.createExternal(testInstance, "owned_site", "https://"+suppressedHost+"/health")
