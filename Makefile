@@ -1,6 +1,6 @@
 .PHONY: help lint test backup-lint backup-test backup-test-live host-backup host-backup-status local-up local-down local-logs dev-oidc-keys dev-web dev-web-bg dev-web-stop notif-smoke-test \
 	go-test go-test-race go-integration-test go-lint go-fmt golangci-pin-check \
-	delivery-test delivery-integration-test delivery-integration-test-stack-run delivery-integration-test-db delivery-integration-test-hold delivery-integration-test-hold-run delivery-integration-test-hold-off delivery-integration-test-hold-off-run delivery-lint delivery-vet-integration delivery-fmt workflows-lint \
+	delivery-test delivery-integration-test delivery-integration-test-stack-run delivery-integration-test-db delivery-integration-test-db-list delivery-integration-test-hold delivery-integration-test-hold-run delivery-integration-test-hold-off delivery-integration-test-hold-off-run delivery-lint delivery-vet-integration delivery-fmt workflows-lint \
 	web-test web-e2e web-build web-lint web-format dev-pages \
 	setup-web-dev setup-web-test setup-web-e2e setup-web-build setup-web-lint setup-web-format setup-web-pages-dev \
 	worker-test worker-build worker-deploy watchdog-test watchdog-build watchdog-deploy watchdog-tail scripts-test scripts-lint scripts-format worktree-ports worktree-new worktree-rm \
@@ -225,8 +225,23 @@ delivery-integration-test-stack-run: ## Live-stack delivery-api integration pack
 # -p 1 is safe against the local compose Postgres (max_connections=20); CI passes 4 against a bigger one.
 DELIVERY_DB_TEST_PARALLEL ?= 1
 
-delivery-integration-test-db: ## delivery-api integration packages that need only Postgres (pgtest schemas); NOTIFS_DELIVERY_TEST_DSN required
+# Sharding: DELIVERY_DB_SHARD=N/M runs shard N of M (fully unset = every package). Shards 1..M-1 are the named
+# lists DELIVERY_DB_SHARD<i>_PKGS; shard M is the remainder of the database-only packages, so a new package runs
+# without any list edit. M is at most 9. Any other value fails loudly and selects nothing.
+DELIVERY_DB_SHARD1_PKGS := ./internal/heartbeat ./internal/appidentity ./migrations ./internal/resetlimit ./internal/appteardown
+DB_SHARD_LOOKUP = $(foreach i,1 2 3 4 5 6 7 8 9,[ "$$1" = $(i) ] && printf '%s\n' "$(DELIVERY_DB_SHARD$(i)_PKGS)";)
+
+delivery-integration-test-db: ## delivery-api integration packages that need only Postgres (pgtest schemas); NOTIFS_DELIVERY_TEST_DSN required; DELIVERY_DB_SHARD=N/M selects one shard
 	@if [ -z "$$NOTIFS_DELIVERY_TEST_DSN" ]; then echo "delivery-integration-test-db: NOTIFS_DELIVERY_TEST_DSN is required (a Postgres the tests may create pgtest_* schemas in); it is deliberately not defaulted to the local stack's database" >&2; exit 1; fi; \
+	PKGS="$$($(MAKE) -s --no-print-directory -f $(firstword $(MAKEFILE_LIST)) delivery-integration-test-db-list)" || exit 1; \
+	[ -n "$$PKGS" ] || { echo "delivery-integration-test-db: no packages selected" >&2; exit 1; }; \
+	echo "delivery-integration-test-db: $$(printf '%s\n' "$$PKGS" | wc -l) packages, -p $(DELIVERY_DB_TEST_PARALLEL)"; \
+	cd delivery-api || exit 1; \
+	go test -v -count=1 -p $(DELIVERY_DB_TEST_PARALLEL) -tags integration $$PKGS
+
+delivery-integration-test-db-list: ## Package paths (one per line) the database target runs for DELIVERY_DB_SHARD; no DSN, runs no tests
+	@bad() { echo "delivery-integration-test-db-list: invalid DELIVERY_DB_SHARD '$$DELIVERY_DB_SHARD' (want N/M with 1 <= N <= M <= 9, or leave it fully unset)" >&2; exit 1; }; \
+	named() { $(DB_SHARD_LOOKUP) true; }; \
 	cd delivery-api || exit 1; \
 	ALL="$$(go list -tags integration ./...)" || exit 1; \
 	for PKG in $(DELIVERY_STACK_INTEGRATION_PKGS); do \
@@ -235,8 +250,32 @@ delivery-integration-test-db: ## delivery-api integration packages that need onl
 		STACK="$$STACK$$RESOLVED\n"; \
 	done; \
 	DB_PKGS="$$(printf '%s\n' "$$ALL" | grep -vxF "$$(printf "$$STACK")")" || { echo "delivery-integration-test-db: no database-only packages left" >&2; exit 1; }; \
-	echo "delivery-integration-test-db: $$(printf '%s\n' "$$DB_PKGS" | wc -l) packages, -p $(DELIVERY_DB_TEST_PARALLEL)"; \
-	go test -v -count=1 -p $(DELIVERY_DB_TEST_PARALLEL) -tags integration $$DB_PKGS
+	if [ "$${DELIVERY_DB_SHARD+set}" != set ]; then printf '%s\n' "$$DB_PKGS"; exit 0; fi; \
+	SPEC="$$DELIVERY_DB_SHARD"; \
+	case "$$SPEC" in */*) ;; *) bad;; esac; \
+	case "$$SPEC" in *[!0-9/]*|*/*/*|/*|*/) bad;; esac; \
+	SHARD_N="$${SPEC%%/*}"; SHARD_M="$${SPEC#*/}"; \
+	case "$$SHARD_N$$SHARD_M" in ????*) bad;; esac; \
+	[ "$$SHARD_N" -ge 1 ] && [ "$$SHARD_M" -ge 1 ] && [ "$$SHARD_N" -le "$$SHARD_M" ] && [ "$$SHARD_M" -le 9 ] || bad; \
+	SELECTED=""; PREVIOUS=""; IDX=1; \
+	while [ "$$IDX" -lt "$$SHARD_M" ]; do \
+		LIST="$$(named "$$IDX")"; \
+		[ -n "$$(echo $$LIST)" ] || { echo "delivery-integration-test-db-list: DELIVERY_DB_SHARD$${IDX}_PKGS is undefined or empty (needed for DELIVERY_DB_SHARD=$$SPEC)" >&2; exit 1; }; \
+		CURRENT=""; \
+		for PKG in $$LIST; do \
+			RESOLVED="$$(go list -tags integration "$$PKG")" || { echo "delivery-integration-test-db-list: named package $$PKG in DELIVERY_DB_SHARD$${IDX}_PKGS does not resolve (renamed or removed? update it)" >&2; exit 1; }; \
+			printf '%s\n' "$$DB_PKGS" | grep -qxF "$$RESOLVED" || { echo "delivery-integration-test-db-list: named package $$PKG ($$RESOLVED) in DELIVERY_DB_SHARD$${IDX}_PKGS is not a database-only integration package (renamed, or a stack package)" >&2; exit 1; }; \
+			if [ -n "$$PREVIOUS" ] && printf "$$PREVIOUS" | grep -qxF "$$RESOLVED"; then echo "delivery-integration-test-db-list: named package $$PKG ($$RESOLVED) in DELIVERY_DB_SHARD$${IDX}_PKGS is already in an earlier shard list" >&2; exit 1; fi; \
+			CURRENT="$$CURRENT$$RESOLVED\n"; \
+		done; \
+		PREVIOUS="$$PREVIOUS$$CURRENT"; \
+		if [ "$$IDX" -eq "$$SHARD_N" ]; then SELECTED="$$CURRENT"; fi; \
+		IDX=$$((IDX + 1)); \
+	done; \
+	if [ "$$SHARD_N" -lt "$$SHARD_M" ]; then printf "$$SELECTED"; exit 0; fi; \
+	if [ -z "$$PREVIOUS" ]; then printf '%s\n' "$$DB_PKGS"; exit 0; fi; \
+	REMAINDER="$$(printf '%s\n' "$$DB_PKGS" | grep -vxF "$$(printf "$$PREVIOUS")")" || { echo "delivery-integration-test-db-list: the remainder shard $$SPEC would be empty" >&2; exit 1; }; \
+	printf '%s\n' "$$REMAINDER"
 
 # Live hold tests (delivery-api/integration/held_integration_test.go, names start with TestHold) and the
 # onboard verify unrouted case need a stack with DELIVERY_HOLD_UNROUTED on (the default) and, for the two
