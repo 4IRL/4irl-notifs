@@ -48,6 +48,9 @@ LEFT JOIN heartbeat_check_probes p ON p.check_id = c.id`
 
 	// dueWhere selects the checks the checker tick may take down: not already
 	// down, not paused and strictly past anchor_at + period + grace. $1 is now.
+	// Watchdog-owned checks are handled by SettleWatchdogOwned before this scan
+	// (it resets a stale down and keeps their anchor fresh); the scan also skips
+	// them after locking, so a host registered between the two is never taken down.
 	dueWhere = `c.state <> 'down' AND NOT c.paused
 AND c.anchor_at + (c.period_seconds + c.grace_seconds) * interval '1 second' < $1`
 )
