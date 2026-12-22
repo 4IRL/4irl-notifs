@@ -37,10 +37,11 @@ const DB_MAKE_LINE = `make delivery-integration-test-db DELIVERY_DB_SHARD=\${{ m
 const HOLD_OFF_STEP = 'Recreate delivery-api with the hold flag off';
 const AUDIT_STEP = 'Audit provisioning-api for missing internal credentials';
 const CHECK_INTERVAL_VAR = 'DELIVERY_HEARTBEAT_CHECK_INTERVAL_SECONDS';
-
+const PROVISIONING_WAIT_STEP = 'Wait for provisioning-api to be healthy';
 const HOLD_JOB = 'IntegrationHold';
 const HOLD_SEQUENCE = [
   START_STEP,
+  PROVISIONING_WAIT_STEP,
   HEALTH_WAIT_STEP,
   'Verify delivery-migrate exited cleanly',
   VERIFY_FLAG_ON_STEP,
@@ -69,7 +70,7 @@ const JOB_CONTRACT = {
   [HOLD_JOB]: {
     recreates: 1,
     lastTestStep: HOLD_OFF_RUN_STEP,
-    // Only the flag-off recreate; the flag-on lines (=1, caps 3 / 20) are asserted by assertHoldVerifyStep.
+    // Only the flag-off recreate (Integration has no flag lines at all); the flag-on lines (=1, caps 3 / 20) are asserted by assertHoldVerifyStep.
     flagLines: [[HOLD_OFF_STEP, 'DELIVERY_HOLD_UNROUTED=0']],
     waitSteps: [HEALTH_WAIT_STEP, HOLD_OFF_STEP],
     checkIntervalSteps: [START_STEP, HOLD_OFF_STEP],
@@ -469,6 +470,15 @@ function assertFlagLinesAsserted(workflow, jobName) {
   }
 }
 
+/** Integration keeps no hold-flag assertions; they live in IntegrationHold only. */
+function assertNoHoldFlagGrepInIntegration(workflow) {
+  assert.doesNotMatch(
+    jobText(workflow, 'Integration'),
+    /grep -qx '?DELIVERY_HOLD_UNROUTED/,
+    'Integration has no DELIVERY_HOLD_UNROUTED flag grep',
+  );
+}
+
 function assertWaitReadyUsed(workflow, jobName) {
   const steps = stepsOf(workflow, jobName);
   for (const name of JOB_CONTRACT[jobName].waitSteps) {
@@ -489,7 +499,26 @@ function assertFails(assertion, ...args) {
   assert.throws(() => assertion(...args), undefined, 'the mutated fixture must fail the assertion');
 }
 
+/** Like assertFails, but the thrown message must contain `expected`, so a control fails for its own reason. */
+function assertFailsWith(expected, assertion, ...args) {
+  assert.throws(
+    () => assertion(...args),
+    (error) => error instanceof Error && error.message.includes(expected),
+    `the mutated fixture must fail the assertion with: ${expected}`,
+  );
+}
+
 describe('CI wiring of the onboarding step', () => {
+  it('control: a renamed onboarding step fails', () => {
+    assertFailsWith(
+      `a step is named: ${ONBOARD_STEP}`,
+      assertOnboardingBetweenStackAndAudit,
+      mutateJobSlice(WORKFLOW, 'Integration', (slice) =>
+        mutate(slice, `- name: ${ONBOARD_STEP}`, `- name: ${ONBOARD_STEP} renamed`),
+      ),
+    );
+  });
+
   it('onboarding runs between the stack tests and the credential audit', () => {
     assertOnboardingBetweenStackAndAudit(WORKFLOW);
   });
@@ -534,6 +563,8 @@ for (const jobName of Object.keys(JOB_CONTRACT)) {
     });
 
     it('control: dropping any flag grep fails', () => {
+      // An empty table (Integration) has nothing to drop; assertNoHoldFlagGrepInIntegration pins it.
+      if (flagLines.length === 0) return;
       for (const [, flag] of flagLines) {
         assertFails(
           assertFlagLinesAsserted,
@@ -1110,6 +1141,19 @@ function assertHoldSequenceOrder(workflow) {
     assert.ok(index > previous, `${HOLD_JOB}: ${name} is in sequence order`);
     previous = index;
   }
+  const holdSteps = stepsOf(workflow, HOLD_JOB);
+  for (const [stepName, target, flag] of [
+    [HOLD_RUN_STEP, 'make delivery-integration-test-hold-run', '1'],
+    [HOLD_OFF_RUN_STEP, 'make delivery-integration-test-hold-off-run', '0'],
+  ]) {
+    const step = holdSteps[stepIndex(holdSteps, stepName)];
+    assert.ok(runLines(step).includes(target), `${stepName} runs ${target}`);
+    assert.equal(
+      unquote(envOf(step, 'NOTIFS_DELIVERY_HOLD_UNROUTED')),
+      flag,
+      `${stepName} sets NOTIFS_DELIVERY_HOLD_UNROUTED to ${flag}`,
+    );
+  }
   const stackText = jobText(workflow, 'Integration');
   const stackNames = stepsOf(workflow, 'Integration').map(nameOf);
   for (const name of [HOLD_RUN_STEP, HOLD_OFF_STEP, HOLD_OFF_RUN_STEP, VERIFY_FLAG_ON_STEP]) {
@@ -1194,6 +1238,24 @@ function assertJobCleanupAndIndependence(workflow, jobName) {
 }
 
 describe('CI wiring of the hold job', () => {
+  it('Integration has no hold-flag grep', () => {
+    assertNoHoldFlagGrepInIntegration(WORKFLOW);
+  });
+
+  it('control: a hold-flag grep injected into Integration fails', () => {
+    assertFailsWith(
+      'Integration has no DELIVERY_HOLD_UNROUTED flag grep',
+      assertNoHoldFlagGrepInIntegration,
+      mutateJobSlice(WORKFLOW, 'Integration', (slice) =>
+        mutate(
+          slice,
+          '      - name: Audit provisioning-api',
+          "      - name: Verify flag\n        run: docker inspect x | grep -qx 'DELIVERY_HOLD_UNROUTED=0'\n\n      - name: Audit provisioning-api",
+        ),
+      ),
+    );
+  });
+
   it('IntegrationHold reports the hold check name with a timeout', () => {
     assertHoldJobHeader(WORKFLOW);
   });
@@ -1222,6 +1284,26 @@ describe('CI wiring of the hold job', () => {
         swapSteps(slice, HOLD_JOB, HOLD_OFF_STEP, HOLD_RUN_STEP),
       ),
     );
+  });
+
+  it('control: a changed hold-step flag value or make target fails', () => {
+    const mutants = [
+      ['NOTIFS_DELIVERY_HOLD_UNROUTED: "1"', 'NOTIFS_DELIVERY_HOLD_UNROUTED: "0"', HOLD_RUN_STEP],
+      [
+        'NOTIFS_DELIVERY_HOLD_UNROUTED: "0"',
+        'NOTIFS_DELIVERY_HOLD_UNROUTED: "1"',
+        HOLD_OFF_RUN_STEP,
+      ],
+      ['make delivery-integration-test-hold-run', 'true', HOLD_RUN_STEP],
+      ['make delivery-integration-test-hold-off-run', 'true', HOLD_OFF_RUN_STEP],
+    ];
+    for (const [from, to, stepName] of mutants) {
+      assertFailsWith(
+        stepName,
+        assertHoldSequenceOrder,
+        mutateJobSlice(WORKFLOW, HOLD_JOB, (slice) => mutate(slice, from, to)),
+      );
+    }
   });
 
   it('control: a hold run left in Integration fails', () => {
@@ -1279,6 +1361,11 @@ describe('CI wiring of the hold job', () => {
       assertHoldVerifyStep,
       WORKFLOW,
       mutate(MAKEFILE, 'HOLD_TEST_MAX_HELD ?= 3', 'HOLD_TEST_MAX_HELD ?= 4'),
+    );
+    assertFails(
+      assertHoldVerifyStep,
+      WORKFLOW,
+      mutate(MAKEFILE, 'HOLD_TEST_MAX_HELD_TOTAL ?= 20', 'HOLD_TEST_MAX_HELD_TOTAL ?= 21'),
     );
   });
 
