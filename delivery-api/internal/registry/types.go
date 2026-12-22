@@ -7,7 +7,9 @@
 package registry
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"time"
 )
 
@@ -150,7 +152,39 @@ var (
 	// another type, the same row, or unreadable.
 	ErrCopySourceUnavailable = errors.New(
 		"the source can't be copied: missing, pending, another owner, another type, the same row, or unreadable")
+	// ErrOperatorDestinationNotShareable means the operator tried to share an operator-owned destination,
+	// which every app can already use.
+	ErrOperatorDestinationNotShareable = errors.New("operator destinations are usable by every app")
+	// ErrSharedAppIsOwner means the operator tried to share a destination with its own owner app.
+	ErrSharedAppIsOwner = errors.New("the owner app already uses this destination")
+	// ErrUnknownApp means an app id to share with is not a known app.
+	ErrUnknownApp = errors.New("unknown app")
+	// ErrAppLookupUnavailable means the known-app lookup failed or is not configured; sharing fails closed.
+	ErrAppLookupUnavailable = errors.New("app lookup unavailable")
 )
+
+// MaxSharedApps caps the apps one destination can be shared with.
+const MaxSharedApps = 20
+
+// SharedAppInUseError means an unshare was refused because the app's heartbeat checks or routes still link
+// the destination. Nothing changed.
+type SharedAppInUseError struct {
+	AppID  string
+	Checks int
+	Routes int
+}
+
+// Error returns the operator-facing message.
+func (inUse *SharedAppInUseError) Error() string {
+	return fmt.Sprintf("%s still uses this destination in %d heartbeat check(s) and %d route(s)",
+		inUse.AppID, inUse.Checks, inUse.Routes)
+}
+
+// AppLookup reports whether an app id is a known app (approved binding or registered). main.go's knownApps
+// satisfies it; an error means the answer is unknown and callers fail closed.
+type AppLookup interface {
+	Exists(ctx context.Context, appID string) (bool, error)
+}
 
 // URLSuggestion is a filled destination of the same app and type whose stored URL can be copied into a
 // waiting destination. MaskedURL is the masked form only; the URL itself never leaves the hub.
@@ -187,6 +221,9 @@ type StoredDestination struct {
 	// OwnerOperator. OwnerAppID is set exactly when OwnerKind is OwnerApp.
 	OwnerKind  string
 	OwnerAppID *string
+	// SharedApps are the extra app ids allowed to use an app-owned destination
+	// (operator-managed, sorted, never nil after a store read).
+	SharedApps []string
 	CreatedAt  time.Time
 	UpdatedAt  time.Time
 	// Kind is KindBusiness or KindHealth; an empty value is stored as KindHealth.
@@ -282,6 +319,9 @@ type AdminDestinationView struct {
 	// SharedWith lists the other destinations with the same URL: only computed by the admin list, an empty
 	// (non-nil) slice when none, null when unknown (never computed, or the lookup failed).
 	SharedWith []SharedDestination `json:"shared_with"`
+	// SharedApps are the extra app ids the operator allowed to use this app-owned destination: sorted, always
+	// an array (empty when none, never null). Operator-only; the app view never carries it.
+	SharedApps []string `json:"shared_apps"`
 }
 
 // ParkedSummary is one destination's parked-delivery summary.

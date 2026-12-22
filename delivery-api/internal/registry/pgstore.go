@@ -34,7 +34,8 @@ func CheckViolationError(operation string, err error) error {
 // underscores when comparing.
 const (
 	destinationColumns = `id, name, type, config, sealed_secrets, enabled, disabled_reason, created_at, updated_at,
-	owner_kind, owner_app_id, kind, disabled_by, filled_by, manifest_declared, manifest_form, last_changed_by, last_changed_at`
+	owner_kind, owner_app_id, kind, disabled_by, filled_by, manifest_declared, manifest_form, last_changed_by, last_changed_at,
+	COALESCE((SELECT array_agg(s.app_id ORDER BY s.app_id) FROM destination_shared_apps s WHERE s.destination_id = destinations.id), '{}'::text[])`
 
 	// routeSelect and routeGroup bracket a WHERE clause: one row per route with its
 	// destination ids and names aggregated in name order, so the two slices line up.
@@ -393,7 +394,7 @@ func deleteDestinationError(execErr error) error {
 func (store *PGStore) InsertRoute(ctx context.Context, route StoredRoute) (StoredRoute, error) {
 	var inserted StoredRoute
 	txErr := pgutil.WithTx(ctx, store.pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
-		destinationIDs, resolveErr := resolveDestinationIDs(ctx, tx, route.DestinationNames, route.AppPattern)
+		destinationIDs, resolveErr := ResolveUsableDestinationIDs(ctx, tx, route.DestinationNames, route.AppPattern)
 		if resolveErr != nil {
 			return resolveErr
 		}
@@ -464,7 +465,7 @@ func (store *PGStore) UpdateRoute(
 		if mutateErr != nil {
 			return mutateErr
 		}
-		destinationIDs, resolveErr := resolveDestinationIDs(ctx, tx, mutated.DestinationNames, mutated.AppPattern)
+		destinationIDs, resolveErr := ResolveUsableDestinationIDs(ctx, tx, mutated.DestinationNames, mutated.AppPattern)
 		if resolveErr != nil {
 			return resolveErr
 		}
@@ -532,44 +533,75 @@ func (store *PGStore) DeleteRouteOwnedBy(ctx context.Context, id int64, appID st
 	return tag.RowsAffected() > 0, nil
 }
 
-// resolveDestinationIDs maps destination names to ids, share-locking the rows so
-// a concurrent delete cannot slip in before the link rows are written. A name
-// with no row (a count mismatch against the distinct names) returns
-// ErrUnknownDestination, and so does a destination the linking route's
-// appPattern may not use (see DestinationUsableBy): the caller cannot tell an
-// absent destination from another app's. The SELECT only matches operator-owned
-// rows and rows owned by appPattern, so a foreign destination is simply not
-// found (a count mismatch) and is never share-locked; DestinationUsableBy stays
-// the authoritative check on the returned rows.
-func resolveDestinationIDs(ctx context.Context, tx pgx.Tx, names []string, appPattern string) ([]int64, error) {
+// ResolveUsableDestinationIDs maps destination names to ids for a route (appID
+// is its app_pattern) or heartbeat check (its app id), share-locking the rows so
+// a concurrent delete or unshare cannot slip in before the link rows are
+// written. A name with no row (a count mismatch against the distinct names)
+// returns ErrUnknownDestination, and so does a destination appID may not use
+// (see DestinationUsableBy): the caller cannot tell an absent destination from
+// another app's. It runs two statements. The first locks the candidate rows
+// (operator-owned, owned by appID, or shared with appID; the SQL filter is a
+// candidate filter only) in id order. The second, a fresh statement issued once
+// the locks are held, reads the share arrays and runs the Go DestinationUsableBy
+// check, which stays authoritative: at READ COMMITTED a statement that waited on
+// a lock keeps its original snapshot and would still see a share an unshare has
+// just removed.
+func ResolveUsableDestinationIDs(ctx context.Context, tx pgx.Tx, names []string, appID string) ([]int64, error) {
 	distinctNames := pgutil.Distinct(names)
+	lockRows, lockErr := tx.Query(ctx,
+		`SELECT d.id FROM destinations d
+WHERE d.name = ANY($1) AND (d.owner_kind = 'operator' OR d.owner_app_id = $2 OR EXISTS (
+	SELECT 1 FROM destination_shared_apps s WHERE s.destination_id = d.id AND s.app_id = $2))
+ORDER BY d.id FOR SHARE OF d`,
+		distinctNames, appID)
+	if lockErr != nil {
+		return nil, pgutil.WrapDBError("resolve destinations", lockErr)
+	}
+	lockedIDs := make([]int64, 0, len(distinctNames))
+	for lockRows.Next() {
+		var destinationID int64
+		if scanErr := lockRows.Scan(&destinationID); scanErr != nil {
+			lockRows.Close()
+			return nil, pgutil.WrapDBError("resolve destinations", scanErr)
+		}
+		lockedIDs = append(lockedIDs, destinationID)
+	}
+	lockRows.Close()
+	if rowsErr := lockRows.Err(); rowsErr != nil {
+		return nil, pgutil.WrapDBError("resolve destinations", rowsErr)
+	}
+	if len(lockedIDs) != len(distinctNames) {
+		return nil, ErrUnknownDestination
+	}
+
 	rows, queryErr := tx.Query(ctx,
-		`SELECT id, owner_kind, owner_app_id FROM destinations
-WHERE name = ANY($1) AND (owner_kind = 'operator' OR owner_app_id = $2) FOR SHARE`,
-		distinctNames, appPattern)
+		`SELECT d.id, d.owner_kind, d.owner_app_id,
+	COALESCE((SELECT array_agg(s.app_id ORDER BY s.app_id) FROM destination_shared_apps s WHERE s.destination_id = d.id), '{}'::text[])
+FROM destinations d WHERE d.id = ANY($1) ORDER BY d.id`,
+		lockedIDs)
 	if queryErr != nil {
 		return nil, pgutil.WrapDBError("resolve destinations", queryErr)
 	}
 	defer rows.Close()
 
-	destinationIDs := make([]int64, 0, len(distinctNames))
-	unusable := false
+	destinationIDs := make([]int64, 0, len(lockedIDs))
 	for rows.Next() {
 		var destinationID int64
 		var ownerKind string
 		var ownerAppID *string
-		if scanErr := rows.Scan(&destinationID, &ownerKind, &ownerAppID); scanErr != nil {
+		var sharedApps []string
+		if scanErr := rows.Scan(&destinationID, &ownerKind, &ownerAppID, &sharedApps); scanErr != nil {
 			return nil, pgutil.WrapDBError("resolve destinations", scanErr)
 		}
-		if !DestinationUsableBy(ownerKind, ownerAppID, appPattern) {
-			unusable = true
+		if !DestinationUsableBy(ownerKind, ownerAppID, sharedApps, appID) {
+			return nil, ErrUnknownDestination
 		}
 		destinationIDs = append(destinationIDs, destinationID)
 	}
 	if rowsErr := rows.Err(); rowsErr != nil {
 		return nil, pgutil.WrapDBError("resolve destinations", rowsErr)
 	}
-	if unusable || len(destinationIDs) != len(distinctNames) {
+	if len(destinationIDs) != len(distinctNames) {
 		return nil, ErrUnknownDestination
 	}
 	return destinationIDs, nil
@@ -649,12 +681,15 @@ func scanDestination(row pgutil.RowScanner) (StoredDestination, error) {
 		&destination.OwnerKind, &destination.OwnerAppID,
 		&destination.Kind, &destination.DisabledBy, &destination.FilledBy, &destination.ManifestDeclared,
 		&destination.ManifestForm,
-		&destination.LastChangedBy, &destination.LastChangedAt,
+		&destination.LastChangedBy, &destination.LastChangedAt, &destination.SharedApps,
 	); scanErr != nil {
 		return StoredDestination{}, scanErr
 	}
 	if destination.Config == nil {
 		destination.Config = map[string]string{}
+	}
+	if destination.SharedApps == nil {
+		destination.SharedApps = []string{}
 	}
 	return destination, nil
 }

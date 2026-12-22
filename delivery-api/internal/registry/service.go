@@ -251,7 +251,7 @@ func (service *Service) ListDestinations(ctx context.Context) ([]AdminDestinatio
 	digests := make([]*urlfingerprint.Digest, 0, len(stored))
 	for _, destination := range stored {
 		view, digest := service.openedView(ctx, destination)
-		views = append(views, adminView(view, digest, summaries[destination.ID]))
+		views = append(views, adminView(view, digest, summaries[destination.ID], destination.SharedApps))
 		digests = append(digests, digest)
 	}
 	service.attachSharedWith(ctx, views, digests)
@@ -869,12 +869,18 @@ func (service *Service) openedView(
 
 // adminView attaches a parked summary and the URL fingerprint to a public view. SharedWith stays nil
 // (null): only the list computes it.
-func adminView(view DestinationView, digest *urlfingerprint.Digest, summary ParkedSummary) AdminDestinationView {
+func adminView(
+	view DestinationView, digest *urlfingerprint.Digest, summary ParkedSummary, sharedApps []string,
+) AdminDestinationView {
+	if sharedApps == nil {
+		sharedApps = []string{} // the admin view always carries an array
+	}
 	return AdminDestinationView{
 		DestinationView: view,
 		WaitingCount:    summary.WaitingCount,
 		OldestWaitingAt: summary.OldestWaitingAt,
 		Fingerprint:     fingerprintString(digest),
+		SharedApps:      sharedApps,
 	}
 }
 
@@ -883,7 +889,7 @@ func (service *Service) adminViewOf(
 	ctx context.Context, stored StoredDestination, summary ParkedSummary,
 ) AdminDestinationView {
 	view, digest := service.openedView(ctx, stored)
-	return adminView(view, digest, summary)
+	return adminView(view, digest, summary, stored.SharedApps)
 }
 
 // committedAdminView builds the operator view after a write has committed. The summary is best effort: a

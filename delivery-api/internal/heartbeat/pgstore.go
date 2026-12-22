@@ -561,15 +561,9 @@ func lockChecks(ctx context.Context, tx pgx.Tx, where string, args ...any) ([]St
 	return checks, nil
 }
 
-// resolveDestinationIDs maps destination names to ids, share-locking the rows so
-// a concurrent delete cannot slip in before the link rows are written. A name
-// with no row (a count mismatch against the distinct names) returns
-// registry.ErrUnknownDestination, and so does a destination the check's appID may
-// not use (see registry.DestinationUsableBy): the caller cannot tell an absent
-// destination from another app's. The SELECT only matches operator-owned rows
-// and rows owned by appID, so a foreign destination is simply not found (a count
-// mismatch) and is never share-locked; registry.DestinationUsableBy stays the
-// authoritative check on the returned rows.
+// resolveDestinationIDs enforces the per-check destination limit, then maps the
+// names to ids through registry.ResolveUsableDestinationIDs (share-locked; a
+// missing, foreign or unshared destination all return registry.ErrUnknownDestination).
 func resolveDestinationIDs(ctx context.Context, tx pgx.Tx, names []string, appID string) ([]int64, error) {
 	distinctNames := pgutil.Distinct(names)
 	// Zero destinations is allowed: the flush guard keeps the alert pending until a
@@ -578,36 +572,7 @@ func resolveDestinationIDs(ctx context.Context, tx pgx.Tx, names []string, appID
 	if len(distinctNames) > MaxDestinations {
 		return nil, &ValidationError{Message: "invalid destinations"}
 	}
-	rows, queryErr := tx.Query(ctx,
-		`SELECT id, owner_kind, owner_app_id FROM destinations
-WHERE name = ANY($1) AND (owner_kind = 'operator' OR owner_app_id = $2) ORDER BY id FOR SHARE`,
-		distinctNames, appID)
-	if queryErr != nil {
-		return nil, pgutil.WrapDBError("resolve destinations", queryErr)
-	}
-	defer rows.Close()
-
-	destinationIDs := make([]int64, 0, len(distinctNames))
-	unusable := false
-	for rows.Next() {
-		var destinationID int64
-		var ownerKind string
-		var ownerAppID *string
-		if scanErr := rows.Scan(&destinationID, &ownerKind, &ownerAppID); scanErr != nil {
-			return nil, pgutil.WrapDBError("resolve destinations", scanErr)
-		}
-		if !registry.DestinationUsableBy(ownerKind, ownerAppID, appID) {
-			unusable = true
-		}
-		destinationIDs = append(destinationIDs, destinationID)
-	}
-	if rowsErr := rows.Err(); rowsErr != nil {
-		return nil, pgutil.WrapDBError("resolve destinations", rowsErr)
-	}
-	if unusable || len(destinationIDs) != len(distinctNames) {
-		return nil, registry.ErrUnknownDestination
-	}
-	return destinationIDs, nil
+	return registry.ResolveUsableDestinationIDs(ctx, tx, names, appID)
 }
 
 // linkDestinations inserts one heartbeat_check_destinations row per destination id.

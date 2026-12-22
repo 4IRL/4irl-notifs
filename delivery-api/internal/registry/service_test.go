@@ -1314,6 +1314,57 @@ func TestResolveNamedAppOwnedDestinationOnlyForItsOwner(t *testing.T) {
 	}
 }
 
+func (fixture serviceFixture) shareAppADestination(sharedApps ...string) {
+	stored := fixture.store.destinations["app_a_hook"]
+	stored.SharedApps = sharedApps
+	fixture.store.destinations["app_a_hook"] = stored
+}
+
+func TestResolveNamedSharedDestinationUsableOnlyByTheSharedApp(t *testing.T) {
+	fixture := newServiceFixture(t)
+	fixture.createAppADestination(t)
+	fixture.shareAppADestination("app_b")
+
+	shared, err := fixture.service.Resolve(context.Background(), "app_b", "app_a_hook", "c")
+	if err != nil || len(shared) != 1 || shared[0].Name != "app_a_hook" {
+		t.Fatalf("shared app resolve = %+v, %v", shared, err)
+	}
+	for _, other := range []string{"app_c", "", "*", "app_b*"} {
+		if _, err := fixture.service.Resolve(context.Background(), other, "app_a_hook", "c"); !errors.Is(err, ErrUnknownDestination) {
+			t.Fatalf("unshared app %q: want ErrUnknownDestination, got %v", other, err)
+		}
+	}
+}
+
+func TestResolveByRoutesDeliversToASharedDestinationAndDropsForUnsharedApps(t *testing.T) {
+	fixture := newServiceFixture(t)
+	fixture.createAppADestination(t)
+	fixture.shareAppADestination("app_b")
+	route := fixture.createRoute(t, "app_a", "*", "app_a_hook")
+	stored := fixture.store.routes[route.ID]
+	stored.AppPattern = "*"
+	stored.ChannelPattern = "alerts"
+	fixture.store.routes[route.ID] = stored
+
+	resolved, err := fixture.service.Resolve(context.Background(), "app_b", "", "alerts")
+	if err != nil || len(resolved) != 1 || resolved[0].Name != "app_a_hook" {
+		t.Fatalf("shared app fan-out = %+v, %v", resolved, err)
+	}
+	if strings.Contains(fixture.logs.String(), "level=WARN") {
+		t.Fatalf("a shared delivery logged a warning: %s", fixture.logs.String())
+	}
+
+	dropped, err := fixture.service.Resolve(context.Background(), "app_c", "", "alerts")
+	if err != nil || len(dropped) != 0 {
+		t.Fatalf("unshared app fan-out = %+v, %v", dropped, err)
+	}
+	for _, want := range []string{"level=WARN", "app_a_hook", "app_id=app_c"} {
+		if !strings.Contains(fixture.logs.String(), want) {
+			t.Fatalf("log %q lacks %q", fixture.logs.String(), want)
+		}
+	}
+}
+
 func TestResolveNamedUnusableDestinationReadsAsUnknownEvenWhenDisabled(t *testing.T) {
 	fixture := newServiceFixture(t)
 	fixture.createAppADestination(t)

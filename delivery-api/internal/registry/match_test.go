@@ -164,33 +164,45 @@ func TestDestinationUsableBy(t *testing.T) {
 		name       string
 		ownerKind  string
 		ownerAppID *string
+		sharedApps []string
 		appID      string
 		want       bool
 	}{
-		{"operator owned is usable by any app", OwnerOperator, nil, "urls4irl", true},
-		{"operator owned is usable by another app", OwnerOperator, nil, "chores4irl", true},
-		{"operator owned is usable by the wildcard pattern", OwnerOperator, nil, "*", true},
-		{"app owned is usable by its owner", OwnerApp, &owner, "urls4irl", true},
-		{"app owned is not usable by another app", OwnerApp, &owner, "chores4irl", false},
-		{"app owned is not usable by a prefix of the owner", OwnerApp, &owner, "urls4", false},
-		{"app owned is not usable by a wildcard pattern", OwnerApp, &owner, "*", false},
-		{"app owned is not usable by a prefix wildcard pattern", OwnerApp, &owner, "urls4irl*", false},
-		{"app owned is not usable by an empty app id", OwnerApp, &owner, "", false},
-		{"app owned without an owner id is never usable", OwnerApp, nil, "urls4irl", false},
-		{"app owned with an empty owner id is never usable", OwnerApp, &emptyOwner, "", false},
-		{"operator owned carrying an owner id fails closed", OwnerOperator, &owner, "urls4irl", false},
-		{"operator owned carrying an owner id fails closed for another app", OwnerOperator, &owner, "chores4irl", false},
-		{"empty owner kind fails closed", "", nil, "urls4irl", false},
-		{"unknown owner kind fails closed", "person", nil, "urls4irl", false},
-		{"unknown owner kind with an owner id fails closed", "person", &owner, "urls4irl", false},
+		{"shared app can use an app owned destination", OwnerApp, &owner, []string{"chores4irl"}, "chores4irl", true},
+		{"unshared app still cannot", OwnerApp, &owner, []string{"chores4irl"}, "other", false},
+		{"share is literal, not a prefix", OwnerApp, &owner, []string{"chores4irl"}, "chores4", false},
+		{"wildcard never matches a share", OwnerApp, &owner, []string{"chores4irl"}, "*", false},
+		{"prefix wildcard never matches a share", OwnerApp, &owner, []string{"chores4irl"}, "chores4irl*", false},
+		{"wildcard pattern literally in the list is refused", OwnerApp, &owner, []string{"*"}, "*", false},
+		{"empty app id never matches an empty share", OwnerApp, &owner, []string{""}, "", false},
+		{"share on an operator row grants nothing", OwnerOperator, &owner, []string{"chores4irl"}, "chores4irl", false},
+		{"share on an unknown owner kind grants nothing", "person", nil, []string{"chores4irl"}, "chores4irl", false},
+		{"share on an app row without owner id grants nothing", OwnerApp, nil, []string{"chores4irl"}, "chores4irl", false},
+		{"empty share list is today's behaviour", OwnerApp, &owner, []string{}, "chores4irl", false},
+		{"operator owned is usable by any app", OwnerOperator, nil, nil, "urls4irl", true},
+		{"operator owned is usable by another app", OwnerOperator, nil, nil, "chores4irl", true},
+		{"operator owned is usable by the wildcard pattern", OwnerOperator, nil, nil, "*", true},
+		{"app owned is usable by its owner", OwnerApp, &owner, nil, "urls4irl", true},
+		{"app owned is not usable by another app", OwnerApp, &owner, nil, "chores4irl", false},
+		{"app owned is not usable by a prefix of the owner", OwnerApp, &owner, nil, "urls4", false},
+		{"app owned is not usable by a wildcard pattern", OwnerApp, &owner, nil, "*", false},
+		{"app owned is not usable by a prefix wildcard pattern", OwnerApp, &owner, nil, "urls4irl*", false},
+		{"app owned is not usable by an empty app id", OwnerApp, &owner, nil, "", false},
+		{"app owned without an owner id is never usable", OwnerApp, nil, nil, "urls4irl", false},
+		{"app owned with an empty owner id is never usable", OwnerApp, &emptyOwner, nil, "", false},
+		{"operator owned carrying an owner id fails closed", OwnerOperator, &owner, nil, "urls4irl", false},
+		{"operator owned carrying an owner id fails closed for another app", OwnerOperator, &owner, nil, "chores4irl", false},
+		{"empty owner kind fails closed", "", nil, nil, "urls4irl", false},
+		{"unknown owner kind fails closed", "person", nil, nil, "urls4irl", false},
+		{"unknown owner kind with an owner id fails closed", "person", &owner, nil, "urls4irl", false},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			if got := DestinationUsableBy(test.ownerKind, test.ownerAppID, test.appID); got != test.want {
+			if got := DestinationUsableBy(test.ownerKind, test.ownerAppID, test.sharedApps, test.appID); got != test.want {
 				t.Fatalf("DestinationUsableBy(%q, %v, %q) = %v, want %v",
 					test.ownerKind, test.ownerAppID, test.appID, got, test.want)
 			}
-			destination := StoredDestination{OwnerKind: test.ownerKind, OwnerAppID: test.ownerAppID}
+			destination := StoredDestination{OwnerKind: test.ownerKind, OwnerAppID: test.ownerAppID, SharedApps: test.sharedApps}
 			if got := destination.UsableBy(test.appID); got != test.want {
 				t.Fatalf("StoredDestination.UsableBy(%q) = %v, want %v", test.appID, got, test.want)
 			}

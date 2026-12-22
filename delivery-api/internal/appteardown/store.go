@@ -2,6 +2,7 @@ package appteardown
 
 import (
 	"context"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -15,9 +16,10 @@ type Deleted struct {
 	Checks       int64 `json:"checks"`
 	Routes       int64 `json:"routes"`
 	Destinations int64 `json:"destinations"`
-	// OrphanedRoutes and OrphanedChecks count operator-owned routes and checks that lost their last
-	// destination link because it pointed at one of the app's destinations. They survive, but deliver
-	// nowhere until the operator re-links them.
+	// OrphanedRoutes and OrphanedChecks count the surviving routes and checks (any owner) that lost their
+	// last destination link: a link to one of the app's destinations, or a link from one of the app's own
+	// checks or routes to another app's shared destination. They survive, but deliver nowhere until the
+	// operator re-links them. A route or check hit by both link deletions is counted once.
 	OrphanedRoutes int64 `json:"orphaned_routes"`
 	OrphanedChecks int64 `json:"orphaned_checks"`
 	// HeldMessages counts the app's held messages (held_at IS NOT NULL) the cascade deleted.
@@ -30,6 +32,9 @@ type Deleted struct {
 	// DeadLetteredParked counts the app's parked deliveries failed as destination_deleted before their
 	// destinations were deleted.
 	DeadLetteredParked int64 `json:"dead_lettered_parked"`
+	// RemovedShares counts the destination_shared_apps rows naming the app as a grantee that were deleted.
+	// Shares on the app's own destinations go with those rows (cascade) and are not counted.
+	RemovedShares int64 `json:"removed_shares"`
 }
 
 // Literals mirrored from the message package (appteardown does not import it): the dead reason and the
@@ -102,68 +107,93 @@ func (store *PGStore) DeleteOwnedObjects(ctx context.Context, appID string) (Del
 	}
 	var deleted Deleted
 	txErr := pgutil.WithTx(ctx, store.pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
-		// Lock order: the app's destinations first, so a concurrent ParkDelivery (FOR SHARE on its
-		// destination) either commits its parked row before this lock is granted (the dead-letter below sees
-		// it) or finds the destination gone. No delivery lock is ever taken ahead of a destination lock.
-		if _, lockErr := tx.Exec(ctx,
-			`SELECT id FROM destinations WHERE owner_kind = 'app' AND owner_app_id = $1 ORDER BY id FOR UPDATE`,
-			appID); lockErr != nil {
-			return pgutil.WrapDBError("lock app destinations", lockErr)
+		result, deleteErr := deleteOwnedObjectsTx(ctx, tx, appID)
+		if deleteErr != nil {
+			return deleteErr
 		}
-		heldTag, execErr := tx.Exec(ctx,
-			`DELETE FROM messages WHERE app_id = $1 AND held_at IS NOT NULL`, appID)
-		if execErr != nil {
-			return pgutil.WrapDBError("delete app held messages", execErr)
-		}
-		checkTag, execErr := tx.Exec(ctx,
-			`DELETE FROM heartbeat_checks WHERE owner_kind = 'app' AND owner_app_id = $1`, appID)
-		if execErr != nil {
-			return pgutil.WrapDBError("delete app checks", execErr)
-		}
-		routeTag, execErr := tx.Exec(ctx,
-			`DELETE FROM routes WHERE owner_kind = 'app' AND owner_app_id = $1`, appID)
-		if execErr != nil {
-			return pgutil.WrapDBError("delete app routes", execErr)
-		}
-		orphanedRoutes, orphanErr := deleteLinksCountOrphans(ctx, tx, linkTable{
-			links: "route_destinations", linkColumn: "route_id", owners: "routes",
-		}, appID)
-		if orphanErr != nil {
-			return pgutil.WrapDBError("delete route links to app destinations", orphanErr)
-		}
-		orphanedChecks, orphanErr := deleteLinksCountOrphans(ctx, tx, linkTable{
-			links: "heartbeat_check_destinations", linkColumn: "check_id", owners: "heartbeat_checks",
-		}, appID)
-		if orphanErr != nil {
-			return pgutil.WrapDBError("delete check links to app destinations", orphanErr)
-		}
-		deadLetteredParked, parkedErr := deadLetterParkedDeliveries(ctx, tx, appID)
-		if parkedErr != nil {
-			return parkedErr
-		}
-		destinationTag, execErr := tx.Exec(ctx,
-			`DELETE FROM destinations WHERE owner_kind = 'app' AND owner_app_id = $1`, appID)
-		if execErr != nil {
-			return pgutil.WrapDBError("delete app destinations", execErr)
-		}
-		personalOptIns, personalDestinations, personalErr := deletePersonalObjects(ctx, tx, appID)
-		if personalErr != nil {
-			return personalErr
-		}
-		deleted = Deleted{
-			Checks: checkTag.RowsAffected(), Routes: routeTag.RowsAffected(), Destinations: destinationTag.RowsAffected(),
-			OrphanedRoutes: orphanedRoutes, OrphanedChecks: orphanedChecks,
-			HeldMessages:         heldTag.RowsAffected(),
-			PersonalOptIns:       personalOptIns,
-			PersonalDestinations: personalDestinations,
-			DeadLetteredParked:   deadLetteredParked,
-		}
+		deleted = result
 		return nil
 	})
 	if txErr != nil {
 		return Deleted{}, txErr
 	}
 	return deleted, nil
+}
+
+// deleteOwnedObjectsTx is the body of DeleteOwnedObjects inside the caller's transaction (split out so an
+// integration test can hold a teardown open; see export_integration.go).
+func deleteOwnedObjectsTx(ctx context.Context, tx pgx.Tx, appID string) (Deleted, error) {
+	// Lock order: the app-level advisory lock first (the same lock AddSharedApp takes, keyed on this app), so
+	// an AddSharedApp(D, appID) either commits before this teardown (its share is deleted below) or waits and
+	// then fails its in-transaction app lookup because the app is already unbound. Then the destination rows.
+	if lockErr := pgutil.LockSharedApp(ctx, tx, appID); lockErr != nil {
+		return Deleted{}, lockErr
+	}
+	// Every destination the app owns OR that is shared with it, ordered by id and locked before any delete,
+	// so a concurrent ParkDelivery (FOR SHARE on its destination) or a share-aware link create (FOR SHARE in
+	// ResolveUsableDestinationIDs) either commits first (seen by the deletes and counts below) or finds the
+	// destination gone or the share gone. No delivery lock is ever taken ahead of a destination lock.
+	if _, lockErr := tx.Exec(ctx,
+		`SELECT id FROM destinations
+WHERE (owner_kind = 'app' AND owner_app_id = $1)
+   OR id IN (SELECT destination_id FROM destination_shared_apps WHERE app_id = $1)
+ORDER BY id FOR UPDATE`,
+		appID); lockErr != nil {
+		return Deleted{}, pgutil.WrapDBError("lock app destinations", lockErr)
+	}
+	heldTag, execErr := tx.Exec(ctx,
+		`DELETE FROM messages WHERE app_id = $1 AND held_at IS NOT NULL`, appID)
+	if execErr != nil {
+		return Deleted{}, pgutil.WrapDBError("delete app held messages", execErr)
+	}
+	checkTag, execErr := tx.Exec(ctx,
+		`DELETE FROM heartbeat_checks WHERE owner_kind = 'app' AND owner_app_id = $1`, appID)
+	if execErr != nil {
+		return Deleted{}, pgutil.WrapDBError("delete app checks", execErr)
+	}
+	routeTag, execErr := tx.Exec(ctx,
+		`DELETE FROM routes WHERE owner_kind = 'app' AND owner_app_id = $1`, appID)
+	if execErr != nil {
+		return Deleted{}, pgutil.WrapDBError("delete app routes", execErr)
+	}
+	orphanedRoutes, orphanErr := deleteLinksCountOrphans(ctx, tx, linkTable{
+		links: "route_destinations", linkColumn: "route_id", owners: "routes", appColumn: "app_pattern",
+	}, appID)
+	if orphanErr != nil {
+		return Deleted{}, pgutil.WrapDBError("delete route links to app destinations", orphanErr)
+	}
+	orphanedChecks, orphanErr := deleteLinksCountOrphans(ctx, tx, linkTable{
+		links: "heartbeat_check_destinations", linkColumn: "check_id", owners: "heartbeat_checks", appColumn: "app_id",
+	}, appID)
+	if orphanErr != nil {
+		return Deleted{}, pgutil.WrapDBError("delete check links to app destinations", orphanErr)
+	}
+	deadLetteredParked, parkedErr := deadLetterParkedDeliveries(ctx, tx, appID)
+	if parkedErr != nil {
+		return Deleted{}, parkedErr
+	}
+	shareTag, execErr := tx.Exec(ctx, `DELETE FROM destination_shared_apps WHERE app_id = $1`, appID)
+	if execErr != nil {
+		return Deleted{}, pgutil.WrapDBError("delete app shares", execErr)
+	}
+	destinationTag, execErr := tx.Exec(ctx,
+		`DELETE FROM destinations WHERE owner_kind = 'app' AND owner_app_id = $1`, appID)
+	if execErr != nil {
+		return Deleted{}, pgutil.WrapDBError("delete app destinations", execErr)
+	}
+	personalOptIns, personalDestinations, personalErr := deletePersonalObjects(ctx, tx, appID)
+	if personalErr != nil {
+		return Deleted{}, personalErr
+	}
+	return Deleted{
+		Checks: checkTag.RowsAffected(), Routes: routeTag.RowsAffected(), Destinations: destinationTag.RowsAffected(),
+		OrphanedRoutes: orphanedRoutes, OrphanedChecks: orphanedChecks,
+		HeldMessages:         heldTag.RowsAffected(),
+		PersonalOptIns:       personalOptIns,
+		PersonalDestinations: personalDestinations,
+		DeadLetteredParked:   deadLetteredParked,
+		RemovedShares:        shareTag.RowsAffected(),
+	}, nil
 }
 
 // deletePersonalObjects removes the app's personal destination footprint inside the teardown transaction.
@@ -208,36 +238,56 @@ WHERE registered_by_app_id = $1 AND registrar_removed_at IS NULL`, appID); execE
 	return optInTag.RowsAffected(), ownedTag.RowsAffected() + orphanTag.RowsAffected(), nil
 }
 
-// linkTable names a link table, its owner-id column and the owner table. The values are package-local
-// constants, never caller input, so they are safe to splice into SQL.
+// linkTable names a link table, its owner-id column, the owner table and the owner table's app column (the
+// app id a check or route acts for). The values are package-local constants, never caller input, so they are
+// safe to splice into SQL.
 type linkTable struct {
 	links      string
 	linkColumn string
 	owners     string
+	appColumn  string
 }
 
-// deleteLinksCountOrphans deletes every link row pointing at one of appID's destinations, then counts
-// the operator-owned owners (routes or checks) among the affected ones that now have no link left.
+// deleteLinksCountOrphans runs both link deletions first, collecting the affected route or check ids from
+// each: links pointing at one of appID's destinations (from any owner), and links from the surviving checks
+// or routes acting for appID to another app's destination (usable only through a share). One count over the
+// union of those ids then reports every surviving owner (any owner_kind) left with no link at all, so an
+// owner hit by both deletions is counted once.
 func deleteLinksCountOrphans(ctx context.Context, tx pgx.Tx, table linkTable, appID string) (int64, error) {
-	rows, queryErr := tx.Query(ctx,
+	towardApp, deleteErr := deleteLinksReturningOwners(ctx, tx,
 		`DELETE FROM `+table.links+` WHERE destination_id IN
   (SELECT id FROM destinations WHERE owner_kind = 'app' AND owner_app_id = $1)
   RETURNING `+table.linkColumn, appID)
-	if queryErr != nil {
-		return 0, queryErr
+	if deleteErr != nil {
+		return 0, deleteErr
 	}
-	affectedIDs, collectErr := pgx.CollectRows(rows, pgx.RowTo[int64])
-	if collectErr != nil {
-		return 0, collectErr
+	fromApp, deleteErr := deleteLinksReturningOwners(ctx, tx,
+		`DELETE FROM `+table.links+` AS link WHERE link.`+table.linkColumn+` IN
+  (SELECT id FROM `+table.owners+` WHERE `+table.appColumn+` = $1)
+  AND link.destination_id IN
+  (SELECT id FROM destinations WHERE owner_kind = 'app' AND owner_app_id <> $1)
+  RETURNING link.`+table.linkColumn, appID)
+	if deleteErr != nil {
+		return 0, deleteErr
 	}
+	affectedIDs := slices.Concat(towardApp, fromApp)
 	if len(affectedIDs) == 0 {
 		return 0, nil
 	}
 	var orphaned int64
 	scanErr := tx.QueryRow(ctx,
 		`SELECT count(*) FROM `+table.owners+` AS owner
-WHERE owner.id = ANY($1) AND owner.owner_kind = 'operator'
+WHERE owner.id = ANY($1)
   AND NOT EXISTS (SELECT 1 FROM `+table.links+` AS link WHERE link.`+table.linkColumn+` = owner.id)`,
 		affectedIDs).Scan(&orphaned)
 	return orphaned, scanErr
+}
+
+// deleteLinksReturningOwners runs a link DELETE ... RETURNING <owner id> and collects the ids.
+func deleteLinksReturningOwners(ctx context.Context, tx pgx.Tx, statement, appID string) ([]int64, error) {
+	rows, queryErr := tx.Query(ctx, statement, appID)
+	if queryErr != nil {
+		return nil, queryErr
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[int64])
 }
