@@ -546,7 +546,8 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 		registry.WithURLChecker(registry.NewURLChecker(nil, logger)),
 		registry.WithURLFingerprintKey(fingerprintKey),
 		registry.WithSharedURLSource(personalService),
-		registry.WithParkedReleased(lateWake(&wakeWorker)))
+		registry.WithParkedReleased(lateWake(&wakeWorker)),
+		registry.WithAppLookup(knownApps{bindings: appIdentityService, registry: personRegistry}))
 
 	// One transport client per process: it owns the connection pool and the SSRF guard. Production passes
 	// the zero Config, so the address policy and TLS settings are the guarded defaults.

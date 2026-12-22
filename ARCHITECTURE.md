@@ -113,6 +113,21 @@ the VPS; person-service + admin UI are Cloudflare-native.
   kept; the merged result is validated, and nothing is written on error); neither can have a key removed
   through `PATCH`, so clearing an optional secret such as the ntfy `access_token` requires deleting and
   recreating the destination.
+- `POST /v1/admin/destinations/{name}/shared-apps` (body `{"app_id"}`) and
+  `DELETE /v1/admin/destinations/{name}/shared-apps/{app_id}` — operator-only, never an app route. They add or
+  remove an app on the share list of an app-owned destination (table `destination_shared_apps`, max 20),
+  so that app's own routes and checks may link it; the app still cannot read, change or delete it, and its
+  app view never lists `shared_apps` (the admin view does). Add is idempotent and checks, in order: destination
+  missing (`404`), operator-owned (`400 operator_destination_not_shareable`), the owner itself (`400
+  shared_app_is_owner`), already shared (`200`, nothing else checked), the cap (`400 too many shared apps`),
+  then the app is known (`400 unknown app`, `503 app lookup unavailable`). Remove is idempotent but returns
+  `409 shared_app_in_use` while a check or route of that app links the destination. `shared_apps` in any other
+  write body (admin PATCH, every `/v1/apps/{app_id}/destinations` body) is `400 invalid JSON body`. Lock order
+  everywhere: the app-level advisory lock, then the destination row `FOR UPDATE` (unshare, teardown) or
+  `FOR SHARE` (link create and patch). Limit: teardown only unbinds the app, so an app that is also in the
+  person-service registry still passes the app lookup after its teardown; the guarantee that no share is
+  added for a torn-down app holds for apps absent from that registry. The lookup runs inside the add
+  transaction with a 3 s timeout (a timeout is `503 app lookup unavailable`).
 - `POST /v1/admin/destinations/{name}/rotate-secret` (body `{"overlap_hours": 1..168}`) — webhook
   destinations only. Moves the current `signing_secret` to `signing_secret_previous`, sets
   `config.previous_secret_expires_at` to now + overlap, generates a new secret and returns it once as
@@ -141,7 +156,9 @@ the VPS; person-service + admin UI are Cloudflare-native.
   creates is `owner_kind='app'`, `owner_app_id=<app_id>`, set by the service from the key and never read from
   the body; a list returns only the app's own rows. A destination the app does not own (the operator's or
   another app's) is `404 destination does not exist`, byte-identical to an absent one on GET, PATCH, DELETE
-  and rotate (so `DELETE` here is not idempotent: absent is 404). A `name` must start with `<app_id>_` and an
+  and rotate (so `DELETE` here is not idempotent: absent is 404). A destination another app owns that the
+  operator shared with this app is still `404` here (foreign): a share makes it linkable only, never
+  readable or manageable, and it is not in the list. A `name` must start with `<app_id>_` and an
   ntfy `config.topic` with `<app_id>-`, else `400`. The prefix rule does not tell `app` from `app_a`: app
   `app` may create `app_a_hook`. That is only a name collision (the row is owned by `app`, never usable by
   `app_a`, and `app_a` gets `409` creating that name until the operator deletes the squatting destination
@@ -165,8 +182,8 @@ the VPS; person-service + admin UI are Cloudflare-native.
   body (an `owner_*` or `app_id` body field is `400 invalid JSON body`). A body `app_pattern` may be omitted
   (it defaults to the app id) or equal the app id on `POST`; on `PATCH` it may only repeat the app id; a
   wildcard, a glob or another app's id is `400 app_pattern must be the app's own id`, so an app route can
-  never match another app's messages. A route may link only destinations the app can use (operator-owned, or
-  its own): another app's destination is `400 unknown destination`, the same answer as an absent one. A
+  never match another app's messages. A route may link only destinations the app can use (operator-owned, its
+  own, or shared with it by the operator): another app's unshared destination is `400 unknown destination`, the same answer as an absent one. A
   list returns only the app's own routes; a route the app does not own (the operator's, a wildcard route,
   another app's) is `404 route does not exist`, byte-identical to an absent one on `GET`, `PATCH` and
   `DELETE` (so `DELETE` here is not idempotent: absent is 404). The owner is checked on the row the store
@@ -188,8 +205,8 @@ the VPS; person-service + admin UI are Cloudflare-native.
   sent on `PATCH`). The `check` objects an app receives carry `"owner_kind":"app"` and
   `"owner_app_id":"<app_id>"`. Other errors: `400 invalid check id`, `400 request violates a data
   constraint` (a database CHECK the validators did not catch, mapped defensively) and `413 request body too
-  large`. A check may alert only destinations the app can use (its own and the
-  operator's), else `400 unknown destination`. Zero destinations is also accepted (omitted, `null` or `[]` on
+  large`. A check may alert only destinations the app can use (operator-owned,
+  its own, or shared with it by the operator), else `400 unknown destination`. Zero destinations is also accepted (omitted, `null` or `[]` on
   create; `PATCH` `[]` clears, omitted or `null` leaves them unchanged), as on the admin routes. A list returns only the app's own checks; a check the app does
   not own (the operator's under the same `app_id`, or another app's) is `404 check not found`, byte-identical
   to an absent one on every method, `PATCH` with an empty body included. The owner travels in the row lock of
@@ -218,7 +235,12 @@ the VPS; person-service + admin UI are Cloudflare-native.
   `personal_destinations` (the app's personal opt-ins removed and personal destinations deleted; see
   "Personal destinations"). A hold after teardown is not accepted, because the app's
   keys are removed before the cascade, so `POST /v1/messages` fails `401`. `409` means a publisher
-  mint is in progress, `400 invalid app_id`, `503` when teardown is not configured.
+  mint is in progress, `400 invalid app_id`, `503` when teardown is not configured. The `deleted` block also
+  carries `removed_shares`: the share grants naming the app on other apps' destinations (removed with it,
+  together with the links its own checks and routes held to those shared destinations), and
+  `orphaned_routes` / `orphaned_checks` count every operator or other-app object left with no destination by
+  either the destination deletes or those link removals, each object once. Teardown locks every destination the
+  app owns or is shared with, in id order, after the app-level advisory lock that `AddSharedApp` also takes.
 
 - `POST /v1/messages` (submit, optional `?wait=N`), `GET /v1/messages/{id}?app_id=` and
   `GET /v1/messages?app_id=&idempotency_key=` — the app envelope API. Every route here (and the two
@@ -227,7 +249,8 @@ the VPS; person-service + admin UI are Cloudflare-native.
   submit as, read, cancel or replace another app's messages. `POST /v1/admin/messages` takes the same body
   and `wait` with the operator proxy token and any `app_id` (admin send-test uses it: it sends as the
   destination's owner app id for an app-owned destination, since the hub lets only the owner use it, so
-  the test message appears under that app in the delivery logs, and as `admin_test` otherwise). A future `deliver_at` holds the
+  the test message appears under that app in the delivery logs, and as `admin_test` otherwise; a share does
+  not change this, the test still sends as the owner). A future `deliver_at` holds the
   message (status `scheduled`) until a release poller (1s interval, batches of 100) moves it into the
   queue; the app cancels or replaces it until then with `DELETE /v1/messages/{id}?app_id=` and
   `DELETE /v1/messages?app_id=&idempotency_key=` (idempotent 200; replace is a re-post of the same
@@ -576,7 +599,12 @@ partial unique index on the claims of the pending rows), `app_keys` (hash, hint,
 `oidc_replay` (one row per accepted token `jti` until its expiry plus the 60 s leeway, swept every 15
 minutes by its own loop). `destinations`, `routes` and `heartbeat_checks` carry `owner_kind`
 (`operator` or `app`) and `owner_app_id`; an app-owned row can only be used by messages from that app
-(enforced at write time and again in `Resolve`), operator-owned destinations are usable by every app.
+(enforced at write time and again in `Resolve`) unless the operator shared a destination with that app
+(table `destination_shared_apps`: the grantee's own routes and
+checks and its `to.destination` sends may use it, nothing else), and operator-owned destinations are usable by
+every app. In-flight deliveries: queued, scheduled or held deliveries re-resolve their destination at
+dispatch, so a share withdrawn or an owner torn down afterwards dead-letters them as `destination_deleted`
+(a misleading reason that is accepted).
 
 **GitHub OIDC verification.** Issuer fixed to `https://token.actions.githubusercontent.com`, RS256 only,
 `aud` must equal `DELIVERY_OIDC_AUDIENCE`, `exp`/`nbf`/`iat` with 60 s leeway, and a `jti` never seen before.

@@ -44,6 +44,8 @@ type fakeStore struct {
 	// parked is the summary ParkedSummaries reports per destination id; summaryIDs records each call's ids.
 	parked     map[int64]ParkedSummary
 	summaryIDs [][]int64
+	// checkLinks is the heartbeat-check link count per "<destination>|<app>" that RemoveSharedApp sees.
+	checkLinks map[string]int
 }
 
 func newFakeStore() *fakeStore {

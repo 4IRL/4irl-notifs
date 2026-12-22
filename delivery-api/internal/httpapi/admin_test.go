@@ -84,6 +84,27 @@ type fakeRegistry struct {
 	copyURLResult registry.AdminDestinationView
 	copyURLErr    error
 	copyURLCalls  []copyURLCall
+
+	sharedAppResult registry.AdminDestinationView
+	sharedAppErr    error
+	sharedAppCalls  []sharedAppCall
+}
+
+// sharedAppCall records one AddSharedApp ("add") or RemoveSharedApp ("remove") call.
+type sharedAppCall struct {
+	action string
+	name   string
+	appID  string
+}
+
+func (fake *fakeRegistry) AddSharedApp(_ context.Context, name, appID string) (registry.AdminDestinationView, error) {
+	fake.sharedAppCalls = append(fake.sharedAppCalls, sharedAppCall{action: "add", name: name, appID: appID})
+	return fake.sharedAppResult, fake.sharedAppErr
+}
+
+func (fake *fakeRegistry) RemoveSharedApp(_ context.Context, name, appID string) (registry.AdminDestinationView, error) {
+	fake.sharedAppCalls = append(fake.sharedAppCalls, sharedAppCall{action: "remove", name: name, appID: appID})
+	return fake.sharedAppResult, fake.sharedAppErr
 }
 
 type copyURLCall struct {
@@ -179,7 +200,7 @@ func (fake *fakeRegistry) totalCalls() int {
 		len(fake.deleteDestinationCalls) + len(fake.rotateSecretCalls) + len(fake.createRouteCalls) +
 		fake.listRoutesCalls + len(fake.getRouteCalls) +
 		len(fake.updateRouteCalls) + len(fake.deleteRouteCalls) +
-		len(fake.urlSuggestionsCalls) + len(fake.copyURLCalls)
+		len(fake.urlSuggestionsCalls) + len(fake.copyURLCalls) + len(fake.sharedAppCalls)
 }
 
 // failingRegistry returns a fakeRegistry whose every method fails with err.
@@ -198,6 +219,7 @@ func failingRegistry(err error) *fakeRegistry {
 		deleteRouteErr:       err,
 		urlSuggestionsErr:    err,
 		copyURLErr:           err,
+		sharedAppErr:         err,
 	}
 }
 
@@ -256,6 +278,7 @@ const (
 	validPatchDestinationBody  = `{"enabled":false}`
 	validRotateSecretBody      = `{"overlap_hours":24}`
 	validCopyURLBody           = `{"source":"app_a_other"}`
+	validSharedAppBody         = `{"app_id":"other_app"}`
 	validCreateRouteBody       = `{"app_pattern":"*","channel_pattern":"backup_*","destinations":["ops_ntfy"]}`
 	validPatchRouteBody        = `{"enabled":false}`
 )
@@ -270,6 +293,8 @@ func allAdminRoutes() []adminRoute {
 		{name: "rotate secret", method: http.MethodPost, path: "/v1/admin/destinations/ops_ntfy/rotate-secret", body: validRotateSecretBody},
 		{name: "url suggestions", method: http.MethodGet, path: "/v1/admin/destinations/ops_ntfy/url-suggestions"},
 		{name: "copy url", method: http.MethodPost, path: "/v1/admin/destinations/ops_ntfy/copy-url", body: validCopyURLBody},
+		{name: "add shared app", method: http.MethodPost, path: "/v1/admin/destinations/ops_ntfy/shared-apps", body: validSharedAppBody},
+		{name: "remove shared app", method: http.MethodDelete, path: "/v1/admin/destinations/ops_ntfy/shared-apps/other_app"},
 		{name: "create route", method: http.MethodPost, path: "/v1/admin/routes", body: validCreateRouteBody},
 		{name: "list routes", method: http.MethodGet, path: "/v1/admin/routes"},
 		{name: "get route", method: http.MethodGet, path: "/v1/admin/routes/7"},
@@ -350,6 +375,15 @@ func TestAdminHappyPaths(testInstance *testing.T) {
 			wantBody: `{"destination":` + sampleDestinationJSON + "}\n",
 		},
 		{
+			name: "add shared app", method: http.MethodPost, path: "/v1/admin/destinations/ops_ntfy/shared-apps",
+			body: validSharedAppBody, wantStatus: http.StatusOK,
+			wantBody: `{"destination":` + sampleDestinationJSON + "}\n",
+		},
+		{
+			name: "remove shared app", method: http.MethodDelete, path: "/v1/admin/destinations/ops_ntfy/shared-apps/other_app",
+			wantStatus: http.StatusOK, wantBody: `{"destination":` + sampleDestinationJSON + "}\n",
+		},
+		{
 			name: "create route", method: http.MethodPost, path: "/v1/admin/routes",
 			body: validCreateRouteBody, wantStatus: http.StatusCreated,
 			wantBody: `{"route":` + sampleRouteJSON + "}\n",
@@ -387,6 +421,7 @@ func TestAdminHappyPaths(testInstance *testing.T) {
 					Name: "app_a_other", Kind: "business", MaskedURL: "https://example.test/****", Enabled: false, Fingerprint: "ab12cd34",
 				}},
 				copyURLResult:     sampleDestinationView(),
+				sharedAppResult:   sampleDestinationView(),
 				createRouteResult: sampleRouteView(),
 				listRoutesResult:  []registry.RouteView{sampleRouteView()},
 				getRouteResult:    sampleRouteView(),

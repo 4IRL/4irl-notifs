@@ -513,6 +513,14 @@ To add an app (a change in this repo, by the operator):
 
 - **Planned maintenance:** pause the app's heartbeat checks (alerts stop, pings are still recorded) and
   resume them afterwards; the deadline restarts from the resume.
+- **Using another app's destination:** an app can link a destination owned by another app from its own
+  routes and checks only after the operator shares it with your app
+  (`POST /v1/admin/destinations/{name}/shared-apps`). Until then the name answers exactly like a name that
+  does not exist (`400 unknown destination` on create). A share lets you link the destination only: you
+  still cannot read, change, rotate or delete it, and it does not appear in your destination list. The
+  operator cannot withdraw a share while one of your checks or routes links it (`409 shared_app_in_use`),
+  so drop those links first. Messages already queued, scheduled or held for the destination when the share
+  is withdrawn (or the owner is removed) are re-resolved at dispatch and dead-letter as `destination_deleted`.
 - **Removing an app:** call the operator cascade `POST /v1/admin/apps/{app_id}/deprovision` with body
   `{"app_id":"<app>"}` (repeating the path id). It is irreversible: it tears down the app's provisioning
   grants and users, unbinds its identity (every key stops at once), deletes the stored publisher and
@@ -960,7 +968,7 @@ The HTTP status stays `200` even when `heartbeat_checker.stale` or `heartbeat_pr
 | `POST /v1/admin/deprovision`                         | `{"app_id","user_id"}` (strict JSON; `email` is 400 `invalid JSON body`)                      | provisioning-api's answer, as-is                 | 400 `invalid JSON body` / `invalid app_id` / `user_id required` (empty, `.` or `..`), 502, 503 |
 | `GET /v1/admin/users`; `DELETE /v1/admin/users/{user_id}` | none                                                                                | provisioning-api's answer, as-is                 | 400 `user_id required` (empty, `.` or `..`), 502, 503                        |
 | `POST /v1/admin/test-notify`                         | `{"app_id","recipients"?:[…],"channel","message","title"?}`                                   | provisioning-api's answer, as-is                 | 400 `invalid app_id`, 404 `app has no approved binding`, 503 `binding check unavailable`, other 400, 502, 503 |
-| `POST /v1/admin/apps/{app_id}/deprovision`           | `{ "app_id" }` repeating the path app_id (confirmation)                                       | `200 {"app_id","removed","unbound","deleted":{"checks","routes","destinations","orphaned_routes","orphaned_checks","held_messages","personal_opt_ins","personal_destinations","dead_lettered_parked"}}` (irreversible, idempotent) | 400 `invalid app_id`, `invalid JSON body` or `body app_id must repeat the path app_id` (missing or different), 409 `publisher mint already in progress, retry`, 502 `provisioning-api teardown failed`, 503 `app teardown unavailable` (or `provisioning unavailable` when teardown is not configured) |
+| `POST /v1/admin/apps/{app_id}/deprovision`           | `{ "app_id" }` repeating the path app_id (confirmation)                                       | `200 {"app_id","removed","unbound","deleted":{"checks","routes","destinations","orphaned_routes","orphaned_checks","held_messages","personal_opt_ins","personal_destinations","dead_lettered_parked","removed_shares"}}` (irreversible, idempotent) | 400 `invalid app_id`, `invalid JSON body` or `body app_id must repeat the path app_id` (missing or different), 409 `publisher mint already in progress, retry`, 502 `provisioning-api teardown failed`, 503 `app teardown unavailable` (or `provisioning unavailable` when teardown is not configured) |
 | `GET /v1/admin/apps/{app_id}/ntfy-publisher`         | none                                                                                          | `200 {"publisher":{…}}` (never the token)        | 404 when none is stored                                                      |
 | `DELETE /v1/admin/apps/{app_id}/ntfy-publisher`      | none                                                                                          | `204` (idempotent)                               |                                                                              |
 | `POST /v1/admin/messages`                            | the `POST /v1/messages` envelope, any `app_id` (optional `?wait=0..10`)                       | `202`, same as `POST /v1/messages`               | as `POST /v1/messages`, no key needed (admin send-test uses it), plus 400 `to.broadcast is only accepted on POST /v1/messages with an app key` |

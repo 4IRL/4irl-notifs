@@ -76,6 +76,18 @@ type Store interface {
 	// ListRoutesByOwner returns the routes owned by the app appID (owner_kind
 	// 'app', owner_app_id appID), ordered by id, never nil.
 	ListRoutesByOwner(ctx context.Context, appID string) ([]StoredRoute, error)
+	// AddSharedApp adds appID to the named app-owned destination's share list in one transaction: the
+	// app-level advisory lock first, then the destination row FOR UPDATE. appKnown runs inside it after both
+	// locks are held and only for a genuinely new share. Errors: ErrDestinationNotFound,
+	// ErrOperatorDestinationNotShareable, ErrSharedAppIsOwner, *ValidationError (cap), or appKnown's error.
+	// An already-shared app is a no-op success. It returns the destination with its updated share list.
+	AddSharedApp(
+		ctx context.Context, name, appID string, appKnown func(context.Context) error,
+	) (StoredDestination, error)
+	// RemoveSharedApp removes appID from the share list under the destination row lock. It returns
+	// *SharedAppInUseError (nothing changed) while appID's checks or routes link the destination; an absent
+	// share is a no-op success.
+	RemoveSharedApp(ctx context.Context, name, appID string) (StoredDestination, error)
 	// DeleteRouteOwnedBy removes the route only when it is owned by the app appID,
 	// in the one statement, and reports whether a row was removed: another
 	// owner's route and an absent one both report false and are never touched.
