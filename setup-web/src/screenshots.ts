@@ -57,7 +57,7 @@ export const screenshots: Record<ScreenshotKey, ScreenshotAsset> = {
   },
   androidSubscribe: {
     src: '/screenshots/android-subscribe.png',
-    alt: 'ntfy Subscribe to topic screen on Android with the Topic name field and Use another server switched on, showing the server address field',
+    alt: 'ntfy Subscribe to topic screen on Android with the Topic name field and the Use another server box ticked, showing the server address field',
     width: 720,
     height: 660,
   },
