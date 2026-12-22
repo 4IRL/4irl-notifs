@@ -43,6 +43,8 @@ const REPORTED_NOT_REQUIRED = [
   'Integration Test / Backup live round trip',
   'Integration Test / Integration (database packages shard 1)',
   'Integration Test / Integration (database packages shard 2)',
+  // Reported by the IntegrationHold job; becomes required only after the manual ruleset edit (plan Step 6/9).
+  'Integration Test / Integration (hold unrouted)',
 ];
 
 function stripComments(text) {
