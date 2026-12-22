@@ -71,7 +71,15 @@ interface DestinationsTableProps {
 // becomes its own Last changed column there; roomy keeps it under the Status pill and has no such
 // column. Narrow puts Fingerprint right after Status so shared rows are easy to match.
 type DestinationColumn =
-  'name' | 'owner' | 'kind' | 'target' | 'fingerprint' | 'sharedWith' | 'status' | 'history';
+  | 'name'
+  | 'owner'
+  | 'kind'
+  | 'target'
+  | 'fingerprint'
+  | 'sharedWith'
+  | 'status'
+  | 'history'
+  | 'filledBy';
 
 // Roomy layout: the table's natural order.
 const WIDE_COLUMNS: DestinationColumn[] = [
@@ -82,6 +90,7 @@ const WIDE_COLUMNS: DestinationColumn[] = [
   'fingerprint',
   'sharedWith',
   'status',
+  'filledBy',
 ];
 // Narrow layout: identity and state first, so the first screen shows what the row is. No Owner
 // column here: the owner badge sits under the name in the first cell, in view without scrolling.
@@ -93,6 +102,7 @@ const COMPACT_COLUMNS: DestinationColumn[] = [
   'history',
   'target',
   'sharedWith',
+  'filledBy',
 ];
 
 /** A dash for "no value", with the reason as screen-reader-only text. */
@@ -365,6 +375,11 @@ export function DestinationsTable({
         {strings.columnDestStatus}
       </th>
     ),
+    filledBy: (
+      <th key="filledBy" scope="col">
+        {strings.columnDestFilledBy}
+      </th>
+    ),
     history: (
       <th key="history" scope="col">
         {strings.columnDestLastChanged}
@@ -503,6 +518,15 @@ export function DestinationsTable({
                         ownerAppId={destination.ownerAppId}
                       />
                     </span>
+                  )}
+                </td>
+              ),
+              filledBy: (
+                <td key="filledBy">
+                  {destination.filledBy === null ? (
+                    <DashWithReason reason={strings.destinationNotFilled} />
+                  ) : (
+                    <span className="destinations__sub">{actorLabel(destination.filledBy)}</span>
                   )}
                 </td>
               ),

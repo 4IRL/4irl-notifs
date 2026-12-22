@@ -3791,7 +3791,7 @@ test.describe('admin UI task tabs', () => {
     // Each table's columns on the phone: the Owner column is gone (its badge moved under the
     // first cell's value), the Actions column (the kebab) stays.
     const tables = [
-      { table: '.destinations__table', scroll: '.destinations__scroll', columns: 8 },
+      { table: '.destinations__table', scroll: '.destinations__scroll', columns: 9 },
       { table: '.routes__table', scroll: '.routes__scroll', columns: 5 },
       { table: '.heartbeats__table', scroll: '.heartbeats__scroll', columns: 6 },
     ];
@@ -3892,7 +3892,7 @@ test.describe('admin UI task tabs', () => {
         editName: 'Edit chores4irl_hook',
         dialogName: 'Edit destination chores4irl_hook',
         table: '.destinations__table',
-        columns: 8,
+        columns: 9,
       },
       {
         row: 'route 2',
@@ -4632,7 +4632,7 @@ test.describe('admin UI task tabs', () => {
     );
     await expect(page.getByRole('heading', { name: 'All destinations' })).toBeVisible();
     const headers = page.locator('.destinations__table thead th');
-    await expect(headers).toHaveCount(8);
+    await expect(headers).toHaveCount(9);
     expect(await headers.allTextContents()).toContain('Kind');
     expect(await headers.allTextContents()).toContain('Last changed');
     const kindCell = page.locator('.destinations__table tbody tr').first().locator('td').nth(1);
@@ -4894,7 +4894,7 @@ test.describe('admin UI task tabs', () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto('/#routing');
     const headers = page.locator('.destinations__table thead th');
-    await expect(headers).toHaveCount(8);
+    await expect(headers).toHaveCount(9);
     const titles = (await headers.allTextContents()).map((text) => text.trim());
     expect(titles.indexOf('Status')).toBeGreaterThan(-1);
     expect(titles.indexOf('Fingerprint')).toBe(titles.indexOf('Status') + 1);

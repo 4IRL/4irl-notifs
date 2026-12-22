@@ -1937,7 +1937,7 @@ describe('rotate signing secret', () => {
     expect(secret.closest('.destinations__reveal-row')).not.toBeNull();
     const headerCount = within(screen.getByRole('table')).getAllByRole('columnheader').length;
     expect(cell).toHaveAttribute('colspan', String(headerCount));
-    expect(cell?.getAttribute('colspan')).toBe('8');
+    expect(cell?.getAttribute('colspan')).toBe('9');
 
     // Dismissing with the dialog closed returns focus to the row's Edit button.
     await user.click(button(strings.revealDismiss));
@@ -1945,7 +1945,7 @@ describe('rotate signing secret', () => {
     await waitFor(() => expect(kebabOf('chores_hook')).toHaveFocus());
   });
 
-  it('in the compact layout the reveal row spans all 8 columns', async () => {
+  it('in the compact layout the reveal row spans all 9 columns', async () => {
     const user = userEvent.setup();
     setCompactViewport(true);
     const client = buildClient({
@@ -1964,7 +1964,7 @@ describe('rotate signing secret', () => {
     const cell = secret.closest('td');
     expect(cell).toHaveClass('destinations__reveal-cell');
     const headerCount = within(screen.getByRole('table')).getAllByRole('columnheader').length;
-    expect(headerCount).toBe(8);
+    expect(headerCount).toBe(9);
     expect(cell?.getAttribute('colspan')).toBe(String(headerCount));
   });
 
