@@ -363,6 +363,121 @@ func TestAdvanceTickProbeFreshAnchorStaysUp(t *testing.T) {
 	}
 }
 
+func outsideWatchDown(reason string) StoredCheck {
+	check := richProbeCheck(StateDown, 5)
+	check.DownReason = stringPointer(reason)
+	check.AlertSeq = 7
+	check.PendingAlert = stringPointer(AlertDown)
+	check.LastPingAt = timePointer(baseTime.Add(-2 * time.Hour))
+	check.LastPingKind = stringPointer(PingSuccess)
+	return check
+}
+
+func TestApplyOutsideWatchDownResetsSilently(t *testing.T) {
+	for _, reason := range []string{ReasonMissed, ReasonNetwork, ReasonHTTPStatus} {
+		check := outsideWatchDown(reason)
+		wantProbe := *cloneProbe(check.Probe)
+		wantAnchor := check.AnchorAt
+		now := check.AnchorAt.Add(24 * time.Hour)
+		after, changed := ApplyOutsideWatch(check, now)
+		if !changed {
+			t.Fatalf("%s: not changed", reason)
+		}
+		if after.State != StateNew || after.DownSince != nil || after.DownReason != nil || after.PendingAlert != nil {
+			t.Fatalf("%s: down fields not cleared: state=%q", reason, after.State)
+		}
+		if after.Probe.DownDetail != nil || after.Probe.ConsecutiveFailures != 0 {
+			t.Fatalf("%s: probe not cleared: failures=%d", reason, after.Probe.ConsecutiveFailures)
+		}
+		if !after.AnchorAt.Equal(now) || after.AlertSeq != check.AlertSeq {
+			t.Fatalf("%s: anchor/alertseq = %v/%d", reason, after.AnchorAt, after.AlertSeq)
+		}
+		if !reflect.DeepEqual(after.LastPingAt, check.LastPingAt) || !reflect.DeepEqual(after.LastPingKind, check.LastPingKind) {
+			t.Fatalf("%s: last ping changed", reason)
+		}
+		if !reflect.DeepEqual(after.Probe.LastResult, wantProbe.LastResult) {
+			t.Fatalf("%s: last result changed", reason)
+		}
+		if !after.Probe.NextProbeAt.Equal(wantProbe.NextProbeAt) {
+			t.Fatalf("%s: next probe changed", reason)
+		}
+		if after.Probe == check.Probe {
+			t.Fatalf("%s: result aliases input probe", reason)
+		}
+		if !reflect.DeepEqual(*check.Probe, wantProbe) || !check.AnchorAt.Equal(wantAnchor) || check.State != StateDown {
+			t.Fatalf("%s: input mutated", reason)
+		}
+	}
+}
+
+func TestApplyOutsideWatchKeepAliveBoundaries(t *testing.T) {
+	base := probeCheck(StateNew, 0)
+	period := time.Duration(base.PeriodSeconds) * time.Second
+	for _, state := range []string{StateNew, StateUp} {
+		for _, age := range []time.Duration{0, period / 2, period} {
+			check := probeCheck(state, 0)
+			now := check.AnchorAt.Add(age)
+			after, changed := ApplyOutsideWatch(check, now)
+			if changed || !reflect.DeepEqual(after, check) {
+				t.Fatalf("%s age %v: changed = %v", state, age, changed)
+			}
+		}
+		for _, age := range []time.Duration{period + time.Second, 100 * period} {
+			check := probeCheck(state, 0)
+			check.AlertSeq = 3
+			now := check.AnchorAt.Add(age)
+			wantAnchor := check.AnchorAt
+			after, changed := ApplyOutsideWatch(check, now)
+			if !check.AnchorAt.Equal(wantAnchor) {
+				t.Fatalf("%s age %v: input anchor mutated", state, age)
+			}
+			if !changed || !after.AnchorAt.Equal(now) || after.State != state || after.PendingAlert != nil || after.AlertSeq != 3 {
+				t.Fatalf("%s age %v: changed/anchor/state = %v/%v/%q", state, age, changed, after.AnchorAt, after.State)
+			}
+		}
+	}
+}
+
+func TestApplyOutsideWatchNeverDue(t *testing.T) {
+	period := time.Duration(probeCheck(StateNew, 0).PeriodSeconds) * time.Second
+	for _, state := range []string{StateNew, StateUp} {
+		for _, age := range []time.Duration{0, period, period + time.Second, 1000 * period} {
+			check := probeCheck(state, 0)
+			now := check.AnchorAt.Add(age)
+			after, _ := ApplyOutsideWatch(check, now)
+			if now.After(Deadline(after)) {
+				t.Fatalf("%s age %v: still due", state, age)
+			}
+		}
+	}
+	down := outsideWatchDown(ReasonMissed)
+	now := down.AnchorAt.Add(1000 * period)
+	after, _ := ApplyOutsideWatch(down, now)
+	if now.After(Deadline(after)) {
+		t.Fatal("reset check still due")
+	}
+}
+
+func TestApplyOutsideWatchUnchangedCases(t *testing.T) {
+	for _, state := range []string{StateNew, StateUp, StateDown} {
+		check := outsideWatchDown(ReasonMissed)
+		check.State = state
+		check.Paused = true
+		now := check.AnchorAt.Add(1000 * time.Hour)
+		after, changed := ApplyOutsideWatch(check, now)
+		if changed || !reflect.DeepEqual(after, check) {
+			t.Fatalf("paused %s: changed", state)
+		}
+	}
+	for _, state := range []string{StateNew, StateUp, StateDown} {
+		push := newTestCheck(state)
+		after, changed := ApplyOutsideWatch(push, push.AnchorAt.Add(1000*time.Hour))
+		if changed || !reflect.DeepEqual(after, push) {
+			t.Fatalf("push %s check changed", state)
+		}
+	}
+}
+
 // richProbeCheck is probeCheck with every pointer and slice field of the probe state populated,
 // so copy-on-write tests would notice a transition writing through any of them.
 func richProbeCheck(state string, failures int) StoredCheck {
