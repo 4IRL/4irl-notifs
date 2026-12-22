@@ -438,6 +438,46 @@ describe('Destinations table, narrow layout', () => {
   });
 });
 
+/** Renders operator, app, system, unrecognised, unset and pending rows and checks the URL set by cells. */
+async function expectFilledByColumn(): Promise<void> {
+  const client = buildClient({
+    listDestinations: vi.fn().mockResolvedValue([
+      buildDestination({ name: 'by_operator', filledBy: 'operator' }),
+      buildDestination({ name: 'by_app', filledBy: 'app' }),
+      buildDestination({ name: 'by_system', filledBy: 'system' }),
+      buildDestination({ name: 'by_other', filledBy: 'mystery' }),
+      buildDestination({ name: 'unset', filledBy: null }),
+      buildDestination({
+        name: 'waiting',
+        type: 'discord',
+        secrets: {},
+        pending: true,
+        state: 'pending',
+        enabled: false,
+        filledBy: null,
+      }),
+    ]),
+  });
+  renderDestinations(client);
+  await screen.findByRole('button', { name: 'Actions for by_operator' });
+
+  const table = within(screen.getByText('by_operator').closest('table') as HTMLElement);
+  const column = table
+    .getAllByRole('columnheader')
+    .findIndex((header) => header.textContent === strings.columnDestFilledBy);
+  expect(column).toBeGreaterThan(-1);
+  const cellText = (name: string): string =>
+    within(table.getByText(name).closest('tr') as HTMLElement)
+      .getAllByRole('cell')
+      [column].textContent?.trim() ?? '';
+  expect(cellText('by_operator')).toBe('operator');
+  expect(cellText('by_app')).toBe('app');
+  expect(cellText('by_system')).toBe('system');
+  expect(cellText('by_other')).toBe(strings.destinationActorUnknown);
+  expect(cellText('unset')).toContain(strings.destinationNotFilled);
+  expect(cellText('waiting')).toContain(strings.destinationNotFilled);
+}
+
 describe('Destinations pending target and history, narrow layout', () => {
   beforeEach(() => {
     setCompactViewport(true);
@@ -473,34 +513,15 @@ describe('Destinations pending target and history, narrow layout', () => {
   });
 
   it('shows who set each URL in the URL set by column', async () => {
-    const client = buildClient({
-      listDestinations: vi
-        .fn()
-        .mockResolvedValue([
-          buildDestination({ name: 'by_operator', filledBy: 'operator' }),
-          buildDestination({ name: 'by_app', filledBy: 'app' }),
-          buildDestination({ name: 'unset', filledBy: null }),
-        ]),
-    });
-    renderDestinations(client);
-    await screen.findByRole('button', { name: 'Actions for by_operator' });
-
-    const table = within(screen.getByText('by_operator').closest('table') as HTMLElement);
-    const column = table
-      .getAllByRole('columnheader')
-      .findIndex((header) => header.textContent === strings.columnDestFilledBy);
-    expect(column).toBeGreaterThan(-1);
-    const cellText = (name: string): string =>
-      within(table.getByText(name).closest('tr') as HTMLElement)
-        .getAllByRole('cell')
-        [column].textContent?.trim() ?? '';
-    expect(cellText('by_operator')).toBe('operator');
-    expect(cellText('by_app')).toBe('app');
-    expect(cellText('unset')).toContain(strings.destinationNotFilled);
+    await expectFilledByColumn();
   });
 });
 
 describe('Destinations table, roomy layout', () => {
+  it('shows who set each URL in the URL set by column', async () => {
+    await expectFilledByColumn();
+  });
+
   it('keeps its actions in one kebab per row and the Owner and Type columns', async () => {
     renderDestinations(
       buildClient({
