@@ -52,6 +52,7 @@ func personalRequest(testInstance *testing.T, app, method, subpath string, body 
 
 func TestPersonalDestinationsAcrossTwoAppsAndTwoPeople(testInstance *testing.T) {
 	waitForReady(testInstance)
+	testInstance.Parallel()
 	suffix := randomSuffix(testInstance)
 	appA := personalAppPrefix + "a" + suffix
 	appB := personalAppPrefix + "b" + suffix

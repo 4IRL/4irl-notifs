@@ -91,6 +91,7 @@ type deprovisionedJSON struct {
 }
 
 func TestApprovalCreatesPersonServiceAppRow(testInstance *testing.T) {
+	testInstance.Parallel()
 	app := newIdentityApp(testInstance)
 	app.bind(testInstance)
 
@@ -124,6 +125,7 @@ func TestApprovalCreatesPersonServiceAppRow(testInstance *testing.T) {
 
 func TestAppProvisionDeprovisionRoundTrip(testInstance *testing.T) {
 	waitForReady(testInstance)
+	testInstance.Parallel()
 	appID := "it_prov_" + randomSuffix(testInstance)
 	key := appKeyFor(testInstance, appID)
 	email := "it-" + randomSuffix(testInstance) + "@example.test"
@@ -167,6 +169,7 @@ func TestAppProvisionDeprovisionRoundTrip(testInstance *testing.T) {
 
 func TestAppProvisioningIsScopedToTheCallingApp(testInstance *testing.T) {
 	waitForReady(testInstance)
+	testInstance.Parallel()
 	appA := "it_prova_" + randomSuffix(testInstance)
 	appB := "it_provb_" + randomSuffix(testInstance)
 	keyA := appKeyFor(testInstance, appA)

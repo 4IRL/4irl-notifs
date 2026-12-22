@@ -264,6 +264,7 @@ func waitForStatus(testInstance *testing.T, appID, messageID, want string) messa
 }
 
 func TestScheduledSendLifecycle(testInstance *testing.T) {
+	testInstance.Parallel()
 	fixture := newScheduledFixture(testInstance)
 	suffix := randomSuffix(testInstance)
 	firstKey, secondKey := "first-"+suffix, "second-"+suffix
@@ -423,6 +424,7 @@ func assertDeliverAtRejections(testInstance *testing.T, fixture scheduledFixture
 }
 
 func TestScheduledReplaceToAnImmediateSendHonoursWait(testInstance *testing.T) {
+	testInstance.Parallel()
 	fixture := newScheduledFixture(testInstance)
 	key := "replace-" + randomSuffix(testInstance)
 
@@ -442,6 +444,9 @@ func TestScheduledReplaceToAnImmediateSendHonoursWait(testInstance *testing.T) {
 	}
 }
 
+// TestAdminScheduledListAndCancel is deliberately not parallel: the admin list has no
+// app filter or offset and returns the global soonest-first rows (limit 200 max), so it
+// runs while the parallel tests are still paused and only needs a stack with < 200 rows.
 func TestAdminScheduledListAndCancel(testInstance *testing.T) {
 	fixture := newScheduledFixture(testInstance)
 	suffix := randomSuffix(testInstance)
@@ -544,6 +549,7 @@ func findScheduled(list scheduledListResponse, messageID string) (scheduledMessa
 // DELIVERY_MAX_SCHEDULED_PER_APP (for example `DELIVERY_MAX_SCHEDULED_PER_APP=2
 // make local-up`); on the default stack (cap 1000) it skips.
 func TestScheduledSubmitOverTheCapIs429(testInstance *testing.T) {
+	testInstance.Parallel()
 	capText := os.Getenv(maxScheduledEnv)
 	capValue, parseErr := strconv.Atoi(capText)
 	if parseErr != nil || capValue < minCapForLiveTest || capValue > maxCapForLiveTest {

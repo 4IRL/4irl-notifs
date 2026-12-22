@@ -113,6 +113,7 @@ func (rig *resetRig) requireResetWithHeaders(testInstance *testing.T, label stri
 }
 
 func TestAppResetsItsPersonsPassword(testInstance *testing.T) {
+	testInstance.Parallel()
 	rig := newResetRig(testInstance)
 
 	password, headers := rig.requireResetWithHeaders(testInstance, "reset")
@@ -125,6 +126,7 @@ func TestAppResetsItsPersonsPassword(testInstance *testing.T) {
 }
 
 func TestAppCannotResetAPersonNotInIt(testInstance *testing.T) {
+	testInstance.Parallel()
 	rig := newResetRig(testInstance)
 	strangerApp, strangerKey := newPublisherApp(testInstance)
 
@@ -138,6 +140,7 @@ func TestAppCannotResetAPersonNotInIt(testInstance *testing.T) {
 }
 
 func TestAppResetPersonCap(testInstance *testing.T) {
+	testInstance.Parallel()
 	rig := newResetRig(testInstance)
 	last := ""
 	for attempt := 1; attempt <= resetlimit.PersonLimit; attempt++ {
@@ -158,6 +161,7 @@ func TestAppResetPersonCap(testInstance *testing.T) {
 }
 
 func TestAppResetAppCap(testInstance *testing.T) {
+	testInstance.Parallel()
 	rig := newResetRig(testInstance)
 	otherApp, otherKey := newPublisherApp(testInstance)
 	otherRig := provisionResetPerson(testInstance, otherApp, otherKey)

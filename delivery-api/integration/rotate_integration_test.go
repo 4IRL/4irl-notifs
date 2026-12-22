@@ -26,6 +26,7 @@ type rotateEnvelope struct {
 
 func TestRotateSecretEndToEnd(testInstance *testing.T) {
 	waitForReady(testInstance)
+	testInstance.Parallel()
 	name, oldSecret, _ := createWebhookDestination(testInstance)
 
 	status, body := adminRequest(testInstance, http.MethodPost, "/destinations/"+name+"/rotate-secret",
@@ -87,6 +88,7 @@ func TestRotateSecretEndToEnd(testInstance *testing.T) {
 
 func TestRotateSecretErrors(testInstance *testing.T) {
 	waitForReady(testInstance)
+	testInstance.Parallel()
 	name, _, _ := createWebhookDestination(testInstance)
 
 	missingStatus, missingBody := adminRequest(testInstance, http.MethodPost,
@@ -115,6 +117,7 @@ func TestRotateSecretErrors(testInstance *testing.T) {
 
 func TestPatchPartialConfigKeepsOtherKeys(testInstance *testing.T) {
 	waitForReady(testInstance)
+	testInstance.Parallel()
 	name := "itest_" + randomSuffix(testInstance)
 	createStatus, createBody := adminRequest(testInstance, http.MethodPost, "/destinations", map[string]any{
 		"name": name, "type": "ntfy", "config": map[string]string{"topic": "alerts"},

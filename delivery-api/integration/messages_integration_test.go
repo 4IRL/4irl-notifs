@@ -17,6 +17,7 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"strings"
 	"testing"
 	"time"
 
@@ -37,6 +38,11 @@ const (
 	blockedAddressState = "blocked_address"
 	blockedOutcome      = "blocked"
 )
+
+// mintGate lets one publisher mint through apiResponse at a time. publisher.MaxInFlightMints is a
+// process-wide cap of 2 on the server, so parallel tests must not mint all at once; one slot stays
+// free for a mint that bypasses the gate.
+var mintGate = make(chan struct{}, 1)
 
 // cleanupKeyPattern guards the SQL cleanup below against interpolating anything
 // but the test's own generated idempotency key.
@@ -151,6 +157,12 @@ func apiResponse(
 	if body != nil {
 		request.Header.Set("Content-Type", "application/json")
 	}
+	if method == http.MethodPost && strings.HasSuffix(path, "/ntfy-publisher") {
+		// The server allows 2 mints in flight process-wide and answers 503 beyond that, so parallel
+		// tests take turns here. The tests that fire concurrent mints on purpose do not use this path.
+		mintGate <- struct{}{}
+		defer func() { <-mintGate }()
+	}
 	if authorization != "" {
 		request.Header.Set("Authorization", authorization)
 	}
@@ -224,33 +236,43 @@ func registerMessageCleanup(testInstance *testing.T, appID, idempotencyKey strin
 	})
 }
 
+// submitBody builds a submit as the shared default app. Tests that may run in parallel use
+// submitBodyAs with a private app id instead, because the shared app's key is unbound by the first
+// test that finishes.
 func submitBody(channel, idempotencyKey string) map[string]any {
+	return submitBodyAs(messageAppID, channel, idempotencyKey)
+}
+
+func submitBodyAs(appID, channel, idempotencyKey string) map[string]any {
 	return map[string]any{
-		"app_id":          messageAppID,
+		"app_id":          appID,
 		"channel":         channel,
 		"idempotency_key": idempotencyKey,
 		"payload":         map[string]any{"n": 1},
 	}
 }
 
-func getMessage(testInstance *testing.T, messageID string) messageJSON {
+func getMessage(testInstance *testing.T, appID, messageID string) messageJSON {
 	testInstance.Helper()
 	status, body := apiRequest(testInstance, http.MethodGet,
-		fmt.Sprintf("%s/%s?app_id=%s", messagesPath, messageID, messageAppID), nil)
+		fmt.Sprintf("%s/%s?app_id=%s", messagesPath, messageID, appID), nil)
 	requireStatus(testInstance, "GET message", status, http.StatusOK, body)
 	var decoded messageResponse
 	decodeBody(testInstance, "GET message", body, &decoded)
 	return decoded.Message
 }
 
+// Serial: it finds its delivery in the global dead-deliveries list (GET /v1/admin/deliveries?state=dead&limit=200, no app
+// filter), which parallel tests would flood with their own dead rows.
 func TestMessagesBlockedAddressReplayAndRejections(testInstance *testing.T) {
 	waitForReady(testInstance)
 
 	suffix := randomSuffix(testInstance)
+	appID := "itmsg_" + suffix
 	channel := "it_" + suffix
 	idempotencyKey := "it-" + suffix
 	destinationName := "itest_" + suffix
-	registerMessageCleanup(testInstance, messageAppID, idempotencyKey)
+	registerMessageCleanup(testInstance, appID, idempotencyKey)
 	createDestination(testInstance, destinationName, map[string]any{
 		"type": registry.TypeWebhook,
 		"secrets": map[string]string{
@@ -263,7 +285,7 @@ func TestMessagesBlockedAddressReplayAndRejections(testInstance *testing.T) {
 	// Submit and wait for the first attempt: the production transport refuses the
 	// loopback address, so the delivery dead-letters as blocked_address.
 	status, body := apiRequest(testInstance, http.MethodPost,
-		fmt.Sprintf("%s?wait=%d", messagesPath, submitWaitSeconds), submitBody(channel, idempotencyKey))
+		fmt.Sprintf("%s?wait=%d", messagesPath, submitWaitSeconds), submitBodyAs(appID, channel, idempotencyKey))
 	requireStatus(testInstance, "POST message", status, http.StatusAccepted, body)
 	var submitted submitResponse
 	decodeBody(testInstance, "POST message", body, &submitted)
@@ -285,7 +307,7 @@ func TestMessagesBlockedAddressReplayAndRejections(testInstance *testing.T) {
 	}
 
 	// The same key is a duplicate of the same message.
-	status, body = apiRequest(testInstance, http.MethodPost, messagesPath, submitBody(channel, idempotencyKey))
+	status, body = apiRequest(testInstance, http.MethodPost, messagesPath, submitBodyAs(appID, channel, idempotencyKey))
 	requireStatus(testInstance, "POST duplicate message", status, http.StatusAccepted, body)
 	var duplicate submitResponse
 	decodeBody(testInstance, "POST duplicate message", body, &duplicate)
@@ -296,7 +318,7 @@ func TestMessagesBlockedAddressReplayAndRejections(testInstance *testing.T) {
 
 	// Lookups: by idempotency key, and by id (which requires the calling app_id).
 	status, body = apiRequest(testInstance, http.MethodGet,
-		fmt.Sprintf("%s?app_id=%s&idempotency_key=%s", messagesPath, messageAppID, idempotencyKey), nil)
+		fmt.Sprintf("%s?app_id=%s&idempotency_key=%s", messagesPath, appID, idempotencyKey), nil)
 	requireStatus(testInstance, "GET message by key", status, http.StatusOK, body)
 	var byKey messageResponse
 	decodeBody(testInstance, "GET message by key", body, &byKey)
@@ -318,7 +340,7 @@ func TestMessagesBlockedAddressReplayAndRejections(testInstance *testing.T) {
 	if !found {
 		testInstance.Fatalf("dead-letter list does not include delivery %d (body: %s)", delivery.ID, body)
 	}
-	requireAdminFields(testInstance, "dead list", listed, messageID, destinationName)
+	requireAdminFields(testInstance, "dead list", appID, listed, messageID, destinationName)
 
 	// The delivery log shows a blocked attempt and stores no response snippet.
 	attemptsPath := fmt.Sprintf("/v1/admin/deliveries/%d/attempts", delivery.ID)
@@ -343,8 +365,8 @@ func TestMessagesBlockedAddressReplayAndRejections(testInstance *testing.T) {
 	if replayed.Delivery.State != "pending" {
 		testInstance.Fatalf("replayed delivery state = %q, want pending", replayed.Delivery.State)
 	}
-	requireAdminFields(testInstance, "replay", replayed.Delivery, messageID, destinationName)
-	waitForSecondAttempt(testInstance, messageID, delivery.ID)
+	requireAdminFields(testInstance, "replay", appID, replayed.Delivery, messageID, destinationName)
+	waitForSecondAttempt(testInstance, appID, messageID, delivery.ID)
 
 	status, body = apiRequest(testInstance, http.MethodGet, attemptsPath, nil)
 	requireStatus(testInstance, "GET attempts after replay", status, http.StatusOK, body)
@@ -360,17 +382,17 @@ func TestMessagesBlockedAddressReplayAndRejections(testInstance *testing.T) {
 		fmt.Sprintf("/v1/admin/deliveries/%d/replay", delivery.ID+1_000_000_000), nil)
 	requireStatus(testInstance, "POST replay of an absent delivery", status, http.StatusNotFound, body)
 
-	assertSubmitRejections(testInstance, channel)
+	assertSubmitRejections(testInstance, appID, channel)
 }
 
 // waitForSecondAttempt polls until the replayed delivery is dead again with two
 // attempts logged.
-func waitForSecondAttempt(testInstance *testing.T, messageID string, deliveryID int64) {
+func waitForSecondAttempt(testInstance *testing.T, appID, messageID string, deliveryID int64) {
 	testInstance.Helper()
 	deadline := time.Now().Add(replayPollTimeout)
 	var last deliveryJSON
 	for time.Now().Before(deadline) {
-		for _, candidate := range getMessage(testInstance, messageID).Deliveries {
+		for _, candidate := range getMessage(testInstance, appID, messageID).Deliveries {
 			if candidate.ID == deliveryID {
 				last = candidate
 			}
@@ -394,12 +416,12 @@ func findAdminDelivery(deliveries []adminDeliveryJSON, deliveryID int64) (adminD
 
 // requireAdminFields asserts the enriched operator fields of a webhook delivery
 // of the test's own message.
-func requireAdminFields(testInstance *testing.T, label string, view adminDeliveryJSON, messageID, destinationName string) {
+func requireAdminFields(testInstance *testing.T, label, appID string, view adminDeliveryJSON, messageID, destinationName string) {
 	testInstance.Helper()
-	if view.MessageID != messageID || view.AppID != messageAppID || view.DestinationType != registry.TypeWebhook ||
+	if view.MessageID != messageID || view.AppID != appID || view.DestinationType != registry.TypeWebhook ||
 		view.Destination != destinationName || view.Channel == "" {
 		testInstance.Fatalf("%s: admin fields = %+v, want message %s, app %s, type %s, destination %s and a channel",
-			label, view, messageID, messageAppID, registry.TypeWebhook, destinationName)
+			label, view, messageID, appID, registry.TypeWebhook, destinationName)
 	}
 	for field, value := range map[string]string{"created_at": view.CreatedAt, "updated_at": view.UpdatedAt} {
 		if _, parseErr := time.Parse(time.RFC3339, value); parseErr != nil {
@@ -410,29 +432,29 @@ func requireAdminFields(testInstance *testing.T, label string, view adminDeliver
 
 // assertSubmitRejections covers the submit-time refusals: an invalid recipient, a channel
 // with no route and a destination whose type has no sink yet. None stores a message.
-func assertSubmitRejections(testInstance *testing.T, routedChannel string) {
+func assertSubmitRejections(testInstance *testing.T, appID, routedChannel string) {
 	testInstance.Helper()
 
-	recipientBody := submitBody(routedChannel, "it-recipient-"+randomSuffix(testInstance))
+	recipientBody := submitBodyAs(appID, routedChannel, "it-recipient-"+randomSuffix(testInstance))
 	recipientBody["to"] = map[string]string{"recipient": "not-an-email"}
 	status, body := apiRequest(testInstance, http.MethodPost, messagesPath, recipientBody)
 	requireStatus(testInstance, "POST message with an invalid recipient", status, http.StatusBadRequest, body)
 	requireErrorMessage(testInstance, "POST message with an invalid recipient", body,
 		"to.recipient must be an email or person_hash")
 
-	emptyViaBody := submitBody(routedChannel, "it-empty-via-"+randomSuffix(testInstance))
+	emptyViaBody := submitBodyAs(appID, routedChannel, "it-empty-via-"+randomSuffix(testInstance))
 	emptyViaBody["to"] = map[string]any{"recipient": "someone@example.com", "via": ""}
 	status, body = apiRequest(testInstance, http.MethodPost, messagesPath, emptyViaBody)
 	requireStatus(testInstance, "POST message with an empty to.via", status, http.StatusBadRequest, body)
 	requireErrorMessage(testInstance, "POST message with an empty to.via", body, "invalid to.via")
 
-	badViaBody := submitBody(routedChannel, "it-bad-via-"+randomSuffix(testInstance))
+	badViaBody := submitBodyAs(appID, routedChannel, "it-bad-via-"+randomSuffix(testInstance))
 	badViaBody["to"] = map[string]any{"recipient": "someone@example.com", "via": "sms"}
 	status, body = apiRequest(testInstance, http.MethodPost, messagesPath, badViaBody)
 	requireStatus(testInstance, "POST message with an unknown to.via", status, http.StatusBadRequest, body)
 	requireErrorMessage(testInstance, "POST message with an unknown to.via", body, "invalid to.via")
 
-	missingIDsBody := submitBody(routedChannel, "it-missing-ids-"+randomSuffix(testInstance))
+	missingIDsBody := submitBodyAs(appID, routedChannel, "it-missing-ids-"+randomSuffix(testInstance))
 	missingIDsBody["to"] = map[string]any{"recipient": "someone@example.com", "via": "personal"}
 	status, body = apiRequest(testInstance, http.MethodPost, messagesPath, missingIDsBody)
 	requireStatus(testInstance, "POST via=personal without ids", status, http.StatusBadRequest, body)
@@ -448,7 +470,7 @@ func assertSubmitRejections(testInstance *testing.T, routedChannel string) {
 	})
 	createRoute(testInstance, ntfyChannel, ntfyName)
 	status, body = apiRequest(testInstance, http.MethodPost, messagesPath,
-		submitBody(ntfyChannel, "it-ntfy-"+randomSuffix(testInstance)))
+		submitBodyAs(appID, ntfyChannel, "it-ntfy-"+randomSuffix(testInstance)))
 	// ntfy is a supported type, so a message without display text is refused by
 	// validation (400) before any destination is resolved. The 422 "destination type not
 	// yet supported" refusal needs a service without the type; it is pinned by

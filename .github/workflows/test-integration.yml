@@ -7,9 +7,9 @@ on:
   workflow_call:
 
 jobs:
-  # The delivery-api packages that need only a Postgres (pgtest_<hex> schemas) and the backup live round trip run here,
-  # beside the full-stack job below instead of after it. The package split lives in the Makefile
-  # (DELIVERY_STACK_INTEGRATION_PKGS); the Integration job runs the stack packages.
+  # The delivery-api packages that need only a Postgres (pgtest_<hex> schemas) run here, beside the full-stack job
+  # below instead of after it. The package split lives in the Makefile (DELIVERY_STACK_INTEGRATION_PKGS); the
+  # Integration job runs the stack packages. The backup live round trip has its own job (BackupLive) at the end.
   IntegrationDB:
     name: Integration (database packages)
     runs-on: ubuntu-latest
@@ -17,18 +17,6 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-
-      # Restic comes from the one pinned definition in ops/backup/pins.env (sha256-checked), never a version literal here.
-      - name: Install pinned restic
-        run: bash ops/backup/fetch-pinned.sh restic --dest .local/bin
-
-      # Real backup.sh + restore.sh round trip against throwaway Postgres, sqlite and a local restic repo. Runs before
-      # the throwaway delivery Postgres below so the two never compete for memory; CI fails (not skips) when docker or
-      # restic is missing.
-      - name: Backup live round trip
-        env:
-          REQUIRE_DOCKER: "1"
-        run: make backup-test-live
 
       - name: Setup Go
         uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
@@ -164,10 +152,22 @@ jobs:
           # Must equal DELIVERY_MAX_SCHEDULED_PER_APP on the stack started above.
           NOTIFS_DELIVERY_MAX_SCHEDULED: "2"
           NOTIFS_DELIVERY_TEST_DSN: postgres://delivery:delivery-local-dev@127.0.0.1:18300/delivery?sslmode=disable
+          # The literal Makefile default; the skip check below reads the same file.
+          DELIVERY_STACK_TEST_LOG: /tmp/delivery-stack-integration.log
+          # Tests that call t.Parallel() own their data and run 4 at a time; serial tests (see the SERIAL RULE
+          # header in delivery-api/integration/integration_test.go) finish first.
+          DELIVERY_STACK_TEST_PARALLEL: "4"
         # Only the three stack packages (./integration, ./internal/migrate, ./internal/readiness) run here, -p 1: they
         # share the stack's one database, and the migrate test writes a transient failure row that /readyz would
         # report. Every other package runs in IntegrationDB.
         run: make delivery-integration-test-stack-run
+
+      # Runs only after the stack step passed. The default stack legitimately skips the hold-cap and flag-off tests
+      # (allowlisted with reasons); a skip of anything else, such as the scheduled-cap tests, fails the job.
+      - name: Check no silent skips (stack)
+        env:
+          DELIVERY_STACK_TEST_LOG: /tmp/delivery-stack-integration.log
+        run: node scripts/check-no-silent-skips.mjs --log "$DELIVERY_STACK_TEST_LOG" --allowlist scripts/integration-stack-skip-allowlist.txt
 
       # The onboarding test runs on the default stack (hold on, default caps), before any hold-cap recreate, so
       # no restore recreate is needed afterwards. The make target cannot find this stack (different compose
@@ -264,3 +264,24 @@ jobs:
       - name: Tear down local stack
         if: always()
         run: docker compose --project-directory . -f docker-compose.yml down -v
+
+  # Must stay after Integration: scripts/ci-integration-contract.test.mjs slices IntegrationDB up to `  Integration:`.
+  # Runs on its own runner, in parallel with the two jobs above, so it never competes with them for memory.
+  BackupLive:
+    name: Backup live round trip
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      # Restic comes from the one pinned definition in ops/backup/pins.env (sha256-checked), never a version literal here.
+      - name: Install pinned restic
+        run: bash ops/backup/fetch-pinned.sh restic --dest .local/bin
+
+      # Real backup.sh + restore.sh round trip against throwaway Postgres, sqlite and a local restic repo. CI fails
+      # (not skips) when docker or restic is missing.
+      - name: Backup live round trip
+        env:
+          REQUIRE_DOCKER: "1"
+        run: make backup-test-live

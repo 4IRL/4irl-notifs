@@ -6,6 +6,29 @@ package integration
 // URL and container ids via NOTIFS_DELIVERY_URL, NOTIFS_DELIVERY_CONTAINER and
 // NOTIFS_DELIVERY_DB_CONTAINER. Outside make in a worktree, export COMPOSE_PROJECT_NAME from
 // .worktree.env so the docker compose ps -q fallback finds the worktree's own stack.
+//
+// SERIAL RULE. Tests that call t.Parallel() run together, bounded by go test -parallel
+// (make's DELIVERY_STACK_TEST_PARALLEL, 1 by default, raised by CI's stack step), after every serial
+// test of the package has finished. A parallel test must therefore own its data: random per-test
+// app ids and names, its own jti prefix, cleanups scoped to its own ids, and any global listing
+// filtered by its own ids first. A test that asserts global state or a global cap never calls
+// t.Parallel(). The serial tests, each with its reason:
+//   - global state: the migrate tests, the watchdog report and targets tests, the access-host
+//     targets flag test, the held-messages counts test;
+//   - global cap or global list: the 20-pending identity-request cap and list tests, every
+//     TestHold* and *WhenHoldOff test, TestAdminScheduledListAndCancel (global soonest-first
+//     scheduled list) and TestMessagesBlockedAddressReplayAndRejections (global dead list of 200,
+//     no app filter);
+//   - the server's process-wide in-flight mint cap of 2, hit on purpose: the two publisher mint
+//     tests;
+//   - delivery-api's per-IP ntfy request limit (publishes from many parallel tests would 429):
+//     TestRecipientDeliveryOnExtraChannel, TestRecipientBothOnExtraChannel,
+//     TestRotatedPublisherStillDeliversToRecipients, TestRecipientDeliveryThroughNtfy and
+//     TestBroadcastReachesOnlyTheAppsSubscribers, TestBroadcastCapIs10PerHour,
+//     TestBroadcastScheduledLifecycle.
+// Parallel tests that mint go through apiResponse, whose mintGate lets one mint through at a time.
+// scripts/integration-serial-guard-contract.test.mjs fails when a listed serial test gains a
+// Parallel call.
 
 import (
 	"context"

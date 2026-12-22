@@ -226,6 +226,119 @@ function assertNoWorkingDirectoryInStackJob(workflow) {
   assert.deepEqual(runLines(run), ['make delivery-integration-test-stack-run']);
 }
 
+const STACK_TEST_STEP = 'Run delivery-api integration tests';
+const STACK_SKIP_STEP = 'Check no silent skips (stack)';
+const envOf = (step, key) => new RegExp(`^ {10}${key}: (.+)$`, 'm').exec(step)?.[1].trim();
+
+function assertStackParallelAndSkipGuard(workflow, makefile) {
+  const steps = stepsOf(workflow, 'Integration');
+  const testIndex = stepIndex(steps, STACK_TEST_STEP);
+  const checkIndex = stepIndex(steps, STACK_SKIP_STEP);
+  assert.ok(checkIndex > testIndex, 'the stack skip check follows the stack step');
+  const testStep = steps[testIndex];
+  const check = steps[checkIndex];
+  assert.equal(
+    envOf(testStep, 'DELIVERY_STACK_TEST_PARALLEL'),
+    '"4"',
+    'CI runs the stack tests 4 parallel',
+  );
+  assert.equal(keyOf(check, 'if'), undefined, 'the stack skip check has no if:');
+  assert.deepEqual(runLines(check), [
+    'node scripts/check-no-silent-skips.mjs --log "$DELIVERY_STACK_TEST_LOG" --allowlist scripts/integration-stack-skip-allowlist.txt',
+  ]);
+  const testLog = envOf(testStep, 'DELIVERY_STACK_TEST_LOG');
+  assert.ok(testLog, 'the stack step sets the log path');
+  assert.equal(
+    envOf(check, 'DELIVERY_STACK_TEST_LOG'),
+    testLog,
+    'both steps use the same log path',
+  );
+  const makeDefault = /^DELIVERY_STACK_TEST_LOG \?= (.+)$/m.exec(makefile)?.[1].trim();
+  assert.equal(testLog, makeDefault, 'the workflow log path equals the Makefile default');
+  assert.ok(
+    existsSync(path.join(ROOT, 'scripts/integration-stack-skip-allowlist.txt')),
+    'the stack allowlist exists',
+  );
+}
+
+function stackRecipe(makefile) {
+  const start = makefile.indexOf('delivery-integration-test-stack-run: SHELL := /bin/bash');
+  assert.ok(start !== -1, 'the stack target has its own bash SHELL');
+  const recipe = /^\tset -o pipefail; .*$/m.exec(makefile.slice(start))?.[0];
+  assert.ok(recipe, 'the stack recipe sets pipefail');
+  return recipe;
+}
+
+function assertStackRecipe(makefile) {
+  const recipe = stackRecipe(makefile);
+  assert.match(recipe, /go test -v /, 'the stack recipe runs go test -v');
+  assert.match(
+    recipe,
+    /-parallel \$\(DELIVERY_STACK_TEST_PARALLEL\)/,
+    'the stack recipe passes -parallel',
+  );
+  assert.match(recipe, /\| tee "\$\(DELIVERY_STACK_TEST_LOG\)"$/, 'the stack recipe tees the log');
+  assert.match(recipe, / 2>&1 \| tee /, 'the stack recipe merges stderr into the teed log');
+  assert.ok(
+    recipe.indexOf('set -o pipefail') < recipe.indexOf('go test'),
+    'pipefail comes before go test',
+  );
+}
+
+function assertProdComposeKeepsNtfyLimiterDefaults(prodCompose) {
+  assert.ok(
+    !prodCompose.includes('NTFY_VISITOR_REQUEST_LIMIT'),
+    'docker-compose.prod.yml keeps ntfy request limiter defaults',
+  );
+}
+
+const NTFY_LIMITER_LINES = [
+  /^\s*NTFY_VISITOR_REQUEST_LIMIT_BURST: "\d+"$/m,
+  /^\s*NTFY_VISITOR_REQUEST_LIMIT_REPLENISH: "[^"]+"$/m,
+];
+
+function assertLocalComposeRaisesNtfyLimiter(compose) {
+  for (const line of NTFY_LIMITER_LINES) {
+    assert.match(
+      compose,
+      line,
+      'docker-compose.yml raises the ntfy request limiter for parallel tests',
+    );
+  }
+}
+
+const SCHEDULED_CAP_TESTS = ['TestScheduledSubmitOverTheCapIs429'];
+
+function allowlistNames(text) {
+  return text
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line !== '' && !line.startsWith('#'));
+}
+
+function integrationFuncNames() {
+  const dir = path.join(ROOT, 'delivery-api', 'integration');
+  const names = new Set();
+  for (const file of readdirSync(dir).filter((entry) => entry.endsWith('_test.go'))) {
+    for (const match of readFileSync(path.join(dir, file), 'utf8').matchAll(/^func (\w+)\(/gm)) {
+      names.add(match[1]);
+    }
+  }
+  return names;
+}
+
+function assertStackAllowlistContents(allowlistText, funcNames) {
+  const names = allowlistNames(allowlistText);
+  assert.ok(names.length > 0, 'the stack allowlist lists tests');
+  for (const name of names) {
+    assert.ok(
+      !SCHEDULED_CAP_TESTS.includes(name),
+      `${name} must not be allowlisted (the env is set)`,
+    );
+    assert.ok(funcNames.has(name), `${name} is a func in delivery-api/integration`);
+  }
+}
+
 function assertDbJobOrdering(workflow) {
   const steps = stepsOf(workflow, 'IntegrationDB');
   const start = stepIndex(steps, 'Start throwaway Postgres');
@@ -441,6 +554,124 @@ describe('CI wiring of the delivery-api integration split', () => {
         '      - name: Run delivery-api integration tests\n',
         '      - name: Run delivery-api integration tests\n        working-directory: delivery-api\n',
       ),
+    );
+  });
+
+  it('the stack step runs 4 parallel and is followed by an ungated skip check on one log', () => {
+    assertStackParallelAndSkipGuard(WORKFLOW, MAKEFILE);
+  });
+
+  it('control: parallel value, step order, if:, log name, log default or allowlist change fails', () => {
+    const stepHead = `      - name: ${STACK_SKIP_STEP}\n`;
+    const mutants = [
+      mutate(WORKFLOW, 'DELIVERY_STACK_TEST_PARALLEL: "4"', 'DELIVERY_STACK_TEST_PARALLEL: "1"'),
+      mutate(WORKFLOW, 'DELIVERY_STACK_TEST_PARALLEL: "4"\n', ''),
+      mutate(WORKFLOW, stepHead, `${stepHead}        if: always()\n`),
+      mutate(WORKFLOW, '--log "$DELIVERY_STACK_TEST_LOG"', '--log "$OTHER_LOG"'),
+      mutate(
+        WORKFLOW,
+        '          DELIVERY_STACK_TEST_LOG: /tmp/delivery-stack-integration.log\n        run: node',
+        '          DELIVERY_STACK_TEST_LOG: /tmp/other.log\n        run: node',
+      ),
+      mutate(
+        WORKFLOW,
+        '--allowlist scripts/integration-stack-skip-allowlist.txt',
+        '--allowlist scripts/no-such-allowlist.txt',
+      ),
+    ];
+    for (const mutant of mutants) assertFails(assertStackParallelAndSkipGuard, mutant, MAKEFILE);
+    assertFails(
+      assertStackParallelAndSkipGuard,
+      WORKFLOW,
+      mutate(
+        MAKEFILE,
+        'DELIVERY_STACK_TEST_LOG ?= /tmp/delivery-stack-integration.log',
+        'DELIVERY_STACK_TEST_LOG ?= /tmp/x.log',
+      ),
+    );
+  });
+
+  it('the stack recipe keeps bash pipefail, -v, -parallel and the tee', () => {
+    assertStackRecipe(MAKEFILE);
+  });
+
+  it('control: dropping the bash shell, pipefail, -v, -parallel or the tee fails', () => {
+    const recipe = stackRecipe(MAKEFILE);
+    assertFails(
+      assertStackRecipe,
+      mutate(MAKEFILE, 'delivery-integration-test-stack-run: SHELL := /bin/bash\n', ''),
+    );
+    assertFails(
+      assertStackRecipe,
+      mutate(MAKEFILE, recipe, recipe.replace('set -o pipefail; ', '')),
+    );
+    assertFails(
+      assertStackRecipe,
+      mutate(MAKEFILE, recipe, recipe.replace('go test -v ', 'go test ')),
+    );
+    assertFails(
+      assertStackRecipe,
+      mutate(MAKEFILE, recipe, recipe.replace('-parallel $(DELIVERY_STACK_TEST_PARALLEL) ', '')),
+    );
+    assertFails(assertStackRecipe, mutate(MAKEFILE, recipe, recipe.replace('| tee', '>')));
+    assertFails(assertStackRecipe, mutate(MAKEFILE, recipe, recipe.replace(' 2>&1 |', ' |')));
+  });
+
+  it('the stack skip check comes after the stack run step', () => {
+    assertStackParallelAndSkipGuard(WORKFLOW, MAKEFILE);
+  });
+
+  it('control: moving the stack skip check before the stack run step fails', () => {
+    const skipBlock =
+      '      - name: Check no silent skips (stack)\n        env:\n          DELIVERY_STACK_TEST_LOG: /tmp/delivery-stack-integration.log\n        run: node scripts/check-no-silent-skips.mjs --log "$DELIVERY_STACK_TEST_LOG" --allowlist scripts/integration-stack-skip-allowlist.txt\n\n';
+    const stackHead = '      - name: Run delivery-api integration tests\n';
+    const moved = mutate(WORKFLOW, skipBlock, '').replace(stackHead, `${skipBlock}${stackHead}`);
+    assertFails(assertStackParallelAndSkipGuard, moved, MAKEFILE);
+  });
+
+  it('the local docker-compose.yml raises the ntfy request limiter', () => {
+    assertLocalComposeRaisesNtfyLimiter(COMPOSE);
+  });
+
+  it('control: removing either local ntfy limiter variable fails', () => {
+    assertFails(
+      assertLocalComposeRaisesNtfyLimiter,
+      mutate(COMPOSE, 'NTFY_VISITOR_REQUEST_LIMIT_BURST', 'NTFY_VISITOR_REQUEST_LIMIT_BURSTX'),
+    );
+    assertFails(
+      assertLocalComposeRaisesNtfyLimiter,
+      mutate(
+        COMPOSE,
+        'NTFY_VISITOR_REQUEST_LIMIT_REPLENISH',
+        'NTFY_VISITOR_REQUEST_LIMIT_REPLENISHX',
+      ),
+    );
+  });
+
+  it('the stack skip allowlist has no scheduled-cap test and only real test funcs', () => {
+    assertStackAllowlistContents(
+      readRepo('scripts/integration-stack-skip-allowlist.txt'),
+      integrationFuncNames(),
+    );
+  });
+
+  it('control: a scheduled-cap name or a nonexistent name in the allowlist fails', () => {
+    const allowlist = readRepo('scripts/integration-stack-skip-allowlist.txt');
+    const funcNames = integrationFuncNames();
+    assertFails(
+      assertStackAllowlistContents,
+      `${allowlist}\nTestScheduledSubmitOverTheCapIs429\n`,
+      funcNames,
+    );
+    assertFails(assertStackAllowlistContents, `${allowlist}\nTestNoSuchTestAnywhere\n`, funcNames);
+  });
+
+  it('docker-compose.prod.yml keeps ntfy limiter defaults', () => {
+    const prodCompose = readRepo('docker-compose.prod.yml');
+    assertProdComposeKeepsNtfyLimiterDefaults(prodCompose);
+    assertFails(
+      assertProdComposeKeepsNtfyLimiterDefaults,
+      `${prodCompose}\n      NTFY_VISITOR_REQUEST_LIMIT_BURST: "1000"\n`,
     );
   });
 
@@ -671,7 +902,11 @@ describe('CI wiring of the shortened heartbeat checker interval', () => {
   it('control: a misspelled compose line fails', () => {
     assertFails(
       assertComposePassesCheckInterval,
-      mutate(COMPOSE, COMPOSE_CHECK_INTERVAL_LINE, `- ${CHECK_INTERVAL_VAR}=\${${CHECK_INTERVAL_VAR}:-}X`),
+      mutate(
+        COMPOSE,
+        COMPOSE_CHECK_INTERVAL_LINE,
+        `- ${CHECK_INTERVAL_VAR}=\${${CHECK_INTERVAL_VAR}:-}X`,
+      ),
     );
   });
 
@@ -680,6 +915,106 @@ describe('CI wiring of the shortened heartbeat checker interval', () => {
   });
 
   it('control: adding it to the prod compose fails', () => {
-    assertFails(assertProdComposeLacksCheckInterval, `${prodCompose}\n      - ${CHECK_INTERVAL_VAR}=2\n`);
+    assertFails(
+      assertProdComposeLacksCheckInterval,
+      `${prodCompose}\n      - ${CHECK_INTERVAL_VAR}=2\n`,
+    );
+  });
+});
+
+const RESTIC_STEP = 'Install pinned restic';
+const BACKUP_STEP = 'Backup live round trip';
+
+function assertBackupLiveJob(workflow) {
+  const steps = stepsOf(workflow, 'BackupLive');
+  const restic = stepIndex(steps, RESTIC_STEP);
+  const live = stepIndex(steps, BACKUP_STEP);
+  assert.ok(restic < live, 'BackupLive installs restic before the live round trip');
+  assert.equal(
+    keyOf(steps[restic], 'run'),
+    'bash ops/backup/fetch-pinned.sh restic --dest .local/bin',
+    'the restic install run text',
+  );
+  assert.equal(keyOf(steps[live], 'run'), 'make backup-test-live', 'the live step run text');
+  assert.equal(envOf(steps[live], 'REQUIRE_DOCKER'), '"1"', 'the live step fails without docker');
+  assert.ok(!/^ {4}needs:/m.test(jobText(workflow, 'BackupLive')), 'BackupLive has no needs');
+}
+
+function assertDbJobHasNoBackup(workflow) {
+  const text = jobText(workflow, 'IntegrationDB');
+  assert.ok(
+    !text.includes('make backup-test-live'),
+    'IntegrationDB does not run the backup round trip',
+  );
+  assert.ok(!text.includes('fetch-pinned.sh restic'), 'IntegrationDB does not install restic');
+}
+
+function assertJobOrder(workflow) {
+  const dbStart = workflow.indexOf('  IntegrationDB:\n');
+  const stackStart = workflow.indexOf('  Integration:\n');
+  const backupStart = workflow.indexOf('  BackupLive:\n');
+  assert.ok(dbStart !== -1 && stackStart > dbStart, 'IntegrationDB comes before Integration');
+  assert.ok(backupStart > stackStart, 'BackupLive is after Integration');
+  const between = stripComments(workflow.slice(dbStart, stackStart)).split('\n').slice(1);
+  assert.ok(
+    !between.some((line) => /^ {2}\S/.test(line)),
+    'no other job key sits between IntegrationDB and Integration',
+  );
+}
+
+describe('CI wiring of the backup live round trip job', () => {
+  it('BackupLive installs restic then runs the live round trip with REQUIRE_DOCKER', () => {
+    assertBackupLiveJob(WORKFLOW);
+  });
+
+  it('control: swapping the steps, a different run text or a missing REQUIRE_DOCKER fails', () => {
+    assertFails(
+      assertBackupLiveJob,
+      mutate(WORKFLOW, 'run: make backup-test-live', 'run: make backup-test'),
+    );
+    assertFails(
+      assertBackupLiveJob,
+      mutate(WORKFLOW, 'run: bash ops/backup/fetch-pinned.sh restic', 'run: echo restic'),
+    );
+    const live = WORKFLOW.indexOf('      - name: Backup live round trip');
+    assertFails(
+      assertBackupLiveJob,
+      `${WORKFLOW.slice(0, live)}${WORKFLOW.slice(live).replace('REQUIRE_DOCKER: "1"', 'REQUIRE_DOCKER: "0"')}`,
+    );
+    assertFails(
+      assertBackupLiveJob,
+      mutate(
+        WORKFLOW,
+        '    timeout-minutes: 15\n',
+        '    timeout-minutes: 15\n    needs: Integration\n',
+      ),
+    );
+  });
+
+  it('IntegrationDB no longer runs the backup round trip', () => {
+    assertDbJobHasNoBackup(WORKFLOW);
+  });
+
+  it('control: putting the live step back into IntegrationDB fails', () => {
+    assertFails(
+      assertDbJobHasNoBackup,
+      mutate(
+        WORKFLOW,
+        '      - name: Setup Go\n',
+        '      - name: Backup live round trip\n        run: make backup-test-live\n\n      - name: Setup Go\n',
+      ),
+    );
+  });
+
+  it('jobs are ordered IntegrationDB, Integration, BackupLive with nothing between the first two', () => {
+    assertJobOrder(WORKFLOW);
+  });
+
+  it('control: moving BackupLive between IntegrationDB and Integration fails', () => {
+    const start = WORKFLOW.indexOf('  BackupLive:\n');
+    const block = WORKFLOW.slice(start);
+    const without = WORKFLOW.slice(0, start);
+    const moved = mutate(without, '  Integration:\n', `${block}\n  Integration:\n`);
+    assertFails(assertJobOrder, moved);
   });
 });

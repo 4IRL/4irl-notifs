@@ -109,6 +109,7 @@ func (rig appDestinationsRig) requireSameNotFound(
 }
 
 func TestAppCreatesAnOwnedDestinationAndSeesOnlyItsOwn(testInstance *testing.T) {
+	testInstance.Parallel()
 	rig := newAppDestinationsRig(testInstance)
 	// App A's destinations are created in an order that differs from the bytewise order the list must use
 	// (underscore 0x5F sorts before a letter: "_a_hook" < "_ab_hook" < "_b_hook").
@@ -179,6 +180,7 @@ func TestAppCreatesAnOwnedDestinationAndSeesOnlyItsOwn(testInstance *testing.T) 
 }
 
 func TestAnotherOwnersDestinationIsNotFoundAndNeverChanged(testInstance *testing.T) {
+	testInstance.Parallel()
 	rig := newAppDestinationsRig(testInstance)
 	nameA := rig.appA + "_hook"
 	rig.create(rig.appA, nameA, publicWebhookURL)
@@ -274,6 +276,7 @@ func TestAnotherOwnersDestinationIsNotFoundAndNeverChanged(testInstance *testing
 }
 
 func TestAppDestinationLifecycle(testInstance *testing.T) {
+	testInstance.Parallel()
 	rig := newAppDestinationsRig(testInstance)
 	name := rig.appA + "_hook"
 	// A business row: an app may not delete a filled health row (health_delete_operator_only).
@@ -345,6 +348,7 @@ func TestAppDestinationLifecycle(testInstance *testing.T) {
 }
 
 func TestAppDestinationNameAndTopicPrefixRules(testInstance *testing.T) {
+	testInstance.Parallel()
 	rig := newAppDestinationsRig(testInstance)
 	prefix := rig.appA + "_"
 	topicPrefix := rig.appA + "-"
@@ -383,6 +387,7 @@ func TestAppDestinationNameAndTopicPrefixRules(testInstance *testing.T) {
 }
 
 func TestAppDestinationURLsAreCheckedOnCreatePatchAndRotate(testInstance *testing.T) {
+	testInstance.Parallel()
 	rig := newAppDestinationsRig(testInstance)
 	name := rig.appA + "_hook"
 
@@ -441,6 +446,7 @@ func TestAppDestinationURLsAreCheckedOnCreatePatchAndRotate(testInstance *testin
 
 func TestAdminPatchOfAnAppOwnedRoutesPatternIsA400(testInstance *testing.T) {
 	waitForReady(testInstance)
+	testInstance.Parallel()
 	appID := appDestinationsAppPrefix + "r" + randomSuffix(testInstance)
 	channel := "it_" + randomSuffix(testInstance)
 	testInstance.Cleanup(func() { psql(testInstance, fmt.Sprintf("DELETE FROM routes WHERE channel_pattern = '%s'", channel)) })
@@ -461,6 +467,7 @@ func TestAdminPatchOfAnAppOwnedRoutesPatternIsA400(testInstance *testing.T) {
 }
 
 func TestAppDestinationRoutesRequireTheAppKey(testInstance *testing.T) {
+	testInstance.Parallel()
 	rig := newAppDestinationsRig(testInstance)
 	path := "/v1/apps/" + rig.appA + "/destinations"
 	for _, authorization := range []string{"", "Bearer", "Bearer not-a-delivery-key"} {

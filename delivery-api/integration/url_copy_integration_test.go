@@ -74,6 +74,7 @@ func waitUntilLeftParked(testInstance *testing.T, appID, idempotencyKey string) 
 }
 
 func TestCopyURLFillsAWaitingWebhookFromTheSameAppsRow(testInstance *testing.T) {
+	testInstance.Parallel()
 	rig := newAppDestinationsRig(testInstance)
 	suffix := randomSuffix(testInstance)
 	channel := "it_" + suffix

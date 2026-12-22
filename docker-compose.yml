@@ -29,6 +29,11 @@ services:
       # port is published on 127.0.0.1 only. LOCKSTEP: prod sets the same in
       # docker-compose.prod.yml; callers that send no header fall back to their remote address.
       NTFY_BEHIND_PROXY: "true"
+      # Local stack only (docker-compose.prod.yml keeps ntfy's defaults of 60 / 5s): every ntfy publish of
+      # delivery-api comes from one source address, and the integration suite's parallel recipient tests
+      # exhaust the default request bucket (publishes then answer 429 and retry later than the tests wait).
+      NTFY_VISITOR_REQUEST_LIMIT_BURST: "1000"
+      NTFY_VISITOR_REQUEST_LIMIT_REPLENISH: "1s"
     ports:
       - "127.0.0.1:${NTFY_PORT:-8090}:80"
     depends_on:

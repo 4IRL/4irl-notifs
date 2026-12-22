@@ -249,6 +249,7 @@ func patchCheckAsync(checkID int64, patch map[string]any) patchResult {
 // check's row lock, so every field must end up changed.
 func TestHeartbeatConcurrentPatchesOfDifferentFieldsAllPersist(testInstance *testing.T) {
 	waitForReady(testInstance)
+	testInstance.Parallel()
 
 	suffix := randomSuffix(testInstance)
 	appID := heartbeatAppPrefix + suffix
@@ -312,6 +313,7 @@ func TestHeartbeatConcurrentPatchesOfDifferentFieldsAllPersist(testInstance *tes
 // not rebuilt from this worktree (make local-up).
 func TestHeartbeatCheckAcceptsZeroDestinations(testInstance *testing.T) {
 	waitForReady(testInstance)
+	testInstance.Parallel()
 
 	suffix := randomSuffix(testInstance)
 	appID := heartbeatAppPrefix + suffix
@@ -369,6 +371,7 @@ func storedCheckLabel(testInstance *testing.T, checkID int64) string {
 // an invalid one is a 400 that changes nothing, and the ping URL is untouched by it.
 func TestHeartbeatAdminLabelLifecycle(testInstance *testing.T) {
 	waitForReady(testInstance)
+	testInstance.Parallel()
 
 	appID := heartbeatAppPrefix + randomSuffix(testInstance)
 	registerHeartbeatMessagesCleanup(testInstance, appID)
@@ -482,6 +485,7 @@ func TestHeartbeatAdminLabelLifecycle(testInstance *testing.T) {
 // with 400 "unknown app" and no check row is created.
 func TestHeartbeatCreateRefusesUnknownApp(testInstance *testing.T) {
 	waitForReady(testInstance)
+	testInstance.Parallel()
 
 	appID := heartbeatAppPrefix + randomSuffix(testInstance)
 	if !heartbeatAppPattern.MatchString(appID) {
@@ -500,6 +504,7 @@ func TestHeartbeatCreateRefusesUnknownApp(testInstance *testing.T) {
 
 func TestHeartbeatCheckPingFailAndDownAlert(testInstance *testing.T) {
 	waitForReady(testInstance)
+	testInstance.Parallel()
 
 	suffix := randomSuffix(testInstance)
 	appID := heartbeatAppPrefix + suffix
@@ -776,6 +781,7 @@ func requireResultReset(testInstance *testing.T, label string, got checkJSON) {
 // Access credentials are sealed at rest and never returned.
 func TestHeartbeatProbeCheckAdminLifecycle(testInstance *testing.T) {
 	waitForReady(testInstance)
+	testInstance.Parallel()
 
 	suffix := randomSuffix(testInstance)
 	appID := heartbeatAppPrefix + suffix

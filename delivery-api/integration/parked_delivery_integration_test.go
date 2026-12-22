@@ -59,6 +59,7 @@ func submitTo(testInstance *testing.T, appID, channel, idempotencyKey string) {
 }
 
 func TestAppKeyDeleteOfADestinationWithAParkedDeliveryIs409(testInstance *testing.T) {
+	testInstance.Parallel()
 	rig := newAppDestinationsRig(testInstance)
 	suffix := randomSuffix(testInstance)
 	name := rig.appA + "_hook"
@@ -110,19 +111,21 @@ func TestAppKeyDeleteOfADestinationWithAParkedDeliveryIs409(testInstance *testin
 
 func TestReplayOfADeadDeliveryToAPendingDestinationIs409UntilTheURLIsFilled(testInstance *testing.T) {
 	waitForReady(testInstance)
+	testInstance.Parallel()
 	suffix := randomSuffix(testInstance)
+	appID := "itpark_" + suffix
 	channel := "it_" + suffix
 	idempotencyKey := "it-" + suffix
 	name := operatorPendingWebhook(testInstance, map[string]any{"kind": registry.KindBusiness})
 	createRoute(testInstance, channel, name)
-	submitTo(testInstance, messageAppID, channel, idempotencyKey)
-	deliveryID := waitUntilParked(testInstance, messageAppID, idempotencyKey)
+	submitTo(testInstance, appID, channel, idempotencyKey)
+	deliveryID := waitUntilParked(testInstance, appID, idempotencyKey)
 
 	// Force the parked delivery dead, as an expiry would, and capture what a refused replay must not touch.
 	psql(testInstance, fmt.Sprintf(
 		"update message_deliveries set state = 'dead', dead_reason = '%s' where id = %s", replayTestDeadCause, deliveryID))
 	const snapshot = "d.state || '|' || coalesce(d.dead_reason, '-') || '|' || coalesce(d.parked_until::text, '-') || '|' || d.attempt_count"
-	before := deliveryRowFor(testInstance, messageAppID, idempotencyKey, snapshot)
+	before := deliveryRowFor(testInstance, appID, idempotencyKey, snapshot)
 
 	replayPath := fmt.Sprintf("/v1/admin/deliveries/%s/replay", deliveryID)
 	status, body := apiRequest(testInstance, http.MethodPost, replayPath, nil)
@@ -131,7 +134,7 @@ func TestReplayOfADeadDeliveryToAPendingDestinationIs409UntilTheURLIsFilled(test
 	if !strings.Contains(string(body), `"code":"`+pendingCode+`"`) {
 		testInstance.Fatalf("replay body = %s, want code %q", body, pendingCode)
 	}
-	if after := deliveryRowFor(testInstance, messageAppID, idempotencyKey, snapshot); after != before {
+	if after := deliveryRowFor(testInstance, appID, idempotencyKey, snapshot); after != before {
 		testInstance.Fatalf("delivery after the refused replay = %q, want unchanged %q", after, before)
 	}
 

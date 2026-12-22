@@ -65,6 +65,7 @@ func ntfyTopicStatus(testInstance *testing.T, topic, token string) int {
 	if requestErr != nil {
 		testInstance.Fatalf("building ntfy read request: %v", requestErr)
 	}
+	setNtfyVisitor(testInstance, request)
 	request.Header.Set("Authorization", "Bearer "+token)
 	response, doErr := sinkHTTPClient.Do(request)
 	if doErr != nil {
@@ -99,6 +100,7 @@ func requireBroadcastDelivered(testInstance *testing.T, submitted submitResponse
 	return delivery
 }
 
+// Serial: its ntfy publishes come from delivery-api, whose per-IP ntfy request bucket 429s when many run together.
 func TestBroadcastReachesOnlyTheAppsSubscribers(testInstance *testing.T) {
 	appA, keyA := newPublisherApp(testInstance)
 	appB, keyB := newPublisherApp(testInstance)
@@ -123,6 +125,7 @@ func TestBroadcastReachesOnlyTheAppsSubscribers(testInstance *testing.T) {
 }
 
 func TestBroadcastRejections(testInstance *testing.T) {
+	testInstance.Parallel()
 	appID, key := newPublisherApp(testInstance)
 	otherApp, _ := newPublisherApp(testInstance)
 	suffix := randomSuffix(testInstance)
@@ -172,6 +175,7 @@ func TestBroadcastRejections(testInstance *testing.T) {
 	}
 }
 
+// Serial: its ntfy publishes come from delivery-api, whose per-IP ntfy request bucket 429s when many run together.
 func TestBroadcastCapIs10PerHour(testInstance *testing.T) {
 	appID, key := newPublisherApp(testInstance)
 	otherApp, otherKey := newPublisherApp(testInstance)
@@ -211,6 +215,7 @@ func TestBroadcastCapIs10PerHour(testInstance *testing.T) {
 	postBroadcast(testInstance, otherApp, "it-cap-other-"+suffix, "other app")
 }
 
+// Serial: its ntfy publishes come from delivery-api, whose per-IP ntfy request bucket 429s when many run together.
 func TestBroadcastScheduledLifecycle(testInstance *testing.T) {
 	appID, key := newPublisherApp(testInstance)
 	mintPublisherFor(testInstance, appID, key)
@@ -265,6 +270,7 @@ func TestBroadcastScheduledLifecycle(testInstance *testing.T) {
 // TestBroadcastScheduledCapRefundsItsSlot needs a stack with a small
 // DELIVERY_MAX_SCHEDULED_PER_APP (CI uses 2); on the default stack it skips.
 func TestBroadcastScheduledCapRefundsItsSlot(testInstance *testing.T) {
+	testInstance.Parallel()
 	capText := os.Getenv(maxScheduledEnv)
 	capValue, parseErr := strconv.Atoi(capText)
 	if parseErr != nil || capValue < minCapForLiveTest || capValue > maxCapForLiveTest {
@@ -297,6 +303,7 @@ func TestBroadcastScheduledCapRefundsItsSlot(testInstance *testing.T) {
 }
 
 func TestBroadcastAdminRefusalAndReplay(testInstance *testing.T) {
+	testInstance.Parallel()
 	appID, key := newPublisherApp(testInstance)
 	mintPublisherFor(testInstance, appID, key)
 	suffix := randomSuffix(testInstance)

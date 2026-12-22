@@ -196,7 +196,7 @@ delivery-test: ## Run delivery-api Go unit tests
 # DELIVERY_MAX_SCHEDULED_PER_APP for `make local-up` and this target) so the live 429 test
 # can fill a small cap; it skips when the cap is not small.
 delivery-integration-test: ## Run delivery-api integration tests (local stack must be up)
-	@C="$$($(COMPOSE) ps -q delivery-api)"; D="$$($(COMPOSE) ps -q delivery-postgres)"; cd delivery-api && NOTIFS_DELIVERY_CONTAINER="$$C" NOTIFS_DELIVERY_DB_CONTAINER="$$D" NOTIFS_DELIVERY_MAX_SCHEDULED="$${DELIVERY_MAX_SCHEDULED_PER_APP:-1000}" NOTIFS_DELIVERY_HOLD_UNROUTED="$${DELIVERY_HOLD_UNROUTED:-$(DELIVERY_HOLD_DEFAULT)}" NOTIFS_DELIVERY_MAX_HELD="$${DELIVERY_MAX_HELD_PER_APP:-1000}" NOTIFS_DELIVERY_URL=$(DELIVERY_URL) NOTIFS_NTFY_URL=$(NTFY_URL) NOTIFS_DELIVERY_TEST_DSN="postgres://delivery:delivery-local-dev@127.0.0.1:$(DELIVERY_DB_PORT_HOST)/delivery?sslmode=disable" go test -count=1 -p 1 -tags integration ./...
+	@C="$$($(COMPOSE) ps -q delivery-api)"; D="$$($(COMPOSE) ps -q delivery-postgres)"; cd delivery-api && NOTIFS_DELIVERY_CONTAINER="$$C" NOTIFS_DELIVERY_DB_CONTAINER="$$D" NOTIFS_DELIVERY_MAX_SCHEDULED="$${DELIVERY_MAX_SCHEDULED_PER_APP:-1000}" NOTIFS_DELIVERY_HOLD_UNROUTED="$${DELIVERY_HOLD_UNROUTED:-$(DELIVERY_HOLD_DEFAULT)}" NOTIFS_DELIVERY_MAX_HELD="$${DELIVERY_MAX_HELD_PER_APP:-1000}" NOTIFS_DELIVERY_URL=$(DELIVERY_URL) NOTIFS_NTFY_URL=$(NTFY_URL) NOTIFS_DELIVERY_TEST_DSN="postgres://delivery:delivery-local-dev@127.0.0.1:$(DELIVERY_DB_PORT_HOST)/delivery?sslmode=disable" go test -count=1 -p 1 -parallel $(DELIVERY_STACK_TEST_PARALLEL) -tags integration ./...
 
 # The integration packages that cannot share a bare Postgres; CI runs them against the full stack and every
 # other integration package in the database-only job. Each needs the stack or the public schema:
@@ -204,13 +204,20 @@ delivery-integration-test: ## Run delivery-api integration tests (local stack mu
 #   ./internal/migrate  writes a public `schema_migration_failures` row and uses fixed schema names;
 #   ./internal/readiness reads the live public schema.
 DELIVERY_STACK_INTEGRATION_PKGS := ./integration ./internal/migrate ./internal/readiness
+# go test -parallel for the stack packages: how many t.Parallel() tests of ./integration run at once. 1 keeps
+# every caller serial; only CI's stack step raises it through its env. Tests that assert global state or caps
+# never call t.Parallel() (see the header of delivery-api/integration/integration_test.go).
+DELIVERY_STACK_TEST_PARALLEL ?= 1
+# The stack run's -v output, teed here so CI's "Check no silent skips (stack)" step can read it.
+DELIVERY_STACK_TEST_LOG ?= /tmp/delivery-stack-integration.log
 
 # Runner only (CI's Integration job): the caller exports NOTIFS_DELIVERY_URL, NOTIFS_DELIVERY_MAX_SCHEDULED,
 # NOTIFS_DELIVERY_TEST_DSN and, when set, the container env, as for the -hold-run targets.
 # -p 1: these packages share the stack's one database, and the pgstore test writes a transient failure row
-# that /readyz would report.
+# that /readyz would report. pipefail keeps go test's exit status through the tee.
+delivery-integration-test-stack-run: SHELL := /bin/bash
 delivery-integration-test-stack-run: ## Live-stack delivery-api integration packages only; runner only, env passed by the caller as in the -hold-run targets
-	cd delivery-api && go test -count=1 -p 1 -tags integration $(DELIVERY_STACK_INTEGRATION_PKGS)
+	set -o pipefail; cd delivery-api && go test -v -count=1 -p 1 -parallel $(DELIVERY_STACK_TEST_PARALLEL) -tags integration $(DELIVERY_STACK_INTEGRATION_PKGS) 2>&1 | tee "$(DELIVERY_STACK_TEST_LOG)"
 
 # Every other integration package runs in its own pgtest_<hex> schema, so a bare Postgres is enough. The set
 # is `go list` minus the stack packages, so a new package lands here by default (and fails loudly if it needs
