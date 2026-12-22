@@ -227,6 +227,7 @@ func requireNtfyRowDelivered(testInstance *testing.T, appID, messageID, webhookN
 	}
 }
 
+// Serial: its ntfy publishes come from delivery-api, whose per-IP ntfy request bucket 429s when many run together.
 func TestRecipientDeliveryOnExtraChannel(testInstance *testing.T) {
 	appID, key := newPublisherApp(testInstance)
 	email := "it-extra-" + randomSuffix(testInstance) + "@example.test"
@@ -256,6 +257,7 @@ func TestRecipientDeliveryOnExtraChannel(testInstance *testing.T) {
 	requireTitleAbsentFromTopic(testInstance, allTopic, subscriber.Token, title)
 }
 
+// Serial: its ntfy publishes come from delivery-api, whose per-IP ntfy request bucket 429s when many run together.
 func TestRecipientBothOnExtraChannel(testInstance *testing.T) {
 	appID, key := newPublisherApp(testInstance)
 	email := "it-extraboth-" + randomSuffix(testInstance) + "@example.test"
@@ -315,6 +317,7 @@ type publisherMintView struct {
 }
 
 func TestAppMintsItsPublisherSealed(testInstance *testing.T) {
+	testInstance.Parallel()
 	appID, key := newPublisherApp(testInstance)
 
 	status, headers, body := mintJSON(testInstance, key, appID, map[string]any{})
@@ -341,6 +344,7 @@ func TestAppMintsItsPublisherSealed(testInstance *testing.T) {
 }
 
 func TestAppPublisherMintRefusals(testInstance *testing.T) {
+	testInstance.Parallel()
 	appA, keyA := newPublisherApp(testInstance)
 	appB, _ := newPublisherApp(testInstance)
 
@@ -361,6 +365,7 @@ func TestAppPublisherMintRefusals(testInstance *testing.T) {
 	}
 }
 
+// Serial: its ntfy publishes come from delivery-api, whose per-IP ntfy request bucket 429s when many run together.
 func TestRotatedPublisherStillDeliversToRecipients(testInstance *testing.T) {
 	appID, key := newPublisherApp(testInstance)
 	email := "it-rotate-" + randomSuffix(testInstance) + "@example.test"
@@ -422,6 +427,7 @@ func holdMintLock(testInstance *testing.T, appID string) func() {
 	return release
 }
 
+// Serial on purpose: it times a refusal (busyResponseLimit), which the parallel mint gate would skew.
 func TestSameAppMintWhileLockHeldIsRefusedBusy(testInstance *testing.T) {
 	appID, key := newPublisherApp(testInstance)
 	release := holdMintLock(testInstance, appID)
@@ -484,6 +490,7 @@ func postRotate(client *http.Client, key, appID string) rotateResult {
 }
 
 // TestSimultaneousRotatesLeaveAWorkingToken is a smoke test; the deterministic busy proof is above.
+// Serial on purpose: it fires concurrent mints at the server's process-wide in-flight cap of 2.
 func TestSimultaneousRotatesLeaveAWorkingToken(testInstance *testing.T) {
 	appID, key := newPublisherApp(testInstance)
 	email := "it-rotates-" + randomSuffix(testInstance) + "@example.test"
@@ -530,6 +537,7 @@ func TestSimultaneousRotatesLeaveAWorkingToken(testInstance *testing.T) {
 }
 
 func TestAppMintRateLimit(testInstance *testing.T) {
+	testInstance.Parallel()
 	appID, key := newPublisherApp(testInstance)
 	otherApp, otherKey := newPublisherApp(testInstance)
 
@@ -552,6 +560,7 @@ func TestAppMintRateLimit(testInstance *testing.T) {
 }
 
 func TestOperatorMintsAreNeverRateLimited(testInstance *testing.T) {
+	testInstance.Parallel()
 	appID, key := newPublisherApp(testInstance)
 
 	for attempt := 1; attempt <= operatorMintCount; attempt++ {
@@ -578,6 +587,7 @@ func ntfyTopicStatusWithBasicAuth(testInstance *testing.T, topic, username, pass
 	if requestErr != nil {
 		testInstance.Fatalf("building ntfy basic-auth request: %v", requestErr)
 	}
+	setNtfyVisitor(testInstance, request)
 	request.SetBasicAuth(username, password)
 	response, doErr := sinkHTTPClient.Do(request)
 	if doErr != nil {
@@ -598,6 +608,7 @@ type setPasswordJSON struct {
 }
 
 func TestAppSetsItsPersonsPassword(testInstance *testing.T) {
+	testInstance.Parallel()
 	appA, keyA := newPublisherApp(testInstance)
 	appB, keyB := newPublisherApp(testInstance)
 	email := "it-setpw-" + randomSuffix(testInstance) + "@example.test"

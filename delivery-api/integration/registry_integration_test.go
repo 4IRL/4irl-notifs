@@ -199,6 +199,7 @@ func createWebhookDestination(testInstance *testing.T) (string, string, registry
 
 func TestRegistryEncryptionAndLifecycle(testInstance *testing.T) {
 	waitForReady(testInstance)
+	testInstance.Parallel()
 	name, signingSecret, created := createWebhookDestination(testInstance)
 
 	if created.Name != name {
@@ -268,6 +269,7 @@ func assertSecretsSealedAtRest(testInstance *testing.T, name, signingSecret stri
 
 func TestRouteWithUnknownDestinationIsRejected(testInstance *testing.T) {
 	waitForReady(testInstance)
+	testInstance.Parallel()
 	// The destination name is never created; the channel pattern stays short
 	// because channels are limited to 32 characters.
 	missing := "itest_" + randomSuffix(testInstance)
@@ -284,6 +286,7 @@ func TestRouteWithUnknownDestinationIsRejected(testInstance *testing.T) {
 
 func TestPatchDestinationTypeIsRejected(testInstance *testing.T) {
 	waitForReady(testInstance)
+	testInstance.Parallel()
 	name, _, _ := createWebhookDestination(testInstance)
 
 	status, body := adminRequest(testInstance, http.MethodPatch, "/destinations/"+name, map[string]string{"type": "discord"})

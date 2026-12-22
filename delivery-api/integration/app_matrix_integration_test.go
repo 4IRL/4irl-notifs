@@ -68,6 +68,7 @@ func requireRowUnchanged(testInstance *testing.T, name string, before []byte) {
 }
 
 func TestAppKindChangeIsRefusedWithKindImmutable(testInstance *testing.T) {
+	testInstance.Parallel()
 	rig := newAppDestinationsRig(testInstance)
 	name := rig.appA + "_kind"
 	rig.createKind(rig.appA, name, registry.KindBusiness, webhookBody(name, publicWebhookURL)["secrets"])
@@ -88,6 +89,7 @@ func TestAppKindChangeIsRefusedWithKindImmutable(testInstance *testing.T) {
 }
 
 func TestAppIsRefusedOnAnOperatorDisabledRow(testInstance *testing.T) {
+	testInstance.Parallel()
 	rig := newAppDestinationsRig(testInstance)
 	name := rig.appA + "_opoff"
 	rig.createKind(rig.appA, name, registry.KindBusiness, webhookBody(name, publicWebhookURL)["secrets"])
@@ -108,6 +110,7 @@ func TestAppIsRefusedOnAnOperatorDisabledRow(testInstance *testing.T) {
 }
 
 func TestAppIsRefusedHealthSecretWritesItDidNotFill(testInstance *testing.T) {
+	testInstance.Parallel()
 	rig := newAppDestinationsRig(testInstance)
 	secrets := map[string]string{"url": matrixOtherURL}
 
@@ -137,6 +140,7 @@ func TestAppIsRefusedHealthSecretWritesItDidNotFill(testInstance *testing.T) {
 }
 
 func TestAppMayReplaceAnAppFilledHealthRow(testInstance *testing.T) {
+	testInstance.Parallel()
 	rig := newAppDestinationsRig(testInstance)
 	name := rig.appA + "_happ"
 	rig.createKind(rig.appA, name, registry.KindHealth, webhookBody(name, publicWebhookURL)["secrets"])
@@ -152,6 +156,7 @@ func TestAppMayReplaceAnAppFilledHealthRow(testInstance *testing.T) {
 }
 
 func TestAppCannotDeleteAFilledHealthRowButCanDeleteAPendingOne(testInstance *testing.T) {
+	testInstance.Parallel()
 	rig := newAppDestinationsRig(testInstance)
 	filledName := rig.appA + "_hdel"
 	rig.createKind(rig.appA, filledName, registry.KindHealth, webhookBody(filledName, publicWebhookURL)["secrets"])

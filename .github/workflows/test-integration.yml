@@ -164,10 +164,22 @@ jobs:
           # Must equal DELIVERY_MAX_SCHEDULED_PER_APP on the stack started above.
           NOTIFS_DELIVERY_MAX_SCHEDULED: "2"
           NOTIFS_DELIVERY_TEST_DSN: postgres://delivery:delivery-local-dev@127.0.0.1:18300/delivery?sslmode=disable
+          # The literal Makefile default; the skip check below reads the same file.
+          DELIVERY_STACK_TEST_LOG: /tmp/delivery-stack-integration.log
+          # Tests that call t.Parallel() own their data and run 4 at a time; serial tests (see the SERIAL RULE
+          # header in delivery-api/integration/integration_test.go) finish first.
+          DELIVERY_STACK_TEST_PARALLEL: "4"
         # Only the three stack packages (./integration, ./internal/migrate, ./internal/readiness) run here, -p 1: they
         # share the stack's one database, and the migrate test writes a transient failure row that /readyz would
         # report. Every other package runs in IntegrationDB.
         run: make delivery-integration-test-stack-run
+
+      # Runs only after the stack step passed. The default stack legitimately skips the hold-cap and flag-off tests
+      # (allowlisted with reasons); a skip of anything else, such as the scheduled-cap tests, fails the job.
+      - name: Check no silent skips (stack)
+        env:
+          DELIVERY_STACK_TEST_LOG: /tmp/delivery-stack-integration.log
+        run: node scripts/check-no-silent-skips.mjs --log "$DELIVERY_STACK_TEST_LOG" --allowlist scripts/integration-stack-skip-allowlist.txt
 
       # The onboarding test runs on the default stack (hold on, default caps), before any hold-cap recreate, so
       # no restore recreate is needed afterwards. The make target cannot find this stack (different compose

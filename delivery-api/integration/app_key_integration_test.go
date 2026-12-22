@@ -105,7 +105,7 @@ func bindAndIssueKey(testInstance *testing.T, appID string) exchangeResponseJSON
 	repository := "4IRL/" + strings.ReplaceAll(appID, "_", "-")
 	repositoryID := fmt.Sprintf("%d", hasher.Sum64()%appKeyRepositoryIDSpace+1)
 	exchange := func() (int, []byte) {
-		token := signer.sign(testInstance, workflowClaims(repository, repositoryID, identityWorkflow, appKeyJTIPrefix+randomSuffix(testInstance)))
+		token := signer.sign(testInstance, workflowClaims(repository, repositoryID, identityWorkflow, appKeyJTI(testInstance, appID)))
 		return exchangeToken(testInstance, appID, token)
 	}
 
@@ -138,7 +138,14 @@ func cleanupAppKeyRows(testInstance *testing.T, appID string) {
 		testInstance.Errorf("cleanup: unbind %s status = %d, body: %s", appID, status, body)
 	}
 	psql(testInstance, `DELETE FROM app_registration_requests WHERE app_id = '`+appID+`'`)
-	psql(testInstance, `DELETE FROM oidc_replay WHERE jti LIKE '`+appKeyJTIPrefix+`%'`)
+	psql(testInstance, `DELETE FROM oidc_replay WHERE starts_with(jti, '`+appKeyJTIPrefix+appID+`-')`)
+}
+
+// appKeyJTI returns a jti unique to the call, under a per-app prefix, so one app's cleanup never
+// deletes the replay rows another (parallel) test's exchange just wrote.
+func appKeyJTI(testInstance *testing.T, appID string) string {
+	testInstance.Helper()
+	return appKeyJTIPrefix + appID + "-" + randomSuffix(testInstance)
 }
 
 // bearer returns the Authorization header value for key.

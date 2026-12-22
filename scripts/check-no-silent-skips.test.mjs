@@ -49,10 +49,26 @@ describe('check-no-silent-skips', () => {
 
   it('exits 1 and names a skip that is not allowlisted', () => {
     const log = `${PASSING_LOG}--- SKIP: TestStackOnly (0.00s)\n`;
-    const result = run(['--log', tempFile(log), '--allowlist', tempFile(EMPTY_ALLOWLIST)]);
+    const allowlistPath = tempFile(EMPTY_ALLOWLIST);
+    const result = run(['--log', tempFile(log), '--allowlist', allowlistPath]);
     assert.equal(result.status, 1);
     assert.match(result.stdout + result.stderr, /TestStackOnly/);
     assert.match(result.stdout + result.stderr, /DELIVERY_STACK_INTEGRATION_PKGS/);
+    assert.ok(
+      (result.stdout + result.stderr).includes(allowlistPath),
+      'the pointer names the allowlist that was passed',
+    );
+  });
+
+  it('names the allowlist it was given, not the database job one (mutation control: a hard-coded path fails this)', () => {
+    const log = `${PASSING_LOG}--- SKIP: TestStackOnly (0.00s)\n`;
+    const allowlistPath = path.join(dir, 'other-stack-allowlist.txt');
+    writeFileSync(allowlistPath, EMPTY_ALLOWLIST);
+    const result = run(['--log', tempFile(log), '--allowlist', allowlistPath]);
+    assert.equal(result.status, 1);
+    const output = result.stdout + result.stderr;
+    assert.ok(output.includes(allowlistPath), 'names the passed allowlist path');
+    assert.doesNotMatch(output, /integration-db-skip-allowlist\.txt/);
   });
 
   it('exits 0 when the skip is allowlisted', () => {

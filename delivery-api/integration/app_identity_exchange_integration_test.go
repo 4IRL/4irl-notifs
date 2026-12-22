@@ -136,10 +136,23 @@ func newIdentityApp(testInstance *testing.T) identityApp {
 	return app
 }
 
+// identityJTI returns a jti unique to the call, under a per-owner prefix (an app id or a registrar
+// prefix), so the owner's cleanup deletes only the replay rows its own test wrote.
+func identityJTI(testInstance *testing.T, owner string) string {
+	testInstance.Helper()
+	return identityJTIPrefix + owner + "-" + randomSuffix(testInstance)
+}
+
+// deleteReplayRowsOf deletes the replay rows written under identityJTI(owner). starts_with matches
+// the owner literally (no LIKE wildcards: app ids contain underscores).
+func deleteReplayRowsOf(testInstance *testing.T, owner string) {
+	testInstance.Helper()
+	psql(testInstance, `DELETE FROM oidc_replay WHERE starts_with(jti, '`+identityJTIPrefix+owner+`-')`)
+}
+
 // cleanupIdentityRows deletes everything one app created. appID is checked against the generated
-// shape before it is interpolated into SQL. It also deletes every replay row this suite writes
-// (the jti prefix, not one app's), which is safe only because the integration packages run
-// serially (go test -p 1) and no test here uses t.Parallel.
+// shape before it is interpolated into SQL. Its replay rows are matched by the app's own jti
+// prefix, so concurrent (t.Parallel) tests never delete each other's rows.
 func cleanupIdentityRows(testInstance *testing.T, appID string) {
 	if !identitySafeAppPattern.MatchString(appID) {
 		testInstance.Errorf("refusing to clean up an app id of the wrong shape: %q", appID)
@@ -147,13 +160,13 @@ func cleanupIdentityRows(testInstance *testing.T, appID string) {
 	}
 	psql(testInstance, `DELETE FROM app_bindings WHERE app_id = '`+appID+`'`)
 	psql(testInstance, `DELETE FROM app_registration_requests WHERE app_id = '`+appID+`'`)
-	psql(testInstance, `DELETE FROM oidc_replay WHERE jti LIKE '`+identityJTIPrefix+`%'`)
+	deleteReplayRowsOf(testInstance, appID)
 }
 
 // claims returns valid claims for the app's own workflow, with a jti unique to the call.
 func (app identityApp) claims(testInstance *testing.T) jwt.MapClaims {
 	testInstance.Helper()
-	return workflowClaims(app.repository, app.repositoryID, identityWorkflow, identityJTIPrefix+randomSuffix(testInstance))
+	return workflowClaims(app.repository, app.repositoryID, identityWorkflow, identityJTI(testInstance, app.appID))
 }
 
 // token signs the app's valid claims, after mutate adjusts them.
@@ -270,6 +283,7 @@ func requireInvalidToken(testInstance *testing.T, label string, status int, body
 }
 
 func TestExchangeLifecycleFromPendingToIssuedSupersedeRevokeAndUnbind(testInstance *testing.T) {
+	testInstance.Parallel()
 	app := newIdentityApp(testInstance)
 
 	// An unbound app gets 202 and no key; the same claims again refresh the one pending row.
@@ -396,6 +410,7 @@ func TestExchangeLifecycleFromPendingToIssuedSupersedeRevokeAndUnbind(testInstan
 }
 
 func TestExchangeWithAnyDifferingBoundFieldIs403AndFilesNothing(testInstance *testing.T) {
+	testInstance.Parallel()
 	app := newIdentityApp(testInstance)
 	app.bind(testInstance)
 
@@ -412,7 +427,7 @@ func TestExchangeWithAnyDifferingBoundFieldIs403AndFilesNothing(testInstance *te
 		{"environment", func(claims jwt.MapClaims) { claims["environment"] = "production" }},
 	} {
 		testInstance.Run(testCase.name, func(subTest *testing.T) {
-			jti := identityJTIPrefix + randomSuffix(subTest)
+			jti := identityJTI(subTest, app.appID)
 			token := app.token(subTest, func(claims jwt.MapClaims) {
 				testCase.mutate(claims)
 				claims["jti"] = jti
@@ -442,6 +457,7 @@ func TestExchangeWithAnyDifferingBoundFieldIs403AndFilesNothing(testInstance *te
 }
 
 func TestExchangeOfAnApprovedEnvironmentBindingNeedsThatEnvironment(testInstance *testing.T) {
+	testInstance.Parallel()
 	app := newIdentityApp(testInstance)
 	withEnvironment := func(claims jwt.MapClaims) { claims["environment"] = "production" }
 	pending := app.exchangeExpecting(testInstance, 202, withEnvironment)
@@ -455,6 +471,7 @@ func TestExchangeOfAnApprovedEnvironmentBindingNeedsThatEnvironment(testInstance
 }
 
 func TestExchangeOfAReplayedTokenIs401(testInstance *testing.T) {
+	testInstance.Parallel()
 	app := newIdentityApp(testInstance)
 	token := app.token(testInstance, nil)
 
@@ -571,6 +588,7 @@ func exchangeTokenQuietly(appID string, token string) (int, []byte) {
 }
 
 func TestExchangeTokenFailuresAre401AndRecordNothing(testInstance *testing.T) {
+	testInstance.Parallel()
 	app := newIdentityApp(testInstance)
 	attacker, keyErr := rsa.GenerateKey(rand.Reader, 2048)
 	if keyErr != nil {
@@ -640,7 +658,7 @@ func TestExchangeTokenFailuresAre401AndRecordNothing(testInstance *testing.T) {
 		{"garbage", func(string) string { return "not-a-jwt" }},
 	} {
 		testInstance.Run(testCase.name, func(subTest *testing.T) {
-			jti := identityJTIPrefix + randomSuffix(subTest)
+			jti := identityJTI(subTest, app.appID)
 			status, body := exchangeToken(subTest, app.appID, testCase.token(jti))
 
 			requireInvalidToken(subTest, testCase.name, status, body)
@@ -655,6 +673,7 @@ func TestExchangeTokenFailuresAre401AndRecordNothing(testInstance *testing.T) {
 }
 
 func TestExchangeBodyValidationIs400(testInstance *testing.T) {
+	testInstance.Parallel()
 	app := newIdentityApp(testInstance)
 	token := app.token(testInstance, nil)
 
@@ -792,6 +811,7 @@ func TestIdentityRequestListOrdersPendingFirstAndLimitsRejectedToThirtyDays(test
 }
 
 func TestRejectingIsIdempotentAndARejectedRequestDoesNotBlockANewOne(testInstance *testing.T) {
+	testInstance.Parallel()
 	app := newIdentityApp(testInstance)
 	pending := app.exchangeExpecting(testInstance, 202, nil)
 	rejectPath := fmt.Sprintf("%s/requests/%d/reject", identityAdminPath, pending.RequestID)
@@ -828,6 +848,7 @@ func TestRejectingIsIdempotentAndARejectedRequestDoesNotBlockANewOne(testInstanc
 }
 
 func TestApprovingARequestDeletesTheCompetingPendingRequestForTheSameApp(testInstance *testing.T) {
+	testInstance.Parallel()
 	app := newIdentityApp(testInstance)
 	original := app.exchangeExpecting(testInstance, 202, nil)
 	// A second workflow identity asks for the same app id.
@@ -857,6 +878,7 @@ func TestApprovingARequestDeletesTheCompetingPendingRequestForTheSameApp(testIns
 }
 
 func TestApprovingAWorkflowIdentityBoundToAnotherAppIs409(testInstance *testing.T) {
+	testInstance.Parallel()
 	owner := newIdentityApp(testInstance)
 	owner.bind(testInstance)
 	// A different app id presenting the owner's exact workflow identity.
@@ -872,6 +894,7 @@ func TestApprovingAWorkflowIdentityBoundToAnotherAppIs409(testInstance *testing.
 
 func TestIdentityAdminRoutesValidatePathValues(testInstance *testing.T) {
 	waitForReady(testInstance)
+	testInstance.Parallel()
 	for _, route := range []struct{ method, path string }{
 		{"POST", identityAdminPath + "/requests/abc/approve"},
 		{"POST", identityAdminPath + "/requests/0/reject"},

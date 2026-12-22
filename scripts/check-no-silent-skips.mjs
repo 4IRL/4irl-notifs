@@ -4,8 +4,8 @@
 // `--- PASS` line. Exit 2: bad arguments.
 import { existsSync, readFileSync } from 'node:fs';
 
-const POINTER =
-  'fix the cause (a stack-dependent test belongs in DELIVERY_STACK_INTEGRATION_PKGS) or add the full test name to scripts/integration-db-skip-allowlist.txt with a reason comment';
+const pointerFor = (allowlist) =>
+  `fix the cause (a missing env or stack setting, or, for the database job, a stack-dependent test that belongs in DELIVERY_STACK_INTEGRATION_PKGS) or add the full test name to ${allowlist} with a reason comment`;
 
 function parseArgs(argv) {
   const parsed = { log: undefined, allowlist: undefined };
@@ -65,7 +65,7 @@ function main() {
   }
   if (unexpected.length === 0) return 0;
   for (const name of unexpected) console.error(`silent skip not on the allowlist: ${name}`);
-  console.error(POINTER);
+  console.error(pointerFor(args.allowlist));
   return 1;
 }
 

@@ -18,6 +18,7 @@ import (
 )
 
 func TestNamedSendWithWaitDeliversToAnActiveAppOwnedDestination(testInstance *testing.T) {
+	testInstance.Parallel()
 	rig := newAppDestinationsRig(testInstance)
 	ntfyName := rig.appA + "_push"
 	topic := rig.appA + "-alerts"

@@ -226,6 +226,71 @@ function assertNoWorkingDirectoryInStackJob(workflow) {
   assert.deepEqual(runLines(run), ['make delivery-integration-test-stack-run']);
 }
 
+const STACK_TEST_STEP = 'Run delivery-api integration tests';
+const STACK_SKIP_STEP = 'Check no silent skips (stack)';
+const envOf = (step, key) => new RegExp(`^ {10}${key}: (.+)$`, 'm').exec(step)?.[1].trim();
+
+function assertStackParallelAndSkipGuard(workflow, makefile) {
+  const steps = stepsOf(workflow, 'Integration');
+  const testIndex = stepIndex(steps, STACK_TEST_STEP);
+  const checkIndex = stepIndex(steps, STACK_SKIP_STEP);
+  assert.ok(checkIndex > testIndex, 'the stack skip check follows the stack step');
+  const testStep = steps[testIndex];
+  const check = steps[checkIndex];
+  assert.equal(
+    envOf(testStep, 'DELIVERY_STACK_TEST_PARALLEL'),
+    '"4"',
+    'CI runs the stack tests 4 parallel',
+  );
+  assert.equal(keyOf(check, 'if'), undefined, 'the stack skip check has no if:');
+  assert.deepEqual(runLines(check), [
+    'node scripts/check-no-silent-skips.mjs --log "$DELIVERY_STACK_TEST_LOG" --allowlist scripts/integration-stack-skip-allowlist.txt',
+  ]);
+  const testLog = envOf(testStep, 'DELIVERY_STACK_TEST_LOG');
+  assert.ok(testLog, 'the stack step sets the log path');
+  assert.equal(
+    envOf(check, 'DELIVERY_STACK_TEST_LOG'),
+    testLog,
+    'both steps use the same log path',
+  );
+  const makeDefault = /^DELIVERY_STACK_TEST_LOG \?= (.+)$/m.exec(makefile)?.[1].trim();
+  assert.equal(testLog, makeDefault, 'the workflow log path equals the Makefile default');
+  assert.ok(
+    existsSync(path.join(ROOT, 'scripts/integration-stack-skip-allowlist.txt')),
+    'the stack allowlist exists',
+  );
+}
+
+function stackRecipe(makefile) {
+  const start = makefile.indexOf('delivery-integration-test-stack-run: SHELL := /bin/bash');
+  assert.ok(start !== -1, 'the stack target has its own bash SHELL');
+  const recipe = /^\tset -o pipefail; .*$/m.exec(makefile.slice(start))?.[0];
+  assert.ok(recipe, 'the stack recipe sets pipefail');
+  return recipe;
+}
+
+function assertStackRecipe(makefile) {
+  const recipe = stackRecipe(makefile);
+  assert.match(recipe, /go test -v /, 'the stack recipe runs go test -v');
+  assert.match(
+    recipe,
+    /-parallel \$\(DELIVERY_STACK_TEST_PARALLEL\)/,
+    'the stack recipe passes -parallel',
+  );
+  assert.match(recipe, /\| tee "\$\(DELIVERY_STACK_TEST_LOG\)"$/, 'the stack recipe tees the log');
+  assert.ok(
+    recipe.indexOf('set -o pipefail') < recipe.indexOf('go test'),
+    'pipefail comes before go test',
+  );
+}
+
+function assertProdComposeKeepsNtfyLimiterDefaults(prodCompose) {
+  assert.ok(
+    !prodCompose.includes('NTFY_VISITOR_REQUEST_LIMIT'),
+    'docker-compose.prod.yml keeps ntfy request limiter defaults',
+  );
+}
+
 function assertDbJobOrdering(workflow) {
   const steps = stepsOf(workflow, 'IntegrationDB');
   const start = stepIndex(steps, 'Start throwaway Postgres');
@@ -441,6 +506,74 @@ describe('CI wiring of the delivery-api integration split', () => {
         '      - name: Run delivery-api integration tests\n',
         '      - name: Run delivery-api integration tests\n        working-directory: delivery-api\n',
       ),
+    );
+  });
+
+  it('the stack step runs 4 parallel and is followed by an ungated skip check on one log', () => {
+    assertStackParallelAndSkipGuard(WORKFLOW, MAKEFILE);
+  });
+
+  it('control: parallel value, step order, if:, log name, log default or allowlist change fails', () => {
+    const stepHead = `      - name: ${STACK_SKIP_STEP}\n`;
+    const mutants = [
+      mutate(WORKFLOW, 'DELIVERY_STACK_TEST_PARALLEL: "4"', 'DELIVERY_STACK_TEST_PARALLEL: "1"'),
+      mutate(WORKFLOW, 'DELIVERY_STACK_TEST_PARALLEL: "4"\n', ''),
+      mutate(WORKFLOW, stepHead, `${stepHead}        if: always()\n`),
+      mutate(WORKFLOW, '--log "$DELIVERY_STACK_TEST_LOG"', '--log "$OTHER_LOG"'),
+      mutate(
+        WORKFLOW,
+        '          DELIVERY_STACK_TEST_LOG: /tmp/delivery-stack-integration.log\n        run: node',
+        '          DELIVERY_STACK_TEST_LOG: /tmp/other.log\n        run: node',
+      ),
+      mutate(
+        WORKFLOW,
+        '--allowlist scripts/integration-stack-skip-allowlist.txt',
+        '--allowlist scripts/no-such-allowlist.txt',
+      ),
+    ];
+    for (const mutant of mutants) assertFails(assertStackParallelAndSkipGuard, mutant, MAKEFILE);
+    assertFails(
+      assertStackParallelAndSkipGuard,
+      WORKFLOW,
+      mutate(
+        MAKEFILE,
+        'DELIVERY_STACK_TEST_LOG ?= /tmp/delivery-stack-integration.log',
+        'DELIVERY_STACK_TEST_LOG ?= /tmp/x.log',
+      ),
+    );
+  });
+
+  it('the stack recipe keeps bash pipefail, -v, -parallel and the tee', () => {
+    assertStackRecipe(MAKEFILE);
+  });
+
+  it('control: dropping the bash shell, pipefail, -v, -parallel or the tee fails', () => {
+    const recipe = stackRecipe(MAKEFILE);
+    assertFails(
+      assertStackRecipe,
+      mutate(MAKEFILE, 'delivery-integration-test-stack-run: SHELL := /bin/bash\n', ''),
+    );
+    assertFails(
+      assertStackRecipe,
+      mutate(MAKEFILE, recipe, recipe.replace('set -o pipefail; ', '')),
+    );
+    assertFails(
+      assertStackRecipe,
+      mutate(MAKEFILE, recipe, recipe.replace('go test -v ', 'go test ')),
+    );
+    assertFails(
+      assertStackRecipe,
+      mutate(MAKEFILE, recipe, recipe.replace('-parallel $(DELIVERY_STACK_TEST_PARALLEL) ', '')),
+    );
+    assertFails(assertStackRecipe, mutate(MAKEFILE, recipe, recipe.replace('| tee', '>')));
+  });
+
+  it('docker-compose.prod.yml keeps ntfy limiter defaults', () => {
+    const prodCompose = readRepo('docker-compose.prod.yml');
+    assertProdComposeKeepsNtfyLimiterDefaults(prodCompose);
+    assertFails(
+      assertProdComposeKeepsNtfyLimiterDefaults,
+      `${prodCompose}\n      NTFY_VISITOR_REQUEST_LIMIT_BURST: "1000"\n`,
     );
   });
 
@@ -671,7 +804,11 @@ describe('CI wiring of the shortened heartbeat checker interval', () => {
   it('control: a misspelled compose line fails', () => {
     assertFails(
       assertComposePassesCheckInterval,
-      mutate(COMPOSE, COMPOSE_CHECK_INTERVAL_LINE, `- ${CHECK_INTERVAL_VAR}=\${${CHECK_INTERVAL_VAR}:-}X`),
+      mutate(
+        COMPOSE,
+        COMPOSE_CHECK_INTERVAL_LINE,
+        `- ${CHECK_INTERVAL_VAR}=\${${CHECK_INTERVAL_VAR}:-}X`,
+      ),
     );
   });
 
@@ -680,6 +817,9 @@ describe('CI wiring of the shortened heartbeat checker interval', () => {
   });
 
   it('control: adding it to the prod compose fails', () => {
-    assertFails(assertProdComposeLacksCheckInterval, `${prodCompose}\n      - ${CHECK_INTERVAL_VAR}=2\n`);
+    assertFails(
+      assertProdComposeLacksCheckInterval,
+      `${prodCompose}\n      - ${CHECK_INTERVAL_VAR}=2\n`,
+    );
   });
 });

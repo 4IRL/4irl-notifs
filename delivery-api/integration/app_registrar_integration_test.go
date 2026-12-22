@@ -73,12 +73,12 @@ func (rig *registrarRig) cleanupRows(testInstance *testing.T) {
 	psql(testInstance, `DELETE FROM app_bindings WHERE starts_with(app_id, '`+rig.prefix+`')`)
 	psql(testInstance, `DELETE FROM app_registrars WHERE prefix = '`+rig.prefix+`'`)
 	psql(testInstance, `DELETE FROM app_registration_requests WHERE github_repository_id = `+rig.repositoryID)
-	psql(testInstance, `DELETE FROM oidc_replay WHERE jti LIKE '`+identityJTIPrefix+`%'`)
+	deleteReplayRowsOf(testInstance, rig.prefix)
 }
 
 func (rig *registrarRig) token(testInstance *testing.T) string {
 	testInstance.Helper()
-	claims := workflowClaims(rig.repository, rig.repositoryID, identityWorkflow, identityJTIPrefix+randomSuffix(testInstance))
+	claims := workflowClaims(rig.repository, rig.repositoryID, identityWorkflow, identityJTI(testInstance, rig.prefix))
 	claims["repository_owner_id"] = registrarTestOwnerID
 	return rig.signer.sign(testInstance, claims)
 }
@@ -212,6 +212,7 @@ func requireBindingAcknowledged(testInstance *testing.T, appID string, wantAckno
 }
 
 func TestRegistrarLifecycleFromRequestToKeyAndDelete(testInstance *testing.T) {
+	testInstance.Parallel()
 	rig := newRegistrarRig(testInstance)
 
 	// A bare name from an unknown workflow files a pending registrar request (kind registrar, no app id).
@@ -369,6 +370,7 @@ func TestRegistrarLifecycleFromRequestToKeyAndDelete(testInstance *testing.T) {
 }
 
 func TestRegistrarRefusals(testInstance *testing.T) {
+	testInstance.Parallel()
 	rig := newRegistrarRig(testInstance)
 	rig.approve(testInstance)
 	rig.issue(testInstance, "owned")
@@ -432,6 +434,7 @@ func TestRegistrarRefusals(testInstance *testing.T) {
 }
 
 func TestRegistrarExchangeUpdatesTheDisplayNameOnLaterExchange(testInstance *testing.T) {
+	testInstance.Parallel()
 	rig := newRegistrarRig(testInstance)
 	rig.approve(testInstance)
 
@@ -458,6 +461,7 @@ func TestRegistrarExchangeUpdatesTheDisplayNameOnLaterExchange(testInstance *tes
 }
 
 func TestRegistrarExchangeDisplayNameIsIgnoredWhenTheDirectoryRowExists(testInstance *testing.T) {
+	testInstance.Parallel()
 	rig := newRegistrarRig(testInstance)
 	rig.approve(testInstance)
 	appID := rig.prefix + "seeded"
@@ -477,6 +481,7 @@ func TestRegistrarExchangeDisplayNameIsIgnoredWhenTheDirectoryRowExists(testInst
 }
 
 func TestRegistrarExchangeRefusesBadDisplayNames(testInstance *testing.T) {
+	testInstance.Parallel()
 	rig := newRegistrarRig(testInstance)
 	rig.approve(testInstance)
 
@@ -493,6 +498,7 @@ func TestRegistrarExchangeRefusesBadDisplayNames(testInstance *testing.T) {
 }
 
 func TestRegistrarExchangeRefusesAJSONEscapedFormatCharacterDisplayName(testInstance *testing.T) {
+	testInstance.Parallel()
 	rig := newRegistrarRig(testInstance)
 	rig.approve(testInstance)
 
@@ -507,6 +513,7 @@ func TestRegistrarExchangeRefusesAJSONEscapedFormatCharacterDisplayName(testInst
 }
 
 func TestRegistrarExchangeNamesAWhitespaceOnlyDisplayNameByItsAppID(testInstance *testing.T) {
+	testInstance.Parallel()
 	rig := newRegistrarRig(testInstance)
 	rig.approve(testInstance)
 
@@ -517,6 +524,7 @@ func TestRegistrarExchangeNamesAWhitespaceOnlyDisplayNameByItsAppID(testInstance
 }
 
 func TestRegistrarOverlapRefusalCreatesNoPersonServiceRow(testInstance *testing.T) {
+	testInstance.Parallel()
 	rig := newRegistrarRig(testInstance)
 	rig.approve(testInstance)
 	rig.issue(testInstance, "ab")
@@ -534,6 +542,7 @@ func TestRegistrarOverlapRefusalCreatesNoPersonServiceRow(testInstance *testing.
 }
 
 func TestRegistrarAppLimitRefusalCreatesNoPersonServiceRow(testInstance *testing.T) {
+	testInstance.Parallel()
 	rig := newRegistrarRig(testInstance)
 	rig.approve(testInstance)
 	// Fill the registrar to its cap with synthetic bindings (no person-service rows), then ask for a

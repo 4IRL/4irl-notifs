@@ -73,6 +73,7 @@ func requireRefusal(
 }
 
 func TestAppFacingRoutesRequireAValidAppKey(testInstance *testing.T) {
+	testInstance.Parallel()
 	fixture := newScheduledFixture(testInstance)
 	suffix := randomSuffix(testInstance)
 	idempotencyKey := "key-" + suffix
@@ -107,6 +108,7 @@ func TestAppFacingRoutesRequireAValidAppKey(testInstance *testing.T) {
 }
 
 func TestAppKeyOfAnotherAppCannotActAsThisApp(testInstance *testing.T) {
+	testInstance.Parallel()
 	fixture := newScheduledFixture(testInstance)
 	suffix := randomSuffix(testInstance)
 	idempotencyKey := "key-" + suffix
@@ -171,6 +173,7 @@ func TestAppKeyOfAnotherAppCannotActAsThisApp(testInstance *testing.T) {
 
 func TestRevokedAndExpiredAppKeysAreRefused(testInstance *testing.T) {
 	waitForReady(testInstance)
+	testInstance.Parallel()
 	appID := keyTestAppPrefix + randomSuffix(testInstance)
 	testInstance.Cleanup(func() { cleanupAppKeyRows(testInstance, appID) })
 	probe := keyedRoute{
@@ -227,6 +230,7 @@ func apiResponseStatus(testInstance *testing.T, authorization string, route keye
 }
 
 func TestSubmitBodyHandlingBehindTheAppKeyCheck(testInstance *testing.T) {
+	testInstance.Parallel()
 	fixture := newScheduledFixture(testInstance)
 	suffix := randomSuffix(testInstance)
 	key := bearer(appKeyFor(testInstance, fixture.appID))

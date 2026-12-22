@@ -1,0 +1,9 @@
+# Tests the stack step of the Integration job may skip (one full test name per line; # starts a comment).
+# Anything else that skips there fails scripts/check-no-silent-skips.mjs. The scheduled-cap tests
+# (NOTIFS_DELIVERY_MAX_SCHEDULED) are NOT listed on purpose: the workflow sets that env, so a skip is a bug.
+# The hold-cap tests need small hold caps (NOTIFS_DELIVERY_MAX_HELD_TOTAL); they run in the dedicated hold targets.
+TestHoldPerAppCapIs429
+TestHoldTotalCapIs429
+# The *WhenHoldOff tests need a delivery-api started with DELIVERY_HOLD_UNROUTED=0; the default stack holds.
+TestUnroutedSubmitIsRefusedWhenHoldOff
+TestAnotherAppsDestinationIsRefusedWhenHoldOff

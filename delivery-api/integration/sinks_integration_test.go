@@ -14,6 +14,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"hash/fnv"
 	"net/http"
 	"os"
 	"regexp"
@@ -103,6 +104,19 @@ func registerSinkAppCleanup(testInstance *testing.T, appID string) {
 	})
 }
 
+// setNtfyVisitor presents this test's own visitor address to ntfy (the stack takes it from
+// X-Forwarded-For), so parallel tests polling topics draw on separate per-IP request limiter buckets
+// instead of one shared bucket that answers 429 once they poll fast enough together.
+func setNtfyVisitor(testInstance *testing.T, request *http.Request) {
+	testInstance.Helper()
+	hasher := fnv.New32a()
+	if _, writeErr := hasher.Write([]byte(testInstance.Name())); writeErr != nil {
+		testInstance.Fatalf("hashing test name: %v", writeErr)
+	}
+	sum := hasher.Sum32()
+	request.Header.Set("X-Forwarded-For", fmt.Sprintf("10.%d.%d.%d", sum>>16&0xff, sum>>8&0xff, sum&0xff))
+}
+
 // readNtfyTopic polls a topic's cache with a bearer token and returns the message events.
 func readNtfyTopic(testInstance *testing.T, topic, token string) []ntfyEvent {
 	testInstance.Helper()
@@ -111,6 +125,7 @@ func readNtfyTopic(testInstance *testing.T, topic, token string) []ntfyEvent {
 	if requestErr != nil {
 		testInstance.Fatalf("building ntfy read request: %v", requestErr)
 	}
+	setNtfyVisitor(testInstance, request)
 	request.Header.Set("Authorization", "Bearer "+token)
 	response, doErr := sinkHTTPClient.Do(request)
 	if doErr != nil {
@@ -156,6 +171,7 @@ func recipientSubmitBody(appID, recipient, idempotencyKey string) map[string]any
 	}
 }
 
+// Serial: its ntfy publishes come from delivery-api, whose per-IP ntfy request bucket 429s when many run together.
 func TestRecipientDeliveryThroughNtfy(testInstance *testing.T) {
 	waitForReady(testInstance)
 
@@ -247,6 +263,7 @@ func routedRecipientBody(appID, recipient, idempotencyKey, via string, ids []int
 
 func TestRecipientWithoutPublisherIsRejected(testInstance *testing.T) {
 	waitForReady(testInstance)
+	testInstance.Parallel()
 
 	suffix := randomSuffix(testInstance)
 	appID := "it" + suffix[:12]
@@ -270,6 +287,7 @@ func TestRecipientWithoutPublisherIsRejected(testInstance *testing.T) {
 
 func TestRecipientViaPersonalWorksWithoutPublisher(testInstance *testing.T) {
 	waitForReady(testInstance)
+	testInstance.Parallel()
 
 	suffix := randomSuffix(testInstance)
 	appID := "it" + suffix[:12]

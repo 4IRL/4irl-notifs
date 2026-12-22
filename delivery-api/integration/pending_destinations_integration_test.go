@@ -76,6 +76,7 @@ func fillSecrets(url string) map[string]any {
 
 func TestOperatorPendingCreateThenFirstURLPatchAndResave(testInstance *testing.T) {
 	waitForReady(testInstance)
+	testInstance.Parallel()
 	name := operatorPendingWebhook(testInstance, map[string]any{"kind": registry.KindBusiness})
 
 	status, body := adminRequest(testInstance, http.MethodGet, "/destinations/"+name, nil)
@@ -130,6 +131,7 @@ func TestOperatorPendingCreateThenFirstURLPatchAndResave(testInstance *testing.T
 
 func TestPendingCreateValidationAndKind(testInstance *testing.T) {
 	waitForReady(testInstance)
+	testInstance.Parallel()
 	name := "itest_" + randomSuffix(testInstance)
 
 	status, body := adminRequest(testInstance, http.MethodPost, "/destinations", map[string]any{
@@ -148,6 +150,7 @@ func TestPendingCreateValidationAndKind(testInstance *testing.T) {
 }
 
 func TestManifestFormIsAppOnlyAndReadsBackOnBothSurfaces(testInstance *testing.T) {
+	testInstance.Parallel()
 	rig := newAppDestinationsRig(testInstance)
 
 	// An operator create carrying manifest_form is refused before the service.
@@ -205,6 +208,7 @@ func requireManifestForm(testInstance *testing.T, label string, view registry.De
 }
 
 func TestCreateDisabledRecordsTheCreatingActorOnBothPaths(testInstance *testing.T) {
+	testInstance.Parallel()
 	rig := newAppDestinationsRig(testInstance)
 	operatorName := operatorPendingWebhook(testInstance, map[string]any{"enabled": false})
 	appName := rig.appA + "_off"
@@ -235,6 +239,7 @@ func TestCreateDisabledRecordsTheCreatingActorOnBothPaths(testInstance *testing.
 }
 
 func TestAppFirstURLPatchFillsAndOperatorResaveTakesOverFilledBy(testInstance *testing.T) {
+	testInstance.Parallel()
 	rig := newAppDestinationsRig(testInstance)
 	name := rig.appA + "_hook"
 	status, body := rig.as(rig.appA, http.MethodPost, "", map[string]any{
@@ -272,6 +277,7 @@ func TestAppFirstURLPatchFillsAndOperatorResaveTakesOverFilledBy(testInstance *t
 }
 
 func TestDisablingADisabledRowKeepsTheDisablerUnlessTheOperatorTakesOver(testInstance *testing.T) {
+	testInstance.Parallel()
 	rig := newAppDestinationsRig(testInstance)
 	name := rig.appA + "_hook"
 	status, body := rig.as(rig.appA, http.MethodPost, "", map[string]any{
@@ -304,6 +310,7 @@ func TestDisablingADisabledRowKeepsTheDisablerUnlessTheOperatorTakesOver(testIns
 
 func TestRotateOfAPendingWebhookIs409WithACodeAndDiscordStays422(testInstance *testing.T) {
 	waitForReady(testInstance)
+	testInstance.Parallel()
 	hook := operatorPendingWebhook(testInstance, nil)
 	discord := "itest_" + randomSuffix(testInstance)
 	status, body := adminRequest(testInstance, http.MethodPost, "/destinations", map[string]any{

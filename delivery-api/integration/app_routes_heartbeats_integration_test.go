@@ -125,6 +125,7 @@ func sweepChecksOfApps(testInstance *testing.T, appIDs ...string) {
 }
 
 func TestAppCreatesAnOwnedRouteAndSeesOnlyItsOwn(testInstance *testing.T) {
+	testInstance.Parallel()
 	rig := newAppDestinationsRig(testInstance)
 	destinationA := rig.appA + "_hook"
 	rig.create(rig.appA, destinationA, publicWebhookURL)
@@ -186,6 +187,7 @@ func TestAppCreatesAnOwnedRouteAndSeesOnlyItsOwn(testInstance *testing.T) {
 }
 
 func TestAnotherOwnersRouteIsNotFoundAndNeverChanged(testInstance *testing.T) {
+	testInstance.Parallel()
 	rig := newAppDestinationsRig(testInstance)
 	destinationA := rig.appA + "_hook"
 	rig.create(rig.appA, destinationA, publicWebhookURL)
@@ -241,6 +243,7 @@ func TestAnotherOwnersRouteIsNotFoundAndNeverChanged(testInstance *testing.T) {
 }
 
 func TestAppRoutePatternDestinationAndOwnerRules(testInstance *testing.T) {
+	testInstance.Parallel()
 	rig := newAppDestinationsRig(testInstance)
 	destinationA := rig.appA + "_hook"
 	rig.create(rig.appA, destinationA, publicWebhookURL)
@@ -433,6 +436,7 @@ func checkRow(testInstance *testing.T, id int64) string {
 }
 
 func TestAppCreatesAnOwnedCheckAndSeesOnlyItsOwn(testInstance *testing.T) {
+	testInstance.Parallel()
 	rig := newAppDestinationsRig(testInstance)
 	destinationA := rig.appA + "_hook"
 	rig.create(rig.appA, destinationA, publicWebhookURL)
@@ -488,6 +492,7 @@ func TestAppCreatesAnOwnedCheckAndSeesOnlyItsOwn(testInstance *testing.T) {
 }
 
 func TestAppCheckAppIDMustBeTheCallersOwn(testInstance *testing.T) {
+	testInstance.Parallel()
 	rig := newAppDestinationsRig(testInstance)
 	destinationA := rig.appA + "_hook"
 	rig.create(rig.appA, destinationA, publicWebhookURL)
@@ -552,6 +557,7 @@ func TestAppCheckAppIDMustBeTheCallersOwn(testInstance *testing.T) {
 }
 
 func TestAppCheckDestinationRules(testInstance *testing.T) {
+	testInstance.Parallel()
 	rig := newAppDestinationsRig(testInstance)
 	destinationA := rig.appA + "_hook"
 	rig.create(rig.appA, destinationA, publicWebhookURL)
@@ -606,6 +612,7 @@ func TestAppCheckDestinationRules(testInstance *testing.T) {
 // An app may create a check with `destinations: []`, PATCH [] to clear the destinations and PATCH null to leave
 // them alone. A 400 here means the compose delivery-api was not rebuilt from this worktree (make local-up).
 func TestAppCheckAcceptsZeroDestinations(testInstance *testing.T) {
+	testInstance.Parallel()
 	rig := newAppDestinationsRig(testInstance)
 	destinationA := rig.appA + "_hook"
 	rig.create(rig.appA, destinationA, publicWebhookURL)
@@ -652,6 +659,7 @@ func TestAppCheckAcceptsZeroDestinations(testInstance *testing.T) {
 }
 
 func TestAnotherOwnersCheckIsNotFoundAndNeverChanged(testInstance *testing.T) {
+	testInstance.Parallel()
 	rig := newAppDestinationsRig(testInstance)
 	destinationA := rig.appA + "_hook"
 	rig.create(rig.appA, destinationA, publicWebhookURL)
@@ -706,6 +714,7 @@ func TestAnotherOwnersCheckIsNotFoundAndNeverChanged(testInstance *testing.T) {
 }
 
 func TestAppCheckLifecycle(testInstance *testing.T) {
+	testInstance.Parallel()
 	rig := newAppDestinationsRig(testInstance)
 	destinationA := rig.appA + "_hook"
 	rig.create(rig.appA, destinationA, publicWebhookURL)
@@ -771,6 +780,7 @@ func requireNoLabelKey(testInstance *testing.T, label string, body []byte) {
 // TestAppCannotWriteOrSeeTheOperatorLabel: an app's create or patch with any label key is a 400
 // that changes nothing, and once the operator labels an app-owned check no app response carries it.
 func TestAppCannotWriteOrSeeTheOperatorLabel(testInstance *testing.T) {
+	testInstance.Parallel()
 	rig := newAppDestinationsRig(testInstance)
 	check := rig.createAppCheck(rig.appA, "nightly")
 	path := routePath(check.ID)
@@ -829,6 +839,7 @@ func TestAppCannotWriteOrSeeTheOperatorLabel(testInstance *testing.T) {
 
 // Every route and heartbeat endpoint takes the app key, and the key's app must be the one in the path.
 func TestAppRouteAndHeartbeatEndpointsRequireTheAppKeyOfThePathsApp(testInstance *testing.T) {
+	testInstance.Parallel()
 	rig := newAppDestinationsRig(testInstance)
 	endpoints := []struct {
 		method string
