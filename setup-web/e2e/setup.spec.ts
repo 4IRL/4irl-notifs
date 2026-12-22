@@ -101,7 +101,7 @@ test.describe('iPhone', { tag: '@iphone' }, () => {
       await expect(fieldValue({ field })).toHaveText(value);
       await expect(field.getByRole('button')).toBeVisible();
     }
-    await expectImagesLoaded({ scope: android, expectedCount: 1 });
+    await expectImagesLoaded({ scope: android, expectedCount: 2 });
   });
 });
 
@@ -151,11 +151,11 @@ test.describe('Android', { tag: '@android' }, () => {
     }
   });
 
-  test('the Android screenshot loads', async ({ page }) => {
+  test('the Android screenshots load', async ({ page }) => {
     await page.goto(VALID_LINK);
     await expectImagesLoaded({
       scope: panelFor({ page, platform: 'android' }),
-      expectedCount: 1,
+      expectedCount: 2,
     });
   });
 
@@ -532,7 +532,7 @@ test.describe('content security policy', { tag: '@all' }, () => {
       await tabFor({ page, platform }).click();
       const panel = panelFor({ page, platform });
       await expect(panel).toBeVisible();
-      await expectImagesLoaded({ scope: panel, expectedCount: platform === 'iphone' ? 4 : 1 });
+      await expectImagesLoaded({ scope: panel, expectedCount: platform === 'iphone' ? 4 : 2 });
       // By class, not role+name: a clicked button's accessible name changes to "Copied!",
       // which would shift every later index of a name-based locator list.
       for (const button of await panel.locator('.setup-page__copy').all()) {
