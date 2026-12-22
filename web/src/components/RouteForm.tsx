@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ChangeEvent, FormEvent, JSX, RefObject } from 'react';
 
 import { ApiError } from '../api/client';
@@ -6,6 +6,7 @@ import type { DestinationSummary, RouteSummary } from '../api/deliveryClient';
 import { useLowercaseInput } from '../hooks/useLowercaseInput';
 import { strings } from '../strings';
 import { isValidRouteAppPattern, isValidRouteChannelPattern } from '../validation';
+import { destinationUsableBy } from './ownership';
 import './DestinationForm.css';
 import './RouteForm.css';
 
@@ -38,7 +39,12 @@ interface RouteFormProps {
 interface DestinationOption {
   name: string;
   disabled: boolean;
+  /** Exists in the registry but the app pattern cannot use it (a stale tick). */
+  unusable: boolean;
 }
+
+// The announcement-only pause after the last keystroke in the app pattern.
+const STATUS_DEBOUNCE_MS = 500;
 
 function sameSet({ left, right }: { left: string[]; right: string[] }): boolean {
   return left.length === right.length && left.every((name) => right.includes(name));
@@ -110,13 +116,65 @@ export function RouteForm({
 
   // Loaded destinations first, then any selected name the list does not know
   // (e.g. a stale reference) so it stays visible and can be unticked.
-  const options: DestinationOption[] = destinations.map((destination) => ({
-    name: destination.name,
-    disabled: !destination.enabled,
-  }));
+  // Only what the pattern can use is offered: operator-owned ones always, app-owned ones only for
+  // a single-app pattern (its own and the ones shared with it). Compared literally, like the server.
+  const pattern = isEdit ? appPattern.trim() : appPattern.trim().toLowerCase();
+  const patternIsWildcard = pattern.includes('*');
+  const usableOptions = useMemo<DestinationOption[]>(
+    () =>
+      destinations
+        .filter((destination) => destinationUsableBy({ destination, appId: pattern }))
+        .map((destination) => ({
+          name: destination.name,
+          disabled: !destination.enabled,
+          unusable: false,
+        })),
+    [destinations, pattern],
+  );
+  const options: DestinationOption[] = [...usableOptions];
   for (const name of selected) {
     if (!options.some((option) => option.name === name)) {
-      options.push({ name, disabled: false });
+      // In the registry but not usable by the pattern: kept ticked and marked until unticked.
+      const known = destinations.find((destination) => destination.name === name);
+      options.push({
+        name,
+        disabled: known !== undefined && !known.enabled,
+        unusable: known !== undefined,
+      });
+    }
+  }
+  const unusableTicked = options.filter(
+    (option) => option.unusable && selected.includes(option.name),
+  );
+  const saveBlocked = unusableTicked.length > 0;
+  const unusableNames = unusableTicked.map((option) => option.name).join(', ');
+  const unusableHintId = `route-unusable-${idSuffix}`;
+
+  // Announce-only status for a pattern change: on blur, or after a short pause in typing, never
+  // per keystroke. The marks and the Save gate above are live.
+  const statusText = saveBlocked
+    ? strings.routeDestinationNotUsableStatus({ names: unusableNames, pattern })
+    : '';
+  const [status, setStatus] = useState('');
+  useEffect(() => {
+    const timer = setTimeout(() => setStatus(statusText), STATUS_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [statusText]);
+
+  let groupHint: string | null = null;
+  if (pattern === '') {
+    groupHint = strings.routeDestinationsHintNoPattern;
+  } else if (patternIsWildcard) {
+    groupHint = strings.routeDestinationsHintWildcard;
+  }
+  let emptyText: string | null = null;
+  if (options.length === 0) {
+    if (pattern === '') {
+      emptyText = strings.routeDestinationsHintNoPattern;
+    } else {
+      emptyText = patternIsWildcard
+        ? strings.routeDestinationsNoneWildcard
+        : strings.routeDestinationsNoneForApp({ pattern });
     }
   }
 
@@ -128,7 +186,8 @@ export function RouteForm({
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (submitting || saving) {
+    // A ticked name the pattern cannot use gates Save; the server's 400 is only the backstop.
+    if (submitting || saving || saveBlocked) {
       return;
     }
     // Add mode, Enter/Save mid-composition: submit what the fields will show.
@@ -215,7 +274,7 @@ export function RouteForm({
       noValidate
     >
       <div className="destination-form__grid">
-        <div className="destination-form__field">
+        <div className="destination-form__field" onBlur={() => setStatus(statusText)}>
           <label htmlFor={`route-app-${idSuffix}`}>{strings.routeAppLabel}</label>
           <input
             ref={firstFieldRef}
@@ -260,24 +319,49 @@ export function RouteForm({
       <p className="destination-form__hint">{strings.routePatternHint}</p>
       <fieldset className="route-form__fieldset">
         <legend>{strings.routeDestinationsLegend}</legend>
-        <div className="route-form__checks">
-          {options.map((option) => (
-            <label key={option.name}>
-              <input
-                type="checkbox"
-                checked={selected.includes(option.name)}
-                onChange={(event) =>
-                  toggleDestination({ name: option.name, checked: event.target.checked })
-                }
-              />
-              {option.name}
-              {option.disabled && (
-                <span className="route-form__sub"> {strings.routeDestinationDisabledMark}</span>
-              )}
-            </label>
-          ))}
-        </div>
+        {groupHint !== null && emptyText === null && (
+          <p className="destination-form__hint">{groupHint}</p>
+        )}
+        {emptyText !== null ? (
+          <p className="destination-form__hint">{emptyText}</p>
+        ) : (
+          <div className="route-form__checks">
+            {options.map((option) => (
+              <label key={option.name}>
+                <input
+                  type="checkbox"
+                  checked={selected.includes(option.name)}
+                  onChange={(event) =>
+                    toggleDestination({ name: option.name, checked: event.target.checked })
+                  }
+                />
+                {option.name}
+                {option.disabled && (
+                  <span className="route-form__sub"> {strings.routeDestinationDisabledMark}</span>
+                )}
+                {option.unusable && selected.includes(option.name) && (
+                  <span className="route-form__sub route-form__sub--warn">
+                    {` ${strings.routeDestinationNotUsableMark({ pattern })}`}
+                  </span>
+                )}
+              </label>
+            ))}
+          </div>
+        )}
       </fieldset>
+      {/* Always mounted so the text is announced when it is filled. */}
+      <p
+        id={`route-status-${idSuffix}`}
+        role="status"
+        className="destination-form__hint destination-form__hint--status"
+      >
+        {status}
+      </p>
+      <p id={unusableHintId} className="destination-form__hint">
+        {saveBlocked
+          ? strings.routeDestinationNotUsableHint({ names: unusableNames, pattern })
+          : ''}
+      </p>
       <div className="route-form__checks">
         <label>
           <input
@@ -292,7 +376,8 @@ export function RouteForm({
         <button
           type="submit"
           className="destination-form__button destination-form__button--primary"
-          aria-disabled={inFlight ? 'true' : undefined}
+          aria-disabled={inFlight || saveBlocked ? 'true' : undefined}
+          aria-describedby={saveBlocked ? unusableHintId : undefined}
         >
           {submitLabel}
         </button>
