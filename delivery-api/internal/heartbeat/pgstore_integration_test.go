@@ -45,7 +45,7 @@ func newFixture(testInstance *testing.T) fixture {
 	return fixture{
 		ctx:      ctx,
 		pool:     pool,
-		store:    heartbeat.NewPGStore(pool, sealer, map[string]bool{registry.TypeWebhook: true}),
+		store:    heartbeat.NewPGStore(pool, sealer, map[string]bool{registry.TypeWebhook: true}, nil),
 		registry: registry.NewPGStore(pool),
 		sealer:   sealer,
 	}

@@ -45,6 +45,10 @@ type fakeStore struct {
 	mutex sync.Mutex
 
 	advanceErr  error
+	settleErr   error
+	settleCalls int
+	// calls is the ordered log of SettleWatchdogOwned ("settle") and AdvanceDue ("advance") calls.
+	calls       []string
 	listErr     error
 	clearErr    error
 	pending     []StoredCheck
@@ -77,9 +81,18 @@ type pingCall struct {
 	now   time.Time
 }
 
+func (store *fakeStore) SettleWatchdogOwned(_ context.Context, _ time.Time) error {
+	store.mutex.Lock()
+	defer store.mutex.Unlock()
+	store.settleCalls++
+	store.calls = append(store.calls, "settle")
+	return store.settleErr
+}
+
 func (store *fakeStore) AdvanceDue(_ context.Context, now time.Time) ([]StoredCheck, error) {
 	store.mutex.Lock()
 	defer store.mutex.Unlock()
+	store.calls = append(store.calls, "advance")
 	store.advancedAt = append(store.advancedAt, now)
 	return nil, store.advanceErr
 }
@@ -666,6 +679,54 @@ func TestTickStillFlushesPendingAlertsDuringTheHoldOff(t *testing.T) {
 	}
 	if len(messages.submitted()) != 1 || len(store.clearedCalls()) != 1 {
 		t.Errorf("submits = %d, cleared = %v, want the already-pending alert flushed", len(messages.submitted()), store.clearedCalls())
+	}
+}
+
+func TestTickSettlesBeforeAdvanceDue(t *testing.T) {
+	store := &fakeStore{}
+	service, _ := newTestService(t, store, &fakeMessages{})
+
+	if err := service.Tick(context.Background()); err != nil {
+		t.Fatalf("Tick: %v", err)
+	}
+	if want := []string{"settle", "advance"}; !slices.Equal(store.calls, want) {
+		t.Errorf("store calls = %v, want %v", store.calls, want)
+	}
+}
+
+func TestTickHoldOffRunsSettleButNotAdvanceDue(t *testing.T) {
+	store := &fakeStore{}
+	service, _, _ := newServiceStartedAt(t, store, &fakeMessages{}, serviceNow)
+
+	if err := service.Tick(context.Background()); err != nil {
+		t.Fatalf("Tick: %v", err)
+	}
+	if store.settleCalls != 1 {
+		t.Errorf("SettleWatchdogOwned calls = %d, want 1 during the hold-off", store.settleCalls)
+	}
+	if len(store.advancedAt) != 0 {
+		t.Errorf("AdvanceDue ran during the hold-off: %v", store.advancedAt)
+	}
+}
+
+func TestTickSettleErrorReturnsBeforeAdvanceDueAndFlush(t *testing.T) {
+	settleErr := errors.New("settle unavailable")
+	store := &fakeStore{settleErr: settleErr, pending: []StoredCheck{downMissedCheck("ops_ntfy")}}
+	messages := &fakeMessages{}
+	service, _ := newTestService(t, store, messages)
+
+	err := service.Tick(context.Background())
+	if !errors.Is(err, settleErr) {
+		t.Fatalf("Tick = %v, want %v", err, settleErr)
+	}
+	if !strings.Contains(err.Error(), "settle watchdog-owned heartbeat checks") {
+		t.Errorf("Tick error %q does not name the settle step", err)
+	}
+	if len(store.advancedAt) != 0 {
+		t.Errorf("AdvanceDue ran after a settle error: %v", store.advancedAt)
+	}
+	if len(messages.submitted()) != 0 || len(store.clearedCalls()) != 0 {
+		t.Errorf("submits = %d, cleared = %v, want nothing flushed", len(messages.submitted()), store.clearedCalls())
 	}
 }
 
