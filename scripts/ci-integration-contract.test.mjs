@@ -38,9 +38,25 @@ const HOLD_OFF_STEP = 'Recreate delivery-api with the hold flag off';
 const AUDIT_STEP = 'Audit provisioning-api for missing internal credentials';
 const CHECK_INTERVAL_VAR = 'DELIVERY_HEARTBEAT_CHECK_INTERVAL_SECONDS';
 
+const HOLD_JOB = 'IntegrationHold';
+const HOLD_SEQUENCE = [
+  START_STEP,
+  HEALTH_WAIT_STEP,
+  'Verify delivery-migrate exited cleanly',
+  VERIFY_FLAG_ON_STEP,
+  HOLD_RUN_STEP,
+  HOLD_OFF_STEP,
+  HOLD_OFF_RUN_STEP,
+  AUDIT_STEP,
+  DUMP_STEP,
+  TEARDOWN_STEP,
+];
+
 /**
- * Per-job constants for the job-parameterised assertions. Step 6 adds the `IntegrationHold` row and
- * changes `Integration`'s recreate count to 0.
+ * Per-job constants for the job-parameterised assertions: the delivery-api recreate count, the last
+ * test step, the flag-off flag lines, the steps that wait for health and the steps that set the check
+ * interval. Integration never recreates delivery-api; IntegrationHold recreates it once, for the
+ * flag-off pass.
  */
 const JOB_CONTRACT = {
   Integration: {
@@ -50,7 +66,7 @@ const JOB_CONTRACT = {
     waitSteps: [HEALTH_WAIT_STEP],
     checkIntervalSteps: [START_STEP],
   },
-  IntegrationHold: {
+  [HOLD_JOB]: {
     recreates: 1,
     lastTestStep: HOLD_OFF_RUN_STEP,
     // Only the flag-off recreate; the flag-on lines (=1, caps 3 / 20) are asserted by assertHoldVerifyStep.
@@ -180,7 +196,7 @@ function assertSplitCalls(workflow) {
   );
   // The provisioning-api step legitimately runs every package of its own module; only delivery-api is split.
   const bareAll = /go test\b[^\n]*-tags integration[^\n]*\.\/\.\.\./;
-  for (const job of ['IntegrationDB', 'Integration', 'IntegrationHold']) {
+  for (const job of ['IntegrationDB', 'Integration', HOLD_JOB]) {
     for (const step of stepsOf(workflow, job)) {
       if (step.includes('cd provisioning-api')) continue;
       assert.doesNotMatch(
@@ -1032,7 +1048,7 @@ function assertJobOrder(workflow) {
   const dbStart = workflow.indexOf('  IntegrationDB:\n');
   const stackStart = workflow.indexOf('  Integration:\n');
   const backupStart = workflow.indexOf('  BackupLive:\n');
-  const holdStart = workflow.indexOf('  IntegrationHold:\n');
+  const holdStart = workflow.indexOf(`  ${HOLD_JOB}:\n`);
   const gateStart = workflow.indexOf('  IntegrationDBGate:\n');
   assert.ok(dbStart !== -1 && stackStart > dbStart, 'IntegrationDB comes before Integration');
   assert.ok(backupStart > stackStart, 'BackupLive is after Integration');
@@ -1046,20 +1062,6 @@ function assertJobOrder(workflow) {
     'no other job key sits between IntegrationDB and Integration',
   );
 }
-
-const HOLD_JOB = 'IntegrationHold';
-const HOLD_SEQUENCE = [
-  START_STEP,
-  HEALTH_WAIT_STEP,
-  'Verify delivery-migrate exited cleanly',
-  VERIFY_FLAG_ON_STEP,
-  HOLD_RUN_STEP,
-  HOLD_OFF_STEP,
-  HOLD_OFF_RUN_STEP,
-  AUDIT_STEP,
-  DUMP_STEP,
-  TEARDOWN_STEP,
-];
 
 /** The Makefile defaults the hold job's caps must equal (HOLD_TEST_MAX_HELD, HOLD_TEST_MAX_HELD_TOTAL). */
 function holdCaps(makefile) {
@@ -1172,6 +1174,10 @@ function assertAuditAfterTests(workflow, jobName) {
   assert.ok(
     runLines(steps[audit]).some((line) => /\| node scripts\/credential-audit\.mjs$/.test(line)),
     `${jobName}: the audit pipes provisioning-api logs into credential-audit.mjs`,
+  );
+  assert.ok(
+    runLines(steps[audit]).includes('set -o pipefail'),
+    `${jobName}: the audit step sets pipefail`,
   );
 }
 
@@ -1299,6 +1305,17 @@ describe('CI wiring of the hold job', () => {
       assertFails(
         assertAuditAfterTests,
         mutateJobSlice(WORKFLOW, jobName, (slice) => cutStep(slice, jobName, AUDIT_STEP)[0]),
+        jobName,
+      );
+      assertFails(
+        assertAuditAfterTests,
+        mutateJobSlice(WORKFLOW, jobName, (slice) =>
+          mutate(
+            slice,
+            '          set -o pipefail\n          docker compose',
+            '          docker compose',
+          ),
+        ),
         jobName,
       );
       const { lastTestStep } = JOB_CONTRACT[jobName];
