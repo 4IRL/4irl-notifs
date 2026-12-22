@@ -27,6 +27,7 @@ function build(overrides: Partial<DestinationSummary>): DestinationSummary {
     oldestWaitingAt: null,
     fingerprint: null,
     sharedWith: null,
+    sharedApps: [],
     manifestForm: null,
     ...overrides,
   };

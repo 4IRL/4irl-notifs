@@ -118,6 +118,7 @@ describe('delivery api client', () => {
         oldestWaitingAt: null,
         fingerprint: null,
         sharedWith: null,
+        sharedApps: [],
         manifestForm: null,
       },
     ]);

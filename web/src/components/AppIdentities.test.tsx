@@ -86,6 +86,8 @@ function buildClient(overrides: Partial<DeliveryApiClient> = {}): DeliveryApiCli
     createDestination: vi.fn(),
     updateDestination: vi.fn(),
     deleteDestination: vi.fn(),
+    addDestinationSharedApp: vi.fn(),
+    removeDestinationSharedApp: vi.fn(),
     rotateSecret: vi.fn(),
     listUrlSuggestions: vi.fn().mockResolvedValue([]),
     copyDestinationUrl: vi.fn(),

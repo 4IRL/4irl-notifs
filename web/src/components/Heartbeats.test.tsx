@@ -63,6 +63,8 @@ function buildClient(overrides: Partial<DeliveryApiClient> = {}): DeliveryApiCli
     createDestination: vi.fn(),
     updateDestination: vi.fn(),
     deleteDestination: vi.fn(),
+    addDestinationSharedApp: vi.fn(),
+    removeDestinationSharedApp: vi.fn(),
     rotateSecret: vi.fn(),
     listUrlSuggestions: vi.fn().mockResolvedValue([]),
     copyDestinationUrl: vi.fn(),
@@ -120,6 +122,8 @@ function renderSection(
 ) {
   return render(
     <Heartbeats
+      reloadDestinations={async () => true}
+      latestDestinations={() => []}
       client={client}
       knownApps={TEST_KNOWN_APPS}
       destinationsState={destinationsState}
@@ -528,6 +532,8 @@ describe('Heartbeats app display names', () => {
     render(
       <AppNamesContext.Provider value={new Map([['chores4irl', 'Chores']])}>
         <Heartbeats
+          reloadDestinations={async () => true}
+          latestDestinations={() => []}
           client={client}
           knownApps={TEST_KNOWN_APPS}
           destinationsState={READY_DESTINATIONS}
@@ -1522,6 +1528,7 @@ function destination(
     lastChangedBy: 'operator',
     waitingCount: 0,
     oldestWaitingAt: null,
+    sharedApps: [],
     fingerprint: null,
     sharedWith: null,
     manifestForm: null,
@@ -1850,7 +1857,13 @@ describe('Heartbeats add check', () => {
       ).toBeInTheDocument();
 
       rerender(
-        <Heartbeats client={client} knownApps={TEST_KNOWN_APPS} destinationsState={notReady} />,
+        <Heartbeats
+          reloadDestinations={async () => true}
+          latestDestinations={() => []}
+          client={client}
+          knownApps={TEST_KNOWN_APPS}
+          destinationsState={notReady}
+        />,
       );
 
       expect(
@@ -2087,6 +2100,8 @@ describe('Heartbeats add check', () => {
 
     rerender(
       <Heartbeats
+        reloadDestinations={async () => true}
+        latestDestinations={() => []}
         client={client}
         knownApps={TEST_KNOWN_APPS}
         destinationsState={{ status: 'loading', destinations: [] }}
@@ -2111,6 +2126,8 @@ describe('Heartbeats add check', () => {
 
     rerender(
       <Heartbeats
+        reloadDestinations={async () => true}
+        latestDestinations={() => []}
         client={client}
         knownApps={TEST_KNOWN_APPS}
         destinationsState={{ status: 'ready', destinations: [destination('family_ntfy')] }}
@@ -2146,6 +2163,8 @@ describe('Heartbeats add check', () => {
 
     rerender(
       <Heartbeats
+        reloadDestinations={async () => true}
+        latestDestinations={() => []}
         client={client}
         knownApps={TEST_KNOWN_APPS}
         destinationsState={{
@@ -2598,7 +2617,8 @@ describe('Heartbeats edit check', () => {
     await waitFor(() => expect(editDialog()).toBeNull());
     await user.click(button(strings.addHeartbeatAction));
 
-    const addHint = within(addForm()).getByText(strings.heartbeatDestinationsHint);
+    // No app chosen yet: the hint asks for one (only operator destinations are offered).
+    const addHint = within(addForm()).getByText(strings.heartbeatDestinationsChooseApp);
     expect(addHint.id).toBe('heartbeat-destinations-new-hint');
     const addFieldset = within(addForm()).getByRole('group', {
       name: strings.heartbeatDestinationsLegend,
@@ -2705,7 +2725,7 @@ describe('Heartbeats edit check', () => {
       within(editForm(bare)).queryByText(strings.heartbeatDestinationsNoEnabledWarning),
     ).toBeNull();
     // The live region is always mounted, just empty.
-    expect(within(editForm(bare)).getByRole('status')).toBeEmptyDOMElement();
+    expect(document.getElementById('heartbeat-destinations-1-warning')).toBeEmptyDOMElement();
   });
 
   it('treats a stale-only edit with an empty registry as having no enabled destination', async () => {
@@ -3045,6 +3065,8 @@ describe('Heartbeats refresh signal', () => {
     const client = buildClient({ listHeartbeats: vi.fn().mockResolvedValue([CHECK_1]) });
     const { rerender } = render(
       <Heartbeats
+        reloadDestinations={async () => true}
+        latestDestinations={() => []}
         client={client}
         knownApps={TEST_KNOWN_APPS}
         destinationsState={READY_DESTINATIONS}
@@ -3057,6 +3079,8 @@ describe('Heartbeats refresh signal', () => {
 
     rerender(
       <Heartbeats
+        reloadDestinations={async () => true}
+        latestDestinations={() => []}
         client={client}
         knownApps={TEST_KNOWN_APPS}
         destinationsState={READY_DESTINATIONS}
@@ -3095,6 +3119,8 @@ describe('Heartbeats onListChanged', () => {
   }) {
     const tree = (signal: number) => (
       <Heartbeats
+        reloadDestinations={async () => true}
+        latestDestinations={() => []}
         client={client}
         knownApps={TEST_KNOWN_APPS}
         destinationsState={destinationsState}

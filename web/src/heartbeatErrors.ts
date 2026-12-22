@@ -7,6 +7,17 @@ import { ApiError } from './api/client';
  */
 export const HEARTBEAT_UNKNOWN_APP_MESSAGE = 'unknown app';
 
+/**
+ * Thrown by the heartbeat tab's inline share when the share was saved but the refreshed
+ * destination list does not show it (reload superseded on every attempt, or a failed read).
+ */
+export class ShareUnconfirmedError extends Error {
+  constructor() {
+    super('share not confirmed by a refreshed destination list');
+    this.name = 'ShareUnconfirmedError';
+  }
+}
+
 /** True only for the 400 whose message is exactly the unknown-app literal. */
 export function isUnknownAppRejection(rejection: unknown): boolean {
   return (

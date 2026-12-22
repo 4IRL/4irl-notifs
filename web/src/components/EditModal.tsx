@@ -12,6 +12,8 @@ export interface ConfirmStep {
   cancelLabel: string;
   onConfirm: () => void;
   onCancel: () => void;
+  /** Style of the confirm button; defaults to `danger` (a destructive step). */
+  tone?: 'danger' | 'primary';
 }
 
 export interface EditModalProps {
@@ -141,7 +143,7 @@ export function EditModal({
         <div className="edit-modal__buttons">
           <button
             type="button"
-            className="modal__button modal__button--danger"
+            className={`modal__button modal__button--${confirmStep.tone ?? 'danger'}`}
             aria-disabled={busy ? true : undefined}
             onClick={() => {
               if (busy) return;

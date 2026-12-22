@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { ChangeEvent, FormEvent, JSX, KeyboardEvent, RefObject } from 'react';
 
 import { ApiError } from '../api/client';
@@ -10,8 +10,9 @@ import type {
   ProbeConfigInput,
   UpdateHeartbeatParams,
 } from '../api/deliveryClient';
+import { ShareUnconfirmedError, isUnknownAppRejection } from '../heartbeatErrors';
+import { useFocusRegistry } from '../hooks/useFocusRegistry';
 import { useLowercaseInput } from '../hooks/useLowercaseInput';
-import { isUnknownAppRejection } from '../heartbeatErrors';
 import { NO_KNOWN_APPS, knownAppOptionText } from '../knownApps';
 import type { KnownApps } from '../knownApps';
 import { strings } from '../strings';
@@ -33,6 +34,7 @@ import {
 import type { ProbeUrlProblem } from '../validation';
 import { AccessSetupSteps } from './AccessSetupSteps';
 import { DurationField } from './DurationField';
+import type { ConfirmStep } from './EditModal';
 import { describedBy, fieldErrorId, focusFirstInvalid } from './fieldErrors';
 import type { FieldErrors } from './fieldErrors';
 import { splitDuration, toSeconds } from './heartbeatDuration';
@@ -40,6 +42,7 @@ import type { DurationInput } from './heartbeatDuration';
 import { HeartbeatProbeFields } from './HeartbeatProbeFields';
 import type { ProbeFieldValues } from './HeartbeatProbeFields';
 import { probeAccessHintOf } from './heartbeatRowState';
+import { classifyOwner, destinationUsableBy } from './ownership';
 import { accessHostOf, withHttpsScheme } from './probeUrl';
 import { ProbeCredentialsField } from './ProbeCredentialsField';
 import type { CredentialsStaged } from './ProbeCredentialsField';
@@ -79,6 +82,16 @@ interface HeartbeatFormBaseProps {
   knownApps?: KnownApps;
   /** Add only: asks the owner to reload the known apps (after a server "unknown app"). */
   reloadKnownApps?: () => void;
+  /**
+   * Shares another app's destination with the check's app (the operator endpoint). Resolves once
+   * the refreshed list shows the share; rejects with `ShareUnconfirmedError` when it was saved but
+   * not confirmed, or with the server's error. Absent: the inline share group is not offered.
+   */
+  onShareDestination?: (params: { name: string; appId: string }) => Promise<void>;
+  /** True while the owner's share request for this form is in flight (the owner's exclusive). */
+  shareBusy?: boolean;
+  /** Edit: shows the share confirm in the owner's dialog bar. Absent: the confirm renders in-form. */
+  onRequestConfirm?: (step: ConfirmStep) => void;
 }
 
 interface HeartbeatAddFormProps extends HeartbeatFormBaseProps {
@@ -99,6 +112,10 @@ interface DestinationOption {
   type: DestinationType | null;
   disabled: boolean;
   notFound: boolean;
+  /** Usable only because another app's share list names the chosen app. */
+  shared: boolean;
+  /** Exists in the registry but the chosen app cannot use it (a stale tick). */
+  unusable: boolean;
 }
 
 const DEFAULT_PERIOD: DurationInput = { value: '24', unit: 'hours' };
@@ -199,6 +216,7 @@ function credentialsHintOf(check: HeartbeatCheck): string | null {
 function marksOf(option: DestinationOption): string {
   return [
     option.type,
+    option.shared ? strings.heartbeatDestinationSharedMark : null,
     option.disabled ? strings.routeDestinationDisabledMark : null,
     option.notFound ? strings.heartbeatDestinationNotFoundMark : null,
   ]
@@ -225,6 +243,9 @@ export function HeartbeatForm({
   firstFieldRef: firstFieldRefProp,
   knownApps = NO_KNOWN_APPS,
   reloadKnownApps,
+  onShareDestination,
+  shareBusy = false,
+  onRequestConfirm,
 }: HeartbeatFormProps): JSX.Element {
   const isEdit = check !== undefined;
   const idSuffix = isEdit ? String(check.id) : 'new';
@@ -291,6 +312,22 @@ export function HeartbeatForm({
   const [unknownAppRefused, setUnknownAppRefused] = useState(false);
   // Add only: the chosen app vanished from a completed refresh; announced through the status hint.
   const [selectionCleared, setSelectionCleared] = useState(false);
+  // Announce-only text for the names an app change unticked (always-mounted status line).
+  const [pruneStatus, setPruneStatus] = useState('');
+  // Inline share: the in-flight flag, the result lines, and (Add) the name whose confirm is open.
+  const [sharing, setSharing] = useState(false);
+  const [shareStatus, setShareStatus] = useState('');
+  const [shareError, setShareError] = useState<string | null>(null);
+  const [confirmingShare, setConfirmingShare] = useState<string | null>(null);
+  const { registerControl, requestFocus } = useFocusRegistry();
+  const shareCancelRef = useRef<HTMLButtonElement | null>(null);
+  // The chosen app now, for async work that must ignore a result for an app since replaced.
+  const appIdRef = useRef(appId);
+  const shareRunningRef = useRef(false);
+  useEffect(() => {
+    appIdRef.current = appId;
+  });
+  const effectiveAppId = isEdit ? check.appId : appId;
   const firstFieldRef = useRef<HTMLSelectElement | null>(null);
   const appHintId = useId();
   const periodRef = useRef<HTMLInputElement | null>(null);
@@ -353,7 +390,8 @@ export function HeartbeatForm({
   }
 
   // Blocked (aria-disabled, still focusable) while loading or with nothing to choose.
-  const appBlocked = knownApps.status === 'loading' || knownApps.options.length === 0;
+  // A share in flight pins the App ID (the share belongs to the app it started with).
+  const appBlocked = knownApps.status === 'loading' || knownApps.options.length === 0 || sharing;
   // A completed refresh that no longer lists the chosen app clears the choice at once (adjusting
   // state during render): the field error shows immediately and the status hint announces it.
   // While the server's unknown-app error is showing, its dedicated text stays.
@@ -387,7 +425,27 @@ export function HeartbeatForm({
     }
     setUnknownAppRefused(false);
     setSelectionCleared(false);
-    updateField({ field: 'appId', setter: setAppId, value: event.target.value });
+    const nextApp = event.target.value;
+    // Untick what the new app cannot use, and say so; a name the list does not know is left alone.
+    const pruned = selected.filter((selectedName) => {
+      const known = destinations.find((destination) => destination.name === selectedName);
+      return known !== undefined && !destinationUsableBy({ destination: known, appId: nextApp });
+    });
+    if (pruned.length > 0) {
+      setSelected((current) => current.filter((existing) => !pruned.includes(existing)));
+      const names = pruned.join(', ');
+      setPruneStatus(
+        nextApp === ''
+          ? strings.heartbeatDestinationsPrunedNoApp({ names })
+          : strings.heartbeatDestinationsPruned({ names, app: nextApp }),
+      );
+    } else {
+      setPruneStatus('');
+    }
+    setShareStatus('');
+    setShareError(null);
+    setConfirmingShare(null);
+    updateField({ field: 'appId', setter: setAppId, value: nextApp });
   }
 
   function handleAppKeyDown(event: KeyboardEvent<HTMLSelectElement>) {
@@ -462,27 +520,63 @@ export function HeartbeatForm({
   // Loaded destinations first, then any name the check started with or has
   // selected that the list does not know (a stale reference), so it stays
   // visible, selected, and can be unticked and re-ticked.
-  const options: DestinationOption[] = destinations.map((destination) => ({
-    name: destination.name,
-    type: destination.type,
-    disabled: !destination.enabled,
-    notFound: false,
-  }));
+  // Only what the effective app can use is offered: operator-owned ones, its own and shared ones.
+  // With no app chosen (Add) that is the operator-owned ones.
+  const usableOptions = useMemo<DestinationOption[]>(
+    () =>
+      destinations
+        .filter((destination) => destinationUsableBy({ destination, appId: effectiveAppId }))
+        .map((destination) => {
+          const owner = classifyOwner(destination);
+          return {
+            name: destination.name,
+            type: destination.type,
+            disabled: !destination.enabled,
+            notFound: false,
+            shared: owner.kind === 'app' && owner.appId !== effectiveAppId,
+            unusable: false,
+          };
+        }),
+    [destinations, effectiveAppId],
+  );
+  const options: DestinationOption[] = [...usableOptions];
   for (const staleName of [...baseline.destinations, ...selected]) {
     if (options.some((option) => option.name === staleName)) {
       continue;
     }
     const embedded = check?.destinations.find((destination) => destination.name === staleName);
+    // In the registry but not usable by this app: stays visible and ticked, marked, until unticked.
+    const known = destinations.find((destination) => destination.name === staleName);
     options.push({
       name: staleName,
-      type: embedded?.type ?? null,
-      disabled: embedded !== undefined && !embedded.enabled,
-      notFound: destinationsReady,
+      type: known?.type ?? embedded?.type ?? null,
+      disabled: known !== undefined ? !known.enabled : embedded !== undefined && !embedded.enabled,
+      notFound: destinationsReady && known === undefined,
+      shared: false,
+      unusable: known !== undefined,
     });
   }
+  const unusableTicked = options.filter(
+    (option) => option.unusable && selected.includes(option.name),
+  );
+  const saveBlockedByUnusable = unusableTicked.length > 0;
+  const shareInFlight = sharing || shareBusy;
+  // Add with no app chosen has nothing to share with; an unready list is never "other apps'".
+  const otherAppsDestinations = useMemo(
+    () =>
+      onShareDestination === undefined || !destinationsReady || effectiveAppId === ''
+        ? []
+        : destinations.filter(
+            (destination) =>
+              classifyOwner(destination).kind === 'app' &&
+              !destinationUsableBy({ destination, appId: effectiveAppId }),
+          ),
+    [onShareDestination, destinationsReady, destinations, effectiveAppId],
+  );
 
   const hasEnabledSelected = options.some(
-    (option) => selected.includes(option.name) && !option.disabled && !option.notFound,
+    (option) =>
+      selected.includes(option.name) && !option.disabled && !option.notFound && !option.unusable,
   );
   const warningVisible =
     destinationsReady &&
@@ -491,6 +585,15 @@ export function HeartbeatForm({
     (isEdit || destinationsTouched);
   const destinationsFieldId = `heartbeat-destinations-${idSuffix}`;
   const destinationsWarningId = `${destinationsFieldId}-warning`;
+  const unusableHintId = `${destinationsFieldId}-unusable`;
+  let destinationsHint: string = strings.heartbeatDestinationsHint;
+  if (destinationsReady && destinations.length === 0 && options.length === 0) {
+    destinationsHint = strings.heartbeatDestinationsHintEmpty;
+  } else if (destinationsReady && effectiveAppId === '') {
+    destinationsHint = strings.heartbeatDestinationsChooseApp;
+  } else if (destinationsReady && options.length === 0) {
+    destinationsHint = strings.heartbeatDestinationsNoneForApp({ app: effectiveAppId });
+  }
 
   function toggleDestination({
     destinationName,
@@ -506,6 +609,92 @@ export function HeartbeatForm({
         : current.filter((existing) => existing !== destinationName),
     );
     clearFieldErrors(['destinations']);
+  }
+
+  function runShare(destinationName: string) {
+    if (onShareDestination === undefined || shareRunningRef.current || shareInFlight) {
+      return;
+    }
+    shareRunningRef.current = true;
+    const sharedWith = effectiveAppId;
+    setShareStatus('');
+    setShareError(null);
+    setSharing(true);
+    onShareDestination({ name: destinationName, appId: sharedWith })
+      .then(() => {
+        // In Add, an App ID changed meanwhile means the tick belongs to no one: ignore it (the
+        // owner still refreshed the list).
+        if (!isEdit && appIdRef.current !== sharedWith) {
+          return;
+        }
+        // Merged into the current selection, never a copy captured when the confirm opened.
+        setSelected((current) =>
+          current.includes(destinationName) ? current : [...current, destinationName],
+        );
+        setDestinationsTouched(true);
+        setShareStatus(strings.heartbeatShareSucceeded({ name: destinationName, app: sharedWith }));
+        requestFocus(`dest:${destinationName}`);
+      })
+      .catch((rejection: unknown) => {
+        // Same guard as the success path: an error for an app no longer chosen is not shown.
+        if (!isEdit && appIdRef.current !== sharedWith) {
+          return;
+        }
+        if (rejection instanceof ShareUnconfirmedError) {
+          setShareError(
+            strings.sharedAppsAddRefreshFailed({ name: destinationName, app: sharedWith }),
+          );
+        } else {
+          setShareError(rejection instanceof ApiError ? rejection.message : strings.genericError);
+        }
+        requestFocus(`share:${destinationName}`);
+      })
+      .finally(() => {
+        shareRunningRef.current = false;
+        setSharing(false);
+      });
+  }
+
+  function requestShare(destinationName: string) {
+    if (inFlight || shareInFlight || onShareDestination === undefined) {
+      return;
+    }
+    if (onRequestConfirm !== undefined) {
+      onRequestConfirm({
+        message: strings.heartbeatShareConfirmMessage({
+          name: destinationName,
+          app: effectiveAppId,
+        }),
+        confirmLabel: strings.heartbeatShareAction({ app: effectiveAppId }),
+        cancelLabel: strings.cancelAction,
+        tone: 'primary',
+        onConfirm: () => runShare(destinationName),
+        onCancel: () => requestFocus(`share:${destinationName}`),
+      });
+      return;
+    }
+    setConfirmingShare(destinationName);
+  }
+
+  function cancelShareConfirm(destinationName: string) {
+    setConfirmingShare(null);
+    requestFocus(`share:${destinationName}`);
+  }
+
+  // Add: the in-form confirm takes focus on its Cancel button when it opens.
+  useEffect(() => {
+    if (confirmingShare !== null) {
+      shareCancelRef.current?.focus();
+    }
+  }, [confirmingShare]);
+
+  // A confirm for a name that left the other-apps list (reload, shared elsewhere) has no UI: drop
+  // it during render so it cannot reappear if the name returns.
+  if (
+    confirmingShare !== null &&
+    !otherAppsDestinations.some((destination) => destination.name === confirmingShare)
+  ) {
+    setConfirmingShare(null);
   }
 
   function clearFieldErrors(fields: readonly FormField[]) {
@@ -707,7 +896,13 @@ export function HeartbeatForm({
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (submitting || saving) {
+    // A ticked name the app cannot use gates Save (the server's 400 is only the backstop); a
+    // share in flight owns the selection until it lands.
+    if (submitting || saving || shareInFlight) {
+      return;
+    }
+    if (saveBlockedByUnusable) {
+      requestFocus(`dest:${unusableTicked[0].name}`);
       return;
     }
     setDestinationsTouched(true);
@@ -1285,15 +1480,18 @@ export function HeartbeatForm({
       >
         <legend>{strings.heartbeatDestinationsLegend}</legend>
         <p className="destination-form__hint" id={`${destinationsFieldId}-hint`}>
-          {destinationsReady && options.length === 0
-            ? strings.heartbeatDestinationsHintEmpty
-            : strings.heartbeatDestinationsHint}
+          {destinationsHint}
         </p>
         <div className="route-form__checks">
           {options.map((option, index) => (
             <label key={option.name}>
               <input
-                ref={index === 0 ? destinationsRef : undefined}
+                ref={(element) => {
+                  if (index === 0) {
+                    destinationsRef.current = element;
+                  }
+                  registerControl({ key: `dest:${option.name}`, element });
+                }}
                 type="checkbox"
                 checked={selected.includes(option.name)}
                 aria-invalid={fieldErrors.destinations ? 'true' : undefined}
@@ -1310,10 +1508,118 @@ export function HeartbeatForm({
               {marksOf(option) !== '' && (
                 <span className="route-form__sub">{` ${marksOf(option)}`}</span>
               )}
+              {option.unusable && selected.includes(option.name) && (
+                <span className="route-form__sub route-form__sub--warn">
+                  {` ${strings.heartbeatDestinationNotUsableMark({ app: effectiveAppId })}`}
+                </span>
+              )}
             </label>
           ))}
         </div>
       </fieldset>
+      {/* Always mounted so the text is announced when it is filled. */}
+      <p role="status" className="destination-form__hint destination-form__hint--status">
+        {pruneStatus}
+      </p>
+      <p id={unusableHintId} role="status" className="destination-form__hint">
+        {saveBlockedByUnusable
+          ? strings.heartbeatDestinationNotUsableHint({
+              names: unusableTicked.map((option) => option.name).join(', '),
+              app: effectiveAppId,
+            })
+          : ''}
+      </p>
+      {otherAppsDestinations.length > 0 && (
+        <details className="route-form__other-apps">
+          <summary>
+            {strings.heartbeatOtherAppsSummary({ count: otherAppsDestinations.length })}
+          </summary>
+          <ul className="route-form__other-list">
+            {otherAppsDestinations.map((destination) => {
+              const owner = classifyOwner(destination);
+              const ownerName = owner.kind === 'app' ? owner.appId : '';
+              if (confirmingShare === destination.name) {
+                return (
+                  <li
+                    key={destination.name}
+                    className="route-form__other-confirm"
+                    onKeyDown={(event) => {
+                      if (event.key === 'Escape') {
+                        event.stopPropagation();
+                        event.preventDefault();
+                        cancelShareConfirm(destination.name);
+                      }
+                    }}
+                  >
+                    <p role="alert" className="destination-form__hint">
+                      {strings.heartbeatShareConfirmMessage({
+                        name: destination.name,
+                        app: effectiveAppId,
+                      })}
+                    </p>
+                    <div className="destination-form__actions">
+                      <button
+                        type="button"
+                        className="destination-form__button destination-form__button--primary"
+                        onClick={() => {
+                          setConfirmingShare(null);
+                          runShare(destination.name);
+                        }}
+                      >
+                        {strings.heartbeatShareAction({ app: effectiveAppId })}
+                      </button>
+                      <button
+                        ref={shareCancelRef}
+                        type="button"
+                        className="destination-form__button destination-form__button--ghost"
+                        onClick={() => cancelShareConfirm(destination.name)}
+                      >
+                        {strings.cancelAction}
+                      </button>
+                    </div>
+                  </li>
+                );
+              }
+              return (
+                <li key={destination.name} className="route-form__other-row">
+                  <span>
+                    {destination.name}
+                    <span className="route-form__sub">
+                      {` ${strings.destinationTargetWithDetail({
+                        type: destination.type,
+                        detail: strings.heartbeatOtherAppsOwner({ owner: ownerName }),
+                      })}`}
+                    </span>
+                  </span>
+                  <button
+                    ref={(element) =>
+                      registerControl({ key: `share:${destination.name}`, element })
+                    }
+                    type="button"
+                    className="destination-form__button destination-form__button--ghost"
+                    aria-disabled={inFlight || shareInFlight ? 'true' : undefined}
+                    aria-label={strings.heartbeatShareActionNamed({
+                      name: destination.name,
+                      app: effectiveAppId,
+                    })}
+                    onClick={() => requestShare(destination.name)}
+                  >
+                    {strings.heartbeatShareAction({ app: effectiveAppId })}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </details>
+      )}
+      <p role="status" className="destination-form__hint destination-form__hint--status">
+        {shareStatus}
+      </p>
+      {shareError !== null && (
+        <p role="alert" className="destination-form__error">
+          {shareError}
+        </p>
+      )}
       {fieldErrors.destinations && (
         <span
           id={fieldErrorId({ fieldId: `heartbeat-destinations-${idSuffix}` })}
@@ -1336,17 +1642,18 @@ export function HeartbeatForm({
         <button
           type="submit"
           className="destination-form__button destination-form__button--primary"
-          aria-disabled={inFlight ? 'true' : undefined}
+          aria-disabled={inFlight || shareInFlight || saveBlockedByUnusable ? 'true' : undefined}
+          aria-describedby={saveBlockedByUnusable ? unusableHintId : undefined}
         >
           {submitLabel}
         </button>
         <button
           type="button"
           className="destination-form__button destination-form__button--ghost"
-          aria-disabled={inFlight ? 'true' : undefined}
+          aria-disabled={inFlight || shareInFlight ? 'true' : undefined}
           onClick={() => {
             // Leaving mid-request would drop its error (and a late success).
-            if (!inFlight) {
+            if (!inFlight && !shareInFlight) {
               onClose();
             }
           }}

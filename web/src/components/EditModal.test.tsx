@@ -12,6 +12,7 @@ interface HarnessProps {
   busy?: boolean;
   rowGone?: boolean;
   withStep?: boolean;
+  stepTone?: 'danger' | 'primary';
   onConfirm?: () => void;
   guardMessage?: string;
   discardLabel?: string;
@@ -25,6 +26,7 @@ function Harness({
   busy = false,
   rowGone = false,
   withStep = false,
+  stepTone,
   onConfirm,
   guardMessage,
   discardLabel,
@@ -89,6 +91,7 @@ function Harness({
                     message: 'Really rotate?',
                     confirmLabel: 'Rotate now',
                     cancelLabel: 'Not now',
+                    tone: stepTone,
                     onConfirm: () => {
                       setStep(null);
                       onConfirm?.();
@@ -391,6 +394,22 @@ describe('EditModal', () => {
       expect((screen.getByLabelText('name') as HTMLInputElement).value).toBe('x');
       await userEvents.click(cancel);
       expect((screen.getByLabelText('name') as HTMLInputElement).value).toBe('x');
+    });
+
+    it('styles the confirm button danger by default and primary when asked', async () => {
+      const userEvents = user();
+      const { unmount } = render(<Harness withStep />);
+      await openStep(userEvents);
+      expect(screen.getByRole('button', { name: 'Rotate now' }).className).toContain(
+        'modal__button--danger',
+      );
+      unmount();
+
+      render(<Harness withStep stepTone="primary" />);
+      await openStep(userEvents);
+      const confirm = screen.getByRole('button', { name: 'Rotate now' });
+      expect(confirm.className).toContain('modal__button--primary');
+      expect(confirm.className).not.toContain('modal__button--danger');
     });
 
     it('Confirm calls onConfirm and restores focus to the originating control', async () => {
