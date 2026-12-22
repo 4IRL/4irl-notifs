@@ -844,7 +844,10 @@ function assertBackupLiveJob(workflow) {
 
 function assertDbJobHasNoBackup(workflow) {
   const text = jobText(workflow, 'IntegrationDB');
-  assert.ok(!text.includes('make backup-test-live'), 'IntegrationDB does not run the backup round trip');
+  assert.ok(
+    !text.includes('make backup-test-live'),
+    'IntegrationDB does not run the backup round trip',
+  );
   assert.ok(!text.includes('fetch-pinned.sh restic'), 'IntegrationDB does not install restic');
 }
 
@@ -882,7 +885,11 @@ describe('CI wiring of the backup live round trip job', () => {
     );
     assertFails(
       assertBackupLiveJob,
-      mutate(WORKFLOW, '    timeout-minutes: 15\n', '    timeout-minutes: 15\n    needs: Integration\n'),
+      mutate(
+        WORKFLOW,
+        '    timeout-minutes: 15\n',
+        '    timeout-minutes: 15\n    needs: Integration\n',
+      ),
     );
   });
 
