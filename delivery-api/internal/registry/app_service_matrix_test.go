@@ -61,6 +61,8 @@ func seedMatrixRow(testInstance *testing.T, fixture serviceFixture, checker *stu
 	fixture.store.calls = nil
 }
 
+// appFilledHealth models a legacy health row stored with filled_by = app (from
+// before master Step 12), which the app key can no longer write.
 func appFilledHealth() matrixRow {
 	return matrixRow{kind: KindHealth, filledBy: strPtr(ActorApp), enabled: true}
 }
