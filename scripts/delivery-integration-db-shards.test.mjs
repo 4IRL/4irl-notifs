@@ -117,7 +117,7 @@ function assertNoDuplicates(makefile) {
 function assertHeartbeatSeparatedFromMessage(makefile) {
   const [first, second] = shardOutputs(makefile);
   const shardOf = (pkg) =>
-    [first, second].filter((output) => output.packages.includes(pkg)).map((o) => o.shard);
+    [first, second].filter((output) => output.packages.includes(pkg)).map((output) => output.shard);
   assert.deepEqual(shardOf(HEARTBEAT).length, 1, 'heartbeat is in one shard');
   assert.notDeepEqual(shardOf(HEARTBEAT), shardOf(MESSAGE), 'heartbeat and message are split');
 }

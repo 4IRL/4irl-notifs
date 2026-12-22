@@ -14,7 +14,7 @@ function needsJson(entries) {
   return JSON.stringify(entries);
 }
 
-function ok(result) {
+function needEntry(result) {
   return { result, outputs: {} };
 }
 
@@ -25,13 +25,17 @@ function runScript(env) {
 
 describe('ci-gate predicate', () => {
   it('passes when every needed job succeeded', () => {
-    const verdict = evaluateNeeds(needsJson({ shard_a: ok('success'), shard_b: ok('success') }));
+    const verdict = evaluateNeeds(
+      needsJson({ shard_a: needEntry('success'), shard_b: needEntry('success') }),
+    );
     assert.equal(verdict.ok, true);
   });
 
   for (const bad of ['failure', 'cancelled', 'skipped', 'weird']) {
     it(`fails and names the job on result ${bad}`, () => {
-      const verdict = evaluateNeeds(needsJson({ shard_a: ok('success'), shard_b: ok(bad) }));
+      const verdict = evaluateNeeds(
+        needsJson({ shard_a: needEntry('success'), shard_b: needEntry(bad) }),
+      );
       assert.equal(verdict.ok, false);
       assert.match(verdict.message, /shard_b/);
       assert.doesNotMatch(verdict.message, /shard_a/);
@@ -40,21 +44,21 @@ describe('ci-gate predicate', () => {
 
   it('checks every position and names all offenders', () => {
     const first = evaluateNeeds(
-      needsJson({ a: ok('failure'), b: ok('success'), c: ok('success') }),
+      needsJson({ a: needEntry('failure'), b: needEntry('success'), c: needEntry('success') }),
     );
     assert.equal(first.ok, false);
     assert.match(first.message, /a /);
     const middle = evaluateNeeds(
-      needsJson({ a: ok('success'), b: ok('cancelled'), c: ok('success') }),
+      needsJson({ a: needEntry('success'), b: needEntry('cancelled'), c: needEntry('success') }),
     );
     assert.equal(middle.ok, false);
-    const both = evaluateNeeds(needsJson({ a: ok('failure'), b: ok('skipped') }));
+    const both = evaluateNeeds(needsJson({ a: needEntry('failure'), b: needEntry('skipped') }));
     assert.match(both.message, /a .*b /);
   });
 
   for (const near of ['Success', 'SUCCESS', 'successful', ' success', 'success ', '']) {
     it(`fails on near-miss result ${JSON.stringify(near)}`, () => {
-      const verdict = evaluateNeeds(needsJson({ shard_a: ok(near) }));
+      const verdict = evaluateNeeds(needsJson({ shard_a: needEntry(near) }));
       assert.equal(verdict.ok, false);
       assert.match(verdict.message, /shard_a/);
     });
@@ -68,6 +72,9 @@ describe('ci-gate predicate', () => {
     { result: null },
     { result: {} },
     { result: true },
+    null,
+    {},
+    { result: 1 },
   ]) {
     it(`fails on entry ${JSON.stringify(entry)}`, () => {
       const verdict = evaluateNeeds(needsJson({ shard_a: entry }));
@@ -75,24 +82,6 @@ describe('ci-gate predicate', () => {
       assert.match(verdict.message, /shard_a/);
     });
   }
-
-  it('fails on null entry, naming the job', () => {
-    const verdict = evaluateNeeds(needsJson({ shard_a: null }));
-    assert.equal(verdict.ok, false);
-    assert.match(verdict.message, /shard_a/);
-  });
-
-  it('fails on an entry with no result, naming the job', () => {
-    const verdict = evaluateNeeds(needsJson({ shard_a: {} }));
-    assert.equal(verdict.ok, false);
-    assert.match(verdict.message, /shard_a/);
-  });
-
-  it('fails on a non-string result, naming the job', () => {
-    const verdict = evaluateNeeds(needsJson({ shard_a: { result: 1 } }));
-    assert.equal(verdict.ok, false);
-    assert.match(verdict.message, /shard_a/);
-  });
 
   it('fails on empty needs', () => {
     assert.equal(evaluateNeeds('{}').ok, false);
@@ -112,12 +101,12 @@ describe('ci-gate predicate', () => {
 
 describe('ci-gate script exit codes', () => {
   it('exits 0 on all success', () => {
-    const run = runScript({ NEEDS_JSON: needsJson({ shard_a: ok('success') }) });
+    const run = runScript({ NEEDS_JSON: needsJson({ shard_a: needEntry('success') }) });
     assert.equal(run.status, 0);
   });
 
   it('exits non-zero naming the job on failure', () => {
-    const run = runScript({ NEEDS_JSON: needsJson({ shard_a: ok('failure') }) });
+    const run = runScript({ NEEDS_JSON: needsJson({ shard_a: needEntry('failure') }) });
     assert.equal(run.status, 1);
     assert.match(run.stderr, /^ci-gate: FAIL/);
     assert.match(run.stderr, /shard_a/);
@@ -145,7 +134,7 @@ describe('ci-gate script exit codes', () => {
       const link = join(dir, 'ci-gate-link.mjs');
       symlinkSync(SCRIPT, link);
       const run = spawnSync(process.execPath, [link], {
-        env: { PATH: process.env.PATH, NEEDS_JSON: needsJson({ shard_a: ok('failure') }) },
+        env: { PATH: process.env.PATH, NEEDS_JSON: needsJson({ shard_a: needEntry('failure') }) },
         encoding: 'utf8',
       });
       assert.equal(run.status, 1);

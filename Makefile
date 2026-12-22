@@ -253,7 +253,7 @@ delivery-integration-test-db-list: ## Package paths (one per line) the database 
 	if [ "$${DELIVERY_DB_SHARD+set}" != set ]; then printf '%s\n' "$$DB_PKGS"; exit 0; fi; \
 	SPEC="$$DELIVERY_DB_SHARD"; \
 	case "$$SPEC" in */*) ;; *) bad;; esac; \
-	case "$$SPEC" in ""|*[!0-9/]*|*/*/*|/*|*/) bad;; esac; \
+	case "$$SPEC" in *[!0-9/]*|*/*/*|/*|*/) bad;; esac; \
 	SHARD_N="$${SPEC%%/*}"; SHARD_M="$${SPEC#*/}"; \
 	case "$$SHARD_N$$SHARD_M" in ????*) bad;; esac; \
 	[ "$$SHARD_N" -ge 1 ] && [ "$$SHARD_M" -ge 1 ] && [ "$$SHARD_N" -le "$$SHARD_M" ] && [ "$$SHARD_M" -le 9 ] || bad; \
@@ -263,7 +263,7 @@ delivery-integration-test-db-list: ## Package paths (one per line) the database 
 		[ -n "$$(echo $$LIST)" ] || { echo "delivery-integration-test-db-list: DELIVERY_DB_SHARD$${IDX}_PKGS is undefined or empty (needed for DELIVERY_DB_SHARD=$$SPEC)" >&2; exit 1; }; \
 		CURRENT=""; \
 		for PKG in $$LIST; do \
-			RESOLVED="$$(go list -tags integration "$$PKG" 2>/dev/null)" || { echo "delivery-integration-test-db-list: named package $$PKG in DELIVERY_DB_SHARD$${IDX}_PKGS does not resolve (renamed or removed? update it)" >&2; exit 1; }; \
+			RESOLVED="$$(go list -tags integration "$$PKG")" || { echo "delivery-integration-test-db-list: named package $$PKG in DELIVERY_DB_SHARD$${IDX}_PKGS does not resolve (renamed or removed? update it)" >&2; exit 1; }; \
 			printf '%s\n' "$$DB_PKGS" | grep -qxF "$$RESOLVED" || { echo "delivery-integration-test-db-list: named package $$PKG ($$RESOLVED) in DELIVERY_DB_SHARD$${IDX}_PKGS is not a database-only integration package (renamed, or a stack package)" >&2; exit 1; }; \
 			if [ -n "$$PREVIOUS" ] && printf "$$PREVIOUS" | grep -qxF "$$RESOLVED"; then echo "delivery-integration-test-db-list: named package $$PKG ($$RESOLVED) in DELIVERY_DB_SHARD$${IDX}_PKGS is already in an earlier shard list" >&2; exit 1; fi; \
 			CURRENT="$$CURRENT$$RESOLVED\n"; \

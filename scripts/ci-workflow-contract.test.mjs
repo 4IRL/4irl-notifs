@@ -23,7 +23,7 @@ const CALLERS = {
   'build-image-test': 'Test Build Docker Container',
 };
 
-// Contexts the `main` ruleset (id 18880704) requires today. Steps 4 and 6 add reported-but-not-required contexts below.
+// Contexts the `main` ruleset (id 18880704) requires today. The database shard legs below are reported but not required.
 const REQUIRED_CONTEXTS = [
   'Code Quality / Format',
   'Code Quality / Lint',

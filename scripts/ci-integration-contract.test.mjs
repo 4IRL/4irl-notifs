@@ -1251,10 +1251,7 @@ describe('CI wiring of the sharded database job and its gate', () => {
       "      - name: Setup node\n        uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0\n        with:\n          node-version: '24'\n\n";
     assert.ok(gate.includes(setupBlock), 'fixture has the gate setup block');
     assertFails(assertGateJob, withGate(gate.replace(setupBlock, '')));
-    const gateStep = '      - name: Check every database shard passed\n';
-    const stepAt = gate.indexOf(gateStep);
     const reordered = gate.replace(setupBlock, '').trimEnd() + `\n\n${setupBlock.trimEnd()}\n`;
-    assert.ok(stepAt !== -1);
     assertFails(assertGateJob, withGate(reordered));
     assertFails(assertGateJob, withGate(mutate(gate, "node-version: '24'", "node-version: '20'")));
   });
