@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -47,6 +48,9 @@ LEFT JOIN heartbeat_check_probes p ON p.check_id = c.id`
 
 	// dueWhere selects the checks the checker tick may take down: not already
 	// down, not paused and strictly past anchor_at + period + grace. $1 is now.
+	// Watchdog-owned checks are handled by SettleWatchdogOwned before this scan
+	// (it resets a stale down and keeps their anchor fresh); the scan also skips
+	// them after locking, so a host registered between the two is never taken down.
 	dueWhere = `c.state <> 'down' AND NOT c.paused
 AND c.anchor_at + (c.period_seconds + c.grace_seconds) * interval '1 second' < $1`
 )
@@ -58,6 +62,7 @@ type PGStore struct {
 	sealer *seal.Sealer
 	// supportedTypes is the sorted list of deliverable destination types, for SQL binding.
 	supportedTypes []string
+	logger         *slog.Logger
 }
 
 // Compile-time check that PGStore satisfies Store.
@@ -66,8 +71,11 @@ var _ Store = (*PGStore)(nil)
 // NewPGStore returns a PGStore over pool. sealer seals a probe check's Access credentials; it may be
 // nil for push-only use, in which case sealing a token fails closed. supportedTypes is the same set
 // the message service uses; the store keeps its own sorted copy of the true keys.
-func NewPGStore(pool *pgxpool.Pool, sealer *seal.Sealer, supportedTypes map[string]bool) *PGStore {
-	return &PGStore{pool: pool, sealer: sealer, supportedTypes: supportedTypeList(supportedTypes)}
+func NewPGStore(pool *pgxpool.Pool, sealer *seal.Sealer, supportedTypes map[string]bool, logger *slog.Logger) *PGStore {
+	if logger == nil {
+		logger = slog.Default()
+	}
+	return &PGStore{pool: pool, sealer: sealer, supportedTypes: supportedTypeList(supportedTypes), logger: logger}
 }
 
 // SupportedTypes returns a copy of the sorted deliverable destination types the store binds into SQL.
@@ -395,8 +403,22 @@ func (store *PGStore) AdvanceDue(ctx context.Context, now time.Time) ([]StoredCh
 		if lockErr != nil {
 			return lockErr
 		}
+		var hosts AccessHostSet
+		if len(due) > 0 {
+			// An idle tick does no host read.
+			hostList, hostErr := queryAccessHosts(ctx, tx)
+			if hostErr != nil {
+				return hostErr
+			}
+			hosts = NewAccessHostSet(hostList)
+		}
 		changedIDs := make([]int64, 0, len(due))
 		for _, current := range due {
+			if isWatchdogOwned(hosts, current) {
+				// SettleWatchdogOwned handles it; a host registered between the two
+				// transactions is never taken down here.
+				continue
+			}
 			next, changed := AdvanceTick(current, now)
 			if !changed {
 				continue
@@ -420,6 +442,85 @@ func (store *PGStore) AdvanceDue(ctx context.Context, now time.Time) ([]StoredCh
 		return nil, txErr
 	}
 	return advanced, nil
+}
+
+// isWatchdogOwned reports whether the outside watchdog is the only prober of check: the single
+// ownership predicate shared with the prober and the targets endpoint. A push check (nil Probe) is
+// never owned.
+func isWatchdogOwned(hosts AccessHostSet, check StoredCheck) bool {
+	return check.Probe != nil &&
+		hosts.SendsAccessToken(check.Probe.Config.URL, check.Probe.Config.External, check.Probe.HasAccessToken)
+}
+
+// settleOwnedWhere selects the unpaused external probe checks without a sealed token: the
+// candidates for watchdog ownership (a subquery, not a join, so FOR UPDATE stays on c).
+const settleOwnedWhere = `NOT c.paused AND EXISTS (SELECT 1 FROM heartbeat_check_probes p
+WHERE p.check_id = c.id AND p.external AND p.sealed_access_headers IS NULL)`
+
+// SettleWatchdogOwned implements Store. Ownership is decided in Go with the shared predicate (the
+// watchdog Worker probes at most 12 opted-in checks, enforced at opt-in, so the owned set and the
+// watchdog's set coincide in practice; the cap is not re-implemented here).
+//
+// Two concurrent ticks (or a tick racing an admin write) can deadlock on lock order across
+// transactions; Postgres aborts one, the tick returns the error and the next tick retries in 30 s
+// (accepted; no retry loop). Footprint: with at least one host registered, every tick takes FOR
+// UPDATE on every unpaused external tokenless probe check until commit (accepted); with zero hosts
+// it takes no lock and writes nothing.
+func (store *PGStore) SettleWatchdogOwned(ctx context.Context, now time.Time) error {
+	now = storeTime(now)
+	var resets, keptAlive []StoredCheck
+	txErr := pgutil.WithTx(ctx, store.pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		// The closure may be given a fresh attempt state; start clean.
+		resets, keptAlive = nil, nil
+		hostList, hostErr := queryAccessHosts(ctx, tx)
+		if hostErr != nil {
+			return hostErr
+		}
+		if len(hostList) == 0 {
+			return nil
+		}
+		hosts := NewAccessHostSet(hostList)
+		candidates, lockErr := lockChecks(ctx, tx, settleOwnedWhere)
+		if lockErr != nil {
+			return lockErr
+		}
+		for _, current := range candidates {
+			if !isWatchdogOwned(hosts, current) {
+				continue
+			}
+			next, changed := ApplyOutsideWatch(current, now)
+			if !changed {
+				continue
+			}
+			if _, saveErr := saveCheck(ctx, tx, next, current, now); saveErr != nil {
+				return saveErr
+			}
+			if current.State == StateDown {
+				resets = append(resets, current)
+			} else {
+				keptAlive = append(keptAlive, current)
+			}
+		}
+		return nil
+	})
+	if txErr != nil {
+		return txErr
+	}
+	// Logged after commit so a rolled-back pass never reports a reset that did not persist.
+	for _, current := range resets {
+		formerReason := ""
+		if current.DownReason != nil {
+			formerReason = *current.DownReason
+		}
+		store.logger.Info("heartbeat watchdog-owned check reset from down",
+			"check_id", current.ID, "app_id", current.AppID, "check", current.Name,
+			"down_reason", formerReason, "down_since", current.DownSince)
+	}
+	for _, current := range keptAlive {
+		store.logger.Debug("heartbeat watchdog-owned check kept alive",
+			"check_id", current.ID, "app_id", current.AppID, "check", current.Name)
+	}
+	return nil
 }
 
 // ListPendingAlerts implements Store.

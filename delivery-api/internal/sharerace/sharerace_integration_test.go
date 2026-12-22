@@ -50,7 +50,7 @@ func newRig(testInstance *testing.T) rig {
 		ctx:       ctx,
 		pool:      pool,
 		registry:  registry.NewPGStore(pool),
-		heartbeat: heartbeat.NewPGStore(pool, sealer, map[string]bool{registry.TypeWebhook: true}),
+		heartbeat: heartbeat.NewPGStore(pool, sealer, map[string]bool{registry.TypeWebhook: true}, nil),
 		teardown:  appteardown.NewPGStore(pool),
 	}
 	owner := ownerApp
