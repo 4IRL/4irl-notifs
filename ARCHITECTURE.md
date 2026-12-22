@@ -360,7 +360,7 @@ the VPS; person-service + admin UI are Cloudflare-native.
   never return any of them.
   Error bodies may carry a machine-readable `code` beside `error`. `kind` rules: existing app-owned rows are
   backfilled to `business` and every other existing row to `health`; an app key cannot change `kind`
-  (403 `kind_immutable`), cannot set a health row's URL (403 `health_secret_operator_only`) or delete a
+  (403 `kind_immutable`), cannot create, set, replace or rotate a health row's URL (403 `health_secret_operator_only`; an app manifest's `{env:}` feeds are therefore business-only) or delete a
   filled health row (403 `health_delete_operator_only`), and cannot re-enable or edit a row the operator
   disabled (403 `operator_disabled`); a send to a destination with no URL yet is 409 `destination_pending`.
   A webhook or discord create with no URL secret now returns 201 as a pending row (the URL is filled

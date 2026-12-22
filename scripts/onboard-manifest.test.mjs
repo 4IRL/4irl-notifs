@@ -943,7 +943,7 @@ describe('runtime-registered destinations and kind', () => {
     assert.deepEqual(errorPaths(result), ['environments.prod.destinations.myapp_contact']);
   });
 
-  it('keeps {env:} entries linting with and without kind and rejects an invalid kind', () => {
+  it('keeps {env:} entries linting target-less (operator) with and without kind and rejects an invalid kind', () => {
     const withKind = baseAppManifest();
     withKind.destinations[0].kind = 'health';
     assert.deepEqual(validateManifest(withKind).errors, []);
@@ -955,6 +955,77 @@ describe('runtime-registered destinations and kind', () => {
     const invalid = baseAppManifest();
     invalid.destinations[0].kind = 'nope';
     assert.deepEqual(errorPaths(validateManifest(invalid)), ['destinations[0].kind']);
+  });
+
+  describe('app-target {env:} feeds are business-only', () => {
+    const FEED_MESSAGE =
+      '{env:} secret feeds are business-only: declare "kind": "business", or use the runtime form ("registered": "runtime") and have the operator fill the URL in the hub admin UI';
+    const appTarget = { target: 'app' };
+
+    function feedManifest(entryOverrides = {}) {
+      const manifest = baseAppManifest();
+      manifest.destinations[0] = { ...manifest.destinations[0], ...entryOverrides };
+      return manifest;
+    }
+
+    it('rejects an explicit health kind and an omitted kind, at destinations[0].kind', () => {
+      for (const overrides of [{ kind: 'health' }, {}]) {
+        const result = validateManifest(feedManifest(overrides), appTarget);
+        assert.deepEqual(result.errors, [{ path: 'destinations[0].kind', message: FEED_MESSAGE }]);
+      }
+    });
+
+    it('accepts business, runtime health and a no-secret entry', () => {
+      assert.deepEqual(validateManifest(feedManifest({ kind: 'business' }), appTarget).errors, []);
+      const runtime = baseAppManifest({
+        destinations: [runtimeEntry({ kind: 'health' })],
+        routes: [],
+      });
+      assert.deepEqual(validateManifest(runtime, appTarget).errors, []);
+      const noSecrets = baseAppManifest({
+        destinations: [{ name: 'myapp_topic', type: 'ntfy', config: { topic: 'myapp_alerts' } }],
+        routes: [],
+      });
+      assert.deepEqual(validateManifest(noSecrets, appTarget).errors, []);
+    });
+
+    it('applies to an ntfy access_token feed', () => {
+      const ntfy = (extra) =>
+        baseAppManifest({
+          destinations: [
+            {
+              name: 'myapp_topic',
+              type: 'ntfy',
+              config: { topic: 'myapp_alerts' },
+              secrets: { access_token: { env: 'MYAPP_NTFY_TOKEN' } },
+              ...extra,
+            },
+          ],
+          routes: [],
+        });
+      for (const extra of [{}, { kind: 'health' }]) {
+        assert.deepEqual(errorPaths(validateManifest(ntfy(extra), appTarget)), [
+          'destinations[0].kind',
+        ]);
+      }
+      assert.deepEqual(validateManifest(ntfy({ kind: 'business' }), appTarget).errors, []);
+    });
+
+    it('leaves the operator target and a target-less validation unchanged', () => {
+      for (const options of [undefined, { target: 'operator' }]) {
+        assert.deepEqual(validateManifest(feedManifest({ kind: 'health' }), options).errors, []);
+        assert.deepEqual(validateManifest(feedManifest(), options).errors, []);
+      }
+    });
+
+    it('resolveManifest forwards the target and throws the same message', () => {
+      const env = { MYAPP_OPS_WEBHOOK: 'https://x' };
+      assert.throws(
+        () => resolveManifest(feedManifest(), { env, target: 'app' }),
+        (err) => err.message.includes(FEED_MESSAGE),
+      );
+      assert.doesNotThrow(() => resolveManifest(feedManifest(), { env, target: 'operator' }));
+    });
   });
 
   it('rejects a duplicate runtime name and an undeclared heartbeat destination', () => {

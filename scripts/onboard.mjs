@@ -268,7 +268,7 @@ function lintManifestFile(manifestPath) {
     process.exitCode = 1;
     return;
   }
-  const { kind, errors } = validateManifest(manifest);
+  const { kind, errors } = validateManifest(manifest, { target: TARGET_APP });
   const lines = errors.map(({ path: jsonPath, message }) => {
     return `${manifestPath}: ${jsonPath || '(root)'}: ${message}`;
   });
@@ -331,7 +331,11 @@ async function fetchServerState(adminApi) {
  * manifest's own directory, per Contracts -> Desired state and diff -> Ownership.
  */
 function loadDesiredAndScope(manifest, manifestPath, options, env) {
-  const desired = resolveManifest(manifest, { env, envName: options.envName });
+  const desired = resolveManifest(manifest, {
+    env,
+    envName: options.envName,
+    target: options.target,
+  });
   if (options.target === TARGET_APP) {
     // The app-scoped API only ever returns the app's own rows, and the app repo has no view of any
     // other app's manifest, so ownership is just "this app": no directory scan.
@@ -982,7 +986,11 @@ export async function runVerify({ manifest, manifestPath, options, deps }) {
           'dev/test token-exchange harness only; an app verifies itself from its own deploy',
   );
 
-  const desired = resolveManifest(manifest, { env: deps.env, envName: options.envName });
+  const desired = resolveManifest(manifest, {
+    env: deps.env,
+    envName: options.envName,
+    target: options.target,
+  });
   printNotices(desired.notices);
 
   const target = deps.resolveTarget({

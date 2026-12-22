@@ -154,10 +154,19 @@ function validateKind(entry, base, push, { required }) {
   }
 }
 
+const ENV_FEED_BUSINESS_ONLY_MESSAGE =
+  '{env:} secret feeds are business-only: declare "kind": "business", or use the runtime form ("registered": "runtime") and have the operator fill the URL in the hub admin UI';
+
+/** True when any value of a `secrets` map is an `{ env }` reference (a feed from a secret). */
+function hasEnvSecretFeed(secrets) {
+  if (!isPlainObject(secrets)) return false;
+  return Object.values(secrets).some((value) => isPlainObject(value) && 'env' in value);
+}
+
 function validateOwnedDestination(
   entry,
   base,
-  { push, ownedNames, runtimeNames, requirePrefix, prefixError },
+  { push, ownedNames, runtimeNames, requirePrefix, prefixError, appTarget = false },
 ) {
   const isRuntime = 'registered' in entry;
   const allowedKeys = isRuntime
@@ -200,6 +209,12 @@ function validateOwnedDestination(
     return;
   }
   validateKind(entry, base, push, { required: false });
+  if (appTarget && entry.kind !== 'business' && hasEnvSecretFeed(entry.secrets)) {
+    // An invalid kind value already has its own error; only health or an omitted kind lands here.
+    if (!('kind' in entry) || entry.kind === 'health') {
+      push(pathKey(base, 'kind'), ENV_FEED_BUSINESS_ONLY_MESSAGE);
+    }
+  }
 
   const type = entry.type;
   if (!DESTINATION_TYPES.includes(type)) {
@@ -260,7 +275,7 @@ function validateSharedReference(entry, base, { push, useNames, rejectPrefix, pr
 /** Validates `destinations[]`; returns the owned and `use` name sets it collected. */
 function validateDestinationsArray(
   destinations,
-  { push, requirePrefix, rejectPrefix, prefixErrorOwned, prefixErrorUse },
+  { push, requirePrefix, rejectPrefix, prefixErrorOwned, prefixErrorUse, appTarget = false },
 ) {
   const ownedNames = new Set();
   const runtimeNames = new Set();
@@ -290,6 +305,7 @@ function validateDestinationsArray(
         runtimeNames,
         requirePrefix,
         prefixError: prefixErrorOwned,
+        appTarget,
       });
     } else {
       push(base, 'must have a "name" (owned destination) or "use" (shared reference)');
@@ -518,7 +534,7 @@ function validateEnvironments(
   }
 }
 
-function validateAppManifest(json, { push, fileName }) {
+function validateAppManifest(json, { push, fileName, appTarget = false }) {
   const allowedTop = ['app_id', 'destinations', 'routes', 'heartbeats', 'environments'];
   for (const key of Object.keys(json)) {
     if (!allowedTop.includes(key)) push(key, 'unknown key');
@@ -540,6 +556,7 @@ function validateAppManifest(json, { push, fileName }) {
   const prefix = appIdValid ? `${appId}_` : null;
   const { ownedNames, runtimeNames, useNames } = validateDestinationsArray(json.destinations, {
     push,
+    appTarget,
     requirePrefix: (name) => (prefix ? name.startsWith(prefix) : true),
     rejectPrefix: (name) => (prefix ? name.startsWith(prefix) : false),
     prefixErrorOwned: prefix
@@ -588,7 +605,7 @@ function validatePlatformManifest(json, { push, fileName }) {
  * own basename, e.g. "myapp.json") is optional; when given, it is checked against `app_id` (app
  * manifests) or against the fixed `_platform.json` name (platform manifests).
  */
-export function validateManifest(json, { fileName } = {}) {
+export function validateManifest(json, { fileName, target } = {}) {
   const errors = [];
   const push = (fieldPath, message) => errors.push({ path: fieldPath, message });
 
@@ -601,7 +618,7 @@ export function validateManifest(json, { fileName } = {}) {
   if (kind === 'platform') {
     validatePlatformManifest(json, { push, fileName });
   } else {
-    validateAppManifest(json, { push, fileName });
+    validateAppManifest(json, { push, fileName, appTarget: target === 'app' });
   }
   return { kind, errors };
 }
@@ -731,8 +748,8 @@ export function lintDirectory({ dir, readDir = readdirSync, readFile = readFileS
  * var across the whole manifest is collected and reported together, and nothing partially
  * resolved is ever returned.
  */
-export function resolveManifest(manifest, { env = process.env, envName } = {}) {
-  const { kind, errors } = validateManifest(manifest);
+export function resolveManifest(manifest, { env = process.env, envName, target } = {}) {
+  const { kind, errors } = validateManifest(manifest, { target });
   if (errors.length > 0) {
     const err = new Error(
       `invalid manifest: ${errors.map((e) => `${e.path || '(root)'}: ${e.message}`).join('; ')}`,

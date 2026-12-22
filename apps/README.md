@@ -42,6 +42,7 @@ A manifest's `secrets` entries are always a reference to an environment variable
 `{ "secrets": { "webhook_url": { "env": "MYAPP_OPS_WEBHOOK" } } }` — never a pasted literal value.
 `lint` rejects a literal string secret, and the actual secret values are only ever read from the
 operator's own shell/password-manager environment when running `plan`/`apply`/`verify`.
+An `{env:}` feed is business-only in an app manifest: declare `"kind": "business"` on it (health destinations use the runtime form).
 
 ## Runtime-registered destinations
 

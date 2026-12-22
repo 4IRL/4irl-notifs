@@ -668,6 +668,7 @@ describe(
             {
               name: `${OTHER_APP_ID}_push`,
               type: 'ntfy',
+              kind: 'business',
               config: { topic: `${OTHER_APP_ID}-push` },
               secrets: { access_token: { env: NTFY_TOKEN_ENV_VAR } },
             },

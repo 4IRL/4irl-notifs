@@ -445,6 +445,7 @@ function appManifest(overrides = {}) {
       {
         name: 'myapp_ops',
         type: 'discord',
+        kind: 'business',
         secrets: { webhook_url: { env: 'MYAPP_OPS_WEBHOOK' } },
       },
     ],
@@ -525,7 +526,12 @@ describe('onboard.mjs apply: heartbeat without destinations', () => {
     const dir = tmpDir();
     writeManifest(dir, 'myapp.json', optionalManifest());
     const fake = createFakeApi();
-    fake.seedDestination({ name: 'myapp_ops', type: 'discord', secrets: { webhook_url: 'x' } });
+    fake.seedDestination({
+      name: 'myapp_ops',
+      type: 'discord',
+      kind: 'business',
+      secrets: { webhook_url: 'x' },
+    });
     fake.seedCheckAfterNextList({
       app_id: 'myapp',
       name: 'nightly_backup',
@@ -557,6 +563,7 @@ describe('onboard.mjs apply: 409 recovery', () => {
       type: 'discord',
       enabled: true,
       config: {},
+      kind: 'business',
       secrets: { webhook_url: 'stale-concurrent-value' },
     });
     const deps = buildDeps(fake, { env: { MYAPP_OPS_WEBHOOK: 'wh-secret-value' } });
@@ -582,6 +589,7 @@ describe('onboard.mjs apply: 409 recovery', () => {
       enabled: true,
       config: {},
       secrets: { webhook_url: 'stale-concurrent-value' },
+      kind: 'business',
       owner_kind: 'app',
     });
     const deps = buildDeps(fake, { env: { ...APP_ENV, MYAPP_OPS_WEBHOOK: 'wh-secret-value' } });
@@ -902,6 +910,7 @@ describe('onboard.mjs apply failure handling', () => {
       type: 'discord',
       enabled: false,
       config: {},
+      kind: 'business',
       secrets: { webhook_url: 'wh-secret-value' },
     });
     fake.seedRoute({
@@ -2489,6 +2498,27 @@ describe('onboard.mjs runtime destinations: apply', () => {
     });
   }
 
+  it('still fails the apply on a create-destination refused 403 health_secret_operator_only', async () => {
+    const { manifestPath } = appRepoManifest(runtimeManifest());
+    const fake = createFakeApi({ createOwnerKind: 'app' });
+    const deps = buildDeps(fake);
+    deps.createAppScopedApi = withOverrides(fake, {
+      createDestination: async () => {
+        throw refusal({
+          status: 403,
+          method: 'POST',
+          code: 'health_secret_operator_only',
+        });
+      },
+    });
+
+    const out = await captureOutput(() => main(appApplyArgs(manifestPath), deps));
+    const stderr = out.stderr.join('\n');
+    assert.equal(process.exitCode, 1);
+    assert.ok(stderr.includes('failed: create-destination myapp_contact: 403'), stderr);
+    assert.ok(!stderr.includes('warning:'), stderr);
+  });
+
   it('also prints each warning as a GitHub annotation only when GITHUB_ACTIONS is true', async () => {
     for (const githubActions of ['true', undefined]) {
       const { manifestPath } = appRepoManifest(runtimeManifest());
@@ -2635,6 +2665,7 @@ describe('onboard.mjs runtime destinations: verify', () => {
         {
           name: 'myapp_ops',
           type: 'discord',
+          kind: 'business',
           secrets: { webhook_url: { env: 'MYAPP_OPS_WEBHOOK' } },
         },
       ],
@@ -2770,12 +2801,26 @@ describe('onboard.mjs lint --manifest --target app', () => {
     // cross-manifest conflict only lintDirectory can see.
     writeManifest(dir, 'appc.json', {
       app_id: 'appc',
-      destinations: [{ name: 'appc_ops', type: 'discord', secrets: { webhook_url: { env: 'C' } } }],
+      destinations: [
+        {
+          name: 'appc_ops',
+          type: 'discord',
+          kind: 'business',
+          secrets: { webhook_url: { env: 'C' } },
+        },
+      ],
       routes: [{ channel: 'ops', destinations: ['appc_ops'] }],
     });
     writeManifest(dir, 'appd.json', {
       app_id: 'appd',
-      destinations: [{ name: 'appc_ops', type: 'discord', secrets: { webhook_url: { env: 'D' } } }],
+      destinations: [
+        {
+          name: 'appc_ops',
+          type: 'discord',
+          kind: 'business',
+          secrets: { webhook_url: { env: 'D' } },
+        },
+      ],
       routes: [{ channel: 'ops', destinations: ['appc_ops'] }],
     });
     return dir;
@@ -2808,6 +2853,73 @@ describe('onboard.mjs lint --manifest --target app', () => {
     );
     assert.equal(process.exitCode, 1);
     assert.ok(out.stdout.some((line) => line.startsWith(`${manifestPath}: bogus: unknown key`)));
+  });
+
+  it('rejects an {env:}-fed health or kind-less entry on lint, plan, apply and verify before any hub call', async () => {
+    for (const kindOverride of [{ kind: 'health' }, {}]) {
+      const manifest = appManifest();
+      manifest.destinations = manifest.destinations.map((entry) => {
+        const { kind: _omitted, ...rest } = entry;
+        return { ...rest, ...kindOverride };
+      });
+      const dir = tmpDir();
+      const manifestPath = path.join(dir, 'notifs.json');
+      writeManifest(dir, 'notifs.json', manifest);
+
+      for (const command of ['lint', 'plan', 'apply', 'verify']) {
+        process.exitCode = undefined;
+        const fake = createFakeApi();
+        const deps = buildDeps(fake, {
+          env: { ...APP_ENV, ONBOARD_APP_KEY: `dak_${'a'.repeat(43)}` },
+        });
+        // lint prints and sets exit 1; plan/apply/verify throw the invalid-manifest error
+        // (the CLI entrypoint prints it and exits 1).
+        let thrown = '';
+        const out = await captureOutput(async () => {
+          try {
+            await main([command, '--manifest', manifestPath, '--target', 'app'], deps);
+          } catch (err) {
+            thrown = err.message;
+          }
+        });
+        const text = [...out.stdout, ...out.stderr, thrown].join('\n');
+        if (command === 'lint') assert.equal(process.exitCode, 1, `${command}: ${text}`);
+        else assert.ok(thrown.startsWith('invalid manifest'), `${command}: ${text}`);
+        assert.ok(text.includes('{env:} secret feeds are business-only'), `${command}: ${text}`);
+        assert.ok(text.includes('destinations[0].kind'), `${command}: ${text}`);
+        assert.equal(fake.calls.length, 0, command);
+        assert.equal(deps.createHttpCalls.length, 0, command);
+      }
+    }
+    process.exitCode = undefined;
+  });
+
+  it('operator-target verify still accepts a health or kind-less {env:} entry', async () => {
+    for (const kindOverride of [{ kind: 'health' }, {}]) {
+      const manifest = appManifest();
+      manifest.destinations = manifest.destinations.map((entry) => {
+        const { kind: _omitted, ...rest } = entry;
+        return { ...rest, ...kindOverride };
+      });
+      const dir = tmpDir();
+      writeManifest(dir, 'myapp.json', manifest);
+      process.exitCode = undefined;
+      const fake = createFakeApi();
+      const deps = buildDeps(fake, {
+        env: { ...APP_ENV, ONBOARD_APP_KEY: `dak_${'a'.repeat(43)}` },
+      });
+      let thrown = '';
+      const out = await captureOutput(async () => {
+        try {
+          await main(['verify', path.join(dir, 'myapp.json')], deps);
+        } catch (err) {
+          thrown = err.message;
+        }
+      });
+      const text = [...out.stdout, ...out.stderr, thrown].join('\n');
+      assert.ok(!text.includes('business-only'), text);
+    }
+    process.exitCode = undefined;
   });
 
   it('accepts a differently named valid manifest, and fails an unreadable or platform one', async () => {
