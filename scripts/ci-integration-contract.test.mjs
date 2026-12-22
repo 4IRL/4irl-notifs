@@ -823,3 +823,93 @@ describe('CI wiring of the shortened heartbeat checker interval', () => {
     );
   });
 });
+
+const RESTIC_STEP = 'Install pinned restic';
+const BACKUP_STEP = 'Backup live round trip';
+
+function assertBackupLiveJob(workflow) {
+  const steps = stepsOf(workflow, 'BackupLive');
+  const restic = stepIndex(steps, RESTIC_STEP);
+  const live = stepIndex(steps, BACKUP_STEP);
+  assert.ok(restic < live, 'BackupLive installs restic before the live round trip');
+  assert.equal(
+    keyOf(steps[restic], 'run'),
+    'bash ops/backup/fetch-pinned.sh restic --dest .local/bin',
+    'the restic install run text',
+  );
+  assert.equal(keyOf(steps[live], 'run'), 'make backup-test-live', 'the live step run text');
+  assert.equal(envOf(steps[live], 'REQUIRE_DOCKER'), '"1"', 'the live step fails without docker');
+  assert.ok(!/^ {4}needs:/m.test(jobText(workflow, 'BackupLive')), 'BackupLive has no needs');
+}
+
+function assertDbJobHasNoBackup(workflow) {
+  const text = jobText(workflow, 'IntegrationDB');
+  assert.ok(!text.includes('make backup-test-live'), 'IntegrationDB does not run the backup round trip');
+  assert.ok(!text.includes('fetch-pinned.sh restic'), 'IntegrationDB does not install restic');
+}
+
+function assertJobOrder(workflow) {
+  const dbStart = workflow.indexOf('  IntegrationDB:\n');
+  const stackStart = workflow.indexOf('  Integration:\n');
+  const backupStart = workflow.indexOf('  BackupLive:\n');
+  assert.ok(dbStart !== -1 && stackStart > dbStart, 'IntegrationDB comes before Integration');
+  assert.ok(backupStart > stackStart, 'BackupLive is after Integration');
+  const between = stripComments(workflow.slice(dbStart, stackStart)).split('\n').slice(1);
+  assert.ok(
+    !between.some((line) => /^ {2}\S/.test(line)),
+    'no other job key sits between IntegrationDB and Integration',
+  );
+}
+
+describe('CI wiring of the backup live round trip job', () => {
+  it('BackupLive installs restic then runs the live round trip with REQUIRE_DOCKER', () => {
+    assertBackupLiveJob(WORKFLOW);
+  });
+
+  it('control: swapping the steps, a different run text or a missing REQUIRE_DOCKER fails', () => {
+    assertFails(
+      assertBackupLiveJob,
+      mutate(WORKFLOW, 'run: make backup-test-live', 'run: make backup-test'),
+    );
+    assertFails(
+      assertBackupLiveJob,
+      mutate(WORKFLOW, 'run: bash ops/backup/fetch-pinned.sh restic', 'run: echo restic'),
+    );
+    const live = WORKFLOW.indexOf('      - name: Backup live round trip');
+    assertFails(
+      assertBackupLiveJob,
+      `${WORKFLOW.slice(0, live)}${WORKFLOW.slice(live).replace('REQUIRE_DOCKER: "1"', 'REQUIRE_DOCKER: "0"')}`,
+    );
+    assertFails(
+      assertBackupLiveJob,
+      mutate(WORKFLOW, '    timeout-minutes: 15\n', '    timeout-minutes: 15\n    needs: Integration\n'),
+    );
+  });
+
+  it('IntegrationDB no longer runs the backup round trip', () => {
+    assertDbJobHasNoBackup(WORKFLOW);
+  });
+
+  it('control: putting the live step back into IntegrationDB fails', () => {
+    assertFails(
+      assertDbJobHasNoBackup,
+      mutate(
+        WORKFLOW,
+        '      - name: Setup Go\n',
+        '      - name: Backup live round trip\n        run: make backup-test-live\n\n      - name: Setup Go\n',
+      ),
+    );
+  });
+
+  it('jobs are ordered IntegrationDB, Integration, BackupLive with nothing between the first two', () => {
+    assertJobOrder(WORKFLOW);
+  });
+
+  it('control: moving BackupLive between IntegrationDB and Integration fails', () => {
+    const start = WORKFLOW.indexOf('  BackupLive:\n');
+    const block = WORKFLOW.slice(start);
+    const without = WORKFLOW.slice(0, start);
+    const moved = mutate(without, '  Integration:\n', `${block}\n  Integration:\n`);
+    assertFails(assertJobOrder, moved);
+  });
+});
