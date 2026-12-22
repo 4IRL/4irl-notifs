@@ -382,7 +382,7 @@ func checkRotatable(current StoredDestination, actor string) error {
 	if current.Pending() {
 		return ErrDestinationPending
 	}
-	if actor == ActorApp && current.Kind == KindHealth {
+	if actor == ActorApp && current.Kind != KindBusiness {
 		return ErrHealthSecretOperatorOnly
 	}
 	return nil

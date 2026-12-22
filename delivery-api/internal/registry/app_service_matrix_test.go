@@ -260,6 +260,43 @@ func TestRotateAppWebhookSecretRefusalMatrix(testInstance *testing.T) {
 	}
 }
 
+// TestAppSecretWritesOnAnUnknownStoredKindFailClosed seeds a stored kind that is neither business nor health
+// (empty and "other"): the app key can write no secret to it, by patch or by rotate, and the row is untouched.
+func TestAppSecretWritesOnAnUnknownStoredKindFailClosed(testInstance *testing.T) {
+	for _, unknownKind := range []string{"", "other"} {
+		state := matrixRow{kind: unknownKind, enabled: true, filledBy: strPtr(ActorApp)}
+		testInstance.Run("patch kind "+unknownKind, func(testInstance *testing.T) {
+			fixture, checker := newAppFixture(testInstance)
+			seedMatrixRow(testInstance, fixture, checker, state)
+			before := fixture.store.destinations["app_a_hook"]
+
+			_, err := fixture.service.UpdateAppDestination(context.Background(), appA, "app_a_hook",
+				DestinationPatch{Secrets: map[string]string{"url": otherWebhookURL}})
+
+			if !errors.Is(err, ErrHealthSecretOperatorOnly) {
+				testInstance.Fatalf("err = %v, want ErrHealthSecretOperatorOnly", err)
+			}
+			if after := fixture.store.destinations["app_a_hook"]; !reflect.DeepEqual(before, after) {
+				testInstance.Fatalf("the refused patch changed the row")
+			}
+		})
+		testInstance.Run("rotate kind "+unknownKind, func(testInstance *testing.T) {
+			fixture, checker := newAppFixture(testInstance)
+			seedMatrixRow(testInstance, fixture, checker, state)
+			before := fixture.store.destinations["app_a_hook"]
+
+			_, _, err := fixture.service.RotateAppWebhookSecret(context.Background(), appA, "app_a_hook", 24)
+
+			if !errors.Is(err, ErrHealthSecretOperatorOnly) {
+				testInstance.Fatalf("err = %v, want ErrHealthSecretOperatorOnly", err)
+			}
+			if after := fixture.store.destinations["app_a_hook"]; !reflect.DeepEqual(before, after) {
+				testInstance.Fatalf("the refused rotate changed the row")
+			}
+		})
+	}
+}
+
 func TestRotateAppWebhookSecretAllowedForSystemDisabledBusiness(testInstance *testing.T) {
 	fixture, checker := newAppFixture(testInstance)
 	state := disabledBusiness(strPtr(ActorSystem))

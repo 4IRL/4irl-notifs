@@ -62,8 +62,9 @@ func (service *Service) CreateAppDestination(
 	if prepareErr != nil {
 		return DestinationView{}, prepareErr
 	}
-	// Only the operator writes health secrets; an omitted kind is health, so this refuses before any check.
-	if prepared.kind == KindHealth && len(input.Secrets) > 0 {
+	// Only business rows take app-written secrets; any other kind (health, omitted, unknown) is operator-only
+	// (fail closed), so this refuses before any check.
+	if prepared.kind != KindBusiness && len(input.Secrets) > 0 {
 		return DestinationView{}, ErrHealthSecretOperatorOnly
 	}
 	if err := validateAppTopic(appID, input.Type, prepared.config); err != nil {
@@ -259,7 +260,7 @@ func checkAppPatchAllowed(current StoredDestination, patch DestinationPatch) err
 	if disabledByOperator(current) {
 		return ErrOperatorDisabled
 	}
-	if len(patch.Secrets) > 0 && current.Kind == KindHealth {
+	if len(patch.Secrets) > 0 && current.Kind != KindBusiness {
 		return ErrHealthSecretOperatorOnly
 	}
 	return nil

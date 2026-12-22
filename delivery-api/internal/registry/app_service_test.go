@@ -584,7 +584,7 @@ func fixtureAppWebhookRow(testInstance *testing.T, fixture serviceFixture, appID
 	owner := appID
 	return StoredDestination{
 		ID: 7, Name: name, Type: TypeWebhook, Config: map[string]string{}, SealedSecrets: sealed,
-		Enabled: true, OwnerKind: OwnerApp, OwnerAppID: &owner,
+		Kind: KindBusiness, Enabled: true, OwnerKind: OwnerApp, OwnerAppID: &owner,
 	}
 }
 
