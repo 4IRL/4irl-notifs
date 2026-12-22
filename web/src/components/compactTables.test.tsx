@@ -438,14 +438,15 @@ describe('Destinations table, narrow layout', () => {
   });
 });
 
-/** Renders operator, app, system, unrecognised, unset and pending rows and checks the URL set by cells. */
+/**
+ * Renders operator, app, unset and pending rows and checks the URL set by cells. A wire actor of
+ * system or an unrecognised value is already mapped to null by the client, so it reads as unset.
+ */
 async function expectFilledByColumn(): Promise<void> {
   const client = buildClient({
     listDestinations: vi.fn().mockResolvedValue([
       buildDestination({ name: 'by_operator', filledBy: 'operator' }),
       buildDestination({ name: 'by_app', filledBy: 'app' }),
-      buildDestination({ name: 'by_system', filledBy: 'system' }),
-      buildDestination({ name: 'by_other', filledBy: 'mystery' }),
       buildDestination({ name: 'unset', filledBy: null }),
       buildDestination({
         name: 'waiting',
@@ -472,8 +473,6 @@ async function expectFilledByColumn(): Promise<void> {
       [column].textContent?.trim() ?? '';
   expect(cellText('by_operator')).toBe('operator');
   expect(cellText('by_app')).toBe('app');
-  expect(cellText('by_system')).toBe('system');
-  expect(cellText('by_other')).toBe(strings.destinationActorUnknown);
   expect(cellText('unset')).toContain(strings.destinationNotFilled);
   expect(cellText('waiting')).toContain(strings.destinationNotFilled);
 }
