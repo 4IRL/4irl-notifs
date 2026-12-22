@@ -1,0 +1,189 @@
+// Structural contract test for .github/workflows/CI.yml: every caller job starts at once (no `needs:`), and the check
+// contexts the callers report (`<caller name> / <callee job name>`) still include the nine contexts the `main` ruleset
+// requires. The ruleset read itself stays a manual check, so the required set is recorded here. Text parsing only (no
+// YAML parser), same style as ci-integration-contract.test.mjs. Every assertion has a mutation control: a minimal
+// change to a fixture STRING (never the real file) must make the same assertion throw.
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const readRepo = (rel) => readFileSync(path.join(ROOT, rel), 'utf8');
+
+const CI = readRepo('.github/workflows/CI.yml');
+
+// job id -> expected caller name
+const CALLERS = {
+  format: 'Code Quality',
+  lint: 'Code Quality',
+  test: 'Test',
+  'integration-test': 'Integration Test',
+  'build-image-test': 'Test Build Docker Container',
+};
+
+// Contexts the `main` ruleset (id 18880704) requires today. Steps 4 and 6 add reported-but-not-required contexts below.
+const REQUIRED_CONTEXTS = [
+  'Code Quality / Format',
+  'Code Quality / Lint',
+  'Test / Test',
+  'Test / End-to-end',
+  'Test / Setup page end-to-end',
+  'Integration Test / Integration',
+  'Integration Test / Integration (database packages)',
+  'Test Build Docker Container / Build image',
+  'Test Build Docker Container / Build delivery-api image',
+];
+
+// Contexts reported by CI that the ruleset does not require.
+const REPORTED_NOT_REQUIRED = ['Integration Test / Backup live round trip'];
+
+function stripComments(text) {
+  return text
+    .split('\n')
+    .filter((line) => !line.trimStart().startsWith('#'))
+    .join('\n');
+}
+
+/** Caller jobs of a workflow text: id, name, uses, needs (raw lines). */
+function callerJobs(text) {
+  const lines = stripComments(text).split('\n');
+  const jobsAt = lines.findIndex((line) => line === 'jobs:');
+  assert.ok(jobsAt !== -1, 'jobs: exists');
+  const jobs = [];
+  for (const line of lines.slice(jobsAt + 1)) {
+    const header = /^ {2}([A-Za-z0-9_-]+):\s*$/.exec(line);
+    if (header) {
+      jobs.push({ id: header[1], name: null, uses: null, needs: false });
+      continue;
+    }
+    const job = jobs[jobs.length - 1];
+    if (!job) continue;
+    const name = /^ {4}name: (.+)$/.exec(line);
+    if (name) job.name = name[1].trim();
+    const uses = /^ {4}uses: (.+)$/.exec(line);
+    if (uses) job.uses = uses[1].trim();
+    if (/^ {4}needs:/.test(line)) job.needs = true;
+  }
+  return jobs;
+}
+
+/** Job names defined in a callee workflow (`  Id:` at indent 2 followed by `    name:` at indent 4). */
+function calleeJobNames(text) {
+  const lines = stripComments(text).split('\n');
+  const jobsAt = lines.findIndex((line) => line === 'jobs:');
+  assert.ok(jobsAt !== -1, 'callee jobs: exists');
+  const names = [];
+  let inJob = false;
+  for (const line of lines.slice(jobsAt + 1)) {
+    if (/^ {2}[A-Za-z0-9_-]+:\s*$/.test(line)) {
+      inJob = true;
+      continue;
+    }
+    const name = /^ {4}name: (.+)$/.exec(line);
+    if (inJob && name) {
+      names.push(name[1].trim());
+      inJob = false;
+    }
+  }
+  return names;
+}
+
+function assertNoNeeds(text) {
+  const jobs = callerJobs(text);
+  assert.deepEqual(
+    jobs.map((job) => job.id),
+    Object.keys(CALLERS),
+    'caller job ids',
+  );
+  for (const job of jobs) {
+    assert.equal(job.needs, false, `job ${job.id} has no needs:`);
+  }
+}
+
+function assertCallerNames(text) {
+  for (const job of callerJobs(text)) {
+    assert.equal(job.name, CALLERS[job.id], `caller name of ${job.id}`);
+  }
+}
+
+function reportedContexts(text, readCallee = readRepo) {
+  const contexts = [];
+  for (const job of callerJobs(text)) {
+    assert.ok(job.uses, `job ${job.id} has uses:`);
+    const callee = readCallee(job.uses.replace(/^\.\//, ''));
+    for (const calleeName of calleeJobNames(callee)) {
+      contexts.push(`${job.name} / ${calleeName}`);
+    }
+  }
+  return contexts;
+}
+
+function assertRequiredReported(text, readCallee = readRepo) {
+  const reported = reportedContexts(text, readCallee);
+  for (const required of REQUIRED_CONTEXTS) {
+    assert.ok(reported.includes(required), `required context reported: ${required}`);
+  }
+}
+
+describe('CI.yml starts every heavy job at once', () => {
+  it('has no needs: on any caller job', () => {
+    assertNoNeeds(CI);
+  });
+
+  it('control: re-adding needs: lint is caught', () => {
+    const mutated = CI.replace(
+      '  test:\n    name: Test\n',
+      '  test:\n    name: Test\n    needs: lint\n',
+    );
+    assert.notEqual(mutated, CI);
+    assert.throws(() => assertNoNeeds(mutated));
+  });
+
+  it('keeps every caller name', () => {
+    assertCallerNames(CI);
+  });
+
+  it('control: renaming a caller is caught', () => {
+    const mutated = CI.replace('name: Integration Test', 'name: Integration Tests');
+    assert.notEqual(mutated, CI);
+    assert.throws(() => assertCallerNames(mutated));
+  });
+});
+
+describe('CI.yml reports every required context', () => {
+  it('reported set contains the required set', () => {
+    assertRequiredReported(CI);
+  });
+
+  it('recorded not-required contexts are actually reported', () => {
+    const reported = reportedContexts(CI);
+    for (const context of REPORTED_NOT_REQUIRED) {
+      assert.ok(reported.includes(context), `reported: ${context}`);
+    }
+    for (const context of REPORTED_NOT_REQUIRED) {
+      assert.ok(!REQUIRED_CONTEXTS.includes(context), `not required: ${context}`);
+    }
+  });
+
+  it('control: a renamed caller drops a required context', () => {
+    const mutated = CI.replace('name: Test Build Docker Container', 'name: Image Build');
+    assert.notEqual(mutated, CI);
+    assert.throws(() => assertRequiredReported(mutated));
+  });
+
+  it('control: a renamed callee job drops a required context', () => {
+    const mutatedCallee = (rel) => {
+      const text = readRepo(rel);
+      return rel.endsWith('lint.yml')
+        ? text.replace('    name: Lint\n', '    name: Linting\n')
+        : text;
+    };
+    assert.notEqual(
+      mutatedCallee('.github/workflows/lint.yml'),
+      readRepo('.github/workflows/lint.yml'),
+    );
+    assert.throws(() => assertRequiredReported(CI, mutatedCallee));
+  });
+});
