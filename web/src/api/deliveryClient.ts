@@ -57,6 +57,8 @@ export interface DestinationSummary extends OwnerFields {
   fingerprint: string | null;
   /** Other destinations on the same URL; null when unknown (list only, never from a mutation). */
   sharedWith: SharedDestination[] | null;
+  /** Other apps the operator lets use this app-owned destination ("Also usable by"); `[]` when none. */
+  sharedApps: string[];
   /** The manifest form an app's deploy reported; null when unknown or not app-declared. */
   manifestForm: ManifestForm | null;
 }
@@ -187,6 +189,11 @@ export interface UpdateDestinationParams {
 
 export interface DestinationNameParam {
   name: string;
+}
+
+export interface DestinationSharedAppParams {
+  name: string;
+  appId: string;
 }
 
 export interface RotateSecretParams {
@@ -704,6 +711,8 @@ export interface DeliveryApiClient {
   createDestination(params: CreateDestinationParams): Promise<DestinationSummary>;
   updateDestination(params: UpdateDestinationParams): Promise<DestinationSummary>;
   deleteDestination(param: DestinationNameParam): Promise<void>;
+  addDestinationSharedApp(params: DestinationSharedAppParams): Promise<DestinationSummary>;
+  removeDestinationSharedApp(params: DestinationSharedAppParams): Promise<DestinationSummary>;
   rotateSecret(params: RotateSecretParams): Promise<RotateSecretResult>;
   listUrlSuggestions(params: DestinationNameParam): Promise<UrlSuggestion[]>;
   copyDestinationUrl(params: CopyDestinationUrlParams): Promise<DestinationSummary>;
@@ -780,6 +789,7 @@ export interface DestinationWire extends OwnerWire {
   oldest_waiting_at: string | null;
   fingerprint?: string | null;
   shared_with?: SharedDestinationWire[] | null;
+  shared_apps?: string[] | null;
 }
 
 interface SharedDestinationWire {
@@ -1182,8 +1192,24 @@ function mapDestination(wire: DestinationWire): DestinationSummary {
     oldestWaitingAt: wire.oldest_waiting_at ?? null,
     fingerprint: mapFingerprint(wire.fingerprint),
     sharedWith: mapSharedWith(wire.shared_with),
+    sharedApps: mapSharedApps(wire.shared_apps),
     manifestForm: mapManifestForm(wire.manifest_form),
   };
+}
+
+/** Fail closed: a missing or malformed list (or any non-string entry) grants no apps. */
+function mapSharedApps(value: unknown): string[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  const apps: string[] = [];
+  for (const entry of value) {
+    if (typeof entry !== 'string' || entry === '') {
+      return [];
+    }
+    apps.push(entry);
+  }
+  return apps;
 }
 
 /** Fail closed: only the exact strings `env` and `runtime` are a known form. */
@@ -1738,6 +1764,29 @@ export function createDeliveryApiClient({
         path: `/v1/admin/destinations/${encodeURIComponent(name)}`,
         method: 'DELETE',
       });
+    },
+
+    async addDestinationSharedApp({
+      name,
+      appId,
+    }: DestinationSharedAppParams): Promise<DestinationSummary> {
+      const wire = (await request({
+        path: `/v1/admin/destinations/${encodeURIComponent(name)}/shared-apps`,
+        method: 'POST',
+        body: { app_id: appId },
+      })) as { destination: DestinationWire };
+      return mapDestination(wire.destination);
+    },
+
+    async removeDestinationSharedApp({
+      name,
+      appId,
+    }: DestinationSharedAppParams): Promise<DestinationSummary> {
+      const wire = (await request({
+        path: `/v1/admin/destinations/${encodeURIComponent(name)}/shared-apps/${encodeURIComponent(appId)}`,
+        method: 'DELETE',
+      })) as { destination: DestinationWire };
+      return mapDestination(wire.destination);
     },
 
     async rotateSecret({ name, overlapHours }: RotateSecretParams): Promise<RotateSecretResult> {

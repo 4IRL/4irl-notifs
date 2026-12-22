@@ -128,6 +128,8 @@ function renderSection(client: ReturnType<typeof buildClient>) {
   const onAccessHostRegistered = vi.fn();
   render(
     <Heartbeats
+      reloadDestinations={async () => true}
+      latestDestinations={() => []}
       client={client as unknown as DeliveryApiClient}
       knownApps={TEST_KNOWN_APPS}
       destinationsState={READY}

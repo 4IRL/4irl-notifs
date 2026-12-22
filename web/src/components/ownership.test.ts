@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { ManifestForm, OwnerKind } from '../api/deliveryClient';
 import { strings } from '../strings';
 import {
+  destinationUsableBy,
   ownerDeleteNoteOf,
   ownerInlineNoteOf,
   ownerInlineNoteToneOf,
@@ -124,5 +125,48 @@ describe('ownerInlineNoteToneOf', () => {
     ['operator absent', OPERATOR],
   ])('is accent for %s', (_label, owner) => {
     expect(ownerInlineNoteToneOf(owner)).toBe('accent');
+  });
+});
+
+describe('destinationUsableBy mirrors the Go DestinationUsableBy rule', () => {
+  const owned = (sharedApps: string[]) => ({ ...APP, ownerAppId: 'urls4irl', sharedApps });
+  const operator = { ...OPERATOR, sharedApps: [] as string[] };
+
+  it.each<[string, Parameters<typeof destinationUsableBy>[0]['destination'], string, boolean]>([
+    ['shared app can use an app owned destination', owned(['chores4irl']), 'chores4irl', true],
+    ['unshared app still cannot', owned(['chores4irl']), 'other', false],
+    ['share is literal, not a prefix', owned(['chores4irl']), 'chores4', false],
+    ['wildcard never matches a share', owned(['chores4irl']), '*', false],
+    ['prefix wildcard never matches a share', owned(['chores4irl']), 'chores4irl*', false],
+    ['wildcard literally in the list is refused', owned(['*']), '*', false],
+    ['empty app id never matches an empty share', owned(['']), '', false],
+    [
+      'share on an operator row grants nothing extra',
+      { ...operator, sharedApps: ['x'] },
+      'x',
+      true,
+    ],
+    [
+      'share on an unknown owner grants nothing',
+      { ...UNKNOWN, sharedApps: ['chores4irl'] },
+      'chores4irl',
+      false,
+    ],
+    [
+      'app row with no owner id grants nothing',
+      { ownerKind: 'app', ownerAppId: null, sharedApps: ['chores4irl'] },
+      'chores4irl',
+      false,
+    ],
+    ['empty share list is owner only', owned([]), 'chores4irl', false],
+    ['operator owned is usable by any app', operator, 'urls4irl', true],
+    ['operator owned is usable by an empty app id', operator, '', true],
+    ['operator owned is usable by a wildcard app id', operator, '*', true],
+    ['app owned is usable by its owner', owned([]), 'urls4irl', true],
+    ['app owned is not usable by a prefix of the owner', owned([]), 'urls4', false],
+    ['app owned is not usable by an empty app id', owned([]), '', false],
+    ['unknown owner kind fails closed', { ...UNKNOWN, sharedApps: [] }, 'urls4irl', false],
+  ])('%s', (_label, destination, appId, expected) => {
+    expect(destinationUsableBy({ destination, appId })).toBe(expected);
   });
 });

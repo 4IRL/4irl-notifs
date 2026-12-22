@@ -583,6 +583,44 @@ export const strings = {
   destinationTarget: ({ topic }: { topic: string }): string => `topic: ${topic}`,
   columnDestFingerprint: 'Fingerprint',
   columnDestSharedWith: 'Shared with',
+  columnDestAlsoUsableBy: 'Also usable by',
+  alsoUsableByEveryApp: 'Every app',
+  alsoUsableByNotShared: 'Not shared',
+  alsoUsableByListLabel: ({ apps }: { apps: readonly string[] }): string =>
+    `Also usable by: ${apps.join(', ')}`,
+  alsoUsableByMore: ({ count }: { count: number }): string => `+${count}`,
+  alsoUsableByPill: ({ count }: { count: number }): string =>
+    `also usable by ${count} ${count === 1 ? 'app' : 'apps'}`,
+  alsoUsableByPillLabel: ({ apps }: { apps: readonly string[] }): string =>
+    `Also usable by ${apps.length} ${apps.length === 1 ? 'app' : 'apps'}: ${apps.join(', ')}`,
+  sharedAppsHeading: 'Also usable by',
+  sharedAppsOwnerHint: ({ owner }: { owner: string }): string =>
+    `${owner} owns this destination. Apps listed here may also send to it, in routes, heartbeat checks and named sends. They cannot edit or see it.`,
+  sharedAppsNone: 'Not shared with any other app.',
+  sharedAppsOperatorNote: 'Operator-owned: every app can already use this destination.',
+  sharedAppsUnknownOwnerHint:
+    'The owner is unknown, so sharing is unavailable for this destination.',
+  sharedAppsAppsUnavailableHint:
+    'The list of known apps is not available yet, so sharing cannot be changed. Reload the tab to retry.',
+  sharedAppsAddLabel: 'Add an app',
+  sharedAppsAddPlaceholder: 'Choose an app',
+  sharedAppsAddAction: 'Add',
+  sharedAppsNoMoreApps: 'Every known app already has access.',
+  sharedAppsRemoveAction: 'Remove',
+  sharedAppsRemoveLabel: ({ name, app }: { name: string; app: string }): string =>
+    `Stop sharing ${name} with ${app}`,
+  sharedAppsConfirmRemove: ({ name, app }: { name: string; app: string }): string =>
+    `Confirm stop sharing ${name} with ${app}`,
+  sharedAppsConfirmRemoveMessage: ({ name, app }: { name: string; app: string }): string =>
+    `Stop sharing ${name} with ${app}? Queued or scheduled messages from ${app} to this destination will fail.`,
+  sharedAppsAdded: ({ name, app }: { name: string; app: string }): string =>
+    `Shared ${name} with ${app}.`,
+  sharedAppsRemoved: ({ name, app }: { name: string; app: string }): string =>
+    `Stopped sharing ${name} with ${app}.`,
+  sharedAppsAddRefreshFailed: ({ name, app }: { name: string; app: string }): string =>
+    `Shared ${name} with ${app}, but the destination list could not be refreshed. Reload the tab.`,
+  sharedAppsRemoveRefreshFailed: ({ name, app }: { name: string; app: string }): string =>
+    `Stopped sharing ${name} with ${app}, but the destination list could not be refreshed. Reload the tab.`,
   destinationTargetWithDetail: ({ type, detail }: { type: string; detail: string }): string =>
     `${type} · ${detail}`,
   destinationNotShared: 'Not shared',
@@ -842,6 +880,25 @@ export const strings = {
   routeChannelLabel: 'Channel pattern',
   routeDestinationsLegend: 'Destinations',
   routeDestinationDisabledMark: '(disabled)',
+  routeDestinationNotUsableMark: ({ pattern }: { pattern: string }): string =>
+    `(not usable by ${pattern} — untick to save)`,
+  routeDestinationNotUsableHint: ({ names, pattern }: { names: string; pattern: string }): string =>
+    `${names} (not usable by ${pattern} — untick to save)`,
+  routeDestinationNotUsableStatus: ({
+    names,
+    pattern,
+  }: {
+    names: string;
+    pattern: string;
+  }): string => `${names}: not usable by ${pattern}. Untick to save.`,
+  routeDestinationsHintWildcard:
+    'A wildcard or prefix route offers operator destinations only; app destinations need a single-app route.',
+  routeDestinationsHintNoPattern:
+    'Enter an app pattern to see its own and shared destinations; operator destinations are always offered.',
+  routeDestinationsNoneForApp: ({ pattern }: { pattern: string }): string =>
+    `No destinations are available to ${pattern}. Add an operator destination, or share one with ${pattern} on the Destinations tab.`,
+  routeDestinationsNoneWildcard:
+    'No operator destinations exist. Add an operator destination on the Destinations tab; a wildcard route cannot use app destinations.',
   routeEnabledLabel: 'Enabled',
   routePatternHint: 'App: * or an app id. Channel: *, an exact channel or a prefix ending in *.',
   invalidRouteAppPattern:
@@ -1228,6 +1285,28 @@ export const strings = {
   heartbeatCredentialsHintConfigMissing:
     'The last probe could not use the stored credentials. Enter new ones below.',
   heartbeatDestinationNotFoundMark: '(not found)',
+  heartbeatDestinationSharedMark: '· shared',
+  heartbeatDestinationNotUsableMark: ({ app }: { app: string }): string =>
+    `(not usable by ${app} — untick to save)`,
+  heartbeatDestinationNotUsableHint: ({ names, app }: { names: string; app: string }): string =>
+    `${names} (not usable by ${app} — untick to save)`,
+  heartbeatDestinationsChooseApp: 'Choose an app to see its own and shared destinations…',
+  heartbeatDestinationsNoneForApp: ({ app }: { app: string }): string =>
+    `No destinations are available to ${app}. Add an operator destination, or share one with ${app} on the Destinations tab. You can still save; alerts wait until a destination is assigned.`,
+  heartbeatDestinationsPruned: ({ names, app }: { names: string; app: string }): string =>
+    `Unticked ${names}: ${app} cannot use them.`,
+  heartbeatDestinationsPrunedNoApp: ({ names }: { names: string }): string =>
+    `Unticked ${names}: no app is chosen.`,
+  heartbeatOtherAppsSummary: ({ count }: { count: number }): string =>
+    `Other apps' destinations (${count})`,
+  heartbeatOtherAppsOwner: ({ owner }: { owner: string }): string => `owned by ${owner}`,
+  heartbeatShareAction: ({ app }: { app: string }): string => `Share with ${app}`,
+  heartbeatShareActionNamed: ({ name, app }: { name: string; app: string }): string =>
+    `Share ${name} with ${app}`,
+  heartbeatShareConfirmMessage: ({ name, app }: { name: string; app: string }): string =>
+    `Share ${name} with ${app}? The share also covers ${app}'s routes and messages, not only this check, and it takes effect now: closing or cancelling this form does not undo it.`,
+  heartbeatShareSucceeded: ({ name, app }: { name: string; app: string }): string =>
+    `Shared ${name} with ${app} and ticked it.`,
   invalidHeartbeatAppId: 'Choose an app',
   heartbeatAppIdPlaceholder: 'Select an app',
   heartbeatAppIdNone: 'No apps yet. Add one on the Apps tab.',

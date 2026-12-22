@@ -2,8 +2,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { JSX } from 'react';
 
 import { ApiError } from '../api/client';
-import type { DeliveryApiClient, HeartbeatCheck, HeartbeatProbe } from '../api/deliveryClient';
-import { isUnknownAppRejection } from '../heartbeatErrors';
+import type {
+  DeliveryApiClient,
+  DestinationSummary,
+  HeartbeatCheck,
+  HeartbeatProbe,
+} from '../api/deliveryClient';
+import { ShareUnconfirmedError, isUnknownAppRejection } from '../heartbeatErrors';
 import { useExclusive } from '../hooks/useExclusive';
 import { useFocusRegistry } from '../hooks/useFocusRegistry';
 import { useCompactTable } from '../hooks/useCompactTable';
@@ -17,6 +22,7 @@ import { formatDuration, formatRelativeFuture, formatRelativePast } from './form
 import { formatDateTimeZone, formatTimeOfDay, localZoneName } from './formatLocalTime';
 import { LocalTime } from './LocalTime';
 import { EditModal } from './EditModal';
+import type { ConfirmStep } from './EditModal';
 import { HeartbeatForm } from './HeartbeatForm';
 import type { HeartbeatAddSubmission, HeartbeatEditSubmission } from './HeartbeatForm';
 import { displayLabelOf } from './heartbeatLabel';
@@ -41,6 +47,7 @@ import { ROW_ID_ATTRIBUTE, rowIdOf } from './heartbeatRowId';
 import { OwnerBadge } from './OwnerBadge';
 import { ownerInlineNoteOf, ownerNoteOf } from './ownership';
 import { displayProbeUrl, probeTargetId } from './probeUrl';
+import { reloadThenFindDestination } from './refreshAttempts';
 import { RefreshButton } from './RefreshButton';
 import { RowActionsMenu } from './RowActionsMenu';
 import type { RowMenuItem } from './RowActionsMenu';
@@ -70,6 +77,13 @@ interface HeartbeatsProps {
    * destination checkboxes, so both track a destination mutation.
    */
   destinationsState: DestinationsLoadState;
+  /**
+   * Reloads the shared destinations list; resolves false only when a newer reload superseded it
+   * (and true after a failed read that kept the old list).
+   */
+  reloadDestinations: () => Promise<boolean>;
+  /** The newest applied destinations list, readable right after an awaited reload resolves true. */
+  latestDestinations: () => DestinationSummary[];
   /** The apps the add form's App ID select offers (registry plus approved). */
   knownApps?: KnownApps;
   /** Reloads the known apps (the add form calls it after a server "unknown app"). */
@@ -81,6 +95,8 @@ type ToggleKind = 'pause' | 'resume';
 const HEADING_KEY = 'heading';
 const ADD_KEY = 'add';
 const ADD_HINT_ID = 'heartbeats-add-hint';
+// Reload attempts after a share before it counts as unconfirmed (same meaning as the Destinations
+// and Routes sections).
 
 // Deliberately app/name only, never the operator display label: this feeds accessible names,
 // dialog items, toasts and the edit title, which the operator matches to the "app / name" line.
@@ -461,6 +477,8 @@ function HeartbeatActionsMenu({
 export function Heartbeats({
   client,
   destinationsState,
+  reloadDestinations,
+  latestDestinations,
   refreshSignal,
   onListChanged,
   onAccessHostRegistered,
@@ -486,6 +504,8 @@ export function Heartbeats({
   const [rowErrors, setRowErrors] = useState<Record<number, string>>({});
   const [toggling, setToggling] = useState<Record<number, ToggleKind>>({});
   const [result, setResult] = useState<string | null>(null);
+  // The inline share's in-dialog confirm (Edit only; Add renders its confirm in the form).
+  const [confirmStep, setConfirmStep] = useState<ConfirmStep | null>(null);
 
   const checksRef = useRef<HeartbeatCheck[]>([]);
   const loadingRef = useRef(true);
@@ -727,9 +747,56 @@ export function Heartbeats({
     editingIdRef.current = id;
     setEditingId(id);
     setDirty(false);
+    setConfirmStep(null);
     if (id === null) {
       setEditSnapshot(null);
     }
+  }
+
+  /** Same clear-then-run wrapper as the Destinations tab: the step is gone before the work runs. */
+  function handleRequestConfirm(step: ConfirmStep) {
+    setConfirmStep({
+      ...step,
+      onConfirm: () => {
+        setConfirmStep(null);
+        step.onConfirm();
+      },
+      onCancel: () => {
+        setConfirmStep(null);
+        step.onCancel();
+      },
+    });
+  }
+
+  /**
+   * Shares `name` with `appId` through the operator endpoint, then confirms the refreshed live row
+   * lists the app. Rejects with the server error, or `ShareUnconfirmedError` when the share was
+   * saved but no refresh could confirm it (a `true` reload with a stale row is a failed read).
+   */
+  function shareDestination({
+    key,
+    name,
+    appId,
+  }: {
+    key: string;
+    name: string;
+    appId: string;
+  }): Promise<void> {
+    return exclusive({
+      key,
+      work: async () => {
+        await client.addDestinationSharedApp({ name, appId });
+        const { applied, row } = await reloadThenFindDestination({
+          reload: reloadDestinations,
+          latestDestinations,
+          name,
+        });
+        if (applied && row !== undefined && row.sharedApps.includes(appId)) {
+          return;
+        }
+        throw new ShareUnconfirmedError();
+      },
+    });
   }
 
   /**
@@ -989,6 +1056,10 @@ export function Heartbeats({
           onSubmit={handleAdd}
           knownApps={knownApps}
           reloadKnownApps={reloadKnownApps}
+          shareBusy={isBusy('share:add')}
+          onShareDestination={({ name, appId }) =>
+            shareDestination({ key: 'share:add', name, appId })
+          }
           onClose={() => {
             setAdding(false);
             requestFocus(ADD_KEY);
@@ -1299,7 +1370,8 @@ export function Heartbeats({
         }
         onClose={closeEditor}
         dirty={dirty}
-        busy={editingId !== null && isBusy(`save:${editingId}`)}
+        busy={editingId !== null && (isBusy(`save:${editingId}`) || isBusy(`share:${editingId}`))}
+        confirmStep={confirmStep}
         returnFocusRef={editReturnRef}
         fallbackFocusRef={headingRef}
         initialFocusRef={firstEditFieldRef}
@@ -1320,6 +1392,11 @@ export function Heartbeats({
               onClose={requestClose}
               onDirtyChange={setDirty}
               firstFieldRef={firstEditFieldRef}
+              shareBusy={isBusy(`share:${editingCheck.id}`)}
+              onShareDestination={({ name, appId }) =>
+                shareDestination({ key: `share:${editingCheck.id}`, name, appId })
+              }
+              onRequestConfirm={handleRequestConfirm}
             />
           )
         }

@@ -48,6 +48,7 @@ function buildDestination(name: string, enabled = true): DestinationSummary {
     oldestWaitingAt: null,
     fingerprint: null,
     sharedWith: null,
+    sharedApps: [],
     manifestForm: null,
     lastChangedAt: '2026-10-01T00:00:00Z',
   };
@@ -75,6 +76,8 @@ function buildClient(overrides: Partial<DeliveryApiClient> = {}): DeliveryApiCli
     createDestination: vi.fn(),
     updateDestination: vi.fn(),
     deleteDestination: vi.fn().mockResolvedValue(undefined),
+    addDestinationSharedApp: vi.fn(),
+    removeDestinationSharedApp: vi.fn(),
     rotateSecret: vi.fn(),
     listUrlSuggestions: vi.fn().mockResolvedValue([]),
     copyDestinationUrl: vi.fn(),

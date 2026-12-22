@@ -8,6 +8,7 @@ import { useFocusRegistry } from '../hooks/useFocusRegistry';
 import { useLatestRequest } from '../hooks/useLatestRequest';
 import { strings } from '../strings';
 import { EditModal } from './EditModal';
+import { reloadUntilApplied } from './refreshAttempts';
 import { RouteForm } from './RouteForm';
 import type { RouteSubmission } from './RouteForm';
 import { RoutesTable } from './RoutesTable';
@@ -30,7 +31,6 @@ interface RoutesSectionProps {
 
 const HEADING_KEY = 'heading';
 const ADD_KEY = 'add';
-const MAX_REFRESH_ATTEMPTS = 3;
 const ADD_HINT_ID = 'routes-add-hint';
 // Stamped on the edit dialog so a focused element inside it resolves to its route row.
 const ROW_ID_ATTRIBUTE = 'data-route-id';
@@ -155,11 +155,7 @@ export function RoutesSection({
         await client.updateRoute({ id, ...changes });
         // A superseded refresh never updates `routesRef`; re-read (a few times at most) so the
         // close gate below judges the newest list, not a stale one.
-        for (let attempt = 0; attempt < MAX_REFRESH_ATTEMPTS; attempt += 1) {
-          if (await refreshRoutes()) {
-            break;
-          }
-        }
+        await reloadUntilApplied({ reload: refreshRoutes });
       },
     });
     // Close only the dialog this save came from, and only while its route still exists. Focus

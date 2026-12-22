@@ -24,6 +24,36 @@ export function classifyOwner({ ownerKind, ownerAppId }: OwnerFields): OwnerClas
 }
 
 /**
+ * Mirrors the Go `registry.DestinationUsableBy`: an operator-owned destination is usable by every
+ * app id (even an empty or wildcard one); an app-owned one only by its owner or a literal member
+ * of its share list (an empty or `*`-containing id never matches a share); anything else is
+ * unusable (fail closed).
+ */
+export function destinationUsableBy({
+  destination,
+  appId,
+}: {
+  destination: OwnerFields & { sharedApps: readonly string[] };
+  appId: string;
+}): boolean {
+  const classified = classifyOwner(destination);
+  switch (classified.kind) {
+    case 'operator':
+      return true;
+    case 'app':
+      if (classified.appId === appId) {
+        return true;
+      }
+      if (appId === '' || appId.includes('*')) {
+        return false;
+      }
+      return destination.sharedApps.includes(appId);
+    default:
+      return false;
+  }
+}
+
+/**
  * The note shown on a row the operator does not own outright, or null for an
  * operator-owned row. An unknown owner gets a note too: it is never presented as
  * safe to edit.

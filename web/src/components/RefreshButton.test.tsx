@@ -97,6 +97,8 @@ function buildClient(overrides: Partial<DeliveryApiClient> = {}): DeliveryApiCli
     createDestination: vi.fn(),
     updateDestination: vi.fn(),
     deleteDestination: vi.fn(),
+    addDestinationSharedApp: vi.fn(),
+    removeDestinationSharedApp: vi.fn(),
     rotateSecret: vi.fn(),
     listUrlSuggestions: vi.fn().mockResolvedValue([]),
     copyDestinationUrl: vi.fn(),
@@ -239,7 +241,12 @@ const SITES: Site[] = [
     firstLoad: [],
     announced: strings.heartbeatsDownSummary({ down: 0, total: 1 }),
     element: (client) => (
-      <Heartbeats client={client} destinationsState={{ status: 'ready', destinations: [] }} />
+      <Heartbeats
+        reloadDestinations={async () => true}
+        latestDestinations={() => []}
+        client={client}
+        destinationsState={{ status: 'ready', destinations: [] }}
+      />
     ),
   },
   {

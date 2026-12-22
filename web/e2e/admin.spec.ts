@@ -2441,7 +2441,8 @@ test.describe('admin UI task tabs', () => {
     const form = page
       .getByRole('dialog', { name: 'Edit urls4irl/nightly_backup', exact: true })
       .locator('form');
-    const warning = form.getByRole('status');
+    // The form also has the app-change and share live regions, so target the warning by id.
+    const warning = form.locator('#heartbeat-destinations-1-warning');
     await expect(warning).toBeAttached();
     await expect(warning).toBeHidden();
 

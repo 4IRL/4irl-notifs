@@ -68,6 +68,8 @@ function buildClient(overrides: Partial<DeliveryApiClient> = {}): DeliveryApiCli
     createDestination: vi.fn(),
     updateDestination: vi.fn(),
     deleteDestination: vi.fn(),
+    addDestinationSharedApp: vi.fn(),
+    removeDestinationSharedApp: vi.fn(),
     rotateSecret: vi.fn(),
     listUrlSuggestions: vi.fn().mockResolvedValue([]),
     copyDestinationUrl: vi.fn(),
@@ -124,7 +126,15 @@ async function openAddForm(
   state: DestinationsLoadState = DESTINATIONS,
 ): Promise<{ user: User; form: HTMLElement }> {
   const user = userEvent.setup();
-  render(<Heartbeats client={client} knownApps={TEST_KNOWN_APPS} destinationsState={state} />);
+  render(
+    <Heartbeats
+      reloadDestinations={async () => true}
+      latestDestinations={() => []}
+      client={client}
+      knownApps={TEST_KNOWN_APPS}
+      destinationsState={state}
+    />,
+  );
   await user.click(await screen.findByRole('button', { name: strings.addHeartbeatAction }));
   return { user, form: screen.getByRole('form', { name: strings.addHeartbeatHeading }) };
 }

@@ -45,6 +45,7 @@ function buildRow(overrides: Partial<DestinationSummary> = {}): DestinationSumma
     oldestWaitingAt: '2026-10-02T00:00:00Z',
     fingerprint: null,
     sharedWith: null,
+    sharedApps: [],
     manifestForm: null,
     lastChangedAt: '2026-10-01T00:00:00Z',
     ...overrides,

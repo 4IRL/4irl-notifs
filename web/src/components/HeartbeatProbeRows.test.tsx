@@ -108,6 +108,8 @@ function buildClient(overrides: Partial<DeliveryApiClient> = {}): DeliveryApiCli
     createDestination: vi.fn(),
     updateDestination: vi.fn(),
     deleteDestination: vi.fn(),
+    addDestinationSharedApp: vi.fn(),
+    removeDestinationSharedApp: vi.fn(),
     rotateSecret: vi.fn(),
     listUrlSuggestions: vi.fn().mockResolvedValue([]),
     copyDestinationUrl: vi.fn(),
@@ -162,6 +164,8 @@ function buildClient(overrides: Partial<DeliveryApiClient> = {}): DeliveryApiCli
 function renderSection(client: DeliveryApiClient) {
   return render(
     <Heartbeats
+      reloadDestinations={async () => true}
+      latestDestinations={() => []}
       client={client}
       knownApps={TEST_KNOWN_APPS}
       destinationsState={READY_DESTINATIONS}

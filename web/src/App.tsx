@@ -990,6 +990,8 @@ function App({
                     <Heartbeats
                       client={deliveryClient}
                       destinationsState={destinations.state}
+                      reloadDestinations={destinations.reload}
+                      latestDestinations={destinations.latestDestinations}
                       refreshSignal={appRemovedSignal + accessHostsSignal}
                       onListChanged={() => setHeartbeatsChangedSignal((value) => value + 1)}
                       onAccessHostRegistered={() =>

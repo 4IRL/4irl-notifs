@@ -107,6 +107,8 @@ function buildClient(overrides: Partial<DeliveryApiClient> = {}): DeliveryApiCli
     createDestination: vi.fn(),
     updateDestination: vi.fn(),
     deleteDestination: vi.fn(),
+    addDestinationSharedApp: vi.fn(),
+    removeDestinationSharedApp: vi.fn(),
     rotateSecret: vi.fn(),
     listUrlSuggestions: vi.fn().mockResolvedValue([]),
     copyDestinationUrl: vi.fn(),
@@ -168,7 +170,15 @@ async function openEditor({
 }> {
   const api = buildClient({ listHeartbeats: vi.fn().mockResolvedValue([check]), ...client });
   const user = userEvent.setup();
-  render(<Heartbeats client={api} knownApps={TEST_KNOWN_APPS} destinationsState={DESTINATIONS} />);
+  render(
+    <Heartbeats
+      reloadDestinations={async () => true}
+      latestDestinations={() => []}
+      client={api}
+      knownApps={TEST_KNOWN_APPS}
+      destinationsState={DESTINATIONS}
+    />,
+  );
   await user.click(await screen.findByRole('button', { name: `Edit ${LABEL}` }));
   return { user, form: screen.getByRole('dialog', { name: `Edit ${LABEL}` }), api };
 }
@@ -886,7 +896,12 @@ describe('probe edit form: quiet reload', () => {
     });
     const listHeartbeats = vi.fn().mockResolvedValueOnce([initial]).mockResolvedValue([flipped]);
     render(
-      <Heartbeats client={buildClient({ listHeartbeats })} destinationsState={DESTINATIONS} />,
+      <Heartbeats
+        reloadDestinations={async () => true}
+        latestDestinations={() => []}
+        client={buildClient({ listHeartbeats })}
+        destinationsState={DESTINATIONS}
+      />,
     );
     await act(async () => {
       await vi.advanceTimersByTimeAsync(0);
