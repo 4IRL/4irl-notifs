@@ -2,10 +2,12 @@ package reminders
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -152,6 +154,12 @@ func RunStoreContract(testInstance *testing.T, newHarness func(*testing.T) Harne
 		{"key_length_is_bytes", contractKeyBytes},
 		{"delete_keeps_ledger_and_cursor", contractDeleteKeepsLedger},
 		{"round_trip_instants", contractRoundTrip},
+		{"catalog_basics", contractCatalogBasics},
+		{"catalog_updated_at", contractCatalogUpdatedAt},
+		{"catalog_app_isolation", contractCatalogIsolation},
+		{"catalog_orphaning", contractCatalogOrphaning},
+		{"catalog_concurrency", contractCatalogConcurrency},
+		{"catalog_copies", contractCatalogCopies},
 	}
 	for _, tc := range cases {
 		testInstance.Run(tc.name, func(testInstance *testing.T) {
@@ -859,5 +867,212 @@ func contractRoundTrip(testInstance *testing.T, harness Harness) {
 	mustEqualTime(testInstance, result.Fire.CreatedAt, microNow(0), "fire created_at")
 	if !result.Fire.UTCKeyed || result.Fire.Zone != "Pacific/Auckland" {
 		testInstance.Fatalf("claim fields lost: %+v", result.Fire)
+	}
+}
+
+const contractCatalogJSON = `{"version":1,"slot_minutes":15,"types":[
+{"id":"t1","kind":"ping","stages":["due"],"templates":{"title":"{label} is due","body":"Due in {group}"}},
+{"id":"t2","kind":"digest","stages":["overdue"],"digest_window":"state","templates":{"title":"{count} in {group}","body":"{list}{more}"}}]}`
+
+// contractCatalog builds a canonical catalog through the parser; change edits
+// the canonical value before it is returned.
+func contractCatalog(testInstance *testing.T, change func(*Catalog)) Catalog {
+	testInstance.Helper()
+	catalog, err := ParseCatalog([]byte(contractCatalogJSON))
+	mustNoError(testInstance, err, "parse contract catalog")
+	if change != nil {
+		change(&catalog)
+	}
+	return catalog
+}
+
+func putCatalog(testInstance *testing.T, harness Harness, app string, catalog Catalog, at time.Duration) StoredCatalog {
+	testInstance.Helper()
+	stored, err := harness.Store.PutCatalog(contractCtx, app, catalog, contractNow.Add(at))
+	mustNoError(testInstance, err, "put catalog")
+	return stored
+}
+
+func catalogJSON(testInstance *testing.T, catalog Catalog) string {
+	testInstance.Helper()
+	encoded, err := json.Marshal(catalog)
+	mustNoError(testInstance, err, "encode catalog")
+	return string(encoded)
+}
+
+func contractCatalogBasics(testInstance *testing.T, harness Harness) {
+	_, err := harness.Store.GetCatalog(contractCtx, contractApp)
+	mustIs(testInstance, err, ErrCatalogNotFound, "absent catalog")
+
+	catalog := contractCatalog(testInstance, nil)
+	first := putCatalog(testInstance, harness, contractApp, catalog, 0)
+	mustEqualTime(testInstance, first.CreatedAt, microNow(0), "created_at")
+	mustEqualTime(testInstance, first.UpdatedAt, microNow(0), "updated_at")
+	got, err := harness.Store.GetCatalog(contractCtx, contractApp)
+	mustNoError(testInstance, err, "get")
+	if !reflect.DeepEqual(got.Catalog, catalog) {
+		testInstance.Fatalf("round trip changed the catalog: %s", catalogJSON(testInstance, got.Catalog))
+	}
+
+	// A hand-built catalog with a zero default is refused and writes nothing.
+	zeroCap := contractCatalog(testInstance, func(changed *Catalog) { changed.Caps.Items = 0 })
+	_, err = harness.Store.PutCatalog(contractCtx, contractApp, zeroCap, contractNow.Add(time.Hour))
+	mustValidationError(testInstance, err, "zero cap")
+	noTypes := contractCatalog(testInstance, func(changed *Catalog) { changed.Types = nil })
+	_, err = harness.Store.PutCatalog(contractCtx, contractApp, noTypes, contractNow.Add(time.Hour))
+	mustValidationError(testInstance, err, "no types")
+	_, err = harness.Store.PutCatalog(contractCtx, "Bad App", catalog, contractNow.Add(time.Hour))
+	mustValidationError(testInstance, err, "bad app id")
+	zeroSends := contractCatalog(testInstance, func(changed *Catalog) { changed.Caps.SendsPerTick = 0 })
+	_, err = harness.Store.PutCatalog(contractCtx, contractOtherApp, zeroSends, contractNow.Add(time.Hour))
+	mustValidationError(testInstance, err, "zero sends per tick on an absent app")
+	_, err = harness.Store.GetCatalog(contractCtx, contractOtherApp)
+	mustIs(testInstance, err, ErrCatalogNotFound, "refused put on an absent app wrote nothing")
+	after, err := harness.Store.GetCatalog(contractCtx, contractApp)
+	mustNoError(testInstance, err, "get after refusals")
+	if catalogJSON(testInstance, after.Catalog) != catalogJSON(testInstance, catalog) {
+		testInstance.Fatal("a refused put changed the stored catalog")
+	}
+	mustEqualTime(testInstance, after.UpdatedAt, microNow(0), "updated_at after refusals")
+}
+
+func contractCatalogUpdatedAt(testInstance *testing.T, harness Harness) {
+	catalog := contractCatalog(testInstance, nil)
+	first := putCatalog(testInstance, harness, contractApp, catalog, 0)
+	var got StoredCatalog
+	same := putCatalog(testInstance, harness, contractApp, contractCatalog(testInstance, nil), time.Hour)
+	mustEqualTime(testInstance, same.UpdatedAt, first.UpdatedAt, "identical put updated_at")
+	mustEqualTime(testInstance, same.CreatedAt, first.CreatedAt, "identical put created_at")
+	stillStored, err := harness.Store.GetCatalog(contractCtx, contractApp)
+	mustNoError(testInstance, err, "get after identical put")
+	mustEqualTime(testInstance, stillStored.UpdatedAt, microNow(0), "stored updated_at after identical put")
+
+	changed := putCatalog(testInstance, harness, contractApp,
+		contractCatalog(testInstance, func(edit *Catalog) { edit.SlotMinutes = 30 }), 2*time.Hour)
+	mustEqualTime(testInstance, changed.UpdatedAt, microNow(2*time.Hour), "changed put updated_at")
+	mustEqualTime(testInstance, changed.CreatedAt, microNow(0), "changed put created_at")
+	if changed.Catalog.SlotMinutes != 30 {
+		testInstance.Fatalf("slot_minutes = %d, want 30", changed.Catalog.SlotMinutes)
+	}
+	got, err = harness.Store.GetCatalog(contractCtx, contractApp)
+	mustNoError(testInstance, err, "get")
+	mustEqualTime(testInstance, got.UpdatedAt, microNow(2*time.Hour), "stored updated_at")
+	mustEqualTime(testInstance, got.CreatedAt, microNow(0), "stored created_at")
+}
+
+func contractCatalogIsolation(testInstance *testing.T, harness Harness) {
+	putCatalog(testInstance, harness, contractApp, contractCatalog(testInstance, nil), 0)
+	_, err := harness.Store.GetCatalog(contractCtx, contractOtherApp)
+	mustIs(testInstance, err, ErrCatalogNotFound, "other app get")
+	other := contractCatalog(testInstance, func(edit *Catalog) { edit.SlotMinutes = 60 })
+	putCatalog(testInstance, harness, contractOtherApp, other, time.Minute)
+	one, err := harness.Store.GetCatalog(contractCtx, contractApp)
+	mustNoError(testInstance, err, "app one get")
+	mustEqualInt(testInstance, one.Catalog.SlotMinutes, 15, "app one slot_minutes")
+	mustEqualTime(testInstance, one.UpdatedAt, microNow(0), "app one updated_at")
+}
+
+func contractCatalogOrphaning(testInstance *testing.T, harness Harness) {
+	putGroup(testInstance, harness, contractApp, "g")
+	putItem(testInstance, harness, contractApp, itemWith("i", "g", func(item *Item) { item.TypeID = "t1" }), 0)
+	itemBefore := getItem(testInstance, harness, contractApp, "i")
+	groupBefore, err := harness.Store.GetGroup(contractCtx, contractApp, "g")
+	mustNoError(testInstance, err, "get group")
+
+	putCatalog(testInstance, harness, contractApp, contractCatalog(testInstance, nil), 0)
+	smaller := contractCatalog(testInstance, func(edit *Catalog) {
+		edit.Types = edit.Types[1:]
+		edit.Caps = CatalogCaps{Items: MinItems, Groups: MinGroups, Persons: MinPersons, SendsPerTick: MinSendsPerTick}
+	})
+	putCatalog(testInstance, harness, contractApp, smaller, time.Minute)
+
+	if !reflect.DeepEqual(getItem(testInstance, harness, contractApp, "i"), itemBefore) {
+		testInstance.Fatal("a catalog put changed an item")
+	}
+	groupAfter, err := harness.Store.GetGroup(contractCtx, contractApp, "g")
+	mustNoError(testInstance, err, "get group after")
+	if !reflect.DeepEqual(groupAfter, groupBefore) {
+		testInstance.Fatal("a catalog put changed a group")
+	}
+}
+
+func contractCatalogConcurrency(testInstance *testing.T, harness Harness) {
+	const workers = 6
+	runRound := func(catalogs []Catalog, offset int) {
+		errs := make([]error, len(catalogs))
+		start := make(chan struct{})
+		var group sync.WaitGroup
+		for index := range catalogs {
+			group.Add(1)
+			go func() {
+				defer group.Done()
+				<-start
+				_, errs[index] = harness.Store.PutCatalog(contractCtx, contractApp, catalogs[index],
+					contractNow.Add(time.Duration(offset+index)*time.Second))
+			}()
+		}
+		close(start)
+		group.Wait()
+		for index, err := range errs {
+			mustNoError(testInstance, err, fmt.Sprintf("concurrent put %d", index))
+		}
+	}
+
+	identical := make([]Catalog, workers)
+	for index := range identical {
+		identical[index] = contractCatalog(testInstance, nil)
+	}
+	runRound(identical, 0)
+	first, err := harness.Store.GetCatalog(contractCtx, contractApp)
+	mustNoError(testInstance, err, "get after identical round")
+	matched := false
+	for index := range workers {
+		if first.CreatedAt.Equal(microNow(time.Duration(index) * time.Second)) {
+			matched = true
+		}
+	}
+	if !matched {
+		testInstance.Fatalf("created_at %v is none of the passed nows", first.CreatedAt)
+	}
+	mustEqualTime(testInstance, first.UpdatedAt, first.CreatedAt, "updated_at after identical round")
+
+	left := contractCatalog(testInstance, func(edit *Catalog) { edit.SlotMinutes = 30 })
+	right := contractCatalog(testInstance, func(edit *Catalog) { edit.SlotMinutes = 60 })
+	runRound([]Catalog{left, right}, 100)
+	second, err := harness.Store.GetCatalog(contractCtx, contractApp)
+	mustNoError(testInstance, err, "get after differing round")
+	mustEqualTime(testInstance, second.CreatedAt, first.CreatedAt, "created_at never changes")
+	switch second.Catalog.SlotMinutes {
+	case 30:
+		mustEqualTime(testInstance, second.UpdatedAt, microNow(100*time.Second), "updated_at of the left put")
+	case 60:
+		mustEqualTime(testInstance, second.UpdatedAt, microNow(101*time.Second), "updated_at of the right put")
+	default:
+		testInstance.Fatalf("stored slot_minutes = %d, want one of the two puts", second.Catalog.SlotMinutes)
+	}
+}
+
+func contractCatalogCopies(testInstance *testing.T, harness Harness) {
+	withCadence := contractCatalog(testInstance, func(edit *Catalog) {
+		edit.Types[0].Defaults.Cadence = &Cadence{Every: "every_n_days", Days: 3}
+	})
+	stored := putCatalog(testInstance, harness, contractApp, withCadence, 0)
+	stored.Catalog.Types = append(stored.Catalog.Types, CatalogType{ID: "extra"})
+	stored.Catalog.Types[0].Stages[0] = "mutated"
+	stored.Catalog.Types[0].Defaults.Cadence.Days = 99
+	got, err := harness.Store.GetCatalog(contractCtx, contractApp)
+	mustNoError(testInstance, err, "get")
+	mustEqualInt(testInstance, len(got.Catalog.Types), 2, "stored type count")
+	if got.Catalog.Types[0].Stages[0] != "due" {
+		testInstance.Fatalf("stage = %q, a caller's edit reached the store", got.Catalog.Types[0].Stages[0])
+	}
+	if got.Catalog.Types[0].Defaults.Cadence.Days != 3 {
+		testInstance.Fatal("an edit to a returned cadence reached the store")
+	}
+	got.Catalog.Types[1].Stages[0] = "mutated"
+	again, err := harness.Store.GetCatalog(contractCtx, contractApp)
+	mustNoError(testInstance, err, "get again")
+	if again.Catalog.Types[1].Stages[0] != "overdue" {
+		testInstance.Fatal("an edit to a returned catalog reached the store")
 	}
 }

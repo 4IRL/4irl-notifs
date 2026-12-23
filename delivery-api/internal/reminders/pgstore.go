@@ -2,6 +2,7 @@ package reminders
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -674,4 +675,81 @@ func (store *PGStore) GetDigestCursor(ctx context.Context, key CursorKey) (Diges
 		return DigestCursor{}, pgutil.WrapDBError("get digest cursor", err)
 	}
 	return cursor, nil
+}
+
+// loadCatalog reads one catalog row; lock adds FOR UPDATE.
+func loadCatalog(ctx context.Context, querier pgutil.Querier, appID string, lock bool) (StoredCatalog, error) {
+	query := `SELECT catalog, created_at, updated_at FROM reminder_catalogs WHERE app_id = $1`
+	if lock {
+		query += ` FOR UPDATE`
+	}
+	var raw []byte
+	var stored StoredCatalog
+	if err := querier.QueryRow(ctx, query, appID).Scan(&raw, &stored.CreatedAt, &stored.UpdatedAt); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return StoredCatalog{}, ErrCatalogNotFound
+		}
+		return StoredCatalog{}, err
+	}
+	if err := json.Unmarshal(raw, &stored.Catalog); err != nil {
+		return StoredCatalog{}, fmt.Errorf("decode stored catalog: %w", err)
+	}
+	stored.CreatedAt = normalizeTime(stored.CreatedAt)
+	stored.UpdatedAt = normalizeTime(stored.UpdatedAt)
+	return stored, nil
+}
+
+// GetCatalog implements Store.
+func (store *PGStore) GetCatalog(ctx context.Context, appID string) (StoredCatalog, error) {
+	if validateAppID(appID) != nil {
+		return StoredCatalog{}, ErrCatalogNotFound
+	}
+	stored, err := loadCatalog(ctx, store.pool, appID, false)
+	if err != nil && !errors.Is(err, ErrCatalogNotFound) {
+		return StoredCatalog{}, pgutil.WrapDBError("get reminder catalog", err)
+	}
+	return stored, err
+}
+
+// PutCatalog implements Store.
+func (store *PGStore) PutCatalog(ctx context.Context, appID string, catalog Catalog, now time.Time) (StoredCatalog, error) {
+	if err := validateCatalogPut(appID, catalog); err != nil {
+		return StoredCatalog{}, err
+	}
+	now = normalizeTime(now)
+	document, err := json.Marshal(catalog)
+	if err != nil {
+		return StoredCatalog{}, fmt.Errorf("encode catalog: %w", err)
+	}
+	var result StoredCatalog
+	err = pgutil.WithTx(ctx, store.pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		if _, execErr := tx.Exec(ctx,
+			`INSERT INTO reminder_catalogs (app_id, catalog, created_at, updated_at)
+VALUES ($1, $2, $3, $3) ON CONFLICT (app_id) DO NOTHING`, appID, document, now); execErr != nil {
+			return execErr
+		}
+		stored, loadErr := loadCatalog(ctx, tx, appID, true)
+		if loadErr != nil {
+			return loadErr
+		}
+		same, compareErr := catalogsEqual(stored.Catalog, catalog)
+		if compareErr != nil {
+			return compareErr
+		}
+		if !same {
+			if _, execErr := tx.Exec(ctx,
+				`UPDATE reminder_catalogs SET catalog = $2, updated_at = $3 WHERE app_id = $1`,
+				appID, document, now); execErr != nil {
+				return execErr
+			}
+			stored.Catalog = copyCatalog(catalog)
+			stored.UpdatedAt = now
+		}
+		result = stored
+		return nil
+	})
+	if err != nil {
+		return StoredCatalog{}, pgutil.WrapDBError("put reminder catalog", err)
+	}
+	return result, nil
 }
