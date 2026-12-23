@@ -158,24 +158,28 @@ func TestSuppressedOwnedCheckIsNotTakenDownAfterItsDeadline(testInstance *testin
 	}
 }
 
-// TestStuckOwnedCheckHealsThroughServiceTick drives the real Service.Tick: a stuck-down owned check is reset
-// silently even inside the startup hold-off, and a later real takedown alerts once with the next sequence.
+// TestStuckOwnedCheckHealsThroughServiceTick drives the real Service.Tick: a stuck-down owned check whose
+// DOWN is still unsent is reset even inside the startup hold-off, the unsent down is dropped and nothing is
+// delivered, and a later real takedown alerts once with the next sequence.
 func TestStuckOwnedCheckHealsThroughServiceTick(testInstance *testing.T) {
 	harness := newProberHarness(testInstance)
 	check := harness.createExternal(testInstance, e2eCheckName, "https://"+suppressedHost+"/health")
 	if addErr := harness.store.AddAccessHost(harness.ctx, suppressedHost, harness.clock.Now()); addErr != nil {
 		testInstance.Fatalf("AddAccessHost: %v", addErr)
 	}
-	if _, execErr := harness.pool.Exec(harness.ctx, `UPDATE heartbeat_checks SET state = 'down', down_since = $2,
-down_reason = 'missed', alert_seq = 1, pending_alert = 'down' WHERE id = $1`, check.ID, harness.clock.Now()); execErr != nil {
-		testInstance.Fatalf("force down: %v", execErr)
+	harness.forceDown(testInstance, check.ID, stringPointerValue("down"))
+
+	forced := harness.get(testInstance, check.ID)
+	if forced.DownSince == nil {
+		testInstance.Fatalf("forced down check has no down_since")
 	}
 
-	// Inside the hold-off: the owned pass already resets it, and nothing is delivered.
+	// Inside the hold-off: the owned pass already resets it, the unsent down is dropped and nothing is delivered.
 	harness.tick(testInstance)
 	healed := harness.get(testInstance, check.ID)
-	if healed.State != heartbeat.StateNew || healed.PendingAlert != nil || healed.DownSince != nil || healed.AlertSeq != 1 {
-		testInstance.Fatalf("after the hold-off tick = %+v, want new, no pending alert, alert_seq 1", healed)
+	if healed.State != heartbeat.StateNew || healed.PendingAlert != nil || healed.AlertSeq != 1 ||
+		healed.DownSince == nil || !healed.DownSince.Equal(*forced.DownSince) {
+		testInstance.Fatalf("after the hold-off tick = %+v, want new, no pending alert, alert_seq 1, down_since retained", healed)
 	}
 	harness.requireQuiet(testInstance, 0)
 
@@ -210,8 +214,103 @@ down_reason = 'missed', alert_seq = 1, pending_alert = 'down' WHERE id = $1`, ch
 	}
 }
 
+func stringPointerValue(value string) *string {
+	return &value
+}
+
+// forceDown puts a check into a down state (alert_seq 1) with the given pending_alert (nil = nothing pending).
+func (harness *proberHarness) forceDown(testInstance *testing.T, checkID int64, pendingAlert *string) {
+	testInstance.Helper()
+	if _, execErr := harness.pool.Exec(harness.ctx, `UPDATE heartbeat_checks SET state = 'down', down_since = $2,
+down_reason = 'missed', alert_seq = 1, pending_alert = $3 WHERE id = $1`, checkID, harness.clock.Now(), pendingAlert); execErr != nil {
+		testInstance.Fatalf("force down: %v", execErr)
+	}
+}
+
+// forceDeliveredDown puts a check into a down state whose DOWN was already delivered (alert_seq 1, nothing pending).
+func (harness *proberHarness) forceDeliveredDown(testInstance *testing.T, checkID int64) {
+	testInstance.Helper()
+	harness.forceDown(testInstance, checkID, nil)
+}
+
+// TestDeliveredDownOwnedCheckSendsOneRecoveryInsideHoldOff: a down whose DOWN already reached the destinations
+// gets exactly one recovered alert per destination on the first tick, even inside the startup hold-off, and
+// no repeat afterwards; a later real takedown alerts with the next sequence.
+func TestDeliveredDownOwnedCheckSendsOneRecoveryInsideHoldOff(testInstance *testing.T) {
+	harness := newProberHarness(testInstance)
+	check := harness.createExternal(testInstance, e2eCheckName, "https://"+suppressedHost+"/health")
+	if addErr := harness.store.AddAccessHost(harness.ctx, suppressedHost, harness.clock.Now()); addErr != nil {
+		testInstance.Fatalf("AddAccessHost: %v", addErr)
+	}
+	harness.forceDeliveredDown(testInstance, check.ID)
+
+	// First tick, before pastHoldOff: the recovery still goes out.
+	harness.tick(testInstance)
+	harness.receiver.waitForRequests(testInstance, 2)
+	requirePathsAndType(testInstance, harness.receiver.received(), 0, "heartbeat.recovered", "")
+	if got := harness.get(testInstance, check.ID); got.AlertSeq != 2 || got.State != heartbeat.StateNew {
+		testInstance.Fatalf("after the reset tick = state %s alert_seq %d, want new with alert_seq 2", got.State, got.AlertSeq)
+	}
+
+	harness.pastHoldOff()
+	harness.requireQuiet(testInstance, 2)
+	if got := harness.get(testInstance, check.ID); got.AlertSeq != 2 || got.State != heartbeat.StateNew {
+		testInstance.Fatalf("after further ticks = state %s alert_seq %d, want new with alert_seq 2", got.State, got.AlertSeq)
+	}
+
+	// Host unregistered: one full window later it goes down once, as seq 3 (4 requests in total).
+	if removed, removeErr := harness.store.RemoveAccessHost(harness.ctx, suppressedHost); removeErr != nil || !removed {
+		testInstance.Fatalf("RemoveAccessHost = (%v, %v)", removed, removeErr)
+	}
+	harness.tick(testInstance)
+	harness.clock.Advance(derivedWindow)
+	for range 3 {
+		harness.tick(testInstance)
+	}
+	harness.receiver.waitForRequests(testInstance, 4)
+	requirePathsAndType(testInstance, harness.receiver.received(), 2, "heartbeat.down", heartbeat.ReasonMissed)
+	harness.requireQuiet(testInstance, 4)
+	if got := harness.get(testInstance, check.ID); got.State != heartbeat.StateDown || got.AlertSeq != 3 {
+		testInstance.Fatalf("after the real takedown = state %s alert_seq %d, want down with alert_seq 3", got.State, got.AlertSeq)
+	}
+}
+
+// TestDeliveredDownTakeoverRecoveryWaitsForADestination: with no destination the recovery stays pending and
+// goes out once one is assigned.
+func TestDeliveredDownTakeoverRecoveryWaitsForADestination(testInstance *testing.T) {
+	harness := newProberHarness(testInstance)
+	check, createErr := harness.store.Create(harness.ctx, heartbeat.NewCheck{
+		AppID: e2eAppID, Name: e2eCheckName, PeriodSeconds: 7, GraceSeconds: 0,
+		Probe: &heartbeat.ProbeConfig{
+			URL: "https://" + suppressedHost + "/health", ExpectedStatuses: []int{http.StatusOK},
+			TimeoutSeconds: 5, IntervalSeconds: heartbeat.MinProbeIntervalSeconds, External: true,
+		},
+	}, harness.clock.Now())
+	if createErr != nil {
+		testInstance.Fatalf("create check without destinations: %v", createErr)
+	}
+	if addErr := harness.store.AddAccessHost(harness.ctx, suppressedHost, harness.clock.Now()); addErr != nil {
+		testInstance.Fatalf("AddAccessHost: %v", addErr)
+	}
+	harness.forceDeliveredDown(testInstance, check.ID)
+
+	harness.tick(testInstance)
+	harness.requireQuietWithPending(testInstance, 0, heartbeat.AlertRecovered)
+
+	if _, patchErr := harness.service.Patch(harness.ctx, check.ID, heartbeat.CheckPatch{
+		DestinationNames: []string{e2eFirstHook},
+	}); patchErr != nil {
+		testInstance.Fatalf("Patch assigning a destination: %v", patchErr)
+	}
+	harness.tick(testInstance)
+	harness.receiver.waitForRequests(testInstance, 1)
+	requireSingleRequestOfType(testInstance, harness.receiver.received(), 0, "heartbeat.recovered")
+	harness.requireQuiet(testInstance, 1)
+}
+
 // TestProberSuppressionLeavesDownStateToTheTick: the suppressed prober never writes for an owned check, so
-// an already-down one is left alone by the scan and only the next tick resets it, silently.
+// an already-down one is left alone by the scan and only the next tick resets it; its DOWN was still unsent,
+// so the reset drops it and delivers nothing.
 func TestProberSuppressionLeavesDownStateToTheTick(testInstance *testing.T) {
 	harness := newProberHarness(testInstance)
 	check := harness.createExternal(testInstance, "wasdown", harness.target.server.URL+"/health")
@@ -260,9 +359,12 @@ func TestProberSuppressionLeavesDownStateToTheTick(testInstance *testing.T) {
 	harness.tick(testInstance)
 
 	reset := harness.get(testInstance, check.ID)
-	if reset.State != heartbeat.StateNew || reset.DownSince != nil || reset.DownReason != nil || reset.PendingAlert != nil ||
+	if reset.State != heartbeat.StateNew || reset.DownReason != nil || reset.PendingAlert != nil ||
 		reset.Probe.DownDetail != nil || reset.Probe.ConsecutiveFailures != 0 {
-		testInstance.Fatalf("after the tick = %+v, want a silent reset to new with the down fields cleared", reset)
+		testInstance.Fatalf("after the tick = %+v, want a reset to new with the down fields cleared and no pending alert", reset)
+	}
+	if reset.DownSince == nil || !reset.DownSince.Equal(*down.DownSince) {
+		testInstance.Fatalf("down_since = %v, want retained %v", reset.DownSince, down.DownSince)
 	}
 	if reset.AlertSeq != after.AlertSeq {
 		testInstance.Fatalf("alert_seq = %d, want %d unchanged", reset.AlertSeq, after.AlertSeq)

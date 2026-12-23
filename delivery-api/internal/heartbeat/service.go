@@ -34,6 +34,9 @@ const (
 	// occur for a check the state machine moved, but an alert body must never
 	// panic on a missing pointer.
 	bodyUnknown = "unknown"
+	// bodyWatchdogTakeoverFormat is the recovered body of a probe check the outside watchdog took
+	// over while it was down (state new); the argument is the down-since time.
+	bodyWatchdogTakeoverFormat = "The outside watchdog now probes this check; down since %s."
 	// bodyUnrecognisedReason is the down body for a nil or unknown down reason.
 	bodyUnrecognisedReason = "Check is down; reason unrecognised."
 
@@ -487,6 +490,9 @@ func probeDownBody(check StoredCheck, reason string) string {
 
 // recoveredBody is the recovered alert's body.
 func recoveredBody(check StoredCheck, lastPing *string, downSince *string) string {
+	if check.Kind() == KindProbe && check.State == StateNew {
+		return fmt.Sprintf(bodyWatchdogTakeoverFormat, valueOr(downSince, bodyUnknown))
+	}
 	verb := "Ping received"
 	if check.Kind() == KindProbe {
 		verb = "Probe succeeded"
