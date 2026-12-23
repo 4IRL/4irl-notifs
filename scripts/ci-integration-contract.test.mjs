@@ -1938,7 +1938,8 @@ describe('CI wiring of the sharded stack job and its gate', () => {
 
   it('control: no matrix, fail-fast on, a renamed leg or a third shard fails', () => {
     const onStack = (transform) => mutateJobSlice(WORKFLOW, STACK_JOB, transform);
-    assertFails(
+    assertFailsWith(
+      'is a matrix with fail-fast off',
       assertStackMatrix,
       onStack((slice) =>
         mutate(
