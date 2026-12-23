@@ -18,26 +18,26 @@ type catalogCase struct {
 	Field   *string         `json:"field"`
 }
 
-func loadCatalogCases(t *testing.T) []catalogCase {
-	t.Helper()
+func loadCatalogCases(testInstance *testing.T) []catalogCase {
+	testInstance.Helper()
 	data, err := os.ReadFile("catalog_cases.json")
 	if err != nil {
-		t.Fatalf("read fixture: %v", err)
+		testInstance.Fatalf("read fixture: %v", err)
 	}
 	var cases []catalogCase
 	if err := json.Unmarshal(data, &cases); err != nil {
-		t.Fatalf("parse fixture: %v", err)
+		testInstance.Fatalf("parse fixture: %v", err)
 	}
 	if len(cases) == 0 {
-		t.Fatal("fixture is empty")
+		testInstance.Fatal("fixture is empty")
 	}
 	return cases
 }
 
-func (testCase catalogCase) body(t *testing.T) []byte {
-	t.Helper()
+func (testCase catalogCase) body(testInstance *testing.T) []byte {
+	testInstance.Helper()
 	if (testCase.Raw != nil) == (testCase.Catalog != nil) {
-		t.Fatalf("case %q must have exactly one of catalog and raw", testCase.Name)
+		testInstance.Fatalf("case %q must have exactly one of catalog and raw", testCase.Name)
 	}
 	if testCase.Raw != nil {
 		return []byte(*testCase.Raw)
@@ -45,30 +45,30 @@ func (testCase catalogCase) body(t *testing.T) []byte {
 	return []byte(testCase.Catalog)
 }
 
-func TestParseCatalogFixture(t *testing.T) {
+func TestParseCatalogFixture(testInstance *testing.T) {
 	seen := map[string]bool{}
-	for _, testCase := range loadCatalogCases(t) {
+	for _, testCase := range loadCatalogCases(testInstance) {
 		if seen[testCase.Name] {
-			t.Fatalf("duplicate case name %q", testCase.Name)
+			testInstance.Fatalf("duplicate case name %q", testCase.Name)
 		}
 		seen[testCase.Name] = true
-		t.Run(testCase.Name, func(t *testing.T) {
-			_, err := ParseCatalog(testCase.body(t))
+		testInstance.Run(testCase.Name, func(testInstance *testing.T) {
+			_, err := ParseCatalog(testCase.body(testInstance))
 			if testCase.Valid {
 				if err != nil {
-					t.Fatalf("want valid, got %v", err)
+					testInstance.Fatalf("want valid, got %v", err)
 				}
 				return
 			}
 			var validationErr *ValidationError
 			if !errors.As(err, &validationErr) {
-				t.Fatalf("want *ValidationError, got %v", err)
+				testInstance.Fatalf("want *ValidationError, got %v", err)
 			}
 			if testCase.Field == nil {
-				t.Fatal("invalid case needs a field")
+				testInstance.Fatal("invalid case needs a field")
 			}
 			if validationErr.Field != *testCase.Field {
-				t.Fatalf("field = %q (%s), want %q", validationErr.Field, validationErr.Problem, *testCase.Field)
+				testInstance.Fatalf("field = %q (%s), want %q", validationErr.Field, validationErr.Problem, *testCase.Field)
 			}
 		})
 	}
@@ -104,35 +104,35 @@ func fixtureProblem(name string) (string, bool) {
 	return "", false
 }
 
-func TestParseCatalogFixtureProblems(t *testing.T) {
+func TestParseCatalogFixtureProblems(testInstance *testing.T) {
 	checked := 0
-	for _, testCase := range loadCatalogCases(t) {
+	for _, testCase := range loadCatalogCases(testInstance) {
 		want, ok := fixtureProblem(testCase.Name)
 		if !ok {
 			continue
 		}
 		checked++
-		_, err := ParseCatalog(testCase.body(t))
+		_, err := ParseCatalog(testCase.body(testInstance))
 		var validationErr *ValidationError
 		if !errors.As(err, &validationErr) || validationErr.Problem != want {
-			t.Errorf("%s: err = %v, want problem %q", testCase.Name, err, want)
+			testInstance.Errorf("%s: err = %v, want problem %q", testCase.Name, err, want)
 		}
 	}
 	if checked < 50 {
-		t.Fatalf("checked only %d rows", checked)
+		testInstance.Fatalf("checked only %d rows", checked)
 	}
 }
 
-func TestParseCatalogRejectsInvalidUTF8(t *testing.T) {
+func TestParseCatalogRejectsInvalidUTF8(testInstance *testing.T) {
 	raw := []byte("{\"version\":1,\"slot_minutes\":15,\"types\":[{\"id\":\"p\",\"kind\":\"ping\",\"stages\":[\"s\"],\"templates\":{\"title\":\"a\xffb\",\"body\":\"b\"}}]}")
 	_, err := ParseCatalog(raw)
 	var validationErr *ValidationError
 	if !errors.As(err, &validationErr) || validationErr.Field != "$" || validationErr.Problem != problemMalformed {
-		t.Fatalf("err = %v, want malformed JSON at $", err)
+		testInstance.Fatalf("err = %v, want malformed JSON at $", err)
 	}
 }
 
-func TestParseCatalogRejectsDeepNesting(t *testing.T) {
+func TestParseCatalogRejectsDeepNesting(testInstance *testing.T) {
 	inputs := map[string]string{
 		"arrays":                "" + strings.Repeat("[", 100000),
 		"objects":               strings.Repeat(`{"a":`, 100000),
@@ -142,57 +142,57 @@ func TestParseCatalogRejectsDeepNesting(t *testing.T) {
 		_, err := ParseCatalog([]byte(input))
 		var validationErr *ValidationError
 		if !errors.As(err, &validationErr) || validationErr.Field != "$" || validationErr.Problem != problemMalformed {
-			t.Errorf("%s: err = %v, want malformed JSON at $", name, err)
+			testInstance.Errorf("%s: err = %v, want malformed JSON at $", name, err)
 		}
 	}
 }
 
-func TestParseCatalogCanonicalDefaults(t *testing.T) {
+func TestParseCatalogCanonicalDefaults(testInstance *testing.T) {
 	raw := `{"version":1,"slot_minutes":5,"types":[
 		{"id":"p","kind":"ping","stages":["s"],"templates":{"title":"t","body":"{s}"}},
 		{"id":"d","kind":"digest","stages":["s"],"digest_window":"since_last","defaults":{"enabled":false},"templates":{"title":"t","body":"b"}}]}`
 	catalog, err := ParseCatalog([]byte(raw))
 	if err != nil {
-		t.Fatal(err)
+		testInstance.Fatal(err)
 	}
 	wantCaps := CatalogCaps{Items: 2000, Groups: 200, Persons: 500, SendsPerTick: 100}
 	if catalog.Caps != wantCaps {
-		t.Fatalf("caps = %+v", catalog.Caps)
+		testInstance.Fatalf("caps = %+v", catalog.Caps)
 	}
 	ping := catalog.Types[0]
 	if !ping.Defaults.Enabled || ping.Defaults.Routing != CatalogRoutingNtfy ||
 		ping.Defaults.Cadence == nil || ping.Defaults.Cadence.Every != CatalogEveryOnce ||
 		ping.ExpiresAfterSeconds != 604800 {
-		t.Fatalf("ping defaults = %+v", ping)
+		testInstance.Fatalf("ping defaults = %+v", ping)
 	}
 	digest := catalog.Types[1]
 	if digest.Defaults.Enabled || digest.Defaults.Cadence != nil || digest.Defaults.Routing != CatalogRoutingNtfy {
-		t.Fatalf("digest defaults = %+v", digest.Defaults)
+		testInstance.Fatalf("digest defaults = %+v", digest.Defaults)
 	}
 	if catalog.Types[0].ID != "p" || catalog.Types[1].ID != "d" {
-		t.Fatal("type order changed")
+		testInstance.Fatal("type order changed")
 	}
 }
 
-func TestParseCatalogRoundTrip(t *testing.T) {
-	for _, testCase := range loadCatalogCases(t) {
+func TestParseCatalogRoundTrip(testInstance *testing.T) {
+	for _, testCase := range loadCatalogCases(testInstance) {
 		if !testCase.Valid {
 			continue
 		}
-		first, err := ParseCatalog(testCase.body(t))
+		first, err := ParseCatalog(testCase.body(testInstance))
 		if err != nil {
-			t.Fatalf("%s: %v", testCase.Name, err)
+			testInstance.Fatalf("%s: %v", testCase.Name, err)
 		}
 		marshalled, err := json.Marshal(first)
 		if err != nil {
-			t.Fatal(err)
+			testInstance.Fatal(err)
 		}
 		second, err := ParseCatalog(marshalled)
 		if err != nil {
-			t.Fatalf("%s: reparse: %v", testCase.Name, err)
+			testInstance.Fatalf("%s: reparse: %v", testCase.Name, err)
 		}
 		if !reflect.DeepEqual(first, second) {
-			t.Fatalf("%s: round trip differs:\n%+v\n%+v", testCase.Name, first, second)
+			testInstance.Fatalf("%s: round trip differs:\n%+v\n%+v", testCase.Name, first, second)
 		}
 	}
 }
@@ -210,46 +210,46 @@ func canonicalHandBuilt() Catalog {
 	}
 }
 
-func TestValidateCatalogRefusesNonCanonical(t *testing.T) {
+func TestValidateCatalogRefusesNonCanonical(testInstance *testing.T) {
 	if err := ValidateCatalog(canonicalHandBuilt()); err != nil {
-		t.Fatalf("canonical refused: %v", err)
+		testInstance.Fatalf("canonical refused: %v", err)
 	}
 	cases := []struct {
 		name   string
 		change func(*Catalog)
 		field  string
 	}{
-		{"zero items", func(c *Catalog) { c.Caps.Items = 0 }, "caps.items"},
-		{"zero groups", func(c *Catalog) { c.Caps.Groups = 0 }, "caps.groups"},
-		{"zero persons", func(c *Catalog) { c.Caps.Persons = 0 }, "caps.persons"},
-		{"zero sends per tick", func(c *Catalog) { c.Caps.SendsPerTick = 0 }, "caps.sends_per_tick"},
-		{"zero expiry", func(c *Catalog) { c.Types[0].ExpiresAfterSeconds = 0 }, "types[0].expires_after_seconds"},
-		{"empty routing", func(c *Catalog) { c.Types[0].Defaults.Routing = "" }, "types[0].defaults.routing"},
-		{"ping without cadence", func(c *Catalog) { c.Types[0].Defaults.Cadence = nil }, "types[0].defaults.cadence"},
-		{"digest with cadence", func(c *Catalog) {
-			c.Types[0].Kind = CatalogKindDigest
-			c.Types[0].DigestWindow = CatalogWindowState
-			c.Types[0].Templates.Body = "b"
+		{"zero items", func(catalog *Catalog) { catalog.Caps.Items = 0 }, "caps.items"},
+		{"zero groups", func(catalog *Catalog) { catalog.Caps.Groups = 0 }, "caps.groups"},
+		{"zero persons", func(catalog *Catalog) { catalog.Caps.Persons = 0 }, "caps.persons"},
+		{"zero sends per tick", func(catalog *Catalog) { catalog.Caps.SendsPerTick = 0 }, "caps.sends_per_tick"},
+		{"zero expiry", func(catalog *Catalog) { catalog.Types[0].ExpiresAfterSeconds = 0 }, "types[0].expires_after_seconds"},
+		{"empty routing", func(catalog *Catalog) { catalog.Types[0].Defaults.Routing = "" }, "types[0].defaults.routing"},
+		{"ping without cadence", func(catalog *Catalog) { catalog.Types[0].Defaults.Cadence = nil }, "types[0].defaults.cadence"},
+		{"digest with cadence", func(catalog *Catalog) {
+			catalog.Types[0].Kind = CatalogKindDigest
+			catalog.Types[0].DigestWindow = CatalogWindowState
+			catalog.Types[0].Templates.Body = "b"
 		}, "types[0].defaults.cadence"},
-		{"ping with digest window", func(c *Catalog) { c.Types[0].DigestWindow = CatalogWindowState }, "types[0].digest_window"},
-		{"every_n_days with zero days", func(c *Catalog) {
-			c.Types[0].Defaults.Cadence = &Cadence{Every: CatalogEveryNDays}
+		{"ping with digest window", func(catalog *Catalog) { catalog.Types[0].DigestWindow = CatalogWindowState }, "types[0].digest_window"},
+		{"every_n_days with zero days", func(catalog *Catalog) {
+			catalog.Types[0].Defaults.Cadence = &Cadence{Every: CatalogEveryNDays}
 		}, "types[0].defaults.cadence.days"},
-		{"unknown kind", func(c *Catalog) { c.Types[0].Kind = "nudge" }, "types[0].kind"},
+		{"unknown kind", func(catalog *Catalog) { catalog.Types[0].Kind = "nudge" }, "types[0].kind"},
 	}
 	for _, testCase := range cases {
-		t.Run(testCase.name, func(t *testing.T) {
+		testInstance.Run(testCase.name, func(testInstance *testing.T) {
 			catalog := canonicalHandBuilt()
 			testCase.change(&catalog)
 			var validationErr *ValidationError
 			if !errors.As(ValidateCatalog(catalog), &validationErr) || validationErr.Field != testCase.field {
-				t.Fatalf("want field %q, got %v", testCase.field, validationErr)
+				testInstance.Fatalf("want field %q, got %v", testCase.field, validationErr)
 			}
 		})
 	}
 }
 
-func TestMaximalCatalogFitsBodyCap(t *testing.T) {
+func TestMaximalCatalogFitsBodyCap(testInstance *testing.T) {
 	var types []map[string]any
 	stages := make([]string, 0, MaxCatalogStages)
 	for index := 0; index < MaxCatalogStages; index++ {
@@ -272,21 +272,21 @@ func TestMaximalCatalogFitsBodyCap(t *testing.T) {
 	if len(stages[0]) != 63 || utf8.RuneCountInString(title) != MaxCatalogTitleRunes ||
 		utf8.RuneCountInString(body) != MaxCatalogBodyRunes || len(types) != MaxCatalogTypes ||
 		len(stages) != MaxCatalogStages || len(types[MaxCatalogTypes-1]["id"].(string)) != 63 {
-		t.Fatal("generated catalog is not maximal")
+		testInstance.Fatal("generated catalog is not maximal")
 	}
 	raw, err := json.Marshal(map[string]any{"version": 1, "slot_minutes": 5, "types": types})
 	if err != nil {
-		t.Fatal(err)
+		testInstance.Fatal(err)
 	}
 	if len(raw) > 400000 {
-		t.Fatalf("compact raw UTF-8 JSON is %d bytes, want <= 400000", len(raw))
+		testInstance.Fatalf("compact raw UTF-8 JSON is %d bytes, want <= 400000", len(raw))
 	}
 	if _, err := ParseCatalog(raw); err != nil {
-		t.Fatalf("maximal catalog refused: %v", err)
+		testInstance.Fatalf("maximal catalog refused: %v", err)
 	}
 }
 
-func TestCatalogErrorsNeverEchoInput(t *testing.T) {
+func TestCatalogErrorsNeverEchoInput(testInstance *testing.T) {
 	tokens := []string{"SECRETPLACEHOLDER", "SECRETUNKNOWNKEY", "SECRETDUPKEY", "SECRETWRONGTYPE", "SECRETMALFORMED", "SECRETNESTED"}
 	prefix := `{"version":1,"slot_minutes":15,`
 	typeJSON := func(extra, body string) string {
@@ -307,16 +307,16 @@ func TestCatalogErrorsNeverEchoInput(t *testing.T) {
 		_, err := ParseCatalog([]byte(testCase.input))
 		var validationErr *ValidationError
 		if !errors.As(err, &validationErr) {
-			t.Fatalf("input %d: want *ValidationError, got %v", index, err)
+			testInstance.Fatalf("input %d: want *ValidationError, got %v", index, err)
 		}
 		if validationErr.Field != testCase.field || validationErr.Problem != testCase.problem {
-			t.Errorf("input %d: got %q / %q, want %q / %q", index,
+			testInstance.Errorf("input %d: got %q / %q, want %q / %q", index,
 				validationErr.Field, validationErr.Problem, testCase.field, testCase.problem)
 		}
 		for _, token := range tokens {
 			for _, text := range []string{validationErr.Field, validationErr.Problem, validationErr.Error()} {
 				if strings.Contains(text, token) {
-					t.Errorf("input %d: %q echoes %q", index, text, token)
+					testInstance.Errorf("input %d: %q echoes %q", index, text, token)
 				}
 			}
 		}

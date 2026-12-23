@@ -602,8 +602,6 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 	heartbeatStore, heartbeatService := buildHeartbeat(pool, sealer, supportedTypes, messageService, guardedClient,
 		knownApps{bindings: appIdentityService, registry: personRegistry}, logger)
 	prober := newProberWiring(heartbeatStore, heartbeatService.HoldOffUntil, guardedClient, sealer, heartbeatStore, logger)
-	// AppReminders is always set: the pool is required to start, so the reminders routes are on in every
-	// environment (the dark 503 state exists for tests only).
 	// See ServerConfig.Messages and ServerConfig.Publishers for why they are set only here.
 	handler := httpapi.NewServer(httpapi.ServerConfig{
 		Logger:               logger,
@@ -630,9 +628,11 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 		HeldSummary:          messageStore,
 		UnassignedAlerts:     heartbeatStore,
 		ParkedTTLDays:        dispatch.DefaultHeldTTLDays,
-		AppReminders:         reminders.NewPGStore(pool),
-		WatchdogReports:      watchdogreport.NewPGStore(pool),
-		WatchdogReportToken:  resolveWatchdogReportToken(secretenv.Resolve, logger),
+		// AppReminders is always set: the pool is required to start, so the reminders routes are on in every
+		// environment (the dark 503 state exists for tests only).
+		AppReminders:        reminders.NewPGStore(pool),
+		WatchdogReports:     watchdogreport.NewPGStore(pool),
+		WatchdogReportToken: resolveWatchdogReportToken(secretenv.Resolve, logger),
 	}).Handler()
 
 	listenAddress := envOrDefault("LISTEN_ADDRESS", defaultListenAddress)

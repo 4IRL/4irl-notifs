@@ -77,7 +77,7 @@ const maxCatalogJSONDepth = 8
 // maxCatalogInt keeps a parsed integer far from int overflow.
 const maxCatalogInt = 1 << 40
 
-// Cap bounds and defaults (Step 8 reports the bounds as cap_bounds).
+// Cap bounds and defaults (a later discovery endpoint exposes these bounds to clients as cap_bounds).
 const (
 	MinItems     = 1
 	MaxItems     = 20000
@@ -258,14 +258,7 @@ func openObject(value any, path string, allowed ...string) (*catalogReader, erro
 		return nil, invalid(path, problemWrongType)
 	}
 	for key := range object.members {
-		known := false
-		for _, name := range allowed {
-			if key == name {
-				known = true
-				break
-			}
-		}
-		if !known {
+		if !slices.Contains(allowed, key) {
 			return nil, invalid(path, problemUnknownKey)
 		}
 	}

@@ -896,13 +896,6 @@ from these routes carries a `label`. Pings and watchdog targets stay keyed on `a
 | `GET`, `PATCH`, `DELETE /v1/apps/{app_id}/heartbeats/{id}`   | `PATCH`: any of `period_seconds`, `grace_seconds`, `destinations` (`[]` clears, `null` or omitted leaves unchanged) | `200` (`DELETE`: `{"id","deleted"}`)         | 400 invalid id; `PATCH` 400 validation / `app_id and name are immutable`; 404 `check not found`; 401/403 (key), 503 |
 | `POST /v1/apps/{app_id}/heartbeats/{id}/pause` and `/resume` | none                                                               | `200 {"check":{…}}`                          | 400 invalid id, 404 `check not found`, 401/403 (key), 503              |
 
-**Reminder catalog (app key).** An app stores its reminder catalog (slot size, caps, reminder types with their
-stages, defaults and message templates) with `GET /v1/apps/{app_id}/reminders/catalog` (`200 {"catalog": …}`,
-`null` when none is stored) and `PUT /v1/apps/{app_id}/reminders/catalog` (the bare catalog object, up to 512 KiB;
-`200` with the stored canonical catalog, `400` with `code` `invalid_catalog` for a rule failure, `413` over the
-cap), with the same key rules (`401`, `403`, `503 reminders unavailable`). Nothing reads the catalog yet; the
-reminders chapter of this guide lands in a later step (reminders-engine master Step 9).
-
 - A body `app_id` may be omitted, empty, `null` or your own id, on `POST` and `PATCH` alike; any other value is
   `400 app_id must be the app's own id`. A check's `name` cannot be changed. An `owner_kind` or `owner_app_id`
   field in a check body is `400 invalid JSON body`.
@@ -917,6 +910,13 @@ reminders chapter of this guide lands in a later step (reminders-engine master S
   and an empty `PATCH`. `DELETE` of an absent or foreign id is `404`, not the idempotent `200` of the admin API.
 - A `409 check already exists` means the pair (your app id, `name`) is taken by any check, yours or an operator
   check registered under your app id; a `GET` of an id you do not own stays `404`.
+
+**Reminder catalog (app key).** An app stores its reminder catalog (slot size, caps, reminder types with their
+stages, defaults and message templates) with `GET /v1/apps/{app_id}/reminders/catalog` (`200 {"catalog": …}`,
+`null` when none is stored) and `PUT /v1/apps/{app_id}/reminders/catalog` (the bare catalog object, up to 512 KiB;
+`200` with the stored canonical catalog, `400` with `code` `invalid_catalog` for a rule failure, `413` over the
+cap), with the same key rules (`401`, `403`, `503 reminders unavailable`). Nothing reads the catalog yet; the
+reminders chapter of this guide lands in a later step (reminders-engine master Step 9).
 
 Message object (illustrative values; `status` is `pending`, `delivered`, `dead`, `partial`, `scheduled`,
 `cancelled`, `unrouted` or `release_failed`; a delivery `state` is `pending`, `delivered`, `dead`, `scheduled` or `cancelled`):

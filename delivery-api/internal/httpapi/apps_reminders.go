@@ -67,6 +67,8 @@ func writeCatalogJSON(responseWriter http.ResponseWriter, catalog *reminders.Cat
 	responseWriter.WriteHeader(http.StatusOK)
 	encoder := json.NewEncoder(responseWriter)
 	encoder.SetEscapeHTML(false)
+	// The status line is already sent, so an encode failure (a gone client) cannot change the response;
+	// like writeJSON, it is ignored.
 	_ = encoder.Encode(catalogResponseBody{Catalog: catalog})
 }
 
@@ -128,12 +130,13 @@ func (server *Server) handleAppPutReminderCatalog(responseWriter http.ResponseWr
 
 	catalog, err := reminders.ParseCatalog(raw)
 	if err != nil {
+		// ParseCatalog returns only *ValidationError; anything else fails closed as a 500.
 		var validationErr *reminders.ValidationError
-		if errors.As(err, &validationErr) {
-			writeCatalogInvalid(responseWriter, validationErr.Field, validationErr.Problem)
+		if !errors.As(err, &validationErr) {
+			server.writeCatalogError(responseWriter, request, err)
 			return
 		}
-		writeErrorCode(responseWriter, http.StatusBadRequest, errCodeInvalidCatalog, errMsgCatalogMalformed)
+		writeCatalogInvalid(responseWriter, validationErr.Field, validationErr.Problem)
 		return
 	}
 
