@@ -443,7 +443,8 @@ func (service *Service) DisableDestination(
 }
 
 // DeleteDestination removes the named destination and reports whether it
-// existed. A destination a route or heartbeat check still references returns ErrDestinationInUse.
+// existed. A destination a route, heartbeat check or reminder group still references returns
+// ErrDestinationInUse.
 func (service *Service) DeleteDestination(ctx context.Context, name string) (bool, error) {
 	return service.store.DeleteDestinationLocked(ctx, name, nil, ParkedDeadLetter)
 }

@@ -166,7 +166,8 @@ func (service *Service) Deprovision(ctx context.Context, appID string) (Result, 
 		"orphaned_routes", deleted.OrphanedRoutes, "orphaned_checks", deleted.OrphanedChecks,
 		"held_messages", deleted.HeldMessages,
 		"personal_opt_ins", deleted.PersonalOptIns, "personal_destinations", deleted.PersonalDestinations,
-		"dead_lettered_parked", deleted.DeadLetteredParked, "removed_shares", deleted.RemovedShares)
+		"dead_lettered_parked", deleted.DeadLetteredParked, "removed_shares", deleted.RemovedShares,
+		"reminder_rows", deleted.ReminderRows)
 
 	return Result{AppID: appID, Removed: true, Unbound: unbound, Deleted: deleted}, nil
 }

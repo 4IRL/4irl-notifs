@@ -4,6 +4,8 @@ package appteardown
 
 import (
 	"context"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -321,5 +323,104 @@ func TestDeleteOwnedObjectsRemovedSharesEqualsTheGranteeRows(testInstance *testi
 	}
 	if got := count(ctx, testInstance, pool, `SELECT count(*) FROM destination_shared_apps`); got != 2 {
 		testInstance.Fatalf("remaining grants = %d, want the other app's 2", got)
+	}
+}
+
+// seedReminderRows inserts one row in every reminder table for appID and returns how many it inserted.
+// The group destination references the app's own destination; the preference type names a personal
+// destination id that does not exist (the soft reference has no FK); the ledger row carries a group_key.
+func seedReminderRows(ctx context.Context, testInstance *testing.T, pool *pgxpool.Pool, appID string, destinationID int64) int {
+	testInstance.Helper()
+	const person = "aaaaaaaaaaaaaaaa"
+	periodKey := "rem1:" + strings.Repeat("a", 64)
+	statements := []struct {
+		sql  string
+		args []any
+	}{
+		{`INSERT INTO reminder_catalogs (app_id, catalog) VALUES ($1, '{}')`, []any{appID}},
+		{`INSERT INTO reminder_app_settings (app_id) VALUES ($1)`, []any{appID}},
+		{`INSERT INTO reminder_groups (app_id, group_key, label) VALUES ($1, 'g1', 'Group')`, []any{appID}},
+		{`INSERT INTO reminder_group_members (app_id, group_key, person_hash) VALUES ($1, 'g1', $2)`, []any{appID, person}},
+		{`INSERT INTO reminder_group_destinations (app_id, group_key, destination_id, slot_minute) VALUES ($1, 'g1', $2, 540)`, []any{appID, destinationID}},
+		{`INSERT INTO reminder_items (app_id, item_key, group_key, type_id, label, expires_at) VALUES ($1, 'i1', 'g1', 't1', 'Item', now() + interval '1 day')`, []any{appID}},
+		{`INSERT INTO reminder_item_stages (app_id, item_key, stage, position, stage_at) VALUES ($1, 'i1', 's1', 0, now())`, []any{appID}},
+		{`INSERT INTO reminder_item_audience (app_id, item_key, person_hash) VALUES ($1, 'i1', $2)`, []any{appID, person}},
+		{`INSERT INTO reminder_snapshots (app_id, snapshot_id, expires_at) VALUES ($1, 'snap1', now() + interval '1 day')`, []any{appID}},
+		{`INSERT INTO reminder_preferences (app_id, person_hash) VALUES ($1, $2)`, []any{appID, person}},
+		{`INSERT INTO reminder_preference_groups (app_id, person_hash, group_key, opted_in) VALUES ($1, $2, 'g1', true)`, []any{appID, person}},
+		{`INSERT INTO reminder_preference_types (app_id, person_hash, type_id, personal_destination_id) VALUES ($1, $2, 't1', 987654321)`, []any{appID, person}},
+		{`INSERT INTO reminder_preference_items (app_id, person_hash, item_key) VALUES ($1, $2, 'i1')`, []any{appID, person}},
+		{`INSERT INTO reminder_fires (app_id, target_kind, target_ref, type_id, group_key, period_key, period_tuple, status, slot_at, claimed_at)
+VALUES ($1, 'person', $2, 't1', 'g1', $3, 'tuple', 'claimed', now(), now())`, []any{appID, person, periodKey}},
+		{`INSERT INTO reminder_digest_cursors (app_id, target_kind, target_ref, group_key, type_id, last_digest_at, created_at)
+VALUES ($1, 'person', $2, 'g1', 't1', now(), now())`, []any{appID, person}},
+	}
+	for _, statement := range statements {
+		execSQL(ctx, testInstance, pool, statement.sql, statement.args...)
+	}
+	return len(statements)
+}
+
+func TestDeleteOwnedObjectsRemovesEveryReminderTable(testInstance *testing.T) {
+	ctx := context.Background()
+	pool := pgtest.IsolatedPool(ctx, testInstance)
+	store := NewPGStore(pool)
+
+	// The table list must cover every reminder_ table, so a future table missing from teardown fails here.
+	rows, queryErr := pool.Query(ctx,
+		`SELECT table_name FROM information_schema.tables
+WHERE table_schema = current_schema() AND table_name LIKE 'reminder\_%' ORDER BY table_name`)
+	if queryErr != nil {
+		testInstance.Fatalf("list reminder tables: %v", queryErr)
+	}
+	defer rows.Close()
+	var catalog []string
+	for rows.Next() {
+		var name string
+		if scanErr := rows.Scan(&name); scanErr != nil {
+			testInstance.Fatalf("scan table name: %v", scanErr)
+		}
+		catalog = append(catalog, name)
+	}
+	rows.Close()
+	if rowsErr := rows.Err(); rowsErr != nil {
+		testInstance.Fatalf("list reminder tables: %v", rowsErr)
+	}
+	listed := slices.Clone(reminderTables)
+	slices.Sort(listed)
+	if !slices.Equal(catalog, listed) {
+		testInstance.Fatalf("reminderTables = %v, want the catalog %v", listed, catalog)
+	}
+
+	tornDownDestination := insertDestination(ctx, testInstance, pool, "urls4irl_hook", "urls4irl")
+	survivorDestination := insertDestination(ctx, testInstance, pool, "chores4irl_hook", "chores4irl")
+	seeded := seedReminderRows(ctx, testInstance, pool, "urls4irl", tornDownDestination)
+	seedReminderRows(ctx, testInstance, pool, "chores4irl", survivorDestination)
+
+	deleted, err := store.DeleteOwnedObjects(ctx, "urls4irl")
+	if err != nil {
+		testInstance.Fatalf("DeleteOwnedObjects: %v", err)
+	}
+	if deleted.ReminderRows != int64(seeded) {
+		testInstance.Fatalf("ReminderRows = %d, want %d", deleted.ReminderRows, seeded)
+	}
+	if deleted.Destinations != 1 {
+		testInstance.Fatalf("Destinations = %d, want 1", deleted.Destinations)
+	}
+	for _, table := range reminderTables {
+		if got := count(ctx, testInstance, pool, `SELECT count(*) FROM `+table+` WHERE app_id = 'urls4irl'`); got != 0 {
+			testInstance.Errorf("%s: urls4irl rows = %d, want 0", table, got)
+		}
+		if got := count(ctx, testInstance, pool, `SELECT count(*) FROM `+table+` WHERE app_id = 'chores4irl'`); got != 1 {
+			testInstance.Errorf("%s: chores4irl rows = %d, want 1", table, got)
+		}
+	}
+
+	repeat, repeatErr := store.DeleteOwnedObjects(ctx, "urls4irl")
+	if repeatErr != nil {
+		testInstance.Fatalf("repeat DeleteOwnedObjects: %v", repeatErr)
+	}
+	if repeat != (Deleted{}) {
+		testInstance.Fatalf("repeat = %+v, want zero", repeat)
 	}
 }
