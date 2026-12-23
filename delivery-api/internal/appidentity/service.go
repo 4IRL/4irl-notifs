@@ -88,8 +88,9 @@ type TokenVerifier interface {
 type ExchangeInput struct {
 	AppID string
 	Name  string
-	// DisplayName is the optional readable name stored when the name form creates the app. Blank
-	// counts as not provided; a non-blank value with AppID is ErrDisplayNameRequiresName.
+	// DisplayName is the readable name stored when the name form creates the app. The name form
+	// requires it (blank is ErrDisplayNameRequired); with AppID a non-blank value is
+	// ErrDisplayNameRequiresName and a blank one counts as not provided.
 	DisplayName string
 	Token       string
 }
@@ -186,7 +187,8 @@ func (verifyOnly) RecordJTI(context.Context, string, time.Time) (bool, error) {
 //
 // The name form (input.Name, a registrar's bare app name) additionally returns ErrInvalidName,
 // ErrRegistrarOwnership, ErrRegistrarAppLimit, ErrAppIDOverlap, ErrAppRegistryNotConfigured,
-// ErrAppRegistryUnavailable and ErrBindingAppeared (a retryable race); see exchangeAsRegistrar.
+// ErrAppRegistryUnavailable, ErrDisplayNameRequired, ErrInvalidDisplayName and ErrBindingAppeared
+// (a retryable race); see exchangeAsRegistrar.
 // Input naming both or neither of AppID and Name returns ErrExchangeTarget.
 func (service *Service) Exchange(ctx context.Context, input ExchangeInput) (ExchangeResult, error) {
 	started := time.Now()
@@ -207,6 +209,9 @@ func (service *Service) Exchange(ctx context.Context, input ExchangeInput) (Exch
 		}
 	}
 	displayName := ""
+	if name != "" && strings.TrimSpace(input.DisplayName) == "" {
+		return ExchangeResult{}, ErrDisplayNameRequired
+	}
 	if strings.TrimSpace(input.DisplayName) != "" {
 		if name == "" {
 			return ExchangeResult{}, ErrDisplayNameRequiresName
@@ -482,6 +487,8 @@ func (service *Service) registerAppInDirectory(ctx context.Context, appID, displ
 	defer cancel()
 	registerStarted := time.Now()
 	if displayName == "" {
+		// Kept for the operator approval path (ApproveRequest), which registers with no name;
+		// the registrar exchange always supplies one.
 		displayName = appID
 	}
 	registerErr := service.registrar.CreateApp(registerCtx, appID, displayName)

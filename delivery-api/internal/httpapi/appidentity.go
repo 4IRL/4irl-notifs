@@ -36,6 +36,7 @@ const (
 	errMsgExchangeTarget          = "send exactly one of app_id or name"
 	errMsgInvalidDisplayName      = "invalid display_name"
 	errMsgDisplayNameRequiresName = "display_name requires name"
+	errMsgDisplayNameRequired     = "display_name is required"
 	errMsgRegistrarOwnership      = "app id is not owned by this registrar"
 	errMsgBindingNotFound         = "binding does not exist"
 	errMsgRegistrarAppLimit       = "registrar app limit reached"
@@ -506,6 +507,8 @@ func (server *Server) writeIdentityError(responseWriter http.ResponseWriter, req
 		writeError(responseWriter, http.StatusBadRequest, errMsgInvalidDisplayName)
 	case errors.Is(err, appidentity.ErrDisplayNameRequiresName):
 		writeError(responseWriter, http.StatusBadRequest, errMsgDisplayNameRequiresName)
+	case errors.Is(err, appidentity.ErrDisplayNameRequired):
+		writeError(responseWriter, http.StatusBadRequest, errMsgDisplayNameRequired)
 	case errors.Is(err, appidentity.ErrExchangeTarget):
 		writeError(responseWriter, http.StatusBadRequest, errMsgExchangeTarget)
 	case errors.Is(err, appidentity.ErrBindingMismatch):

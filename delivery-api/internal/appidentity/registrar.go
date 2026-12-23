@@ -48,7 +48,7 @@ const maxDisplayNameRunes = 64
 
 // ValidateDisplayName trims a registrar display name and checks it: 1 to 64 code points and no
 // control (Cc) or format (Cf) runes. It is strict: an empty or whitespace-only input is
-// ErrInvalidDisplayName; Exchange skips it for a blank value. It returns the trimmed name.
+// ErrInvalidDisplayName; Exchange refuses a blank value on the name form first (ErrDisplayNameRequired). It returns the trimmed name.
 func ValidateDisplayName(displayName string) (string, error) {
 	trimmed := strings.TrimSpace(displayName)
 	count := utf8.RuneCountInString(trimmed)

@@ -90,10 +90,15 @@ func (rig *registrarRig) exchangeBody(testInstance *testing.T, fields map[string
 	return apiRequest(testInstance, http.MethodPost, identityExchangePath, fields)
 }
 
-// exchangeName posts a bare-name exchange. On 200 it registers removal of the person-service row.
+// defaultRegistrarDisplayName is the display name every helper name-form exchange sends, because the
+// registrar form requires one.
+const defaultRegistrarDisplayName = "Test App"
+
+// exchangeName posts a name-form exchange with the default display_name. On 200 it registers removal
+// of the person-service row.
 func (rig *registrarRig) exchangeName(testInstance *testing.T, name string) (int, []byte) {
 	testInstance.Helper()
-	status, body := rig.exchangeBody(testInstance, map[string]any{"name": name})
+	status, body := rig.exchangeBody(testInstance, map[string]any{"name": name, "display_name": defaultRegistrarDisplayName})
 	if status == http.StatusOK {
 		testInstance.Cleanup(func() { deletePersonServiceApp(testInstance, rig.prefix+name) })
 	}
@@ -135,6 +140,13 @@ func approveRegistrarRequest(testInstance *testing.T, requestID int64, prefix st
 		decodeBody(testInstance, "approve-registrar", body, &approved)
 	}
 	return approved.Registrar
+}
+
+// pendingRegistrarRequestCount counts every registration request filed for the repository (a registrar
+// request has a NULL app_id, so it is keyed by the repository id).
+func pendingRegistrarRequestCount(testInstance *testing.T, repositoryID string) string {
+	testInstance.Helper()
+	return psql(testInstance, `SELECT count(*) FROM app_registration_requests WHERE github_repository_id = `+repositoryID)
 }
 
 func personServiceHasApp(testInstance *testing.T, appID string) bool {
@@ -431,6 +443,33 @@ func TestRegistrarRefusals(testInstance *testing.T) {
 		requireStatus(testInstance, "invalid name "+badName, status, http.StatusBadRequest, body)
 		requireErrorMessage(testInstance, "invalid name", body, "invalid name")
 	}
+	// A valid name with no usable display_name is refused, and the invalid-name and target errors above win over it.
+	for label, fields := range map[string]map[string]any{
+		"missing":         {"name": "owned"},
+		"whitespace only": {"name": "owned", "display_name": "   "},
+	} {
+		status, body = rig.exchangeBody(testInstance, fields)
+		requireStatus(testInstance, "display_name "+label, status, http.StatusBadRequest, body)
+		requireErrorMessage(testInstance, "display_name "+label, body, "display_name is required")
+	}
+}
+
+func TestRegistrarBlankDisplayNameOnAnUnapprovedRegistrarFilesNoRequest(testInstance *testing.T) {
+	testInstance.Parallel()
+	rig := newRegistrarRig(testInstance)
+
+	status, body := rig.exchangeBody(testInstance, map[string]any{"name": "first"})
+	requireStatus(testInstance, "unapproved registrar without display_name", status, http.StatusBadRequest, body)
+	requireErrorMessage(testInstance, "unapproved registrar without display_name", body, "display_name is required")
+	if count := pendingRegistrarRequestCount(testInstance, rig.repositoryID); count != "0" {
+		testInstance.Errorf("a refused blank display_name left %s pending requests, want 0", count)
+	}
+	// Positive control: the same exchange with a name does file the request, so the 0 above is meaningful.
+	status, body = rig.exchangeName(testInstance, "first")
+	requireStatus(testInstance, "unapproved registrar with display_name", status, http.StatusAccepted, body)
+	if count := pendingRegistrarRequestCount(testInstance, rig.repositoryID); count != "1" {
+		testInstance.Errorf("a named exchange filed %s requests, want 1", count)
+	}
 }
 
 func TestRegistrarExchangeUpdatesTheDisplayNameOnLaterExchange(testInstance *testing.T) {
@@ -444,17 +483,18 @@ func TestRegistrarExchangeUpdatesTheDisplayNameOnLaterExchange(testInstance *tes
 	}
 
 	rig.issue(testInstance, "plain")
-	if got, found := personServiceDisplayName(testInstance, rig.prefix+"plain"); !found || got != rig.prefix+"plain" {
-		testInstance.Errorf("display_name = %q (found %v), want the app id", got, found)
+	if got, found := personServiceDisplayName(testInstance, rig.prefix+"plain"); !found || got != defaultRegistrarDisplayName {
+		testInstance.Errorf("display_name = %q (found %v), want the default %q", got, found, defaultRegistrarDisplayName)
 	}
 
-	// A later exchange renames the existing app (same app_id), and a blank name leaves it alone.
+	// A later exchange renames the existing app (same app_id), and a blank name is refused.
 	rig.issueWithDisplayName(testInstance, "named", "Renamed")
 	if got, found := personServiceDisplayName(testInstance, rig.prefix+"named"); !found || got != "Renamed" {
 		testInstance.Errorf("display_name after re-exchange = %q (found %v), want Renamed", got, found)
 	}
-	// rig.issue asserts the answered app_id is still prefix+name.
-	rig.issue(testInstance, "named")
+	status, body := rig.exchangeBody(testInstance, map[string]any{"name": "named", "display_name": ""})
+	requireStatus(testInstance, "blank re-exchange", status, http.StatusBadRequest, body)
+	requireErrorMessage(testInstance, "blank re-exchange", body, "display_name is required")
 	if got, found := personServiceDisplayName(testInstance, rig.prefix+"named"); !found || got != "Renamed" {
 		testInstance.Errorf("display_name after a blank re-exchange = %q (found %v), want Renamed", got, found)
 	}
@@ -512,15 +552,27 @@ func TestRegistrarExchangeRefusesAJSONEscapedFormatCharacterDisplayName(testInst
 	}
 }
 
-func TestRegistrarExchangeNamesAWhitespaceOnlyDisplayNameByItsAppID(testInstance *testing.T) {
+func TestRegistrarExchangeRefusesAWhitespaceOnlyDisplayName(testInstance *testing.T) {
 	testInstance.Parallel()
 	rig := newRegistrarRig(testInstance)
 	rig.approve(testInstance)
 
-	rig.issueWithDisplayName(testInstance, "blank", "   ")
-	if got, found := personServiceDisplayName(testInstance, rig.prefix+"blank"); !found || got != rig.prefix+"blank" {
-		testInstance.Errorf("display_name = %q (found %v), want the app id", got, found)
+	// One token is used for both calls: the refusal must not burn it, so the retry with a name works.
+	token := rig.token(testInstance)
+	status, body := apiRequest(testInstance, http.MethodPost, identityExchangePath,
+		map[string]any{"name": "blank", "display_name": "   ", "token": token})
+	requireStatus(testInstance, "whitespace-only display_name", status, http.StatusBadRequest, body)
+	requireErrorMessage(testInstance, "whitespace-only display_name", body, "display_name is required")
+	if personServiceHasApp(testInstance, rig.prefix+"blank") {
+		testInstance.Errorf("a refused display_name created a person-service row")
 	}
+	if bound := psql(testInstance, `SELECT count(*) FROM app_bindings WHERE app_id = '`+rig.prefix+`blank'`); bound != "0" {
+		testInstance.Errorf("a refused display_name left %s bindings, want 0", bound)
+	}
+	testInstance.Cleanup(func() { deletePersonServiceApp(testInstance, rig.prefix+"blank") })
+	status, body = apiRequest(testInstance, http.MethodPost, identityExchangePath,
+		map[string]any{"name": "blank", "display_name": "Blank", "token": token})
+	requireStatus(testInstance, "retry with a name on the same token", status, http.StatusOK, body)
 }
 
 func TestRegistrarOverlapRefusalCreatesNoPersonServiceRow(testInstance *testing.T) {

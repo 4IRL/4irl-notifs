@@ -61,6 +61,9 @@ var (
 	// ErrDisplayNameRequiresName means a non-blank display_name came with app_id instead of the
 	// registrar name form.
 	ErrDisplayNameRequiresName = errors.New("display_name requires name")
+	// ErrDisplayNameRequired means the registrar name form came with a missing, empty or
+	// whitespace-only display_name.
+	ErrDisplayNameRequired = errors.New("display_name is required")
 )
 
 // RegistrarAppLimit is the most apps one registrar may create.
