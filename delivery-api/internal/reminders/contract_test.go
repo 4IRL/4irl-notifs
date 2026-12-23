@@ -160,6 +160,8 @@ func RunStoreContract(testInstance *testing.T, newHarness func(*testing.T) Harne
 		{"catalog_orphaning", contractCatalogOrphaning},
 		{"catalog_concurrency", contractCatalogConcurrency},
 		{"catalog_copies", contractCatalogCopies},
+		{"catalog_invalid_app_id_get", contractCatalogInvalidAppGet},
+		{"catalog_put_input_copy", contractCatalogPutInputCopy},
 	}
 	for _, tc := range cases {
 		testInstance.Run(tc.name, func(testInstance *testing.T) {
@@ -1049,6 +1051,30 @@ func contractCatalogConcurrency(testInstance *testing.T, harness Harness) {
 		mustEqualTime(testInstance, second.UpdatedAt, microNow(101*time.Second), "updated_at of the right put")
 	default:
 		testInstance.Fatalf("stored slot_minutes = %d, want one of the two puts", second.Catalog.SlotMinutes)
+	}
+}
+
+func contractCatalogInvalidAppGet(testInstance *testing.T, harness Harness) {
+	putCatalog(testInstance, harness, contractApp, contractCatalog(testInstance, nil), 0)
+	_, err := harness.Store.GetCatalog(contractCtx, "Bad App")
+	mustIs(testInstance, err, ErrCatalogNotFound, "get with an invalid app id")
+}
+
+func contractCatalogPutInputCopy(testInstance *testing.T, harness Harness) {
+	input := contractCatalog(testInstance, func(edit *Catalog) {
+		edit.Types[0].Defaults.Cadence = &Cadence{Every: "every_n_days", Days: 3}
+	})
+	want := catalogJSON(testInstance, input)
+	putCatalog(testInstance, harness, contractApp, input, 0)
+	input.Types[0].Stages[0] = "mutated"
+	input.Types[0].Defaults.Cadence.Days = 99
+	input.Types[0].Defaults.Cadence.Every = "mutated"
+	input.Types[1].Stages[0] = "mutated"
+	input.Types = append(input.Types, CatalogType{ID: "extra"})
+	got, err := harness.Store.GetCatalog(contractCtx, contractApp)
+	mustNoError(testInstance, err, "get")
+	if catalogJSON(testInstance, got.Catalog) != want {
+		testInstance.Fatal("an edit to the caller's input after PutCatalog reached the store")
 	}
 }
 

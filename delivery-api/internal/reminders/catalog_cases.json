@@ -7578,6 +7578,12 @@
   "field": "types[0].templates.title"
  },
  {
+  "name": "raw lone surrogate escape in title",
+  "raw": "{\"version\":1,\"slot_minutes\":15,\"types\":[{\"id\":\"p\",\"kind\":\"ping\",\"stages\":[\"s\"],\"templates\":{\"title\":\"a\\ud800b\",\"body\":\"b\"}}]}",
+  "valid": false,
+  "field": "types[0].templates.title"
+ },
+ {
   "name": "U+200B and U+FEFF are not control characters",
   "catalog": {
    "version": 1,
