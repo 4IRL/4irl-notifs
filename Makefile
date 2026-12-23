@@ -1,6 +1,6 @@
 .PHONY: help lint test backup-lint backup-test backup-test-live host-backup host-backup-status local-up local-down local-logs dev-oidc-keys dev-web dev-web-bg dev-web-stop notif-smoke-test \
 	go-test go-test-race go-integration-test go-lint go-fmt golangci-pin-check \
-	delivery-test delivery-integration-test delivery-integration-test-stack-run delivery-integration-test-db delivery-integration-test-db-list delivery-integration-test-hold delivery-integration-test-hold-run delivery-integration-test-hold-off delivery-integration-test-hold-off-run delivery-lint delivery-vet-integration delivery-fmt workflows-lint \
+	delivery-test delivery-integration-test delivery-integration-test-stack-run delivery-integration-test-stack-list delivery-integration-test-db delivery-integration-test-db-list delivery-integration-test-hold delivery-integration-test-hold-run delivery-integration-test-hold-off delivery-integration-test-hold-off-run delivery-lint delivery-vet-integration delivery-fmt workflows-lint \
 	web-test web-e2e web-build web-lint web-format dev-pages \
 	setup-web-dev setup-web-test setup-web-e2e setup-web-build setup-web-lint setup-web-format setup-web-pages-dev \
 	worker-test worker-build worker-deploy watchdog-test watchdog-build watchdog-deploy watchdog-tail scripts-test scripts-lint scripts-format worktree-ports worktree-new worktree-rm \
@@ -215,9 +215,35 @@ DELIVERY_STACK_TEST_LOG ?= /tmp/delivery-stack-integration.log
 # NOTIFS_DELIVERY_TEST_DSN and, when set, the container env, as for the -hold-run targets.
 # -p 1: these packages share the stack's one database, and the pgstore test writes a transient failure row
 # that /readyz would report. pipefail keeps go test's exit status through the tee.
+# Sharding: DELIVERY_STACK_SHARD=N/M (unset = every test, as before). Shard 1 runs only the ./integration tests
+# named in DELIVERY_STACK_SHARD1_TESTS (go test -run); shard 2 runs everything else (go test -skip), including
+# ./internal/migrate and ./internal/readiness, so a new test lands in shard 2 without any list edit. Names are
+# plain Go test function names (no whitespace or glob characters); balance data is in
+# plans/4irl-notifs/open/ci-shard-stack-integration/research/research-shard-balance.md.
+DELIVERY_STACK_SHARD1_TESTS := TestExchangeCapsPendingRequestsAt20 TestOperatorDeprovisionAppRemovesEverythingTheAppOwns TestHoldReleasedWhenARouteAppears TestBroadcastCapIs10PerHour TestBroadcastReachesOnlyTheAppsSubscribers TestOperatorRotateChangesTheStoredTokenAndReturnsNone TestRotatedPublisherStillDeliversToRecipients TestSimultaneousRotatesLeaveAWorkingToken TestMessagesBlockedAddressReplayAndRejections TestRecipientDeliveryThroughNtfy TestOperatorProvisionListResetDeleteUser TestHoldRouteToAnotherAppsDestinationIsHeld TestSharedDestinationCanBeLinkedButNeverManagedBySharedApp TestAnotherOwnersRouteIsNotFoundAndNeverChanged TestAppRoutePatternDestinationAndOwnerRules TestAppMintRateLimit TestAppResetAppCap TestRegistrarRefusals TestExchangeTokenFailuresAre401AndRecordNothing TestOperatorMintsAreNeverRateLimited TestAppPublisherMintRefusals
+
+# Prints the go test flag pair for DELIVERY_STACK_SHARD on two lines (the flag, then the bare regex; no quote
+# characters, so the runner can word-split the output into exactly two argv elements). Prints nothing when unset.
+delivery-integration-test-stack-list: ## go test flag (-run/-skip) and regex (two lines) the stack run uses for DELIVERY_STACK_SHARD; runs no tests
+	@refuse() { echo "delivery-integration-test-stack-list: invalid DELIVERY_STACK_SHARD '$$DELIVERY_STACK_SHARD' (want 1/2 or 2/2, or leave it fully unset)" >&2; exit 1; }; \
+	if [ "$${DELIVERY_STACK_SHARD+set}" != set ]; then exit 0; fi; \
+	SPEC="$$DELIVERY_STACK_SHARD"; \
+	case "$$SPEC" in 1/2|2/2) ;; *) refuse;; esac; \
+	LIST="$(DELIVERY_STACK_SHARD1_TESTS)"; \
+	case "$$LIST" in *[\*\?\[]*) echo "delivery-integration-test-stack-list: DELIVERY_STACK_SHARD1_TESTS contains a glob character (*, ? or [)" >&2; exit 1;; esac; \
+	REGEX=""; \
+	for NAME in $$LIST; do \
+		case "$$NAME" in Test[A-Za-z0-9_]*) ;; *) echo "delivery-integration-test-stack-list: '$$NAME' in DELIVERY_STACK_SHARD1_TESTS is not a Go test function name" >&2; exit 1;; esac; \
+		case "$$NAME" in *[!A-Za-z0-9_]*) echo "delivery-integration-test-stack-list: '$$NAME' in DELIVERY_STACK_SHARD1_TESTS is not a Go test function name" >&2; exit 1;; esac; \
+		REGEX="$${REGEX:+$$REGEX|}$$NAME"; \
+	done; \
+	[ -n "$$REGEX" ] || { echo "delivery-integration-test-stack-list: DELIVERY_STACK_SHARD1_TESTS is empty" >&2; exit 1; }; \
+	if [ "$$SPEC" = 1/2 ]; then FLAG=-run; else FLAG=-skip; fi; \
+	printf '%s\n^(%s)$$\n' "$$FLAG" "$$REGEX"
+
 delivery-integration-test-stack-run: SHELL := /bin/bash
-delivery-integration-test-stack-run: ## Live-stack delivery-api integration packages only; runner only, env passed by the caller as in the -hold-run targets
-	set -o pipefail; cd delivery-api && go test -v -count=1 -p 1 -parallel $(DELIVERY_STACK_TEST_PARALLEL) -tags integration $(DELIVERY_STACK_INTEGRATION_PKGS) 2>&1 | tee "$(DELIVERY_STACK_TEST_LOG)"
+delivery-integration-test-stack-run: ## Live-stack delivery-api integration packages only; runner only, env passed by the caller as in the -hold-run targets; DELIVERY_STACK_SHARD=N/M selects one shard
+	set -o pipefail; SHARD_FLAGS="$$($(MAKE) -s --no-print-directory -f $(firstword $(MAKEFILE_LIST)) delivery-integration-test-stack-list)" || exit 1; cd delivery-api && go test -v -count=1 -p 1 -parallel $(DELIVERY_STACK_TEST_PARALLEL) -tags integration $$SHARD_FLAGS $(DELIVERY_STACK_INTEGRATION_PKGS) 2>&1 | tee "$(DELIVERY_STACK_TEST_LOG)"
 
 # Every other integration package runs in its own pgtest_<hex> schema, so a bare Postgres is enough. The set
 # is `go list` minus the stack packages, so a new package lands here by default (and fails loudly if it needs
