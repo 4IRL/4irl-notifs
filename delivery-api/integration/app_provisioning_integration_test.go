@@ -21,8 +21,11 @@ import (
 )
 
 // personServiceScript runs inside the person-service container (which has no host port and no
-// guaranteed wget/curl). The method and path arrive as argv, never interpolated into the script.
-const personServiceScript = `fetch('http://127.0.0.1:8787'+process.argv[2],{method:process.argv[1]})` +
+// guaranteed wget/curl). The method, path and optional JSON body arrive as argv, never interpolated
+// into the script; a body is sent with a JSON content type only when present.
+const personServiceScript = `const b=process.argv[3];` +
+	`fetch('http://127.0.0.1:8787'+process.argv[2],{method:process.argv[1],` +
+	`...(b?{body:b,headers:{'content-type':'application/json'}}:{})})` +
 	`.then(async r=>{console.log(r.status);console.log(await r.text())})` +
 	`.catch(e=>{console.error(String(e));process.exit(1)})`
 
@@ -31,8 +34,8 @@ const personServiceScript = `fetch('http://127.0.0.1:8787'+process.argv[2],{meth
 const personServiceRestartedBody = "restarted mid-request"
 
 // personServiceRequest sends one request to person-service from inside its container and returns the
-// status and body.
-func personServiceRequest(testInstance *testing.T, method, path string) (int, string) {
+// status and body. An optional body is a JSON document sent as the request body.
+func personServiceRequest(testInstance *testing.T, method, path string, requestBody ...string) (int, string) {
 	testInstance.Helper()
 	containerID, resolveErr := resolveServiceContainer(execRunner, "NOTIFS_PERSON_SERVICE_CONTAINER", "person-service")
 	if resolveErr != nil {
@@ -40,9 +43,11 @@ func personServiceRequest(testInstance *testing.T, method, path string) (int, st
 	}
 	commandCtx, cancelCommand := context.WithTimeout(context.Background(), dockerCommandLimit)
 	defer cancelCommand()
-	output, runErr := exec.CommandContext(
-		commandCtx, "docker", "exec", containerID, "node", "-e", personServiceScript, method, path,
-	).Output()
+	command := []string{"exec", containerID, "node", "-e", personServiceScript, method, path}
+	if len(requestBody) > 0 {
+		command = append(command, requestBody[0])
+	}
+	output, runErr := exec.CommandContext(commandCtx, "docker", command...).Output()
 	if runErr != nil {
 		var exitErr *exec.ExitError
 		stderr := ""
