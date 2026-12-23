@@ -165,6 +165,9 @@ type ServerConfig struct {
 	// AppTeardown backs POST /v1/admin/apps/{app_id}/deprovision (the cascade). When nil, that
 	// route answers 503 (fail closed). The same typed-nil caveat applies.
 	AppTeardown AppTeardown
+	// AppRename backs POST /v1/admin/apps/{app_id}/rename. When nil, that route answers 503
+	// (fail closed). The same typed-nil caveat applies.
+	AppRename AppRename
 	// Messages backs the /v1/messages and /v1/admin/deliveries endpoints. When
 	// nil, every one of those routes answers 503 (fail closed). The same typed-nil
 	// caveat as Registry applies.
@@ -232,6 +235,8 @@ type Server struct {
 	bindingChecker BindingChecker
 	// appTeardown backs the deprovision-app cascade.
 	appTeardown AppTeardown
+	// appRename backs the operator app rename.
+	appRename   AppRename
 	messages    Messages
 	publishers  Publishers
 	heartbeats  Heartbeats
@@ -317,6 +322,7 @@ func NewServer(config ServerConfig) *Server {
 		adminProvisioning:    config.AdminProvisioning,
 		bindingChecker:       config.BindingChecker,
 		appTeardown:          config.AppTeardown,
+		appRename:            config.AppRename,
 		messages:             config.Messages,
 		publishers:           config.Publishers,
 		heartbeats:           config.Heartbeats,
@@ -427,6 +433,7 @@ func (server *Server) routes() {
 	server.mux.HandleFunc("DELETE /v1/admin/users/{user_id}", server.requireAdminProvisioning(server.handleAdminDeleteUser))
 	server.mux.HandleFunc("POST /v1/admin/test-notify", server.requireAdminProvisioning(server.handleAdminTestNotify))
 	server.mux.HandleFunc("POST /v1/admin/apps/{app_id}/deprovision", server.requireAppTeardown(server.handleAdminDeprovisionApp))
+	server.mux.HandleFunc("POST /v1/admin/apps/{app_id}/rename", server.requireAppRename(server.handleAdminRenameApp))
 	server.mux.HandleFunc("POST /v1/admin/apps/{app_id}/ntfy-publisher", server.requirePublishers(server.handleMintPublisher))
 	server.mux.HandleFunc("GET /v1/admin/apps/{app_id}/ntfy-publisher", server.requirePublishers(server.handleGetPublisher))
 	server.mux.HandleFunc("DELETE /v1/admin/apps/{app_id}/ntfy-publisher", server.requirePublishers(server.handleDeletePublisher))

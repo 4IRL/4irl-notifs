@@ -22,11 +22,13 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/appidentity"
+	"github.com/4IRL/4irl-notifs/delivery-api/internal/apprename"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/broadcastlimit"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/dispatch"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/heartbeat"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/httpapi"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/message"
+	"github.com/4IRL/4irl-notifs/delivery-api/internal/personsvc"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/resetlimit"
 )
 
@@ -842,6 +844,46 @@ func TestBuildAppTeardown(testInstance *testing.T) {
 	}
 	if got := buildAppTeardown(client, nil, nil, nil, logger); got == nil {
 		testInstance.Error("client gave nil, want a teardown service")
+	}
+}
+
+type stubRenameStore struct{}
+
+func (stubRenameStore) Rename(context.Context, string, string, bool) (apprename.StoreResult, error) {
+	return apprename.StoreResult{}, nil
+}
+
+func (stubRenameStore) CountOldRows(context.Context, string) (apprename.Moved, error) {
+	return apprename.Moved{}, nil
+}
+
+func TestBuildPersonsvcClientRejectsLeakyURL(testInstance *testing.T) {
+	var logBuffer bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logBuffer, nil))
+	resolver := func(string) (string, error) { return "", nil }
+	for _, rawURL := range []string{"https://user:pw@person.example", "https://person.example?token=abc", "https://person.example#frag"} {
+		if got := buildPersonsvcClient(rawURL, resolver, logger); got != nil {
+			testInstance.Errorf("%q gave a client, want nil", rawURL)
+		}
+	}
+	if strings.Contains(logBuffer.String(), "pw@") || strings.Contains(logBuffer.String(), "token=abc") {
+		testInstance.Errorf("log echoes the URL: %s", logBuffer.String())
+	}
+}
+
+func TestBuildAppRename(testInstance *testing.T) {
+	logger := slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil))
+
+	if got := buildAppRename(nil, stubRenameStore{}, logger); got != nil {
+		testInstance.Errorf("nil client gave %#v, want an untyped nil interface", got)
+	}
+
+	client := personsvc.NewClient(personsvc.Config{BaseURL: "http://person-service:8787"})
+	if got := buildAppRename(client, nil, logger); got != nil {
+		testInstance.Errorf("nil store gave %#v, want an untyped nil interface", got)
+	}
+	if got := buildAppRename(client, stubRenameStore{}, logger); got == nil {
+		testInstance.Error("configured client gave nil, want a rename service")
 	}
 }
 
