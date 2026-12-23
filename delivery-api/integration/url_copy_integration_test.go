@@ -87,7 +87,7 @@ func TestCopyURLFillsAWaitingWebhookFromTheSameAppsRow(testInstance *testing.T) 
 	createAppOwnedBlockedWebhook(rig, rig.appA, sourceName)
 	createAppOwnedBlockedWebhook(rig, rig.appB, otherAppName)
 	status, body := rig.as(rig.appA, http.MethodPost, "", map[string]any{
-		"name": discordName, "type": registry.TypeDiscord,
+		"name": discordName, "type": registry.TypeDiscord, "kind": registry.KindBusiness,
 		"secrets": map[string]string{"webhook_url": "https://discord.com/api/webhooks/1/" + plaintextPathSecret},
 	})
 	if status == http.StatusCreated {

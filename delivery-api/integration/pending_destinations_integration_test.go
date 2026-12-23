@@ -21,13 +21,14 @@ const (
 	invalidKindMessage  = "invalid kind"
 	operatorFillURL     = "https://8.8.8.8/operator/" + plaintextPathSecret
 	storedColumnSplit   = "|"
-	storedRowColumns    = "coalesce(filled_by,'-'), coalesce(disabled_by,'-'), coalesce(disabled_reason,'-'), last_changed_by, kind, (sealed_secrets is null)"
+	storedRowColumns    = "coalesce(filled_by,'-'), coalesce(disabled_by,'-'), coalesce(disabled_reason,'-'), last_changed_by, kind, (sealed_secrets is null), last_changed_at::text, coalesce(md5(sealed_secrets),'-')"
 	storedRowColumnsFmt = "select " + storedRowColumns + " from destinations where name = '%s'"
 )
 
 // storedPendingRow is the stored bookkeeping columns of one destination row, read straight from Postgres.
 type storedPendingRow struct {
 	filledBy, disabledBy, disabledReason, lastChangedBy, kind string
+	lastChangedAt, sealedMD5                                  string
 	pending                                                   bool
 }
 
@@ -36,12 +37,12 @@ func readStoredRow(testInstance *testing.T, name string) storedPendingRow {
 	// name matches the slug rule, so interpolating it into SQL is safe.
 	raw := psql(testInstance, fmt.Sprintf(storedRowColumnsFmt, name))
 	columns := strings.Split(strings.TrimSpace(raw), storedColumnSplit)
-	if len(columns) != 6 {
-		testInstance.Fatalf("stored row of %s = %q, want 6 columns", name, raw)
+	if len(columns) != 8 {
+		testInstance.Fatalf("stored row of %s = %q, want 8 columns", name, raw)
 	}
 	return storedPendingRow{
 		filledBy: columns[0], disabledBy: columns[1], disabledReason: columns[2], lastChangedBy: columns[3],
-		kind: columns[4], pending: columns[5] == "t",
+		kind: columns[4], pending: columns[5] == "t", lastChangedAt: columns[6], sealedMD5: columns[7],
 	}
 }
 

@@ -141,8 +141,8 @@ var (
 	ErrKindImmutable = errors.New("destination kind cannot be changed by an app key")
 	// ErrOperatorDisabled means an app key tried to patch or rotate a destination the operator disabled.
 	ErrOperatorDisabled = errors.New("destination was disabled by the operator")
-	// ErrHealthSecretOperatorOnly means an app key tried to write the URL of a health destination it did
-	// not fill itself.
+	// ErrHealthSecretOperatorOnly means an app key tried to write the secrets of a health destination
+	// (create with a URL, set, replace or rotate); only the operator may.
 	ErrHealthSecretOperatorOnly = errors.New("health destination URL can only be set by the operator")
 	// ErrHealthDeleteOperatorOnly means an app key tried to delete a filled health destination.
 	ErrHealthDeleteOperatorOnly = errors.New("filled health destination can only be deleted by the operator")

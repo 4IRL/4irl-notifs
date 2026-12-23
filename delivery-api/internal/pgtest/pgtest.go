@@ -26,6 +26,12 @@ const (
 	schemaPrefix   = "pgtest_"
 	schemaRandSize = 8 // bytes, rendered as 16 hex characters
 	cleanupBudget  = 10 * time.Second
+	// adminPoolMaxConns bounds the schema create/drop pool: it runs one statement at a time.
+	adminPoolMaxConns = 2
+	// isolatedPoolMaxConns caps the per-test pool. The local Postgres allows 20 connections (3 reserved) and
+	// delivery-api's own pool holds 8, so a pool that grows to one connection per CPU plus tests that fan out
+	// 8 goroutines left no headroom ("too many clients already"); extra goroutines queue on the pool instead.
+	isolatedPoolMaxConns = 6
 )
 
 // DSN returns the local-only delivery-postgres DSN. make
@@ -63,6 +69,10 @@ func newIsolatedPool(ctx context.Context, testInstance *testing.T, lastVersion i
 	if parseErr != nil {
 		testInstance.Fatalf("parse test dsn: %v", parseErr)
 	}
+	// The admin pool only creates and drops the schema; the pgx default (one connection per CPU) would let
+	// each test hold many idle connections against the local Postgres' small max_connections.
+	isolatedMaxConns := min(adminConfig.MaxConns, isolatedPoolMaxConns)
+	adminConfig.MaxConns = adminPoolMaxConns
 	adminPool, adminErr := pgxpool.NewWithConfig(ctx, adminConfig)
 	if adminErr != nil {
 		testInstance.Fatalf("open admin pool: %v", adminErr)
@@ -84,6 +94,7 @@ func newIsolatedPool(ctx context.Context, testInstance *testing.T, lastVersion i
 	}
 
 	isolatedConfig := adminConfig.Copy()
+	isolatedConfig.MaxConns = isolatedMaxConns
 	isolatedConfig.ConnConfig.RuntimeParams["search_path"] = schemaName
 	isolatedPool, isolatedErr := pgxpool.NewWithConfig(ctx, isolatedConfig)
 	if isolatedErr != nil {

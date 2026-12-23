@@ -62,6 +62,11 @@ func (service *Service) CreateAppDestination(
 	if prepareErr != nil {
 		return DestinationView{}, prepareErr
 	}
+	// Only business rows take app-written secrets; any other kind (health, omitted, unknown) is operator-only
+	// (fail closed), so this refuses before any check.
+	if prepared.kind != KindBusiness && len(input.Secrets) > 0 {
+		return DestinationView{}, ErrHealthSecretOperatorOnly
+	}
 	if err := validateAppTopic(appID, input.Type, prepared.config); err != nil {
 		return DestinationView{}, err
 	}
@@ -177,6 +182,7 @@ func (service *Service) UpdateAppDestination(
 // DeleteAppDestination removes the named destination when app appID owns it, in one statement that carries
 // the owner. It returns ErrDestinationNotFound when the destination is absent or owned by anyone else, and
 // ErrDestinationInUse when a route or heartbeat check still references it or a delivery is parked on it.
+// It returns ErrHealthDeleteOperatorOnly for a filled row that is not a business row (health, empty or unknown kind).
 func (service *Service) DeleteAppDestination(ctx context.Context, appID, name string) error {
 	if err := validateOwnerAppID(appID); err != nil {
 		return err
@@ -185,7 +191,8 @@ func (service *Service) DeleteAppDestination(ctx context.Context, appID, name st
 		if !ownedByApp(locked, appID) {
 			return ErrDestinationNotFound
 		}
-		if locked.Kind == KindHealth && !locked.Pending() {
+		// Fail closed: only a business row, or a pending row of any kind, is deletable with the app key.
+		if locked.Kind != KindBusiness && !locked.Pending() {
 			return ErrHealthDeleteOperatorOnly
 		}
 		return nil
@@ -246,7 +253,7 @@ func (service *Service) RotateAppWebhookSecret(
 
 // checkAppPatchAllowed is the app-key refusal matrix for a patch, in order (first match wins): a kind that
 // differs from the stored one, a row the operator disabled (blocks every patch, including re-enable), and a
-// secrets write to a health row that is pending or not filled by the app. The patch kind must already be a
+// secrets write to any health row (only the operator writes health secrets). The patch kind must already be a
 // known kind. It runs on the pre-lock read and again on the locked row.
 func checkAppPatchAllowed(current StoredDestination, patch DestinationPatch) error {
 	if patch.Kind != nil && *patch.Kind != current.Kind {
@@ -255,8 +262,7 @@ func checkAppPatchAllowed(current StoredDestination, patch DestinationPatch) err
 	if disabledByOperator(current) {
 		return ErrOperatorDisabled
 	}
-	// transitional: removed by master Step 12 (an app-filled health row keeps accepting app secrets)
-	if len(patch.Secrets) > 0 && current.Kind == KindHealth && (current.Pending() || !filledByApp(current)) {
+	if len(patch.Secrets) > 0 && current.Kind != KindBusiness {
 		return ErrHealthSecretOperatorOnly
 	}
 	return nil

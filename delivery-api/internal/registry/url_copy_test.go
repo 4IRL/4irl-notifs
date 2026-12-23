@@ -20,6 +20,10 @@ func (fixture serviceFixture) createAppRow(
 ) {
 	testInstance.Helper()
 	input := DestinationInput{Name: name, Type: destinationType, Secrets: secrets}
+	if secrets != nil {
+		// The app key cannot create a health row with a URL, so a filled row is business unless a test marks it.
+		input.Kind = KindBusiness
+	}
 	if !enabled {
 		off := false
 		input.Enabled = &off
@@ -27,6 +31,13 @@ func (fixture serviceFixture) createAppRow(
 	if _, err := fixture.service.CreateAppDestination(context.Background(), appID, input); err != nil {
 		testInstance.Fatalf("create app row %q: %v", name, err)
 	}
+}
+
+// markStoredHealth stores an already created row as a health row, the way an operator-filled health row reads.
+func (fixture serviceFixture) markStoredHealth(name string) {
+	row := fixture.store.destinations[name]
+	row.Kind = KindHealth
+	fixture.store.destinations[name] = row
 }
 
 func (fixture serviceFixture) createAppDiscord(testInstance *testing.T, appID, name string, enabled bool) {
@@ -86,6 +97,7 @@ func TestURLSuggestionsListsOnlyTheSameAppsFilledSameTypeRows(testInstance *test
 	fixture.createWaiting(testInstance, appA, "app_a_target", TypeDiscord)
 	fixture.createAppDiscord(testInstance, appA, "app_a_zeta", true)
 	fixture.createAppDiscord(testInstance, appA, "app_a_alpha", false)
+	fixture.markStoredHealth("app_a_alpha")
 	fixture.createWaiting(testInstance, appA, "app_a_other_pending", TypeDiscord)
 	fixture.createAppDiscord(testInstance, appB, "app_b_discord", true)
 	fixture.createAppRow(testInstance, appA, "app_a_hook", TypeWebhook, webhookInput("x").Secrets, true)
@@ -121,6 +133,7 @@ func TestURLSuggestionsListsBusinessAndHealthSources(testInstance *testing.T) {
 	fixture, _ := newPendingFixture(testInstance)
 	fixture.createWaiting(testInstance, appA, "app_a_target", TypeDiscord)
 	fixture.createAppDiscord(testInstance, appA, "app_a_health", true)
+	fixture.markStoredHealth("app_a_health")
 	_, err := fixture.service.CreateAppDestination(context.Background(), appA, DestinationInput{
 		Name: "app_a_business", Type: TypeDiscord, Kind: KindBusiness, Secrets: map[string]string{"webhook_url": testDiscordURL},
 	})

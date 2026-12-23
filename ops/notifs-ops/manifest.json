@@ -4,6 +4,7 @@
     {
       "name": "notifs_ops_discord",
       "type": "discord",
+      "kind": "business",
       "secrets": { "webhook_url": { "env": "NOTIFS_OPS_DISCORD_WEBHOOK" } }
     }
   ],
