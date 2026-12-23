@@ -32,7 +32,10 @@ function listen(handler) {
 
 const servers = [];
 after(() => {
-  for (const server of servers) server.close();
+  for (const server of servers) {
+    server.close();
+    server.closeAllConnections();
+  }
 });
 
 describe('wait-ready.mjs', () => {
@@ -65,6 +68,25 @@ describe('wait-ready.mjs', () => {
     assert.ok(output.includes(url), output);
     assert.ok(output.includes('503'), output);
     assert.ok(output.includes('timeout after 1s'), output);
+  });
+
+  it('keeps the last 503 when a later attempt is aborted by the deadline', async () => {
+    // First request answers 503; every later one is never answered, so the attempt in flight at the deadline
+    // aborts. The report must still name the 503 the server gave.
+    let hits = 0;
+    const server = await listen((_req, res) => {
+      hits += 1;
+      if (hits === 1) {
+        res.statusCode = 503;
+        res.end('not ready body');
+      }
+    });
+    servers.push(server);
+    const url = `http://127.0.0.1:${server.address().port}/readyz`;
+    const { code, output } = await run(['--url', url, '--timeout-s', '1', '--interval-ms', '100']);
+    assert.equal(code, 1, output);
+    assert.ok(output.includes('last: HTTP 503 not ready body'), output);
+    assert.ok(output.includes('later attempt: error:'), output);
   });
 
   it('exits 1 with the error text when nothing is listening', async () => {

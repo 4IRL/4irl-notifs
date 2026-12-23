@@ -37,11 +37,16 @@ const { url, timeoutS, intervalMs } = args;
 const startedAt = Date.now();
 const elapsedS = () => ((Date.now() - startedAt) / 1000).toFixed(1);
 let attempts = 0;
-let last = 'no response yet';
+// The last real HTTP answer and the last transport error are kept apart, so an attempt cut short by the deadline
+// abort never hides the status the server actually gave.
+let lastHttp = null;
+let lastError = null;
+// After the first attempt, skip one whose remaining budget is too short for a reply to arrive.
+const MIN_ATTEMPT_MS = 100;
 
 const remainingMs = () => timeoutS * 1000 - (Date.now() - startedAt);
 
-while (remainingMs() > 0) {
+while (remainingMs() > 0 && (attempts === 0 || remainingMs() >= MIN_ATTEMPT_MS)) {
   attempts += 1;
   try {
     const signal = AbortSignal.timeout(Math.min(REQUEST_TIMEOUT_MS, remainingMs()));
@@ -51,16 +56,19 @@ while (remainingMs() > 0) {
       process.exit(0);
     }
     const body = (await response.text()).slice(0, BODY_EXCERPT_CHARS);
-    last = `HTTP ${response.status} ${body}`;
+    lastHttp = `HTTP ${response.status} ${body}`;
+    lastError = null;
   } catch (error) {
     const cause = error.cause?.code ?? error.cause?.message ?? '';
-    last = `error: ${error.message}${cause ? ` (${cause})` : ''}`;
+    lastError = `error: ${error.message}${cause ? ` (${cause})` : ''}`;
   }
   if (remainingMs() > 0) {
     await new Promise((resolve) => setTimeout(resolve, Math.min(intervalMs, remainingMs())));
   }
 }
 
+let last = lastHttp ?? lastError ?? 'no response yet';
+if (lastHttp && lastError) last += ` (later attempt: ${lastError})`;
 console.error(
   `timeout after ${timeoutS}s waiting for ${url} (${attempts} attempts, ${elapsedS()}s elapsed); last: ${last}`,
 );
