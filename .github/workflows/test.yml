@@ -88,9 +88,6 @@ jobs:
       - name: Run scripts tests
         run: node --test "scripts/*.test.mjs"
 
-      - name: Run backup bash tests
-        run: make backup-test
-
   E2E:
     name: End-to-end
     runs-on: ubuntu-latest
@@ -148,3 +145,17 @@ jobs:
       - name: Run Playwright e2e tests
         working-directory: setup-web
         run: npx playwright test
+
+  # Split out of Test (it was that job's tail and Test is the slowest job) so it runs in
+  # parallel. Needs only checkout, bash, flock and python3. Keep a literal name: with no matrix
+  # so the reported context stays "Test / Backup tests".
+  BackupTests:
+    name: Backup tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Run backup bash tests
+        run: make backup-test

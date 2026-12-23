@@ -1,5 +1,5 @@
 // Structural contract test for the CI wiring of the ops/backup suites: lint.yml installs the pinned shellcheck and
-// then runs `make backup-lint`, test.yml runs `make backup-test`, and test-integration.yml installs the pinned
+// then runs `make backup-lint`, the `BackupTests` job in test.yml runs `make backup-test`, and test-integration.yml installs the pinned
 // restic before `make backup-test-live` with REQUIRE_DOCKER=1 (so CI fails instead of skipping). No YAML parser: the
 // comment-stripped text is split into steps at the indent-6 `- ` markers. Every assertion has a positive control: a
 // minimal mutation of a fixture STRING (never the real file) must make the same assertion throw.
@@ -55,8 +55,45 @@ function assertLintWiring(text) {
   );
 }
 
-function assertUnitTestWiring(text) {
-  indexOfRun(stepsOf(text), 'make backup-test');
+/** One job's slice of the comment-stripped workflow: its `  Name:` line up to the next indent-2 key. */
+function jobText(text, jobName) {
+  const lines = stripComments(text).split('\n');
+  const start = lines.findIndex((line) => line === `  ${jobName}:`);
+  assert.ok(start !== -1, `job ${jobName} exists`);
+  const rest = lines.slice(start + 1);
+  const end = rest.findIndex((line) => /^ {2}\S/.test(line));
+  return [lines[start], ...(end === -1 ? rest : rest.slice(0, end))].join('\n');
+}
+
+/** Steps of one job in file order. */
+function jobStepsOf(text, jobName) {
+  return stepsOf(jobText(text, jobName));
+}
+
+/** The comment-stripped workflow with only `jobName`'s slice rewritten by `transform`. */
+function mutateJobSlice(workflow, jobName, transform) {
+  const stripped = stripComments(workflow);
+  const slice = jobText(stripped, jobName);
+  const mutated = transform(slice);
+  assert.notEqual(mutated, slice, `mutation changed the ${jobName} slice`);
+  return stripped.replace(slice, () => mutated);
+}
+
+const CHECKOUT_SHA = /^ {8}uses: actions\/checkout@[0-9a-f]{40}(?: |$)/m;
+
+function assertBackupTestsJob(text) {
+  const job = jobText(text, 'BackupTests');
+  const steps = jobStepsOf(text, 'BackupTests');
+  indexOfRun(steps, 'make backup-test');
+  assert.ok(
+    steps.some((step) => CHECKOUT_SHA.test(step)),
+    'BackupTests checks out with a 40-hex pinned SHA',
+  );
+  assert.ok(!/^ {4}needs:/m.test(job), 'BackupTests has no needs: (it runs in parallel)');
+  assert.ok(
+    !jobText(text, 'Test').includes('make backup-test'),
+    'the Test job no longer runs make backup-test',
+  );
 }
 
 function assertIntegrationWiring(text) {
@@ -98,12 +135,31 @@ describe('CI wiring of the ops/backup suites', () => {
     assertFails(assertLintWiring, swapped);
   });
 
-  it('test.yml runs make backup-test', () => {
-    assertUnitTestWiring(TEST);
+  it('the BackupTests job in test.yml runs make backup-test and Test no longer does', () => {
+    assertBackupTestsJob(TEST);
   });
 
-  it('control: unit-test wiring fails on a violating fixture', () => {
-    assertFails(assertUnitTestWiring, mutate(TEST, 'make backup-test', 'make backup-tests'));
+  it('control: BackupTests job wiring fails on violating fixtures', () => {
+    assertFails(assertBackupTestsJob, mutate(TEST, 'make backup-test', 'make backup-tests'));
+    assertFails(
+      assertBackupTestsJob,
+      mutateJobSlice(TEST, 'BackupTests', (slice) =>
+        slice.replace(/actions\/checkout@[0-9a-f]{40}/, 'actions/checkout@v6'),
+      ),
+    );
+    assertFails(
+      assertBackupTestsJob,
+      mutateJobSlice(TEST, 'BackupTests', (slice) =>
+        slice.replace('    runs-on:', '    needs: Test\n    runs-on:'),
+      ),
+    );
+    assertFails(
+      assertBackupTestsJob,
+      mutateJobSlice(TEST, 'Test', (slice) => `${slice}\n      - run: make backup-test`),
+    );
+    const start = TEST.indexOf('  BackupTests:');
+    assert.ok(start !== -1, 'BackupTests present in the fixture');
+    assertFails(assertBackupTestsJob, TEST.slice(0, start));
   });
 
   it('test-integration.yml installs the pinned restic before make backup-test-live with REQUIRE_DOCKER=1', () => {
