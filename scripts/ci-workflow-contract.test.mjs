@@ -23,7 +23,7 @@ const CALLERS = {
   'build-image-test': 'Test Build Docker Container',
 };
 
-// Contexts the `main` ruleset (id 18880704) requires today. The database shard legs below are reported but not required.
+// Contexts the `main` ruleset (id 18880704) requires today.
 const REQUIRED_CONTEXTS = [
   'Code Quality / Format',
   'Code Quality / Lint',
@@ -33,20 +33,20 @@ const REQUIRED_CONTEXTS = [
   'Test / Backup tests',
   'Integration Test / Integration',
   'Integration Test / Integration (database packages)',
+  // The two database shard legs report their own checks; `Integration (database packages)` above is reported by the
+  // gate job (IntegrationDBGate), not by a leg.
+  'Integration Test / Integration (database packages shard 1)',
+  'Integration Test / Integration (database packages shard 2)',
+  'Integration Test / Backup live round trip',
+  // Reported by the IntegrationHold job.
+  'Integration Test / Integration (hold unrouted)',
   'Test Build Docker Container / Build image',
   'Test Build Docker Container / Build delivery-api image',
 ];
 
-// Contexts reported by CI that the ruleset does not require.
-// The two database shard legs are reported checks of their own; the required `Integration (database packages)` is
-// reported by the gate job (IntegrationDBGate), not by a leg.
-const REPORTED_NOT_REQUIRED = [
-  'Integration Test / Backup live round trip',
-  'Integration Test / Integration (database packages shard 1)',
-  'Integration Test / Integration (database packages shard 2)',
-  // Reported by the IntegrationHold job; becomes required only after the manual ruleset edit (plan Step 6/9).
-  'Integration Test / Integration (hold unrouted)',
-];
+// Contexts reported by CI that the ruleset does not require (none today; a new job is listed here until the manual
+// ruleset edit adds it to REQUIRED_CONTEXTS).
+const REPORTED_NOT_REQUIRED = [];
 
 function stripComments(text) {
   return text
