@@ -21,6 +21,7 @@ type MemStore struct {
 	fires           map[int64]*Fire
 	firesByPeriod   map[string]int64
 	cursors         map[CursorKey]DigestCursor
+	catalogs        map[string]StoredCatalog
 	nextFireID      int64
 }
 
@@ -41,6 +42,7 @@ func NewMemStore() *MemStore {
 		fires:           map[int64]*Fire{},
 		firesByPeriod:   map[string]int64{},
 		cursors:         map[CursorKey]DigestCursor{},
+		catalogs:        map[string]StoredCatalog{},
 		nextFireID:      1,
 	}
 }
@@ -422,4 +424,42 @@ func (store *MemStore) GetDigestCursor(_ context.Context, key CursorKey) (Digest
 		return DigestCursor{}, ErrCursorNotFound
 	}
 	return cursor, nil
+}
+
+// GetCatalog implements Store.
+func (store *MemStore) GetCatalog(_ context.Context, appID string) (StoredCatalog, error) {
+	store.mutex.Lock()
+	defer store.mutex.Unlock()
+	stored, found := store.catalogs[appID]
+	if !found {
+		return StoredCatalog{}, ErrCatalogNotFound
+	}
+	stored.Catalog = copyCatalog(stored.Catalog)
+	return stored, nil
+}
+
+// PutCatalog implements Store.
+func (store *MemStore) PutCatalog(_ context.Context, appID string, catalog Catalog, now time.Time) (StoredCatalog, error) {
+	if err := validateCatalogPut(appID, catalog); err != nil {
+		return StoredCatalog{}, err
+	}
+	now = normalizeTime(now)
+	store.mutex.Lock()
+	defer store.mutex.Unlock()
+	stored, found := store.catalogs[appID]
+	if !found {
+		stored = StoredCatalog{Catalog: copyCatalog(catalog), CreatedAt: now, UpdatedAt: now}
+	} else {
+		same, err := catalogsEqual(stored.Catalog, catalog)
+		if err != nil {
+			return StoredCatalog{}, err
+		}
+		if !same {
+			stored.Catalog = copyCatalog(catalog)
+			stored.UpdatedAt = now
+		}
+	}
+	store.catalogs[appID] = stored
+	stored.Catalog = copyCatalog(stored.Catalog)
+	return stored, nil
 }

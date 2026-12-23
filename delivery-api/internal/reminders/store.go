@@ -1,7 +1,11 @@
 package reminders
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
+	"slices"
 	"time"
 )
 
@@ -9,7 +13,7 @@ import (
 // now. Both stores normalise every stored instant to UTC truncated to the
 // microsecond, and set created_at/updated_at from now (never a column default).
 //
-// Not in P1: the catalog, settings, preference, snapshot, due-candidate,
+// Not yet present: settings, preference, snapshot, due-candidate,
 // admin-read and retention methods, and P5's UTC-keyed re-claim (the
 // period_key rewrite) are absent on purpose; the phase that needs each extends
 // this interface, PGStore and MemStore together with contract cases.
@@ -101,4 +105,64 @@ type Store interface {
 
 	// GetDigestCursor returns ErrCursorNotFound when absent.
 	GetDigestCursor(ctx context.Context, key CursorKey) (DigestCursor, error)
+
+	// GetCatalog returns ErrCatalogNotFound when the app has no catalog.
+	GetCatalog(ctx context.Context, appID string) (StoredCatalog, error)
+
+	// PutCatalog validates the app id and the catalog (ValidateCatalog:
+	// *ValidationError, nothing written) and stores it as given; callers pass a
+	// canonical catalog (from ParseCatalog), a non-canonical one is refused,
+	// never filled. Insert sets created_at = updated_at = now. A differing
+	// document sets only catalog and updated_at; an identical one writes
+	// nothing and returns the stored row. Concurrent puts for one app
+	// serialise and never surface a unique violation. It never touches items,
+	// groups, preferences, fires or cursors.
+	PutCatalog(ctx context.Context, appID string, catalog Catalog, now time.Time) (StoredCatalog, error)
+}
+
+// ErrCatalogNotFound means the app has no stored catalog.
+var ErrCatalogNotFound = errors.New("reminders: catalog not found")
+
+// StoredCatalog is a catalog with its row times.
+type StoredCatalog struct {
+	Catalog   Catalog
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+// copyCatalog returns a deep copy, so a caller mutating one never changes the other.
+func copyCatalog(catalog Catalog) Catalog {
+	copied := catalog
+	copied.Types = make([]CatalogType, len(catalog.Types))
+	for index, catalogType := range catalog.Types {
+		copiedType := catalogType
+		copiedType.Stages = slices.Clone(catalogType.Stages)
+		if catalogType.Defaults.Cadence != nil {
+			cadence := *catalogType.Defaults.Cadence
+			copiedType.Defaults.Cadence = &cadence
+		}
+		copied.Types[index] = copiedType
+	}
+	return copied
+}
+
+// catalogsEqual compares canonical documents by their JSON form.
+func catalogsEqual(left, right Catalog) (bool, error) {
+	leftJSON, err := json.Marshal(left)
+	if err != nil {
+		return false, err
+	}
+	rightJSON, err := json.Marshal(right)
+	if err != nil {
+		return false, err
+	}
+	return bytes.Equal(leftJSON, rightJSON), nil
+}
+
+// validateCatalogPut is the shared pre-write check.
+func validateCatalogPut(appID string, catalog Catalog) error {
+	if err := validateAppID(appID); err != nil {
+		return err
+	}
+	return ValidateCatalog(catalog)
 }

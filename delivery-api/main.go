@@ -39,6 +39,7 @@ import (
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/publisher"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/readiness"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/registry"
+	"github.com/4IRL/4irl-notifs/delivery-api/internal/reminders"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/resetlimit"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/seal"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/secretenv"
@@ -627,8 +628,11 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 		HeldSummary:          messageStore,
 		UnassignedAlerts:     heartbeatStore,
 		ParkedTTLDays:        dispatch.DefaultHeldTTLDays,
-		WatchdogReports:      watchdogreport.NewPGStore(pool),
-		WatchdogReportToken:  resolveWatchdogReportToken(secretenv.Resolve, logger),
+		// AppReminders is always set: the pool is required to start, so the reminders routes are on in every
+		// environment (the dark 503 state exists for tests only).
+		AppReminders:        reminders.NewPGStore(pool),
+		WatchdogReports:     watchdogreport.NewPGStore(pool),
+		WatchdogReportToken: resolveWatchdogReportToken(secretenv.Resolve, logger),
 	}).Handler()
 
 	listenAddress := envOrDefault("LISTEN_ADDRESS", defaultListenAddress)

@@ -13,10 +13,12 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/appidentity"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/message"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/provisionclient"
+	"github.com/4IRL/4irl-notifs/delivery-api/internal/reminders"
 )
 
 const (
@@ -145,8 +147,47 @@ func appKeyRoutes() []appKeyRoute {
 			name: "personal opt out", method: http.MethodDelete, pathFormat: "/v1/apps/%s/personal-destinations/7/opt-in", source: "path",
 			bodyFormat: `{"email":"person@example.com"}`,
 		},
+		{name: "reminder catalog get", method: http.MethodGet, pathFormat: "/v1/apps/%s/reminders/catalog", source: "path"},
+		{
+			name: "reminder catalog put", method: http.MethodPut, pathFormat: "/v1/apps/%s/reminders/catalog", source: "path",
+			bodyFormat: minimalCatalogJSON,
+		},
 	}
 }
+
+// minimalCatalogJSON is the smallest valid catalog body (no % character, so the format helper leaves it).
+const minimalCatalogJSON = `{"version":1,"slot_minutes":15,"types":[{"id":"chore_due","kind":"ping","stages":["due"],` +
+	`"templates":{"title":"{label} is due","body":"Due in {group}"}}]}`
+
+// fakeReminders is a counting AppReminders: GET answers ErrCatalogNotFound, PUT a valid StoredCatalog.
+type fakeReminders struct {
+	getCalls int
+	putCalls int
+	// getErr / putErr override the default answers when set.
+	getErr error
+	putErr error
+	// lastPut is the catalog the last PutCatalog call received.
+	lastPut reminders.Catalog
+}
+
+func (fake *fakeReminders) GetCatalog(_ context.Context, _ string) (reminders.StoredCatalog, error) {
+	fake.getCalls++
+	if fake.getErr != nil {
+		return reminders.StoredCatalog{}, fake.getErr
+	}
+	return reminders.StoredCatalog{}, reminders.ErrCatalogNotFound
+}
+
+func (fake *fakeReminders) PutCatalog(_ context.Context, _ string, catalog reminders.Catalog, _ time.Time) (reminders.StoredCatalog, error) {
+	fake.putCalls++
+	fake.lastPut = catalog
+	if fake.putErr != nil {
+		return reminders.StoredCatalog{}, fake.putErr
+	}
+	return reminders.StoredCatalog{Catalog: catalog}, nil
+}
+
+func (fake *fakeReminders) totalCalls() int { return fake.getCalls + fake.putCalls }
 
 // appKeyRig is a Server wired to scripted fakes, with the logs captured.
 type appKeyRig struct {
@@ -157,6 +198,7 @@ type appKeyRig struct {
 	publishers *fakePublishers
 	personal   *fakePersonal
 	identity   *fakeAppIdentity
+	reminders  *fakeReminders
 	logs       *bytes.Buffer
 	server     *Server
 }
@@ -172,6 +214,7 @@ func newAppKeyRig() *appKeyRig {
 		publishers: &fakePublishers{view: samplePublisherView()},
 		personal:   &fakePersonal{view: samplePersonalView()},
 		identity:   &fakeAppIdentity{resolved: appidentity.ResolvedKey{ID: 4, AppID: keyApp, Hint: "dak_abcd"}},
+		reminders:  &fakeReminders{},
 		logs:       &bytes.Buffer{},
 	}
 	rig.rebuild()
@@ -183,8 +226,13 @@ func (rig *appKeyRig) rebuild() {
 	if rig.identity != nil {
 		identity = rig.identity
 	}
+	var appReminders AppReminders
+	if rig.reminders != nil {
+		appReminders = rig.reminders
+	}
 	rig.server = NewServer(ServerConfig{
-		Messages: rig.messages, Heartbeats: rig.heartbeats, AppIdentity: identity, AppProvisioning: rig.provision,
+		AppReminders: appReminders,
+		Messages:     rig.messages, Heartbeats: rig.heartbeats, AppIdentity: identity, AppProvisioning: rig.provision,
 		ResetLimiter: rig.limiter, Publishers: rig.publishers, PersonalDestinations: rig.personal,
 		Logger: slog.New(slog.NewTextHandler(rig.logs, nil)),
 	})
@@ -202,14 +250,14 @@ func (rig *appKeyRig) serve(method string, path string, body string, authorizati
 
 func (rig *appKeyRig) handlerCalls() int {
 	return rig.messages.totalCalls() + rig.heartbeats.totalCalls() + rig.provision.totalCalls() + rig.limiter.totalCalls() + rig.publishers.mintCalls +
-		rig.personal.totalCalls()
+		rig.personal.totalCalls() + rig.reminders.totalCalls()
 }
 
 func (rig *appKeyRig) assertNoHandlerCall(testInstance *testing.T) {
 	testInstance.Helper()
 	if rig.handlerCalls() != 0 {
-		testInstance.Fatalf("a service was called (messages %d, heartbeats %d) for a request the key check refused",
-			rig.messages.totalCalls(), rig.heartbeats.totalCalls())
+		testInstance.Fatalf("a service was called (messages %d, heartbeats %d, reminders %d) for a request the key check refused",
+			rig.messages.totalCalls(), rig.heartbeats.totalCalls(), rig.reminders.totalCalls())
 	}
 }
 

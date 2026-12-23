@@ -135,6 +135,10 @@ type ServerConfig struct {
 	// nil, every one of those routes answers 503 (fail closed). The same typed-nil
 	// caveat as Registry applies.
 	AppHeartbeats AppHeartbeats
+	// AppReminders backs the app-scoped /v1/apps/{app_id}/reminders/catalog endpoints. When
+	// nil, both routes answer 503 (fail closed). Callers must leave this an untyped nil when no
+	// store exists: a typed-nil pointer stored here is not == nil and would be called.
+	AppReminders AppReminders
 	// PersonalDestinations backs the app-scoped /v1/apps/{app_id}/personal-destinations endpoints. When
 	// nil, every one of those routes answers 503 (fail closed). Callers must leave this an untyped nil
 	// when no service exists: a typed-nil pointer stored here is a non-nil interface and would bypass
@@ -214,6 +218,8 @@ type Server struct {
 	appRegistry AppRegistry
 	// appHeartbeats backs the app-scoped heartbeat check endpoints.
 	appHeartbeats AppHeartbeats
+	// appReminders backs the app-scoped reminder catalog endpoints.
+	appReminders AppReminders
 	// personalDestinations backs the app-scoped personal destination endpoints.
 	personalDestinations PersonalDestinations
 	// appProvisioning backs the app-scoped provisioning endpoints (provision, deprovision, set and reset password).
@@ -304,6 +310,7 @@ func NewServer(config ServerConfig) *Server {
 		accessHosts:          config.AccessHosts,
 		appRegistry:          config.AppRegistry,
 		appHeartbeats:        config.AppHeartbeats,
+		appReminders:         config.AppReminders,
 		personalDestinations: config.PersonalDestinations,
 		appProvisioning:      config.AppProvisioning,
 		resetLimiter:         config.ResetLimiter,
@@ -391,6 +398,8 @@ func (server *Server) routes() {
 	server.mux.HandleFunc("DELETE /v1/apps/{app_id}/heartbeats/{id}", server.appHeartbeatScoped(server.handleAppDeleteCheck))
 	server.mux.HandleFunc("POST /v1/apps/{app_id}/heartbeats/{id}/pause", server.appHeartbeatScoped(server.handleAppPauseCheck))
 	server.mux.HandleFunc("POST /v1/apps/{app_id}/heartbeats/{id}/resume", server.appHeartbeatScoped(server.handleAppResumeCheck))
+	server.mux.HandleFunc("GET /v1/apps/{app_id}/reminders/catalog", server.appRemindersScoped(server.handleAppGetReminderCatalog))
+	server.mux.HandleFunc("PUT /v1/apps/{app_id}/reminders/catalog", server.appRemindersScoped(server.handleAppPutReminderCatalog))
 
 	// App-scoped personal destinations: the person is always in the body (never the URL), every app may
 	// list and opt in, only the registering app edits or deletes.

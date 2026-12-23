@@ -911,6 +911,13 @@ from these routes carries a `label`. Pings and watchdog targets stay keyed on `a
 - A `409 check already exists` means the pair (your app id, `name`) is taken by any check, yours or an operator
   check registered under your app id; a `GET` of an id you do not own stays `404`.
 
+**Reminder catalog (app key).** An app stores its reminder catalog (slot size, caps, reminder types with their
+stages, defaults and message templates) with `GET /v1/apps/{app_id}/reminders/catalog` (`200 {"catalog": …}`,
+`null` when none is stored) and `PUT /v1/apps/{app_id}/reminders/catalog` (the bare catalog object, up to 512 KiB;
+`200` with the stored canonical catalog, `400` with `code` `invalid_catalog` for a rule failure, `413` over the
+cap), with the same key rules (`401`, `403`, `503 reminders unavailable`). Nothing reads the catalog yet; the
+reminders chapter of this guide lands in a later step (reminders-engine master Step 9).
+
 Message object (illustrative values; `status` is `pending`, `delivered`, `dead`, `partial`, `scheduled`,
 `cancelled`, `unrouted` or `release_failed`; a delivery `state` is `pending`, `delivered`, `dead`, `scheduled` or `cancelled`):
 

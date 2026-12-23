@@ -1,0 +1,7890 @@
+[
+ {
+  "name": "valid ping, digest and lookahead together",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "chore_overdue",
+     "kind": "digest",
+     "stages": [
+      "overdue"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy"
+     },
+     "digest_window": "state",
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{count} overdue in {group}",
+      "body": "{list}{more}"
+     }
+    },
+    {
+     "id": "week_ahead",
+     "kind": "lookahead",
+     "stages": [
+      "due"
+     ],
+     "defaults": {
+      "enabled": false,
+      "routing": "both"
+     },
+     "lookahead_days": 7,
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "Coming up in {group}",
+      "body": "{count} due: {list}{more}"
+     }
+    }
+   ]
+  },
+  "valid": true,
+  "field": null
+ },
+ {
+  "name": "minimal digest with every default omitted",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 5,
+   "types": [
+    {
+     "id": "d",
+     "kind": "digest",
+     "stages": [
+      "s"
+     ],
+     "digest_window": "since_last",
+     "templates": {
+      "title": "t",
+      "body": "b"
+     }
+    }
+   ]
+  },
+  "valid": true,
+  "field": null
+ },
+ {
+  "name": "minimal ping gets once cadence",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 5,
+   "types": [
+    {
+     "id": "p",
+     "kind": "ping",
+     "stages": [
+      "s"
+     ],
+     "templates": {
+      "title": "t",
+      "body": "{s}"
+     }
+    }
+   ]
+  },
+  "valid": true,
+  "field": null
+ },
+ {
+  "name": "explicit enabled false stays false",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_overdue",
+     "kind": "digest",
+     "stages": [
+      "overdue"
+     ],
+     "defaults": {
+      "enabled": false
+     },
+     "digest_window": "state",
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{count} overdue in {group}",
+      "body": "{list}{more}"
+     }
+    }
+   ]
+  },
+  "valid": true,
+  "field": null
+ },
+ {
+  "name": "kind nudge is not a kind",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "x",
+     "stages": [
+      "s"
+     ],
+     "templates": {
+      "title": "t",
+      "body": "b"
+     },
+     "kind": "nudge"
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].kind"
+ },
+ {
+  "name": "kind missing",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "x",
+     "stages": [
+      "s"
+     ],
+     "templates": {
+      "title": "t",
+      "body": "b"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].kind"
+ },
+ {
+  "name": "ping placeholders label group and own stages",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} {group}",
+      "body": "{due_soon} {due}"
+     }
+    }
+   ]
+  },
+  "valid": true,
+  "field": null
+ },
+ {
+  "name": "digest placeholders group count list more",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_overdue",
+     "kind": "digest",
+     "stages": [
+      "overdue"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy"
+     },
+     "digest_window": "state",
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{group} {count}",
+      "body": "{list}{more}"
+     }
+    }
+   ]
+  },
+  "valid": true,
+  "field": null
+ },
+ {
+  "name": "lookahead placeholders",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "week_ahead",
+     "kind": "lookahead",
+     "stages": [
+      "due"
+     ],
+     "defaults": {
+      "enabled": false,
+      "routing": "both"
+     },
+     "lookahead_days": 7,
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{group}",
+      "body": "{count} {list} {more}"
+     }
+    }
+   ]
+  },
+  "valid": true,
+  "field": null
+ },
+ {
+  "name": "unknown placeholder name in ping title",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{nope}",
+      "body": "b"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].templates.title"
+ },
+ {
+  "name": "empty placeholder in ping title",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{}",
+      "body": "b"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].templates.title"
+ },
+ {
+  "name": "lone open brace in ping title",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "a { b",
+      "body": "b"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].templates.title"
+ },
+ {
+  "name": "lone close brace in ping title",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "a } b",
+      "body": "b"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].templates.title"
+ },
+ {
+  "name": "nested open brace in ping title",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{{label}",
+      "body": "b"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].templates.title"
+ },
+ {
+  "name": "list placeholder on ping",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "t",
+      "body": "{list}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].templates.body"
+ },
+ {
+  "name": "label placeholder on digest",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_overdue",
+     "kind": "digest",
+     "stages": [
+      "overdue"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy"
+     },
+     "digest_window": "state",
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label}",
+      "body": "b"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].templates.title"
+ },
+ {
+  "name": "due placeholder on ping without a due stage",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "soon"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "t",
+      "body": "{due}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].templates.body"
+ },
+ {
+  "name": "stage placeholder on digest",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_overdue",
+     "kind": "digest",
+     "stages": [
+      "overdue"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy"
+     },
+     "digest_window": "state",
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "t",
+      "body": "{overdue}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].templates.body"
+ },
+ {
+  "name": "slot_minutes 5 accepted",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 5,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": true,
+  "field": null
+ },
+ {
+  "name": "slot_minutes 10 accepted",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 10,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": true,
+  "field": null
+ },
+ {
+  "name": "slot_minutes 15 accepted",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": true,
+  "field": null
+ },
+ {
+  "name": "slot_minutes 30 accepted",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 30,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": true,
+  "field": null
+ },
+ {
+  "name": "slot_minutes 60 accepted",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 60,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": true,
+  "field": null
+ },
+ {
+  "name": "slot_minutes 14 is not an allowed size",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 14,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "slot_minutes"
+ },
+ {
+  "name": "slot_minutes 16 is not an allowed size",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 16,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "slot_minutes"
+ },
+ {
+  "name": "slot_minutes 0 is not an allowed size",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 0,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "slot_minutes"
+ },
+ {
+  "name": "slot_minutes -15 is not an allowed size",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": -15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "slot_minutes"
+ },
+ {
+  "name": "slot_minutes 61 is not an allowed size",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 61,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "slot_minutes"
+ },
+ {
+  "name": "slot_minutes 1440 is not an allowed size",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 1440,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "slot_minutes"
+ },
+ {
+  "name": "caps.items at min",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ],
+   "caps": {
+    "items": 1
+   }
+  },
+  "valid": true,
+  "field": null
+ },
+ {
+  "name": "caps.items at max",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ],
+   "caps": {
+    "items": 20000
+   }
+  },
+  "valid": true,
+  "field": null
+ },
+ {
+  "name": "caps.items below min",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ],
+   "caps": {
+    "items": 0
+   }
+  },
+  "valid": false,
+  "field": "caps.items"
+ },
+ {
+  "name": "caps.items above max",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ],
+   "caps": {
+    "items": 20001
+   }
+  },
+  "valid": false,
+  "field": "caps.items"
+ },
+ {
+  "name": "caps.groups at min",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ],
+   "caps": {
+    "groups": 1
+   }
+  },
+  "valid": true,
+  "field": null
+ },
+ {
+  "name": "caps.groups at max",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ],
+   "caps": {
+    "groups": 2000
+   }
+  },
+  "valid": true,
+  "field": null
+ },
+ {
+  "name": "caps.groups below min",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ],
+   "caps": {
+    "groups": 0
+   }
+  },
+  "valid": false,
+  "field": "caps.groups"
+ },
+ {
+  "name": "caps.groups above max",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ],
+   "caps": {
+    "groups": 2001
+   }
+  },
+  "valid": false,
+  "field": "caps.groups"
+ },
+ {
+  "name": "caps.persons at min",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ],
+   "caps": {
+    "persons": 1
+   }
+  },
+  "valid": true,
+  "field": null
+ },
+ {
+  "name": "caps.persons at max",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ],
+   "caps": {
+    "persons": 5000
+   }
+  },
+  "valid": true,
+  "field": null
+ },
+ {
+  "name": "caps.persons below min",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ],
+   "caps": {
+    "persons": 0
+   }
+  },
+  "valid": false,
+  "field": "caps.persons"
+ },
+ {
+  "name": "caps.persons above max",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ],
+   "caps": {
+    "persons": 5001
+   }
+  },
+  "valid": false,
+  "field": "caps.persons"
+ },
+ {
+  "name": "caps.sends_per_tick at min",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ],
+   "caps": {
+    "sends_per_tick": 1
+   }
+  },
+  "valid": true,
+  "field": null
+ },
+ {
+  "name": "caps.sends_per_tick at max",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ],
+   "caps": {
+    "sends_per_tick": 1000
+   }
+  },
+  "valid": true,
+  "field": null
+ },
+ {
+  "name": "caps.sends_per_tick below min",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ],
+   "caps": {
+    "sends_per_tick": 0
+   }
+  },
+  "valid": false,
+  "field": "caps.sends_per_tick"
+ },
+ {
+  "name": "caps.sends_per_tick above max",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ],
+   "caps": {
+    "sends_per_tick": 1001
+   }
+  },
+  "valid": false,
+  "field": "caps.sends_per_tick"
+ },
+ {
+  "name": "omitted caps take defaults",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": true,
+  "field": null
+ },
+ {
+  "name": "empty caps object takes defaults",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ],
+   "caps": {}
+  },
+  "valid": true,
+  "field": null
+ },
+ {
+  "name": "expires_after_seconds omitted defaults to 7 days",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": true,
+  "field": null
+ },
+ {
+  "name": "expires_after_seconds at min",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 3600,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": true,
+  "field": null
+ },
+ {
+  "name": "expires_after_seconds at max",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 31536000,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": true,
+  "field": null
+ },
+ {
+  "name": "expires_after_seconds 3599 out of range",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 3599,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].expires_after_seconds"
+ },
+ {
+  "name": "expires_after_seconds 31536001 out of range",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 31536001,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].expires_after_seconds"
+ },
+ {
+  "name": "expires_after_seconds 0 out of range",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 0,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].expires_after_seconds"
+ },
+ {
+  "name": "expires_after_seconds -1 out of range",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": -1,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].expires_after_seconds"
+ },
+ {
+  "name": "unknown key at top level",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ],
+   "extra": 1
+  },
+  "valid": false,
+  "field": "$"
+ },
+ {
+  "name": "unknown key in caps",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ],
+   "caps": {
+    "bogus": 1
+   }
+  },
+  "valid": false,
+  "field": "caps"
+ },
+ {
+  "name": "unknown key in a type",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     },
+     "bogus": 1
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0]"
+ },
+ {
+  "name": "unknown key in defaults",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "bogus": 1
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].defaults"
+ },
+ {
+  "name": "unknown key in cadence",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "cadence": {
+       "every": "once",
+       "bogus": 1
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].defaults.cadence"
+ },
+ {
+  "name": "unknown key in templates",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "t",
+      "body": "b",
+      "bogus": 1
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].templates"
+ },
+ {
+  "name": "case variant Slot_Minutes is an unknown key",
+  "raw": "{\"version\":1,\"Slot_Minutes\":15,\"types\":[{\"id\":\"p\",\"kind\":\"ping\",\"stages\":[\"s\"],\"templates\":{\"title\":\"t\",\"body\":\"b\"}}]}",
+  "valid": false,
+  "field": "$"
+ },
+ {
+  "name": "duplicate slot_minutes key",
+  "raw": "{\"version\":1,\"slot_minutes\":15,\"slot_minutes\":15,\"types\":[{\"id\":\"p\",\"kind\":\"ping\",\"stages\":[\"s\"],\"templates\":{\"title\":\"t\",\"body\":\"b\"}}]}",
+  "valid": false,
+  "field": "$"
+ },
+ {
+  "name": "trailing data after the object",
+  "raw": "{\"version\":1,\"slot_minutes\":15,\"types\":[{\"id\":\"p\",\"kind\":\"ping\",\"stages\":[\"s\"],\"templates\":{\"title\":\"t\",\"body\":\"b\"}}]} {}",
+  "valid": false,
+  "field": "$"
+ },
+ {
+  "name": "malformed JSON",
+  "raw": "{\"version\": 1,",
+  "valid": false,
+  "field": "$"
+ },
+ {
+  "name": "empty body is malformed",
+  "raw": "",
+  "valid": false,
+  "field": "$"
+ },
+ {
+  "name": "null document",
+  "catalog": null,
+  "valid": false,
+  "field": "$"
+ },
+ {
+  "name": "null caps",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ],
+   "caps": null
+  },
+  "valid": false,
+  "field": "caps"
+ },
+ {
+  "name": "null caps.items",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ],
+   "caps": {
+    "items": null
+   }
+  },
+  "valid": false,
+  "field": "caps.items"
+ },
+ {
+  "name": "null types",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": null
+  },
+  "valid": false,
+  "field": "types"
+ },
+ {
+  "name": "null type element",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    null
+   ]
+  },
+  "valid": false,
+  "field": "types[0]"
+ },
+ {
+  "name": "null stages",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": null,
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].stages"
+ },
+ {
+  "name": "null stage element",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      null
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].stages[0]"
+ },
+ {
+  "name": "null defaults",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": null,
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].defaults"
+ },
+ {
+  "name": "null defaults.enabled",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": null
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].defaults.enabled"
+ },
+ {
+  "name": "null cadence on ping",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "cadence": null
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].defaults.cadence"
+ },
+ {
+  "name": "null expires_after_seconds",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": null,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].expires_after_seconds"
+ },
+ {
+  "name": "null templates",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": null
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].templates"
+ },
+ {
+  "name": "null templates.title",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": null,
+      "body": "b"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].templates.title"
+ },
+ {
+  "name": "null slot_minutes",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": null,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "slot_minutes"
+ },
+ {
+  "name": "null version",
+  "catalog": {
+   "version": null,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "version"
+ },
+ {
+  "name": "slot_minutes as a string",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": "15",
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "slot_minutes"
+ },
+ {
+  "name": "stages as a string",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": "due",
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].stages"
+ },
+ {
+  "name": "enabled as a string",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": "yes"
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].defaults.enabled"
+ },
+ {
+  "name": "stage element as a number",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "a",
+      5
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].stages[1]"
+ },
+ {
+  "name": "slot_minutes as a fraction",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15.5,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "slot_minutes"
+ },
+ {
+  "name": "digest_window on ping",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     },
+     "digest_window": "state"
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].digest_window"
+ },
+ {
+  "name": "digest_window on lookahead",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "week_ahead",
+     "kind": "lookahead",
+     "stages": [
+      "due"
+     ],
+     "defaults": {
+      "enabled": false,
+      "routing": "both"
+     },
+     "lookahead_days": 7,
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "Coming up in {group}",
+      "body": "{count} due: {list}{more}"
+     },
+     "digest_window": "state"
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].digest_window"
+ },
+ {
+  "name": "lookahead_days on digest",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_overdue",
+     "kind": "digest",
+     "stages": [
+      "overdue"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy"
+     },
+     "digest_window": "state",
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{count} overdue in {group}",
+      "body": "{list}{more}"
+     },
+     "lookahead_days": 3
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].lookahead_days"
+ },
+ {
+  "name": "lookahead_days on ping",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     },
+     "lookahead_days": 3
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].lookahead_days"
+ },
+ {
+  "name": "cadence on digest",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_overdue",
+     "kind": "digest",
+     "stages": [
+      "overdue"
+     ],
+     "defaults": {
+      "cadence": {
+       "every": "once"
+      }
+     },
+     "digest_window": "state",
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{count} overdue in {group}",
+      "body": "{list}{more}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].defaults.cadence"
+ },
+ {
+  "name": "cadence on lookahead",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "week_ahead",
+     "kind": "lookahead",
+     "stages": [
+      "due"
+     ],
+     "defaults": {
+      "cadence": {
+       "every": "once"
+      }
+     },
+     "lookahead_days": 7,
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "Coming up in {group}",
+      "body": "{count} due: {list}{more}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].defaults.cadence"
+ },
+ {
+  "name": "digest without digest_window",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_overdue",
+     "kind": "digest",
+     "stages": [
+      "overdue"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy"
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{count} overdue in {group}",
+      "body": "{list}{more}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].digest_window"
+ },
+ {
+  "name": "digest_window outside the set",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_overdue",
+     "kind": "digest",
+     "stages": [
+      "overdue"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy"
+     },
+     "digest_window": "weekly",
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{count} overdue in {group}",
+      "body": "{list}{more}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].digest_window"
+ },
+ {
+  "name": "lookahead without lookahead_days",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "week_ahead",
+     "kind": "lookahead",
+     "stages": [
+      "due"
+     ],
+     "defaults": {
+      "enabled": false,
+      "routing": "both"
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "Coming up in {group}",
+      "body": "{count} due: {list}{more}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].lookahead_days"
+ },
+ {
+  "name": "days with every daily",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "cadence": {
+       "every": "daily",
+       "days": 2
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].defaults.cadence.days"
+ },
+ {
+  "name": "every_n_days without days",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "cadence": {
+       "every": "every_n_days"
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].defaults.cadence.days"
+ },
+ {
+  "name": "cadence days 0",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "cadence": {
+       "every": "every_n_days",
+       "days": 0
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].defaults.cadence.days"
+ },
+ {
+  "name": "cadence days 367",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "cadence": {
+       "every": "every_n_days",
+       "days": 367
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].defaults.cadence.days"
+ },
+ {
+  "name": "cadence days 1",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "cadence": {
+       "every": "every_n_days",
+       "days": 1
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": true,
+  "field": null
+ },
+ {
+  "name": "cadence days 366",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "cadence": {
+       "every": "every_n_days",
+       "days": 366
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": true,
+  "field": null
+ },
+ {
+  "name": "cadence every once",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "cadence": {
+       "every": "once"
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": true,
+  "field": null
+ },
+ {
+  "name": "cadence every daily",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "cadence": {
+       "every": "daily"
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": true,
+  "field": null
+ },
+ {
+  "name": "cadence every weekly",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "cadence": {
+       "every": "weekly"
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": true,
+  "field": null
+ },
+ {
+  "name": "cadence every outside the set",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "cadence": {
+       "every": "hourly"
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].defaults.cadence.every"
+ },
+ {
+  "name": "routing outside the set",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "routing": "carrier_pigeon"
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].defaults.routing"
+ },
+ {
+  "name": "routing ntfy",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "routing": "ntfy"
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": true,
+  "field": null
+ },
+ {
+  "name": "routing personal",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "routing": "personal"
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": true,
+  "field": null
+ },
+ {
+  "name": "routing both",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "routing": "both"
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": true,
+  "field": null
+ },
+ {
+  "name": "lookahead_days 1",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "week_ahead",
+     "kind": "lookahead",
+     "stages": [
+      "due"
+     ],
+     "defaults": {
+      "enabled": false,
+      "routing": "both"
+     },
+     "lookahead_days": 1,
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "Coming up in {group}",
+      "body": "{count} due: {list}{more}"
+     }
+    }
+   ]
+  },
+  "valid": true,
+  "field": null
+ },
+ {
+  "name": "lookahead_days 28",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "week_ahead",
+     "kind": "lookahead",
+     "stages": [
+      "due"
+     ],
+     "defaults": {
+      "enabled": false,
+      "routing": "both"
+     },
+     "lookahead_days": 28,
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "Coming up in {group}",
+      "body": "{count} due: {list}{more}"
+     }
+    }
+   ]
+  },
+  "valid": true,
+  "field": null
+ },
+ {
+  "name": "lookahead_days 0 out of range",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "week_ahead",
+     "kind": "lookahead",
+     "stages": [
+      "due"
+     ],
+     "defaults": {
+      "enabled": false,
+      "routing": "both"
+     },
+     "lookahead_days": 0,
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "Coming up in {group}",
+      "body": "{count} due: {list}{more}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].lookahead_days"
+ },
+ {
+  "name": "lookahead_days 29 out of range",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "week_ahead",
+     "kind": "lookahead",
+     "stages": [
+      "due"
+     ],
+     "defaults": {
+      "enabled": false,
+      "routing": "both"
+     },
+     "lookahead_days": 29,
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "Coming up in {group}",
+      "body": "{count} due: {list}{more}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].lookahead_days"
+ },
+ {
+  "name": "duplicate type id",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "chore_due",
+     "kind": "digest",
+     "stages": [
+      "overdue"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy"
+     },
+     "digest_window": "state",
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{count} overdue in {group}",
+      "body": "{list}{more}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[1].id"
+ },
+ {
+  "name": "duplicate stage within a type",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "a",
+      "a"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].stages[1]"
+ },
+ {
+  "name": "zero stages",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].stages"
+ },
+ {
+  "name": "seventeen stages",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "s0",
+      "s1",
+      "s2",
+      "s3",
+      "s4",
+      "s5",
+      "s6",
+      "s7",
+      "s8",
+      "s9",
+      "s10",
+      "s11",
+      "s12",
+      "s13",
+      "s14",
+      "s15",
+      "s16"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "t",
+      "body": "b"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].stages"
+ },
+ {
+  "name": "sixteen stages",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "s0",
+      "s1",
+      "s2",
+      "s3",
+      "s4",
+      "s5",
+      "s6",
+      "s7",
+      "s8",
+      "s9",
+      "s10",
+      "s11",
+      "s12",
+      "s13",
+      "s14",
+      "s15"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "t",
+      "body": "b"
+     }
+    }
+   ]
+  },
+  "valid": true,
+  "field": null
+ },
+ {
+  "name": "stage named list",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "list"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].stages[0]"
+ },
+ {
+  "name": "zero types",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": []
+  },
+  "valid": false,
+  "field": "types"
+ },
+ {
+  "name": "fifty-one types",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "t0",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t1",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t2",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t3",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t4",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t5",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t6",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t7",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t8",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t9",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t10",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t11",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t12",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t13",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t14",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t15",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t16",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t17",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t18",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t19",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t20",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t21",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t22",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t23",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t24",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t25",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t26",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t27",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t28",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t29",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t30",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t31",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t32",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t33",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t34",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t35",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t36",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t37",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t38",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t39",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t40",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t41",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t42",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t43",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t44",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t45",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t46",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t47",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t48",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t49",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t50",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types"
+ },
+ {
+  "name": "fifty types",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "t0",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t1",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t2",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t3",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t4",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t5",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t6",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t7",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t8",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t9",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t10",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t11",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t12",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t13",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t14",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t15",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t16",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t17",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t18",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t19",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t20",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t21",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t22",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t23",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t24",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t25",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t26",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t27",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t28",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t29",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t30",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t31",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t32",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t33",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t34",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t35",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t36",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t37",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t38",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t39",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t40",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t41",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t42",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t43",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t44",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t45",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t46",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t47",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t48",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    },
+    {
+     "id": "t49",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": true,
+  "field": null
+ },
+ {
+  "name": "type id with uppercase",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "Chore",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].id"
+ },
+ {
+  "name": "type id starting with underscore",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "_x",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].id"
+ },
+ {
+  "name": "stage name with a dash",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "a-b"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "t",
+      "body": "b"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].stages[0]"
+ },
+ {
+  "name": "title of 120 multibyte runes",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9",
+      "body": "b"
+     }
+    }
+   ]
+  },
+  "valid": true,
+  "field": null
+ },
+ {
+  "name": "title of 121 runes",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "body": "b"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].templates.title"
+ },
+ {
+  "name": "body of 1501 runes",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "t",
+      "body": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].templates.body"
+ },
+ {
+  "name": "body of 1500 runes",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "t",
+      "body": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+     }
+    }
+   ]
+  },
+  "valid": true,
+  "field": null
+ },
+ {
+  "name": "control character in title",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "a\u0007b",
+      "body": "b"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].templates.title"
+ },
+ {
+  "name": "newline in title",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "a\nb",
+      "body": "b"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].templates.title"
+ },
+ {
+  "name": "newline in body",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "t",
+      "body": "a\nb"
+     }
+    }
+   ]
+  },
+  "valid": true,
+  "field": null
+ },
+ {
+  "name": "tab in body",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "t",
+      "body": "a\tb"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].templates.body"
+ },
+ {
+  "name": "U+2028 in title",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "a\u2028b",
+      "body": "b"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].templates.title"
+ },
+ {
+  "name": "U+2028 in body",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "t",
+      "body": "a\u2028b"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].templates.body"
+ },
+ {
+  "name": "U+2029 in title",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "a\u2029b",
+      "body": "b"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].templates.title"
+ },
+ {
+  "name": "U+2029 in body",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "t",
+      "body": "a\u2029b"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].templates.body"
+ },
+ {
+  "name": "U+2027 is not a separator",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "a\u2027b",
+      "body": "a\u2027b"
+     }
+    }
+   ]
+  },
+  "valid": true,
+  "field": null
+ },
+ {
+  "name": "empty title",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "",
+      "body": "b"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].templates.title"
+ },
+ {
+  "name": "empty body",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "t",
+      "body": ""
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].templates.body"
+ },
+ {
+  "name": "missing title",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "body": "b"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].templates.title"
+ },
+ {
+  "name": "missing body",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "t"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].templates.body"
+ },
+ {
+  "name": "version 2",
+  "catalog": {
+   "version": 2,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "version"
+ },
+ {
+  "name": "missing version",
+  "catalog": {
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "version"
+ },
+ {
+  "name": "missing slot_minutes",
+  "catalog": {
+   "version": 1,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "slot_minutes"
+ },
+ {
+  "name": "duplicate key in caps",
+  "raw": "{\"version\":1,\"slot_minutes\":15,\"caps\":{\"items\":5,\"items\":5},\"types\":[{\"id\":\"p\",\"kind\":\"ping\",\"stages\":[\"s\"],\"templates\":{\"title\":\"t\",\"body\":\"b\"}}]}",
+  "valid": false,
+  "field": "caps"
+ },
+ {
+  "name": "case variant key in caps",
+  "raw": "{\"version\":1,\"slot_minutes\":15,\"caps\":{\"Items\":5},\"types\":[{\"id\":\"p\",\"kind\":\"ping\",\"stages\":[\"s\"],\"templates\":{\"title\":\"t\",\"body\":\"b\"}}]}",
+  "valid": false,
+  "field": "caps"
+ },
+ {
+  "name": "duplicate id key in a type",
+  "raw": "{\"version\":1,\"slot_minutes\":15,\"types\":[{\"id\":\"p\",\"id\":\"p\",\"kind\":\"ping\",\"stages\":[\"s\"],\"templates\":{\"title\":\"t\",\"body\":\"b\"}}]}",
+  "valid": false,
+  "field": "types[0]"
+ },
+ {
+  "name": "duplicate title key in templates",
+  "raw": "{\"version\":1,\"slot_minutes\":15,\"types\":[{\"id\":\"p\",\"kind\":\"ping\",\"stages\":[\"s\"],\"templates\":{\"title\":\"t\",\"title\":\"t\",\"body\":\"b\"}}]}",
+  "valid": false,
+  "field": "types[0].templates"
+ },
+ {
+  "name": "case variant Title in templates",
+  "raw": "{\"version\":1,\"slot_minutes\":15,\"types\":[{\"id\":\"p\",\"kind\":\"ping\",\"stages\":[\"s\"],\"templates\":{\"Title\":\"t\",\"body\":\"b\"}}]}",
+  "valid": false,
+  "field": "types[0].templates"
+ },
+ {
+  "name": "trailing closing brace",
+  "raw": "{\"version\":1,\"slot_minutes\":15,\"types\":[{\"id\":\"p\",\"kind\":\"ping\",\"stages\":[\"s\"],\"templates\":{\"title\":\"t\",\"body\":\"b\"}}]}}",
+  "valid": false,
+  "field": "$"
+ },
+ {
+  "name": "trailing bare word",
+  "raw": "{\"version\":1,\"slot_minutes\":15,\"types\":[{\"id\":\"p\",\"kind\":\"ping\",\"stages\":[\"s\"],\"templates\":{\"title\":\"t\",\"body\":\"b\"}}]} x",
+  "valid": false,
+  "field": "$"
+ },
+ {
+  "name": "top-level array",
+  "raw": "[]",
+  "valid": false,
+  "field": "$"
+ },
+ {
+  "name": "top-level number",
+  "raw": "5",
+  "valid": false,
+  "field": "$"
+ },
+ {
+  "name": "types omitted",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15
+  },
+  "valid": false,
+  "field": "types"
+ },
+ {
+  "name": "stages omitted",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].stages"
+ },
+ {
+  "name": "id omitted",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].id"
+ },
+ {
+  "name": "cadence without every",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "cadence": {}
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].defaults.cadence.every"
+ },
+ {
+  "name": "digest_window empty string",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_overdue",
+     "kind": "digest",
+     "stages": [
+      "overdue"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy"
+     },
+     "digest_window": "",
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{count} overdue in {group}",
+      "body": "{list}{more}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].digest_window"
+ },
+ {
+  "name": "lookahead_days 0 on a ping",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     },
+     "lookahead_days": 0
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].lookahead_days"
+ },
+ {
+  "name": "days 0 with every daily",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "cadence": {
+       "every": "daily",
+       "days": 0
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].defaults.cadence.days"
+ },
+ {
+  "name": "null cadence on digest",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_overdue",
+     "kind": "digest",
+     "stages": [
+      "overdue"
+     ],
+     "defaults": {
+      "cadence": null
+     },
+     "digest_window": "state",
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{count} overdue in {group}",
+      "body": "{list}{more}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].defaults.cadence"
+ },
+ {
+  "name": "null routing",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "routing": null
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].defaults.routing"
+ },
+ {
+  "name": "null kind",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": null,
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].kind"
+ },
+ {
+  "name": "null id",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": null,
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].id"
+ },
+ {
+  "name": "null templates.body",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "t",
+      "body": null
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].templates.body"
+ },
+ {
+  "name": "null digest_window",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_overdue",
+     "kind": "digest",
+     "stages": [
+      "overdue"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy"
+     },
+     "digest_window": null,
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{count} overdue in {group}",
+      "body": "{list}{more}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].digest_window"
+ },
+ {
+  "name": "null lookahead_days",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "week_ahead",
+     "kind": "lookahead",
+     "stages": [
+      "due"
+     ],
+     "defaults": {
+      "enabled": false,
+      "routing": "both"
+     },
+     "lookahead_days": null,
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "Coming up in {group}",
+      "body": "{count} due: {list}{more}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].lookahead_days"
+ },
+ {
+  "name": "kind as a number",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": 5,
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].kind"
+ },
+ {
+  "name": "id as a number",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": 5,
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].id"
+ },
+ {
+  "name": "expires_after_seconds as a string",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": "x",
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].expires_after_seconds"
+ },
+ {
+  "name": "lookahead_days as a string",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "week_ahead",
+     "kind": "lookahead",
+     "stages": [
+      "due"
+     ],
+     "defaults": {
+      "enabled": false,
+      "routing": "both"
+     },
+     "lookahead_days": "x",
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "Coming up in {group}",
+      "body": "{count} due: {list}{more}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].lookahead_days"
+ },
+ {
+  "name": "templates as a string",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": "x"
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].templates"
+ },
+ {
+  "name": "defaults as a string",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": "x",
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].defaults"
+ },
+ {
+  "name": "routing as a number",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "routing": 5
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].defaults.routing"
+ },
+ {
+  "name": "caps as an array",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ],
+   "caps": []
+  },
+  "valid": false,
+  "field": "caps"
+ },
+ {
+  "name": "types as an object",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": {}
+  },
+  "valid": false,
+  "field": "types"
+ },
+ {
+  "name": "slot_minutes 2^40 plus 1 out of range",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 1099511627777,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "slot_minutes"
+ },
+ {
+  "name": "slot_minutes 99999999999999 out of range",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 99999999999999,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "slot_minutes"
+ },
+ {
+  "name": "stage named label",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "label"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].stages[0]"
+ },
+ {
+  "name": "stage named group",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "group"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].stages[0]"
+ },
+ {
+  "name": "stage named count",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "count"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].stages[0]"
+ },
+ {
+  "name": "stage named more",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "more"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].stages[0]"
+ },
+ {
+  "name": "type id of 63 characters",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": true,
+  "field": null
+ },
+ {
+  "name": "type id of 64 characters",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].id"
+ },
+ {
+  "name": "stage of 63 characters",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "t",
+      "body": "b"
+     }
+    }
+   ]
+  },
+  "valid": true,
+  "field": null
+ },
+ {
+  "name": "stage of 64 characters",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "t",
+      "body": "b"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].stages[0]"
+ },
+ {
+  "name": "type id of 1 character",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "a",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{label} is due",
+      "body": "Due {due} in {group}"
+     }
+    }
+   ]
+  },
+  "valid": true,
+  "field": null
+ },
+ {
+  "name": "carriage return in body",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "t",
+      "body": "a\rb"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].templates.body"
+ },
+ {
+  "name": "U+007F in body",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "t",
+      "body": "a\u007fb"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].templates.body"
+ },
+ {
+  "name": "U+0085 in body",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "t",
+      "body": "a\u0085b"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].templates.body"
+ },
+ {
+  "name": "U+FFFD in title",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "a\ufffdb",
+      "body": "b"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].templates.title"
+ },
+ {
+  "name": "raw lone surrogate escape in title",
+  "raw": "{\"version\":1,\"slot_minutes\":15,\"types\":[{\"id\":\"p\",\"kind\":\"ping\",\"stages\":[\"s\"],\"templates\":{\"title\":\"a\\ud800b\",\"body\":\"b\"}}]}",
+  "valid": false,
+  "field": "types[0].templates.title"
+ },
+ {
+  "name": "U+200B and U+FEFF are not control characters",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "a\u200bb",
+      "body": "a\ufeffb"
+     }
+    }
+   ]
+  },
+  "valid": true,
+  "field": null
+ },
+ {
+  "name": "title and body of 1 rune",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "t",
+      "body": "b"
+     }
+    }
+   ]
+  },
+  "valid": true,
+  "field": null
+ },
+ {
+  "name": "open brace at end of body",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "t",
+      "body": "a{"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].templates.body"
+ },
+ {
+  "name": "double braced placeholder",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "t",
+      "body": "{{due}}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].templates.body"
+ },
+ {
+  "name": "spaced placeholder",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_overdue",
+     "kind": "digest",
+     "stages": [
+      "overdue"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy"
+     },
+     "digest_window": "state",
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "t",
+      "body": "{ list }"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].templates.body"
+ },
+ {
+  "name": "capitalised placeholder",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_overdue",
+     "kind": "digest",
+     "stages": [
+      "overdue"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy"
+     },
+     "digest_window": "state",
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "t",
+      "body": "{List}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].templates.body"
+ },
+ {
+  "name": "close then open brace",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "t",
+      "body": "}{"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].templates.body"
+ },
+ {
+  "name": "placeholder adjacent to text",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_overdue",
+     "kind": "digest",
+     "stages": [
+      "overdue"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy"
+     },
+     "digest_window": "state",
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "t",
+      "body": "a{list}b"
+     }
+    }
+   ]
+  },
+  "valid": true,
+  "field": null
+ },
+ {
+  "name": "group placeholder on a ping",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "chore_due",
+     "kind": "ping",
+     "stages": [
+      "due_soon",
+      "due"
+     ],
+     "defaults": {
+      "enabled": true,
+      "routing": "ntfy",
+      "cadence": {
+       "every": "every_n_days",
+       "days": 3
+      }
+     },
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "{group}",
+      "body": "b"
+     }
+    }
+   ]
+  },
+  "valid": true,
+  "field": null
+ },
+ {
+  "name": "stage placeholder on a lookahead",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "types": [
+    {
+     "id": "week_ahead",
+     "kind": "lookahead",
+     "stages": [
+      "due"
+     ],
+     "defaults": {
+      "enabled": false,
+      "routing": "both"
+     },
+     "lookahead_days": 7,
+     "expires_after_seconds": 604800,
+     "templates": {
+      "title": "t",
+      "body": "{due}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "types[0].templates.body"
+ }
+]
