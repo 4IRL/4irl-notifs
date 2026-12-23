@@ -209,10 +209,11 @@ func (service *Service) Exchange(ctx context.Context, input ExchangeInput) (Exch
 		}
 	}
 	displayName := ""
-	if name != "" && strings.TrimSpace(input.DisplayName) == "" {
+	trimmedDisplayName := strings.TrimSpace(input.DisplayName)
+	if name != "" && trimmedDisplayName == "" {
 		return ExchangeResult{}, ErrDisplayNameRequired
 	}
-	if strings.TrimSpace(input.DisplayName) != "" {
+	if trimmedDisplayName != "" {
 		if name == "" {
 			return ExchangeResult{}, ErrDisplayNameRequiresName
 		}
