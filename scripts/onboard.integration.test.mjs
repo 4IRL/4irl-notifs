@@ -38,6 +38,7 @@ import { after, afterEach, before, describe, it } from 'node:test';
 import { deliveryRequest, mintAppKey, unbindApp } from './dev-app-key.mjs';
 import { requireInternalCredential } from './internal-credential-guard.mjs';
 import { main } from './onboard.mjs';
+import { canonicalizeCatalog, validateCatalog } from './onboard-reminders.mjs';
 
 const INTEGRATION_URL = process.env.ONBOARD_INTEGRATION_URL;
 const PROVISIONING_URL = process.env.ONBOARD_INTEGRATION_PROVISIONING_URL;
@@ -62,6 +63,45 @@ const HOOK_URL_ENV_VAR = 'ONBOARD_IT_HOOK_URL';
 const HOOK_URL = 'https://discord.com/api/webhooks/1/onboard-it-hook';
 const CHANNEL = 'it';
 const HEARTBEAT_NAME = 'nightly_backup';
+// Throwaway reminders apps: neither id is prefixed by APP_ID or by each other. The parity app takes the
+// fixture PUTs so the lifecycle app holds no catalog until its first apply.
+const REMINDERS_APP_ID = 'remcat_it';
+const PARITY_APP_ID = 'remcatp_it';
+const CATALOG_CASES = new URL(
+  '../delivery-api/internal/reminders/catalog_cases.json',
+  import.meta.url,
+);
+const MAX_CATALOG_BODY_BYTES = 512 * 1024;
+
+/** One type of each kind with every defaulted key omitted. */
+function remindersCatalog() {
+  return {
+    version: 1,
+    slot_minutes: 15,
+    types: [
+      {
+        id: 'chore_due',
+        kind: 'ping',
+        stages: ['due_soon', 'due'],
+        templates: { title: '{label} is due', body: 'Due {due} in {group}' },
+      },
+      {
+        id: 'chore_overdue',
+        kind: 'digest',
+        stages: ['overdue'],
+        digest_window: 'state',
+        templates: { title: '{count} overdue in {group}', body: '{list}{more}' },
+      },
+      {
+        id: 'week_ahead',
+        kind: 'lookahead',
+        stages: ['due'],
+        lookahead_days: 7,
+        templates: { title: 'Coming up in {group}', body: '{count} due: {list}{more}' },
+      },
+    ],
+  };
+}
 
 function manifestPathFor(dir, fileName = `${APP_ID}.json`) {
   return path.join(dir, fileName);
@@ -156,26 +196,26 @@ async function provisionPublisherToken() {
 
 /** The door's operator teardown: removes the app's ntfy publisher user, any sealed publisher and
  * its binding. Returns the raw result; callers decide how strictly to read it. */
-function operatorDeprovision() {
+function operatorDeprovision(appId = APP_ID) {
   return deliveryRequest({
     deliveryUrl: INTEGRATION_URL,
     method: 'POST',
-    pathname: `/v1/admin/apps/${APP_ID}/deprovision`,
-    body: { app_id: APP_ID },
+    pathname: `/v1/admin/apps/${appId}/deprovision`,
+    body: { app_id: appId },
   });
 }
 
 /** Clears leftovers of an interrupted run. Outcomes are logged, never thrown: the real checks
  * follow and fail on their own. */
-async function preClean() {
+async function preClean(appId = APP_ID) {
   try {
-    const result = await operatorDeprovision();
+    const result = await operatorDeprovision(appId);
     console.log(`pre-clean: operator deprovision answered ${result.status}`);
   } catch (error) {
     console.log(`pre-clean: operator deprovision failed: ${error.message}`);
   }
   try {
-    const result = await unbindApp({ deliveryUrl: INTEGRATION_URL, appId: APP_ID });
+    const result = await unbindApp({ deliveryUrl: INTEGRATION_URL, appId });
     console.log(`pre-clean: unbind deleted=${result.deleted}`);
   } catch (error) {
     console.log(`pre-clean: unbind failed: ${error.message}`);
@@ -278,6 +318,10 @@ describe(
     // False until the credential check passed: a suite that failed it sends no request at all,
     // cleanup included.
     let credentialChecked = false;
+    // Per reminders app: its minted key, and whether a catalog was accepted (set after the first
+    // accepted write), so teardown only expects reminder rows where one was stored.
+    const remindersKeys = {};
+    const catalogStored = { [REMINDERS_APP_ID]: false, [PARITY_APP_ID]: false };
 
     before(async () => {
       dir = fs.mkdtempSync(path.join(os.tmpdir(), 'notifs-onboard-it-'));
@@ -289,6 +333,10 @@ describe(
       await preClean();
       ntfyToken = await provisionPublisherToken();
       appKey = await mintAppKey({ deliveryUrl: INTEGRATION_URL, appId: APP_ID });
+      for (const appId of [REMINDERS_APP_ID, PARITY_APP_ID]) {
+        await preClean(appId);
+        remindersKeys[appId] = await mintAppKey({ deliveryUrl: INTEGRATION_URL, appId });
+      }
       // A previous failed or killed run may have left onboard_it* objects behind (the cleanup in
       // `after` never ran); start from a clean server so they cannot turn a create into a 409.
       await pruneToEmpty(dir, ntfyToken);
@@ -328,6 +376,33 @@ describe(
               'the teardown should already have unbound the app',
             );
           });
+          for (const appId of [REMINDERS_APP_ID, PARITY_APP_ID]) {
+            await runStep(async () => {
+              const teardown = await operatorDeprovision(appId);
+              const shown = JSON.stringify(teardown.payload);
+              // An app before() never minted a key for has nothing to assert on; the deprovision
+              // still ran above so any leftovers are cleared.
+              if (!remindersKeys[appId]) {
+                return;
+              }
+              assert.equal(teardown.status, 200, `teardown ${appId}: ${shown}`);
+              assert.equal(teardown.payload?.unbound, true, `teardown ${appId} unbound: ${shown}`);
+              if (catalogStored[appId]) {
+                assert.ok(
+                  teardown.payload?.deleted?.reminder_rows >= 1,
+                  `teardown ${appId} reminder_rows: ${shown}`,
+                );
+              }
+            });
+            await runStep(async () => {
+              const unbound = await unbindApp({ deliveryUrl: INTEGRATION_URL, appId });
+              assert.equal(
+                unbound.deleted,
+                false,
+                `${appId}: teardown should already have unbound`,
+              );
+            });
+          }
         }
       } finally {
         if (dir) {
@@ -690,6 +765,118 @@ describe(
         destinations.some((entry) => entry.name.startsWith(`${OTHER_APP_ID}_`)),
         false,
       );
+    });
+
+    it('gives the lint and the hub the same verdict on every shared catalog row', async () => {
+      const key = remindersKeys[PARITY_APP_ID];
+      const pathname = `/v1/apps/${PARITY_APP_ID}/reminders/catalog`;
+      const rows = JSON.parse(fs.readFileSync(CATALOG_CASES, 'utf8')).filter(
+        (row) => 'catalog' in row,
+      );
+      assert.ok(rows.length >= 150, `only ${rows.length} catalog rows`);
+      for (const row of rows) {
+        const result = await appRequest({ key, method: 'PUT', pathname, body: row.catalog });
+        const serverValid = result.status === 200;
+        if (serverValid) {
+          catalogStored[PARITY_APP_ID] = true;
+        } else {
+          assert.equal(result.status, 400, `row "${row.name}": status ${result.status}`);
+          assert.equal(result.payload?.code, 'invalid_catalog', `row "${row.name}": code`);
+        }
+        const lintValid = validateCatalog(row.catalog).length === 0;
+        assert.equal(
+          serverValid,
+          lintValid,
+          `row "${row.name}": server ${serverValid}, lint ${lintValid}: ${JSON.stringify(result.payload)}`,
+        );
+        assert.equal(
+          serverValid,
+          row.valid,
+          `row "${row.name}": server ${serverValid}, fixture ${row.valid}`,
+        );
+        if (!row.valid) {
+          assert.ok(
+            String(result.payload?.error).startsWith(`${row.field}: `),
+            `row "${row.name}": error ${JSON.stringify(result.payload)}`,
+          );
+        }
+      }
+    });
+
+    it('refuses a catalog one byte over 512 KiB on the hub and in the lint', async () => {
+      const value = { ...remindersCatalog(), pad: '' };
+      const base = Buffer.byteLength(JSON.stringify(value), 'utf8');
+      value.pad = 'x'.repeat(MAX_CATALOG_BODY_BYTES + 1 - base);
+      assert.equal(Buffer.byteLength(JSON.stringify(value), 'utf8'), MAX_CATALOG_BODY_BYTES + 1);
+      const result = await appRequest({
+        key: remindersKeys[PARITY_APP_ID],
+        method: 'PUT',
+        pathname: `/v1/apps/${PARITY_APP_ID}/reminders/catalog`,
+        body: value,
+      });
+      assert.equal(result.status, 413, JSON.stringify(result.payload));
+      assert.ok(
+        validateCatalog(value).some(
+          (e) => e.field === '$' && e.problem === 'too large (max 512 KiB)',
+        ),
+      );
+    });
+
+    it('runs the reminders plan, apply, verify lifecycle and keeps the catalog when the section is dropped', async () => {
+      const key = remindersKeys[REMINDERS_APP_ID];
+      const manifestPath = path.join(appDir, `${REMINDERS_APP_ID}.json`);
+      const getPath = `/v1/apps/${REMINDERS_APP_ID}/reminders/catalog`;
+      const deps = { env: { ONBOARD_URL: INTEGRATION_URL, ONBOARD_APP_KEY: key } };
+      const run = async (command, ...extra) => {
+        process.exitCode = undefined;
+        const out = await captureOutput(() =>
+          main([command, '--manifest', manifestPath, '--target', 'app', ...extra], deps),
+        );
+        const exitCode = process.exitCode;
+        process.exitCode = undefined;
+        return { ...out, exitCode };
+      };
+      const manifest = { app_id: REMINDERS_APP_ID, reminders: remindersCatalog() };
+      fs.writeFileSync(manifestPath, JSON.stringify(manifest));
+
+      const first = await run('plan');
+      assert.equal(first.exitCode, undefined, first.stderr);
+      assert.match(first.stdout, new RegExp(`\\+ create reminders ${REMINDERS_APP_ID}`));
+
+      const applied = await run('apply');
+      catalogStored[REMINDERS_APP_ID] = applied.exitCode === undefined;
+      assert.equal(applied.exitCode, undefined, `${applied.stdout}\n${applied.stderr}`);
+
+      const second = await run('plan');
+      assert.equal(second.exitCode, undefined, second.stderr);
+      assert.match(second.stdout, /No changes\./);
+
+      const verified = await run('verify');
+      assert.equal(verified.exitCode, undefined, `${verified.stdout}\n${verified.stderr}`);
+      assert.match(verified.stdout, /reminders: pass/);
+
+      const stored = await appRequest({ key, method: 'GET', pathname: getPath });
+      assert.equal(stored.status, 200);
+      assert.deepEqual(stored.payload.catalog, canonicalizeCatalog(manifest.reminders));
+
+      manifest.reminders.types[0].templates.title = '{label} is overdue now';
+      fs.writeFileSync(manifestPath, JSON.stringify(manifest));
+      const changed = await run('plan');
+      assert.equal(changed.exitCode, undefined, changed.stderr);
+      assert.match(changed.stdout, /types\.changed/);
+      const reapplied = await run('apply');
+      assert.equal(reapplied.exitCode, undefined, `${reapplied.stdout}\n${reapplied.stderr}`);
+      const settled = await run('plan');
+      assert.match(settled.stdout, /No changes\./);
+
+      const beforePrune = await appRequest({ key, method: 'GET', pathname: getPath });
+      assert.ok(beforePrune.payload?.catalog, JSON.stringify(beforePrune.payload));
+      fs.writeFileSync(manifestPath, JSON.stringify({ app_id: REMINDERS_APP_ID }));
+      const pruned = await run('apply', '--prune');
+      assert.equal(pruned.exitCode, undefined, `${pruned.stdout}\n${pruned.stderr}`);
+      const afterPrune = await appRequest({ key, method: 'GET', pathname: getPath });
+      assert.equal(afterPrune.status, 200);
+      assert.deepEqual(afterPrune.payload, beforePrune.payload);
     });
   },
 );
