@@ -1557,16 +1557,27 @@ describe('external targets', () => {
     expect(state?.targets['probe-5']?.status).toBe('up');
   });
 
-  it('keeps the daily summary id-only and logs the external tokens', async () => {
+  it('names external targets by label in the daily summary and logs the external tokens', async () => {
     const { stub } = await run({
       at: SUMMARY_AT,
       routes: externalRoutes({ at: SUMMARY_AT, specs: [externalSpec()], routes: { [EXT_URL]: okRoute } }),
     });
     const summary = stub.discordPosts().map((post) => post.content).join('\n');
-    expect(summary).toContain('`probe-1` up since');
-    expect(summary).not.toContain('urls4irl/site');
+    expect(summary).toContain('`probe-1` urls4irl/site up since');
+    expect(summary).toContain('`ntfy` up since');
     expect(summary).not.toContain('External probe list is stale');
     expect(logLines()).toContainEqual(expect.stringMatching(/^watchdog: run .* external=1 external_source=fresh$/));
+  });
+
+  it('names a down external target by label in the daily summary and keeps hardcoded lines id-only', async () => {
+    const { stub } = await run({
+      at: SUMMARY_AT,
+      routes: externalRoutes({ at: SUMMARY_AT, specs: [externalSpec()], routes: { [EXT_URL]: boomRoute } }),
+    });
+    const summary = stub.discordPosts().map((post) => post.content).join('\n');
+    expect(summary).toMatch(/`probe-1` urls4irl\/site down since [^\n]*: unexpected status \(HTTP 500\)/);
+    expect(summary).toMatch(/`ntfy` up since/);
+    expect(summary).not.toContain('`ntfy` urls4irl');
   });
 
   it('adds the stale-list line to the summary for a cached list after a 401', async () => {

@@ -86,9 +86,12 @@ function staleListLine({ source, httpStatus }: { source: ExternalTargetsOutcome[
 
 function summaryBlock({
   targets,
+  labels,
   external,
 }: {
   targets: Record<string, TargetState>;
+  /** This run's labels by target id (external targets only); state stores none. */
+  labels: ReadonlyMap<string, string>;
   external: { source: ExternalTargetsOutcome['source']; httpStatus: number | null };
 }): string {
   const entries = Object.entries(targets);
@@ -96,10 +99,12 @@ function summaryBlock({
   const lines = [`📋 Daily watchdog summary: ${upCount}/${entries.length} up`];
   for (const [id, state] of entries) {
     const since = formatSince(state.since);
+    const label = labels.get(id);
+    const named = label === undefined ? `\`${id}\`` : `\`${id}\` ${label}`;
     lines.push(
       state.status === 'up'
-        ? `🟢 \`${id}\` up since ${since}`
-        : `🔴 \`${id}\` down since ${since}: ${state.detail ?? 'unknown failure'}`,
+        ? `🟢 ${named} up since ${since}`
+        : `🔴 ${named} down since ${since}: ${state.detail ?? 'unknown failure'}`,
     );
   }
   const stale = staleListLine(external);
@@ -311,6 +316,7 @@ export async function runWatchdog({ env, now }: { env: Env; now: number }): Prom
       summary: summaryDue
         ? summaryBlock({
             targets: next.targets,
+            labels: new Map(results.flatMap(({ id, label }) => (label === undefined ? [] : [[id, label] as const]))),
             external: { source: external.outcome.source, httpStatus: external.outcome.httpStatus },
           })
         : null,
