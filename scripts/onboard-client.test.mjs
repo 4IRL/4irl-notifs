@@ -41,6 +41,61 @@ function createRecordingFetch(responses) {
   return fetchImpl;
 }
 
+describe('reminder catalog client calls', () => {
+  const catalogPath = '/v1/apps/my%2Fapp/reminders/catalog';
+  const makeApi = (responses) => {
+    const fetchImpl = createRecordingFetch(responses);
+    const http = createHttp({
+      baseUrl: 'http://127.0.0.1:8091',
+      credentials: null,
+      appKey: 'dak_test',
+      fetchImpl,
+    });
+    return { fetchImpl, api: createAppScopedApi(http, 'my/app') };
+  };
+
+  it('GETs the catalog and maps null to null', async () => {
+    const { fetchImpl, api } = makeApi([
+      jsonResponse({ body: { catalog: null } }),
+      jsonResponse({ body: { catalog: { version: 1 } } }),
+    ]);
+    assert.equal(await api.getReminderCatalog(), null);
+    assert.deepEqual(await api.getReminderCatalog(), { version: 1 });
+    assert.equal(fetchImpl.calls[0].url, `http://127.0.0.1:8091${catalogPath}`);
+    assert.equal(fetchImpl.calls[0].method, 'GET');
+  });
+
+  it('PUTs the bare catalog with the bearer key', async () => {
+    const { fetchImpl, api } = makeApi([jsonResponse({ body: { catalog: { version: 1 } } })]);
+    const result = await api.putReminderCatalog({ version: 1 });
+    assert.deepEqual(result, { version: 1 });
+    const [call] = fetchImpl.calls;
+    assert.equal(call.url, `http://127.0.0.1:8091${catalogPath}`);
+    assert.equal(call.method, 'PUT');
+    assert.deepEqual(JSON.parse(call.body), { version: 1 });
+    assert.equal(call.headers.Authorization, 'Bearer dak_test');
+  });
+
+  it('surfaces a plain-text 404 as ApiError', async () => {
+    const { api } = makeApi([new Response('404 page not found', { status: 404 })]);
+    await assert.rejects(
+      () => api.getReminderCatalog(),
+      (err) =>
+        err instanceof ApiError &&
+        err.status === 404 &&
+        err.path === '/v1/apps/my%2Fapp/reminders/catalog' &&
+        err.message === 'HTTP 404',
+    );
+  });
+
+  it('is absent from the admin API', () => {
+    const http = createHttp({ baseUrl: 'http://127.0.0.1:8091', credentials: null });
+    const admin = createAdminApi(http);
+    assert.equal(admin.getReminderCatalog, undefined);
+    assert.equal(admin.putReminderCatalog, undefined);
+  });
+});
+
 describe('resolveTarget', () => {
   it('throws before any fetch call when ONBOARD_URL is not set', () => {
     assert.throws(() => resolveTarget({ env: {} }));

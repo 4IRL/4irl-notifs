@@ -707,6 +707,142 @@ describe('resolveManifest', () => {
   });
 });
 
+const OPERATOR_REMINDERS_MESSAGE =
+  'reminders is only supported with --target app (the operator API has no reminders catalog route)';
+
+function validReminders() {
+  return {
+    version: 1,
+    slot_minutes: 15,
+    types: [
+      {
+        id: 'chore_due',
+        kind: 'ping',
+        stages: ['due'],
+        templates: { title: '{label} is {due}', body: 'Group {group}' },
+      },
+    ],
+  };
+}
+
+describe('resolveManifest — reminders', () => {
+  it('canonicalizes a declared catalog under the app target', () => {
+    const resolved = resolveManifest(
+      { app_id: 'myapp', reminders: validReminders() },
+      { env: {}, target: 'app' },
+    );
+    assert.equal(resolved.reminders.caps.items, 2000);
+    assert.deepEqual(resolved.reminders.types[0].defaults, {
+      enabled: true,
+      routing: 'ntfy',
+      cadence: { every: 'once' },
+    });
+    assert.equal(resolved.reminders.types[0].expires_after_seconds, 604800);
+  });
+
+  it('is unaffected by an environment override', () => {
+    const manifest = { app_id: 'myapp', reminders: validReminders(), environments: { prod: {} } };
+    const plain = resolveManifest(manifest, { env: {}, target: 'app' });
+    const withEnv = resolveManifest(manifest, { env: {}, envName: 'prod', target: 'app' });
+    assert.deepEqual(withEnv.reminders, plain.reminders);
+  });
+
+  it('resolves reminders to null when not declared', () => {
+    const resolved = resolveManifest(baseAppManifest(), {
+      env: { MYAPP_OPS_WEBHOOK: 'https://example.invalid/hook' },
+    });
+    assert.equal(resolved.reminders, null);
+  });
+});
+
+describe('validateManifest — reminders section', () => {
+  it('accepts a valid reminders section under the app target', () => {
+    const result = validateManifest(
+      { app_id: 'myapp', reminders: validReminders() },
+      {
+        target: 'app',
+      },
+    );
+    assert.deepEqual(result.errors, []);
+  });
+
+  it('reports the operator message without a target', () => {
+    const result = validateManifest(baseAppManifest({ reminders: validReminders() }));
+    assert.deepEqual(result.errors, [{ path: 'reminders', message: OPERATOR_REMINDERS_MESSAGE }]);
+  });
+
+  it('refuses environments.<env>.reminders as unknown key under both targets', () => {
+    const manifest = baseAppManifest({ environments: { prod: { reminders: validReminders() } } });
+    for (const target of [undefined, 'app']) {
+      const result = validateManifest(manifest, { target });
+      assert.ok(
+        result.errors.some(
+          (e) => e.path === 'environments.prod.reminders' && e.message === 'unknown key',
+        ),
+        `target ${target}`,
+      );
+    }
+  });
+
+  it('refuses reminders in a platform manifest as unknown key', () => {
+    const result = validateManifest(
+      { platform: true, destinations: [], routes: [], reminders: validReminders() },
+      { fileName: '_platform.json', target: 'app' },
+    );
+    assert.deepEqual(
+      result.errors.filter((e) => e.path === 'reminders'),
+      [{ path: 'reminders', message: 'unknown key' }],
+    );
+  });
+
+  it('refuses reminders: null under the app target', () => {
+    const result = validateManifest({ app_id: 'myapp', reminders: null }, { target: 'app' });
+    assert.deepEqual(result.errors, [{ path: 'reminders', message: 'must not be null' }]);
+  });
+
+  it('prefixes nested catalog fields with reminders.', () => {
+    const reminders = validReminders();
+    reminders.slot_minutes = 7;
+    const result = validateManifest({ app_id: 'myapp', reminders }, { target: 'app' });
+    assert.deepEqual(result.errors, [
+      { path: 'reminders.slot_minutes', message: 'not an allowed value' },
+    ]);
+  });
+
+  it('reports a document-level error at the bare reminders path', () => {
+    const result = validateManifest({ app_id: 'myapp', reminders: [] }, { target: 'app' });
+    assert.deepEqual(result.errors, [{ path: 'reminders', message: 'wrong type' }]);
+  });
+
+  it('lintDirectory refuses reminders with the operator message', () => {
+    const dir = tmpDir();
+    writeManifest(dir, 'myapp.json', baseAppManifest({ reminders: validReminders() }));
+    const result = lintDirectory({ dir });
+    assert.ok(result.errors.some((e) => e.includes(OPERATOR_REMINDERS_MESSAGE)));
+  });
+
+  it('lintDirectory flags a duplicate key inside reminders but not outside it', () => {
+    const dir = tmpDir();
+    const text = JSON.stringify(baseAppManifest({ reminders: validReminders() }));
+    fs.writeFileSync(
+      path.join(dir, 'myapp.json'),
+      text.replace('"kind":"ping"', '"kind":"ping","kind":"ping"'),
+      'utf8',
+    );
+    const result = lintDirectory({ dir });
+    assert.ok(result.errors.some((e) => e.includes('reminders.types[0].kind: duplicate key')));
+
+    const outside = tmpDir();
+    fs.writeFileSync(
+      path.join(outside, 'myapp.json'),
+      text.replace('{', '{"owner":"a","owner":"b",'),
+      'utf8',
+    );
+    const outsideResult = lintDirectory({ dir: outside });
+    assert.ok(!outsideResult.errors.some((e) => e.includes('duplicate key')));
+  });
+});
+
 describe('lintDirectory', () => {
   it('lints an empty or missing apps/ clean with count: 0', () => {
     const dir = tmpDir();

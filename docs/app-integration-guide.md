@@ -918,6 +918,15 @@ stages, defaults and message templates) with `GET /v1/apps/{app_id}/reminders/ca
 cap), with the same key rules (`401`, `403`, `503 reminders unavailable`). Nothing reads the catalog yet; the
 reminders chapter of this guide lands in a later step (reminders-engine master Step 9).
 
+*Manifest onboarding.* With `--target app`, a top-level `reminders` section in the manifest is linted offline
+with the same rules, planned against the stored catalog, uploaded on `apply` and compared on `verify`
+(`reminders: pass`, or `fail` when the catalog is missing or differs). The section is app-target only (the
+operator target, platform manifests and `environments.<env>.reminders` reject it). A manifest without
+`reminders` never touches a stored catalog, with or without `--prune`: the only removal path is deprovisioning
+the app. A hub that predates the catalog routes answers `404`, and `plan`/`apply` stop during the read-only
+listing, before any write, naming the missing endpoint; a `503 reminders unavailable` is reported as the hub
+having its catalog routes switched off.
+
 Message object (illustrative values; `status` is `pending`, `delivered`, `dead`, `partial`, `scheduled`,
 `cancelled`, `unrouted` or `release_failed`; a delivery `state` is `pending`, `delivered`, `dead`, `scheduled` or `cancelled`):
 

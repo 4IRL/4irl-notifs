@@ -57,6 +57,21 @@ declared without any secret:
 (`business` or `health`). With `--prune`, an app only deletes rows its manifest declared, never rows it
 created directly at runtime.
 
+## Reminders (app target only)
+
+An app repo's manifest (run with `--manifest <path> --target app`) may carry a top-level `reminders` object:
+the app's reminder catalog (`version`, `slot_minutes`, caps and `types`). The rules are the server's own,
+mirrored by the offline lint; the source of truth is
+[`delivery-api/internal/reminders/catalog.go`](../delivery-api/internal/reminders/catalog.go).
+
+- App target only: `apps/*.json` (operator semantics), platform manifests and `environments.<env>.reminders`
+  reject it, so there are no per-environment overrides.
+- `plan` diffs it against the stored catalog, `apply` uploads it (a refusal stops the run before any other
+  write and shows the server's `<field>: <problem>` text) and `verify` compares it.
+- Omitting `reminders` never deletes a stored catalog (with or without `--prune`); no catalog request is made.
+- A hub without the catalog endpoint answers `404`: the run stops in the read-only listing, naming the
+  missing endpoint. A `503 reminders unavailable` means the hub has its catalog routes switched off.
+
 See "Onboarding with a manifest (recommended)" in
 [`docs/app-integration-guide.md`](../docs/app-integration-guide.md) for the full schema, the
 `ONBOARD_*` environment variables, and the plan/apply/verify/prune workflow.

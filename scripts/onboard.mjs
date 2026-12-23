@@ -25,12 +25,8 @@ import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import {
-  NAME_PATTERN,
-  lintDirectory,
-  resolveManifest,
-  validateManifest,
-} from './onboard-manifest.mjs';
+import { NAME_PATTERN } from './onboard-constants.mjs';
+import { lintDirectory, resolveManifest, validateManifest } from './onboard-manifest.mjs';
 import {
   ApiError,
   createAdminApi,
@@ -40,6 +36,7 @@ import {
   resolveTarget,
 } from './onboard-client.mjs';
 import { BLOCKING_ACTION_TYPES, computePlan, formatPlan } from './onboard-plan.mjs';
+import { catalogsEqual } from './onboard-reminders.mjs';
 
 const PLAN_APPLY_TIMEOUT_MS = 15000;
 const VERIFY_TIMEOUT_MS = 25000;
@@ -315,13 +312,22 @@ async function logPhase(label, fn) {
   }
 }
 
-async function fetchServerState(adminApi) {
-  const [destinations, routes, checks] = await Promise.all([
+async function fetchServerState(adminApi, { withReminders = false } = {}) {
+  const [destinations, routes, checks, reminders] = await Promise.all([
     adminApi.listDestinations(),
     adminApi.listRoutes(),
     adminApi.listChecks(),
+    withReminders ? adminApi.getReminderCatalog() : undefined,
   ]);
-  return { destinations, routes, checks };
+  const state = { destinations, routes, checks };
+  // `undefined` means "not fetched" to computePlan; only set it when the manifest declares reminders.
+  if (withReminders) state.reminders = reminders;
+  return state;
+}
+
+/** The listing phase label: 3 resources, or 4 when the reminders catalog is read too. */
+function listingLabel(prefix, withReminders) {
+  return `${prefix} ${withReminders ? 4 : 3} resources`;
 }
 
 /**
@@ -471,10 +477,20 @@ function isHubPredatesFormRefusal(err) {
   );
 }
 
+const REMINDERS_OFF_HINT = 'the hub has its reminders catalog routes switched off';
+
 function appTargetHint(err) {
   if (isHubPredatesFormRefusal(err)) return HUB_PREDATES_FORM_HINT;
   // A coded refusal (for example 403 operator_disabled) carries its own remedy in the server message.
   if (err.code) return undefined;
+  if (
+    err.status === 404 &&
+    typeof err.path === 'string' &&
+    err.path.endsWith('/reminders/catalog')
+  ) {
+    return `${err.method} ${err.path} returned 404: this hub has no reminders catalog endpoint; deploy a hub that includes it, then re-run`;
+  }
+  if (err.status === 503 && err.message === 'reminders unavailable') return REMINDERS_OFF_HINT;
   if (err.status === 409 && err.method === 'DELETE') return APP_TARGET_DELETE_CONFLICT_HINT;
   if ((err.status === 401 || err.status === 403) && !SERVER_AUTH_MESSAGES.has(err.message)) {
     return APP_TARGET_NEUTRAL_AUTH_HINT;
@@ -593,6 +609,10 @@ function recoveryDestinationPatch(body) {
 
 async function runAction(action, adminApi, server) {
   switch (action.type) {
+    case 'create-reminders':
+    case 'update-reminders':
+      await adminApi.putReminderCatalog(action.body);
+      return;
     case 'create-destination':
       try {
         await adminApi.createDestination(action.body);
@@ -791,7 +811,9 @@ export async function runPlan({ manifest, manifestPath, options, deps }) {
     appKey,
   });
   const server = await explainApiErrors(options.target, () =>
-    logPhase('plan: listing 3 resources', () => fetchServerState(api)),
+    logPhase(listingLabel('plan: listing', desired.reminders != null), () =>
+      fetchServerState(api, { withReminders: desired.reminders != null }),
+    ),
   );
   const actions = computePlan(desired, server, scope, {
     prune: options.prune,
@@ -891,7 +913,9 @@ export async function runApply({ manifest, manifestPath, options, deps }) {
     appKey,
   });
   const server = await explainApiErrors(options.target, () =>
-    logPhase('apply: listing 3 resources', () => fetchServerState(adminApi)),
+    logPhase(listingLabel('apply: listing', desired.reminders != null), () =>
+      fetchServerState(adminApi, { withReminders: desired.reminders != null }),
+    ),
   );
   const actions = computePlan(desired, server, scope, {
     prune: options.prune,
@@ -944,7 +968,9 @@ export async function runApply({ manifest, manifestPath, options, deps }) {
   }
 
   const server2 = await explainApiErrors(options.target, () =>
-    logPhase('apply: re-listing 3 resources', () => fetchServerState(adminApi)),
+    logPhase(listingLabel('apply: re-listing', desired.reminders != null), () =>
+      fetchServerState(adminApi, { withReminders: desired.reminders != null }),
+    ),
   );
   const residual = computePlan(desired, server2, scope, {
     prune: options.prune,
@@ -1010,6 +1036,28 @@ export async function runVerify({ manifest, manifestPath, options, deps }) {
   const appId = manifest.app_id;
   let overallPassed = true;
   const pinged = [];
+
+  // First, so no later early return (a failed destination listing) can skip it.
+  if (desired.reminders != null) {
+    try {
+      const stored = await logPhase('verify: reading reminders catalog', () =>
+        deps.createAppScopedApi(http, appId).getReminderCatalog(),
+      );
+      if (stored == null) {
+        overallPassed = false;
+        console.log('reminders: fail: no catalog stored (run apply)');
+      } else if (catalogsEqual(stored, desired.reminders)) {
+        console.log('reminders: pass');
+      } else {
+        overallPassed = false;
+        console.log('reminders: fail: stored catalog differs (run apply)');
+      }
+    } catch (err) {
+      if (!(err instanceof ApiError)) throw err;
+      overallPassed = false;
+      console.log(`reminders: failed: ${formatApiErrorMessage(err, options.target)}`);
+    }
+  }
 
   // Only a declared runtime destination with no URL yet is an expected waiting state; a pending
   // row that is not a runtime-form entry is not skipped (fail closed).
