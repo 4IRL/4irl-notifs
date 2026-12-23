@@ -373,9 +373,10 @@ func outsideWatchDown(reason string) StoredCheck {
 	return check
 }
 
-func TestApplyOutsideWatchDownResetsSilently(t *testing.T) {
+func TestApplyOutsideWatchDeliveredDownResetsWithRecovery(t *testing.T) {
 	for _, reason := range []string{ReasonMissed, ReasonNetwork, ReasonHTTPStatus} {
 		check := outsideWatchDown(reason)
+		check.PendingAlert = nil
 		wantProbe := *cloneProbe(check.Probe)
 		wantAnchor := check.AnchorAt
 		now := check.AnchorAt.Add(24 * time.Hour)
@@ -383,14 +384,20 @@ func TestApplyOutsideWatchDownResetsSilently(t *testing.T) {
 		if !changed {
 			t.Fatalf("%s: not changed", reason)
 		}
-		if after.State != StateNew || after.DownSince != nil || after.DownReason != nil || after.PendingAlert != nil {
+		if after.State != StateNew || after.DownReason != nil {
 			t.Fatalf("%s: down fields not cleared: state=%q", reason, after.State)
+		}
+		if after.PendingAlert == nil || *after.PendingAlert != AlertRecovered || after.AlertSeq != check.AlertSeq+1 {
+			t.Fatalf("%s: pending/alertseq = %v/%d", reason, after.PendingAlert, after.AlertSeq)
+		}
+		if !reflect.DeepEqual(after.DownSince, check.DownSince) {
+			t.Fatalf("%s: DownSince not retained", reason)
 		}
 		if after.Probe.DownDetail != nil || after.Probe.ConsecutiveFailures != 0 {
 			t.Fatalf("%s: probe not cleared: failures=%d", reason, after.Probe.ConsecutiveFailures)
 		}
-		if !after.AnchorAt.Equal(now) || after.AlertSeq != check.AlertSeq {
-			t.Fatalf("%s: anchor/alertseq = %v/%d", reason, after.AnchorAt, after.AlertSeq)
+		if !after.AnchorAt.Equal(now) {
+			t.Fatalf("%s: anchor = %v", reason, after.AnchorAt)
 		}
 		if !reflect.DeepEqual(after.LastPingAt, check.LastPingAt) || !reflect.DeepEqual(after.LastPingKind, check.LastPingKind) {
 			t.Fatalf("%s: last ping changed", reason)
@@ -407,6 +414,78 @@ func TestApplyOutsideWatchDownResetsSilently(t *testing.T) {
 		if !reflect.DeepEqual(*check.Probe, wantProbe) || !check.AnchorAt.Equal(wantAnchor) || check.State != StateDown {
 			t.Fatalf("%s: input mutated", reason)
 		}
+	}
+}
+
+func TestApplyOutsideWatchUnsentDownIsDroppedSilently(t *testing.T) {
+	check := outsideWatchDown(ReasonNetwork)
+	after, changed := ApplyOutsideWatch(check, check.AnchorAt.Add(time.Hour))
+	if !changed || after.State != StateNew || after.PendingAlert != nil || after.AlertSeq != check.AlertSeq {
+		t.Fatalf("changed/state/pending/seq = %v/%q/%v/%d", changed, after.State, after.PendingAlert, after.AlertSeq)
+	}
+}
+
+func TestApplyOutsideWatchRecoveredPendingOnEntryTreatedLikeDelivered(t *testing.T) {
+	check := outsideWatchDown(ReasonNetwork)
+	check.PendingAlert = stringPointer(AlertRecovered)
+	after, changed := ApplyOutsideWatch(check, check.AnchorAt.Add(time.Hour))
+	if !changed || after.PendingAlert == nil || *after.PendingAlert != AlertRecovered || after.AlertSeq != check.AlertSeq+1 {
+		t.Fatalf("changed/pending/seq = %v/%v/%d", changed, after.PendingAlert, after.AlertSeq)
+	}
+}
+
+func TestApplyOutsideWatchSecondPassEmitsNothing(t *testing.T) {
+	for _, pending := range []*string{nil, stringPointer(AlertDown)} {
+		check := outsideWatchDown(ReasonMissed)
+		check.PendingAlert = pending
+		now := check.AnchorAt.Add(time.Hour)
+		first, _ := ApplyOutsideWatch(check, now)
+		again, changed := ApplyOutsideWatch(first, now)
+		if changed || !reflect.DeepEqual(again, first) {
+			t.Fatalf("same-instant second pass changed = %v", changed)
+		}
+		later, laterChanged := ApplyOutsideWatch(first, now.Add(time.Duration(first.PeriodSeconds)*time.Second+time.Second))
+		if !laterChanged || later.AlertSeq != first.AlertSeq || !reflect.DeepEqual(later.PendingAlert, first.PendingAlert) {
+			t.Fatalf("later pass changed = %v seq %d (want %d)", laterChanged, later.AlertSeq, first.AlertSeq)
+		}
+	}
+}
+
+func TestApplyOutsideWatchNewUpAndPausedNeverEmit(t *testing.T) {
+	for _, state := range []string{StateNew, StateUp} {
+		for _, seq := range []int{0, 3, 9} {
+			check := probeCheck(state, 0)
+			check.AlertSeq = seq
+			after, _ := ApplyOutsideWatch(check, check.AnchorAt.Add(1000*time.Hour))
+			if after.AlertSeq != seq || after.PendingAlert != nil {
+				t.Fatalf("%s seq %d: emitted (seq %d, pending %v)", state, seq, after.AlertSeq, after.PendingAlert)
+			}
+		}
+	}
+	paused := outsideWatchDown(ReasonMissed)
+	paused.Paused = true
+	paused.PendingAlert = nil
+	after, _ := ApplyOutsideWatch(paused, paused.AnchorAt.Add(time.Hour))
+	if after.AlertSeq != paused.AlertSeq || after.PendingAlert != nil {
+		t.Fatal("paused down emitted")
+	}
+}
+
+func TestApplyOutsideWatchRetainedDownSinceIsNotActiveAndRenewsOnRealDown(t *testing.T) {
+	check := outsideWatchDown(ReasonNetwork)
+	check.PendingAlert = nil
+	now := check.AnchorAt.Add(time.Hour)
+	reset, _ := ApplyOutsideWatch(check, now)
+	if reset.DownSince == nil || ActiveDownSince(reset) != nil {
+		t.Fatalf("retained/active = %v/%v", reset.DownSince, ActiveDownSince(reset))
+	}
+	failAt := now.Add(time.Minute)
+	current := reset
+	for attempt := 0; attempt < ProbeFailureThreshold; attempt++ {
+		current, _, _ = ApplyProbeResult(current, ProbeResult{Reason: stringPointer(ReasonNetwork)}, failAt, time.Time{})
+	}
+	if current.State != StateDown || current.DownSince == nil || !current.DownSince.Equal(failAt) {
+		t.Fatalf("state/downSince = %q/%v, want fresh %v", current.State, current.DownSince, failAt)
 	}
 }
 

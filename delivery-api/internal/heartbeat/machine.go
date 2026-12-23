@@ -127,12 +127,14 @@ func AdvanceTick(check StoredCheck, now time.Time) (StoredCheck, bool) {
 
 // ApplyOutsideWatch applies the tick's owned-pass rules to a watchdog-owned probe check (the
 // caller decides ownership with AccessHostSet.SendsAccessToken). The outside watchdog is the
-// only verdict for such a check, so: a down check of any reason resets silently to new (down
-// fields and the failure counter cleared, anchor at now); a new or up check whose anchor is
-// strictly more than one period old gets its anchor refreshed to now (keep-alive); anything
-// else, including paused and non-probe checks, is returned unchanged. It never emits an alert
-// and never changes AlertSeq, last_ping_*, Probe.LastResult or NextProbeAt. It reports whether
-// the check changed.
+// only verdict for such a check, so: a down check of any reason resets to new (down reason and
+// failure counter cleared, anchor at now, DownSince retained for the alert body). If its DOWN
+// was already delivered (PendingAlert not down) the reset emits one recovery alert (AlertSeq
+// + 1); if the DOWN is still unsent the pending alert is dropped and nothing is emitted. A new
+// or up check whose anchor is strictly more than one period old gets its anchor refreshed to
+// now (keep-alive) with no alert; anything else, including paused and non-probe checks, is
+// returned unchanged. It never changes last_ping_*, Probe.LastResult or NextProbeAt. It
+// reports whether the check changed.
 func ApplyOutsideWatch(check StoredCheck, now time.Time) (StoredCheck, bool) {
 	if check.Probe == nil || check.Paused {
 		return check, false
@@ -141,14 +143,17 @@ func ApplyOutsideWatch(check StoredCheck, now time.Time) (StoredCheck, bool) {
 	case StateDown:
 		next := check
 		next.State = StateNew
-		next.DownSince = nil
 		next.DownReason = nil
-		next.PendingAlert = nil
 		next.AnchorAt = now
 		next.Probe = cloneProbe(check.Probe)
 		next.Probe.DownDetail = nil
 		next.Probe.ConsecutiveFailures = 0
-		return next, true
+		if check.PendingAlert != nil && *check.PendingAlert == AlertDown {
+			// The DOWN never reached a destination, so nobody is owed an OK.
+			next.PendingAlert = nil
+			return next, true
+		}
+		return emitAlert(next, AlertRecovered), true
 	case StateNew, StateUp:
 		if !check.AnchorAt.Add(time.Duration(check.PeriodSeconds) * time.Second).Before(now) {
 			return check, false
