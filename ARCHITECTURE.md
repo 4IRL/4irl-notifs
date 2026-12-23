@@ -112,7 +112,9 @@ the VPS; person-service + admin UI are Cloudflare-native.
   are masked on every read. `PATCH` merges both `config` and `secrets` per key (keys not in the patch are
   kept; the merged result is validated, and nothing is written on error); neither can have a key removed
   through `PATCH`, so clearing an optional secret such as the ntfy `access_token` requires deleting and
-  recreating the destination.
+  recreating the destination. A destination that a route, a heartbeat check or a reminder group
+  (`reminder_group_destinations`, a RESTRICT foreign key) still references cannot be deleted: the delete
+  is refused with `ErrDestinationInUse`, the same "in use" response over HTTP for the operator and app delete.
 - `POST /v1/admin/destinations/{name}/shared-apps` (body `{"app_id"}`) and
   `DELETE /v1/admin/destinations/{name}/shared-apps/{app_id}` — operator-only, never an app route. They add or
   remove an app on the share list of an app-owned destination (table `destination_shared_apps`, max 20),
@@ -241,6 +243,10 @@ the VPS; person-service + admin UI are Cloudflare-native.
   `orphaned_routes` / `orphaned_checks` count every operator or other-app object left with no destination by
   either the destination deletes or those link removals, each object once. Teardown locks every destination the
   app owns or is shared with, in id order, after the app-level advisory lock that `AddSharedApp` also takes.
+  It also deletes the app's rows from every `reminder_*` table (groups, members, group destinations, items,
+  stages, audience, snapshots, preferences, fire ledger, digest cursors, settings and catalog), children
+  first and before the app-owned destinations (`reminder_group_destinations` has a RESTRICT FK to them), and
+  reports the total as `reminder_rows`.
 
 - `POST /v1/messages` (submit, optional `?wait=N`), `GET /v1/messages/{id}?app_id=` and
   `GET /v1/messages?app_id=&idempotency_key=` — the app envelope API. Every route here (and the two

@@ -501,6 +501,44 @@ func TestDeleteReferencedDestinationIsInUse(testInstance *testing.T) {
 	}
 }
 
+func TestDeleteDestinationReferencedByReminderGroupIsInUse(testInstance *testing.T) {
+	ctx, store, pool := newTestStore(testInstance)
+
+	ownerApp := "app_one"
+	inserted, err := store.InsertDestination(ctx, registry.StoredDestination{
+		Name: "app_one_pinned", Type: registry.TypeNtfy, Config: map[string]string{"topic": "alerts_pinned"},
+		SealedSecrets: []byte{0x01}, Enabled: true, OwnerKind: registry.OwnerApp, OwnerAppID: &ownerApp,
+	})
+	if err != nil {
+		testInstance.Fatalf("insert app destination: %v", err)
+	}
+	if _, err = pool.Exec(ctx, `INSERT INTO reminder_groups (app_id, group_key, label) VALUES ('app_one', 'g', 'G')`); err != nil {
+		testInstance.Fatalf("insert group: %v", err)
+	}
+	if _, err = pool.Exec(ctx,
+		`INSERT INTO reminder_group_destinations (app_id, group_key, destination_id, slot_minute) VALUES ('app_one', 'g', $1, 0)`,
+		inserted.ID); err != nil {
+		testInstance.Fatalf("insert group destination: %v", err)
+	}
+
+	deleted, err := store.DeleteDestinationLocked(ctx, "app_one_pinned", nil, registry.ParkedRefuse)
+	if !errors.Is(err, registry.ErrDestinationInUse) || deleted {
+		testInstance.Fatalf("delete = (%v, %v), want (false, ErrDestinationInUse)", deleted, err)
+	}
+	var remaining int
+	if err = pool.QueryRow(ctx, `SELECT count(*) FROM destinations WHERE name = 'app_one_pinned'`).Scan(&remaining); err != nil || remaining != 1 {
+		testInstance.Fatalf("destination count = (%d, %v), want 1", remaining, err)
+	}
+
+	if _, err = pool.Exec(ctx, `DELETE FROM reminder_groups WHERE app_id = 'app_one'`); err != nil {
+		testInstance.Fatalf("delete group: %v", err)
+	}
+	deleted, err = store.DeleteDestinationLocked(ctx, "app_one_pinned", nil, registry.ParkedRefuse)
+	if err != nil || !deleted {
+		testInstance.Fatalf("delete after group removal = (%v, %v), want (true, nil)", deleted, err)
+	}
+}
+
 func TestInsertRouteResolvesNamesToIDs(testInstance *testing.T) {
 	ctx, store, _ := newTestStore(testInstance)
 

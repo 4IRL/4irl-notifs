@@ -42,10 +42,11 @@ type Store interface {
 	ParkedSummaries(ctx context.Context, destinationIDs []int64) (map[int64]ParkedSummary, error)
 	// DeleteDestinationLocked is the one destination delete seam. In one transaction it locks the
 	// named row (absent returns false, nil), runs guard on it (a guard error aborts with the row
-	// unchanged; nil guard allows it), then deletes it and reports true. A destination a route or
-	// heartbeat check still references returns ErrDestinationInUse. mode decides what happens to the
-	// destination's parked deliveries: ParkedRefuse (zero value) returns ErrDestinationInUse when any
-	// exist, ParkedDeadLetter dead-letters them as destination_deleted in the same transaction.
+	// unchanged; nil guard allows it), then deletes it and reports true. A destination a route,
+	// heartbeat check or reminder group still references returns ErrDestinationInUse. mode decides
+	// what happens to the destination's parked deliveries: ParkedRefuse (zero value) returns
+	// ErrDestinationInUse when any exist, ParkedDeadLetter dead-letters them as destination_deleted
+	// in the same transaction.
 	DeleteDestinationLocked(
 		ctx context.Context, name string, guard func(StoredDestination) error, mode ParkedDeleteMode,
 	) (bool, error)

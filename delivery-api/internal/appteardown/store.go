@@ -35,6 +35,8 @@ type Deleted struct {
 	// RemovedShares counts the destination_shared_apps rows naming the app as a grantee that were deleted.
 	// Shares on the app's own destinations go with those rows (cascade) and are not counted.
 	RemovedShares int64 `json:"removed_shares"`
+	// ReminderRows counts the rows deleted across every reminder table for the app.
+	ReminderRows int64 `json:"reminder_rows"`
 }
 
 // Literals mirrored from the message package (appteardown does not import it): the dead reason and the
@@ -82,13 +84,15 @@ func NewPGStore(pool *pgxpool.Pool) *PGStore {
 // DeleteOwnedObjects removes, in one transaction, every check, route and destination owned by appID
 // (owner_kind = 'app' AND owner_app_id = appID). Operator-owned and other apps' rows are untouched.
 //
-// Order matters: destination_id is ON DELETE RESTRICT on both link tables, so the checks and routes go
-// first, then every link row that still points at one of the app's destinations (including links from an
-// operator-owned route or check), then the destinations themselves.
+// Order matters: destination_id is ON DELETE RESTRICT on both link tables and on
+// reminder_group_destinations, so the checks and routes go first, then every link row that still points at
+// one of the app's destinations (including links from an operator-owned route or check), then the app's
+// reminder rows, then the destinations themselves.
 //
 // Concurrency: the transaction runs at READ COMMITTED. If an admin inserts a new link to one of the app's
-// destinations between the link deletes and the destination delete, the RESTRICT foreign key fails the
-// transaction: nothing is deleted, the caller sees a 503, and repeating the call is safe.
+// destinations (or a concurrent reminder group-destination insert references one) between those deletes
+// and the destination delete, the RESTRICT foreign key (23503) fails the transaction: nothing is deleted,
+// the caller sees a 503, and repeating the call is safe.
 //
 // Held messages: the app's rows with held_at IS NOT NULL are deleted first, on the same transaction handle
 // as every other delete here (a single pgutil.WithTx call, no separate pool call), so a later error in the
@@ -176,6 +180,10 @@ ORDER BY id FOR UPDATE`,
 	if execErr != nil {
 		return Deleted{}, pgutil.WrapDBError("delete app shares", execErr)
 	}
+	reminderRows, reminderErr := deleteReminderRows(ctx, tx, appID)
+	if reminderErr != nil {
+		return Deleted{}, reminderErr
+	}
 	destinationTag, execErr := tx.Exec(ctx,
 		`DELETE FROM destinations WHERE owner_kind = 'app' AND owner_app_id = $1`, appID)
 	if execErr != nil {
@@ -193,7 +201,45 @@ ORDER BY id FOR UPDATE`,
 		PersonalDestinations: personalDestinations,
 		DeadLetteredParked:   deadLetteredParked,
 		RemovedShares:        shareTag.RowsAffected(),
+		ReminderRows:         reminderRows,
 	}, nil
+}
+
+// reminderTables lists every reminder table, children before parents, so each delete is valid under the
+// foreign keys (all deletes are by app_id; the cascade FKs would also cover the children, but the explicit
+// order keeps the per-table counts honest). appteardown imports no store packages, so the list is local;
+// the integration test checks it against information_schema so a new reminder table cannot be missed.
+var reminderTables = []string{
+	"reminder_group_destinations",
+	"reminder_group_members",
+	"reminder_item_stages",
+	"reminder_item_audience",
+	"reminder_items",
+	"reminder_groups",
+	"reminder_preference_items",
+	"reminder_preference_types",
+	"reminder_preference_groups",
+	"reminder_preferences",
+	"reminder_snapshots",
+	"reminder_fires",
+	"reminder_digest_cursors",
+	"reminder_app_settings",
+	"reminder_catalogs",
+}
+
+// deleteReminderRows deletes the app's rows from every reminder table in the caller's transaction and
+// returns the total. It must run before the app-owned destinations are deleted (RESTRICT FK from
+// reminder_group_destinations).
+func deleteReminderRows(ctx context.Context, tx pgx.Tx, appID string) (int64, error) {
+	var total int64
+	for _, table := range reminderTables {
+		tag, execErr := tx.Exec(ctx, `DELETE FROM `+table+` WHERE app_id = $1`, appID)
+		if execErr != nil {
+			return 0, pgutil.WrapDBError("delete app reminder rows from "+table, execErr)
+		}
+		total += tag.RowsAffected()
+	}
+	return total, nil
 }
 
 // deletePersonalObjects removes the app's personal destination footprint inside the teardown transaction.
