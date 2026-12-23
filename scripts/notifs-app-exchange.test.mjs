@@ -542,16 +542,24 @@ describe('run: configuration and OIDC failures', () => {
 });
 
 describe('run: registrar mode (name)', () => {
-  const registrarEnv = { NOTIFS_APP_ID: '', NOTIFS_APP_NAME: 'chores' };
+  const registrarEnv = {
+    NOTIFS_APP_ID: '',
+    NOTIFS_APP_NAME: 'chores',
+    NOTIFS_APP_DISPLAY_NAME: 'Chores',
+  };
 
-  it('posts {name, token}, writes the server-derived app_id with key and key_id, masks the key first', async () => {
+  it('posts {name, token, display_name}, writes the server-derived app_id with key and key_id, masks the key first', async () => {
     const h = makeHarness({
       env: registrarEnv,
       exchange: json(200, { status: 'issued', app_id: 'hosted_chores', key: KEY, key_id: 9 }),
     });
 
     assert.equal(await run(h.deps), 0);
-    assert.deepEqual(JSON.parse(h.calls[1].init.body), { name: 'chores', token: OIDC_JWT });
+    assert.deepEqual(JSON.parse(h.calls[1].init.body), {
+      name: 'chores',
+      token: OIDC_JWT,
+      display_name: 'Chores',
+    });
     assert.deepEqual(h.outputs, [`key=${KEY}\nkey_id=9\napp_id=hosted_chores\n`]);
     assert.ok(maskIndex(h, KEY) < eventIndex(h, (event) => event.type === 'output'));
     assert.match(h.text(), /issued a key for app "hosted_chores"/);
@@ -656,12 +664,23 @@ describe('run: display_name', () => {
     });
   });
 
-  it('leaves the field out when unset or whitespace only', async () => {
+  it('refuses an unset, empty or whitespace-only name in registrar mode before any fetch', async () => {
     for (const value of [undefined, '', '   ', '\t\n']) {
       const h = makeHarness({ env: registrarWithName(value), exchange: issued });
-      assert.equal(await run(h.deps), 0);
-      assert.deepEqual(Object.keys(exchangeBody(h)).sort(), ['name', 'token']);
+      assert.equal(await run(h.deps), 1);
+      assert.match(h.text(), /::error::.*display_name/);
+      assert.match(h.text(), /display_name \(NOTIFS_APP_DISPLAY_NAME\) is required with name/);
+      assert.equal(h.calls.length, 0);
     }
+  });
+
+  it('reports an invalid name before the missing display_name', async () => {
+    const h = makeHarness({
+      env: { NOTIFS_APP_ID: '', NOTIFS_APP_NAME: 'Bad Name', NOTIFS_APP_DISPLAY_NAME: '' },
+    });
+    assert.equal(await run(h.deps), 1);
+    assert.match(h.text(), /NOTIFS_APP_NAME is not a valid app name/);
+    assert.equal(h.calls.length, 0);
   });
 
   it('accepts 64 code points and rejects 65, counting code points not UTF-16 units', async () => {
@@ -694,14 +713,16 @@ describe('run: display_name', () => {
     assert.equal(h.calls.length, 0);
   });
 
-  it('accepts a whitespace-only name in app_id mode and sends no display_name', async () => {
-    const h = makeHarness({
-      env: { NOTIFS_APP_DISPLAY_NAME: '   ' },
-      exchange: json(200, { key: KEY, key_id: 1 }),
-    });
+  it('accepts an unset, empty or whitespace-only name in app_id mode and sends no display_name', async () => {
+    for (const value of [undefined, '', '   ']) {
+      const h = makeHarness({
+        env: { NOTIFS_APP_DISPLAY_NAME: value },
+        exchange: json(200, { key: KEY, key_id: 1 }),
+      });
 
-    assert.equal(await run(h.deps), 0);
-    assert.deepEqual(exchangeBody(h), { app_id: 'chores', token: OIDC_JWT });
+      assert.equal(await run(h.deps), 0);
+      assert.deepEqual(exchangeBody(h), { app_id: 'chores', token: OIDC_JWT });
+    }
   });
 
   it('names display_name and the old server when a 400 invalid JSON body follows a sent name', async () => {
@@ -715,9 +736,9 @@ describe('run: display_name', () => {
     assert.match(h.text(), /delivery-api not yet upgraded/);
   });
 
-  it('keeps the generic message for the same 400 without a sent name, and for invalid display_name', async () => {
+  it('keeps the generic message for the same 400 in app_id mode, and for invalid display_name', async () => {
     const withoutName = makeHarness({
-      env: registrarWithName(''),
+      env: { NOTIFS_APP_DISPLAY_NAME: '' },
       exchange: json(400, { error: 'invalid JSON body' }),
     });
     assert.equal(await run(withoutName.deps), 1);
@@ -977,14 +998,14 @@ describe('.github/actions/notifs-app/action.yml', () => {
     );
   });
 
-  it('declares an optional display_name input defaulting to empty', () => {
+  it('declares a display_name input defaulting to empty, documented as required with name', () => {
     assert.match(
       actionText,
       /^ {2}display_name:[ \t]*\n(?: {4}.*\n)*? {4}required: false\n(?: {4}.*\n)*? {4}default: ''[ \t]*$/m,
     );
     assert.match(
       actionText,
-      /^ {2}display_name:[ \t]*\n {4}description:[\s\S]*?each later exchange/m,
+      /^ {2}display_name:[ \t]*\n {4}description:[\s\S]*?Required when `name` is set[\s\S]*?each later exchange/m,
     );
   });
 

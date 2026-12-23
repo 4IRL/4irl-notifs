@@ -49,18 +49,26 @@ func TestRegistrarExchangeForwardsTheDisplayNameOnFirstCreate(testInstance *test
 		name        string
 		displayName string
 		want        string
+		wantErr     error
 	}{
-		{"a supplied name", "  My Blog ", "My Blog"},
-		{"no name uses the app id", "", "hosted_blog"},
-		{"a whitespace-only name is not provided", "   ", "hosted_blog"},
+		{"a supplied name", "  My Blog ", "My Blog", nil},
+		{"no name is refused", "", "", ErrDisplayNameRequired},
+		{"a whitespace-only name is refused", "   ", "", ErrDisplayNameRequired},
 	} {
 		testInstance.Run(testCase.name, func(subTest *testing.T) {
 			fixture := newRegistrarFixture()
 
-			if _, err := exchangeWithDisplayName(fixture, testCase.displayName); err != nil {
-				subTest.Fatalf("Exchange: %v", err)
-			}
+			_, err := exchangeWithDisplayName(fixture, testCase.displayName)
 
+			if !errors.Is(err, testCase.wantErr) {
+				subTest.Fatalf("err = %v, want %v", err, testCase.wantErr)
+			}
+			if testCase.wantErr != nil {
+				if len(fixture.directory.displayName) != 0 {
+					subTest.Errorf("CreateApp display names = %v, want none", fixture.directory.displayName)
+				}
+				return
+			}
 			if len(fixture.directory.displayName) != 1 || fixture.directory.displayName[0] != testCase.want {
 				subTest.Errorf("CreateApp display names = %v, want [%s]", fixture.directory.displayName, testCase.want)
 			}
@@ -79,6 +87,11 @@ func TestRegistrarExchangeRefusesABadDisplayNameBeforeAnythingElse(testInstance 
 		{"with app_id", ExchangeInput{AppID: "urls4irl", DisplayName: "Blog", Token: exchangeTestToken}, ErrDisplayNameRequiresName},
 		{"app_id with an invalid value reports requires-name", ExchangeInput{AppID: "urls4irl", DisplayName: strings.Repeat("a", 65), Token: exchangeTestToken}, ErrDisplayNameRequiresName},
 		{"invalid with an empty token", ExchangeInput{Name: "blog", DisplayName: strings.Repeat("a", 65)}, ErrInvalidDisplayName},
+		{"blank", ExchangeInput{Name: "blog", Token: exchangeTestToken}, ErrDisplayNameRequired},
+		{"whitespace only", ExchangeInput{Name: "blog", DisplayName: "   ", Token: exchangeTestToken}, ErrDisplayNameRequired},
+		{"blank with an empty token", ExchangeInput{Name: "blog"}, ErrDisplayNameRequired},
+		{"invalid name wins over a blank display name", ExchangeInput{Name: "Blog", Token: exchangeTestToken}, ErrInvalidName},
+		{"both targets win over a blank display name", ExchangeInput{AppID: "urls4irl", Name: "blog", Token: exchangeTestToken}, ErrExchangeTarget},
 	} {
 		testInstance.Run(testCase.name, func(subTest *testing.T) {
 			fixture := newRegistrarFixture()
@@ -166,13 +179,13 @@ func TestRegistrarExchangeDisplayNameLogging(testInstance *testing.T) {
 			subTest.Errorf("log leaks the display name:\n%s", logs)
 		}
 	})
-	testInstance.Run("registrar_created without a name carries false", func(subTest *testing.T) {
+	testInstance.Run("a registrar exchange without a name is refused and logs no created outcome", func(subTest *testing.T) {
 		fixture := newRegistrarFixture()
-		if _, err := exchangeWithDisplayName(fixture, ""); err != nil {
-			subTest.Fatalf("Exchange: %v", err)
+		if _, err := exchangeWithDisplayName(fixture, ""); !errors.Is(err, ErrDisplayNameRequired) {
+			subTest.Fatalf("err = %v, want ErrDisplayNameRequired", err)
 		}
-		if logs := fixture.logs.String(); !strings.Contains(logs, "outcome=registrar_created") || !strings.Contains(logs, "display_name_set=false") {
-			subTest.Errorf("want display_name_set=false:\n%s", logs)
+		if logs := fixture.logs.String(); strings.Contains(logs, "outcome=registrar_created") {
+			subTest.Errorf("unexpected registrar_created:\n%s", logs)
 		}
 	})
 	testInstance.Run("other outcome lines carry no display_name_set", func(subTest *testing.T) {

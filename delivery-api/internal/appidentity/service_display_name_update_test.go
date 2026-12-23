@@ -144,16 +144,14 @@ func TestRegistrarExchangeUpdatesTheDisplayNameOfAnOwnedApp(testInstance *testin
 			subTest.Errorf("want display_name_updated=false and no WARN:\n%s", logs)
 		}
 	})
-	testInstance.Run("a blank name makes no call and omits the field", func(subTest *testing.T) {
+	testInstance.Run("a blank name is refused and makes no call", func(subTest *testing.T) {
 		for _, blank := range []string{"", "   "} {
 			fixture := newOwnedAppFixture()
 
-			if _, err := exchangeWithDisplayName(fixture, blank); err != nil {
-				subTest.Fatalf("Exchange(%q): %v", blank, err)
-			}
+			_, err := exchangeWithDisplayName(fixture, blank)
 
-			if !strings.Contains(fixture.logs.String(), "outcome=registrar_issued") {
-				subTest.Errorf("name %q: want registrar_issued:\n%s", blank, fixture.logs.String())
+			if !errors.Is(err, ErrDisplayNameRequired) {
+				subTest.Errorf("Exchange(%q) err = %v, want ErrDisplayNameRequired", blank, err)
 			}
 			assertNoUpdate(subTest, fixture)
 		}

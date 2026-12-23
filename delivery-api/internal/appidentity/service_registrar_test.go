@@ -38,7 +38,7 @@ func newRegistrarFixture() *exchangeFixture {
 }
 
 func exchangeByName(fixture *exchangeFixture) (ExchangeResult, error) {
-	return fixture.service.Exchange(context.Background(), ExchangeInput{Name: "blog", Token: exchangeTestToken})
+	return fixture.service.Exchange(context.Background(), ExchangeInput{Name: "blog", DisplayName: "Blog", Token: exchangeTestToken})
 }
 
 func TestRegistrarExchangeContractRows(testInstance *testing.T) {
@@ -352,7 +352,7 @@ func TestExchangeTargetAndNameValidationHappenBeforeVerification(testInstance *t
 
 	testInstance.Run("a valid name with a missing token", func(subTest *testing.T) {
 		fixture := newRegistrarFixture()
-		_, err := fixture.service.Exchange(context.Background(), ExchangeInput{Name: "blog"})
+		_, err := fixture.service.Exchange(context.Background(), ExchangeInput{Name: "blog", DisplayName: "Blog"})
 		var validationErr *ValidationError
 		if !errors.As(err, &validationErr) || fixture.verifier.calls != 0 {
 			subTest.Errorf("err = %v, verifier calls = %d, want a ValidationError and no verification", err, fixture.verifier.calls)
@@ -362,7 +362,7 @@ func TestExchangeTargetAndNameValidationHappenBeforeVerification(testInstance *t
 	testInstance.Run("a name whose derived id is too long never reaches the directory", func(subTest *testing.T) {
 		fixture := newRegistrarFixture()
 		fixture.store.readErr = ErrInvalidName
-		_, err := fixture.service.Exchange(context.Background(), ExchangeInput{Name: longName, Token: exchangeTestToken})
+		_, err := fixture.service.Exchange(context.Background(), ExchangeInput{Name: longName, DisplayName: "Blog", Token: exchangeTestToken})
 		if !errors.Is(err, ErrInvalidName) || len(fixture.directory.appIDs) != 0 || fixture.store.runs != 0 {
 			subTest.Errorf("err = %v, directory %v, runs %d", err, fixture.directory.appIDs, fixture.store.runs)
 		}
@@ -475,7 +475,7 @@ func TestRegistrarExchangeTruncatesALoggedName(testInstance *testing.T) {
 	longName := strings.Repeat("a", 200)
 	fixture.store.readErr = ErrInvalidName
 
-	_, _ = fixture.service.Exchange(context.Background(), ExchangeInput{Name: longName, Token: exchangeTestToken})
+	_, _ = fixture.service.Exchange(context.Background(), ExchangeInput{Name: longName, DisplayName: "Blog", Token: exchangeTestToken})
 
 	if logs := fixture.logs.String(); strings.Contains(logs, longName) || !strings.Contains(logs, "name=") {
 		testInstance.Errorf("the logged name must be bounded:\n%s", logs)

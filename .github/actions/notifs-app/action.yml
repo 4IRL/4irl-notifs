@@ -20,9 +20,9 @@ inputs:
     default: ''
   display_name:
     description: >-
-      Human-readable app name (registrar `name` mode only). Stored when the app is created and
-      updated by each later exchange for an app the registrar owns; a blank value leaves the stored
-      name alone. 1-64 characters, no control characters.
+      Human-readable app name. Required when `name` is set (the deploy fails before any request
+      without it); omit it with `app_id`. Stored when the app is created and updated by
+      each later exchange for an app the registrar owns. 1-64 characters, no control characters.
     required: false
     default: ''
   delivery_url:

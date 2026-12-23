@@ -21,7 +21,7 @@
  * Environment (the action maps its inputs onto these):
  *   exactly one of NOTIFS_APP_ID (normal) or NOTIFS_APP_NAME (registrar: the server derives the app
  *   id and the 200 outputs `app_id`), NOTIFS_DELIVERY_URL, NOTIFS_ACCESS_CLIENT_ID, NOTIFS_ACCESS_CLIENT_SECRET,
- *   optional NOTIFS_APP_DISPLAY_NAME (registrar mode only; stored on create and updated by later exchanges),
+ *   NOTIFS_APP_DISPLAY_NAME (required with NOTIFS_APP_NAME, refused with NOTIFS_APP_ID; stored on create and updated by later exchanges),
  *   NOTIFS_AUDIENCE (default `notifs-delivery`, matching DELIVERY_OIDC_AUDIENCE's server default),
  *   plus the runner's ACTIONS_ID_TOKEN_REQUEST_URL / ACTIONS_ID_TOKEN_REQUEST_TOKEN / GITHUB_OUTPUT.
  *
@@ -198,11 +198,17 @@ export async function run({
     } else if (!APP_ID_PATTERN.test(appIdInput)) {
       throw new ExchangeError(`NOTIFS_APP_ID is not a valid app id: ${appIdInput}`);
     }
-    // Optional display name (registrar mode only), checked like the server does, before any fetch.
-    // A whitespace-only value is "not provided" in both modes. The client is intentionally stricter
+    // Display name (registrar mode only, where it is required), checked like the server does,
+    // before any fetch. A whitespace-only value is "not provided": refused in registrar mode,
+    // accepted in app_id mode. The client is intentionally stricter
     // on exotic whitespace: JS trim() strips U+FEFF (Go's TrimSpace does not), Go strips U+0085 (JS
     // does not), so the two can disagree on a value made only of those characters.
     const displayName = (env.NOTIFS_APP_DISPLAY_NAME ?? '').trim();
+    if (registrarMode && displayName === '') {
+      throw new ExchangeError(
+        'display_name (NOTIFS_APP_DISPLAY_NAME) is required with name (registrar mode)',
+      );
+    }
     if (displayName !== '') {
       if (!registrarMode) {
         throw new ExchangeError(
@@ -262,11 +268,7 @@ export async function run({
         headers,
         body: JSON.stringify(
           registrarMode
-            ? {
-                name: appId,
-                token: oidcToken,
-                ...(displayName !== '' && { display_name: displayName }),
-              }
+            ? { name: appId, token: oidcToken, display_name: displayName }
             : { app_id: appId, token: oidcToken },
         ),
       },
@@ -293,7 +295,7 @@ export async function run({
     }
     if (response.status !== 200) {
       const text = await serverErrorText(response, { what: 'identity exchange', timeoutMs });
-      if (response.status === 400 && displayName !== '' && text.includes('invalid JSON body')) {
+      if (response.status === 400 && registrarMode && text.includes('invalid JSON body')) {
         // A delivery-api that predates display_name rejects the unknown field as a bad body.
         throw new ExchangeError(
           'identity exchange rejected display_name: delivery-api not yet upgraded ' +
