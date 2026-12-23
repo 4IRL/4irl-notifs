@@ -25,12 +25,8 @@ import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import {
-  NAME_PATTERN,
-  lintDirectory,
-  resolveManifest,
-  validateManifest,
-} from './onboard-manifest.mjs';
+import { NAME_PATTERN } from './onboard-constants.mjs';
+import { lintDirectory, resolveManifest, validateManifest } from './onboard-manifest.mjs';
 import {
   ApiError,
   createAdminApi,

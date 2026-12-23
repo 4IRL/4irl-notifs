@@ -33,7 +33,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { resolveTarget } from './onboard-client.mjs';
-import { NAME_PATTERN as APP_ID_PATTERN } from './onboard-manifest.mjs';
+import { NAME_PATTERN as APP_ID_PATTERN } from './onboard-constants.mjs';
 
 export const DEFAULT_AUDIENCE = 'notifs-delivery';
 export const EXCHANGE_PATH = '/v1/app-identity/exchange';

@@ -2,7 +2,7 @@
 // delivery-api/internal/reminders/catalog.go so a lint pass here means the PUT will be accepted.
 // Never contacts the hub. Errors use the server's field path format and fixed problem texts.
 
-import { NAME_PATTERN } from './onboard-manifest.mjs';
+import { NAME_PATTERN } from './onboard-constants.mjs';
 
 // Mirrors delivery-api/internal/reminders/catalog.go CatalogVersion
 export const CATALOG_VERSION = 1;

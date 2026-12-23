@@ -9,13 +9,8 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 
+import { NAME_PATTERN } from './onboard-constants.mjs';
 import { canonicalizeCatalog, validateCatalog } from './onboard-reminders.mjs';
-
-// Mirrors delivery-api/internal/registry/validate.go's destinationNamePattern / appIDPattern
-// and delivery-api/internal/heartbeat/validate.go's namePattern: lowercase letters, digits and
-// underscores, starting with a letter or digit, 1-63 characters. Used for app_id, destination
-// names, `use` references and heartbeat names alike.
-export const NAME_PATTERN = /^[a-z0-9][a-z0-9_]{0,62}$/;
 
 // Mirrors registry/validate.go's channelExactPattern / channelPrefixPattern.
 export const CHANNEL_EXACT_PATTERN = /^[a-z0-9][a-z0-9_]{0,31}$/;
