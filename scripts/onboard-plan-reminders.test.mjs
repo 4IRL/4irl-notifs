@@ -150,6 +150,15 @@ describe('computePlan — reminders', () => {
     ]);
   });
 
+  it('reports a fallback change when only an uninspected field differs', () => {
+    const server = canonical(catalog());
+    const want = canonical(catalog());
+    want.version = 2;
+    const actions = plan(want, server);
+    assert.equal(actions[0].type, 'update-reminders');
+    assert.deepEqual(actions[0].changes, [{ field: 'catalog', before: '-', after: 'differs' }]);
+  });
+
   it('plans nothing when reminders is not declared, even with prune and a server catalog', () => {
     const server = canonical(catalog());
     for (const want of [null, undefined]) {

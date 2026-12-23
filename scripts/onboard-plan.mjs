@@ -362,6 +362,7 @@ function reminderChanges(want, existing) {
       after: sharedWant.join(','),
     });
   }
+  if (changes.length === 0) changes.push({ field: 'catalog', before: '-', after: 'differs' });
   return changes;
 }
 

@@ -100,6 +100,20 @@ describe('validateCatalog direct cases', () => {
     );
   });
 
+  it('reports defaults.cadence as not allowed when kind is missing', () => {
+    const value = pingCatalog();
+    delete value.types[0].kind;
+    value.types[0].defaults = { cadence: { every: 'once' } };
+    assert.ok(
+      validateCatalog(value).some(
+        (e) =>
+          e.field === 'types[0].defaults.cadence' && e.problem === 'not allowed for this kind',
+      ),
+    );
+    value.types[0].kind = 5;
+    assert.ok(!validateCatalog(value).some((e) => e.field === 'types[0].defaults.cadence'));
+  });
+
   it('reports a duplicate id only for a valid slug', () => {
     const value = pingCatalog();
     value.types.push({ ...value.types[0] });

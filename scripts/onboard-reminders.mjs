@@ -230,7 +230,7 @@ export function validateCatalog(value) {
     if (kindField.ok ? !kindValid : !kindField.present) push(`${typePath}.kind`, P_BAD_VALUE);
 
     const stages = validateStages(type, typePath);
-    validateDefaults(type, typePath, kind);
+    validateDefaults(type, typePath, kind, !kindField.present);
     validateKindFields(type, typePath, kind);
 
     const expires = readInt(type, typePath, 'expires_after_seconds');
@@ -301,7 +301,7 @@ export function validateCatalog(value) {
     return names;
   }
 
-  function validateDefaults(type, typePath, kind) {
+  function validateDefaults(type, typePath, kind, kindMissing) {
     if (!has(type, 'defaults')) return;
     const defaultsPath = `${typePath}.defaults`;
     const defaults = openObject(type.defaults, defaultsPath, ['enabled', 'routing', 'cadence']);
@@ -315,8 +315,9 @@ export function validateCatalog(value) {
     if (!has(defaults, 'cadence')) return;
     const cadencePath = `${defaultsPath}.cadence`;
     if (kind !== 'ping') {
-      // A non-ping (or unreadable) kind never allows a cadence; null is reported as null.
-      if (kind !== undefined || defaults.cadence === null) {
+      // A non-ping kind (including a missing one) never allows a cadence; null is reported as
+      // null. A wrong-typed/null kind already has its own read error, so it adds nothing here.
+      if (kind !== undefined || kindMissing || defaults.cadence === null) {
         push(cadencePath, defaults.cadence === null ? P_NULL : P_NOT_ALLOWED);
       }
       return;

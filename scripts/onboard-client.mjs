@@ -246,7 +246,7 @@ export function createAppScopedApi(http, appId) {
   });
   return {
     ...management,
-    /** GET the stored reminder catalog; `null` when none is stored. A 404 means a pre-P2 hub. */
+    /** GET the stored reminder catalog; `null` when none is stored. A 404 means a hub without the reminders catalog routes. */
     async getReminderCatalog() {
       const payload = await http.request({ method: 'GET', path: `${prefix}/reminders/catalog` });
       return payload?.catalog ?? null;

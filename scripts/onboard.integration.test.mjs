@@ -38,7 +38,7 @@ import { after, afterEach, before, describe, it } from 'node:test';
 import { deliveryRequest, mintAppKey, unbindApp } from './dev-app-key.mjs';
 import { requireInternalCredential } from './internal-credential-guard.mjs';
 import { main } from './onboard.mjs';
-import { canonicalizeCatalog, validateCatalog } from './onboard-reminders.mjs';
+import { MAX_CATALOG_BODY_BYTES, canonicalizeCatalog, validateCatalog } from './onboard-reminders.mjs';
 
 const INTEGRATION_URL = process.env.ONBOARD_INTEGRATION_URL;
 const PROVISIONING_URL = process.env.ONBOARD_INTEGRATION_PROVISIONING_URL;
@@ -71,7 +71,6 @@ const CATALOG_CASES = new URL(
   '../delivery-api/internal/reminders/catalog_cases.json',
   import.meta.url,
 );
-const MAX_CATALOG_BODY_BYTES = 512 * 1024;
 
 /** One type of each kind with every defaulted key omitted. */
 function remindersCatalog() {
