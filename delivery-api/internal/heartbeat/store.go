@@ -76,8 +76,10 @@ type Store interface {
 	// not returned.
 	AdvanceDue(ctx context.Context, now time.Time) ([]StoredCheck, error)
 	// SettleWatchdogOwned runs the owned-check pass in one transaction: a down
-	// watchdog-owned check resets silently to new and a stale new or up one gets its
-	// anchor refreshed. It returns nothing and emits no alert; a host read error
+	// watchdog-owned check resets to new (DownSince retained) and a stale new or up one
+	// gets its anchor refreshed. A reset whose DOWN was already delivered emits one
+	// takeover recovery alert (new alert_seq, flushed by the same tick); a reset of an
+	// unsent DOWN clears it and emits nothing. It returns no rows; a host read error
 	// commits nothing.
 	SettleWatchdogOwned(ctx context.Context, now time.Time) error
 	// ListPendingAlerts returns every check with an unflushed alert, ordered by
