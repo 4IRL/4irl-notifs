@@ -39,6 +39,7 @@ import (
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/publisher"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/readiness"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/registry"
+	"github.com/4IRL/4irl-notifs/delivery-api/internal/reminders"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/resetlimit"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/seal"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/secretenv"
@@ -601,6 +602,8 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 	heartbeatStore, heartbeatService := buildHeartbeat(pool, sealer, supportedTypes, messageService, guardedClient,
 		knownApps{bindings: appIdentityService, registry: personRegistry}, logger)
 	prober := newProberWiring(heartbeatStore, heartbeatService.HoldOffUntil, guardedClient, sealer, heartbeatStore, logger)
+	// AppReminders is always set: the pool is required to start, so the reminders routes are on in every
+	// environment (the dark 503 state exists for tests only).
 	// See ServerConfig.Messages and ServerConfig.Publishers for why they are set only here.
 	handler := httpapi.NewServer(httpapi.ServerConfig{
 		Logger:               logger,
@@ -627,6 +630,7 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 		HeldSummary:          messageStore,
 		UnassignedAlerts:     heartbeatStore,
 		ParkedTTLDays:        dispatch.DefaultHeldTTLDays,
+		AppReminders:         reminders.NewPGStore(pool),
 		WatchdogReports:      watchdogreport.NewPGStore(pool),
 		WatchdogReportToken:  resolveWatchdogReportToken(secretenv.Resolve, logger),
 	}).Handler()
