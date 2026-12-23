@@ -1,8 +1,9 @@
 // Structural contract test for the CI wiring of the ops/backup suites: lint.yml installs the pinned shellcheck and
-// then runs `make backup-lint`, the `BackupTests` job in test.yml runs `make backup-test`, and test-integration.yml installs the pinned
-// restic before `make backup-test-live` with REQUIRE_DOCKER=1 (so CI fails instead of skipping). No YAML parser: the
-// comment-stripped text is split into steps at the indent-6 `- ` markers. Every assertion has a positive control: a
-// minimal mutation of a fixture STRING (never the real file) must make the same assertion throw.
+// then runs `make backup-lint`, the `BackupTests` job in test.yml runs `make backup-test`, and test-integration.yml
+// installs the pinned restic before `make backup-test-live` with REQUIRE_DOCKER=1 (so CI fails instead of skipping).
+// No YAML parser: the comment-stripped text is split into steps at the indent-6 `- ` markers. Every assertion has a
+// positive control: a minimal mutation of a fixture STRING (never the real file) must make the same assertion
+// throw.
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
