@@ -531,6 +531,65 @@ To add an app (a change in this repo, by the operator):
   `503 "app teardown unavailable"` if teardown is unavailable (retry all three). Then remove the
   app's token from the Access policies. For planned maintenance without removal, unbind or pause instead.
 
+### Renaming an app id
+
+To move an app to a new id without losing its users' personal destinations or its heartbeat history, the
+operator calls `POST /v1/admin/apps/{app_id}/rename`. It is operator-only (Cloudflare Access on `/v1/admin`,
+no app key) and runs in one transaction.
+
+**What moves:** the binding and its keys (the existing key authenticates as the new id at once and is
+refused for the old id), registration requests, personal destinations registered by the app, personal
+opt-ins, heartbeat checks, shared-destination grants and messages. The person-service directory row moves
+too: the route creates the new row with the old display name and description, then deletes the old one.
+
+**What does not move:**
+- The ntfy side and the stored publisher (`app_publishers`, whose token is bound to the old id). The old id's
+  publisher and ntfy users go later with the normal teardown of the old id.
+- Reminder data. An app that owns any `reminder_*` row is refused with `409 owned_objects`, as is an app that
+  owns destinations or routes, or whose id is named in a route's `app_pattern`. Rename before the app uses
+  reminders.
+
+**Refusals worth knowing:** `409 target_in_use` when the new id already has rows, owns destinations or routes, or is named in a route's `app_pattern`, `409 reserved_app_id` when
+the new id starts with `platform_`, is `everyone` or starts with `everyone_`, or starts with the prefix of a
+registrar other than the one bound to the old id, `409 registrar_prefix_mismatch` when the binding came from
+a registrar and the new id drops its prefix, and `409 pending_deliveries` while the old id has pending,
+scheduled or parked deliveries or held messages.
+
+**Procedure:**
+1. Deploy the app sending as the new id first, let the queue drain, and run no `notifs-exchange` for either
+   id during the window.
+2. Dry run: send `{"app_id":"<old>","new_app_id":"<new>","dry_run":true}` (`dry_run` is required, and the body
+   `app_id` must repeat the path id). Read the `moved` counts and check they match what you expect.
+3. Repeat the call with `"dry_run": false`. Answers `200` with `outcome` `renamed`. The pending and held guard
+   is a point in time check, so a message published during the call moves with the rename.
+4. Read `leftover_on_old_id`. All zero means nothing was left behind, and that is verified only when the
+   server log has no `app rename phase failed` line for phase `recount` (a recount error after commit still
+   returns the zeroed `renamed` answer).
+5. Remove the old id with the normal teardown when you no longer need the way back.
+
+**`already_renamed`:** a call where the old id has no rows and the new id has some answers
+`outcome: "already_renamed"` with zero `moved` counts, and only redoes the directory steps. A dry run on such a
+pair answers `already_renamed` too, with `dry_run: true`, so read both fields. It cannot tell a finished
+earlier run from a mistyped old id pointed at a live app when only the new directory row exists, so always
+dry run first and check the counts. `409 directory_row_missing` means person-service has neither row (this is
+refused on a repeat too): recreate a directory row for either id, then repeat the call.
+
+**If the rename fails after the new app version is deployed:**
+
+| Answer | State | Action |
+| ------ | ----- | ------ |
+| `200 renamed` or `already_renamed` | committed | done |
+| `503 directory_cleanup_failed` | committed, old directory row left | repeat the call |
+| `409 directory_row_missing` | first call or repeat, the response cannot say | run the binding check below: binding under the new id means recreate the row and repeat (never roll back), binding under the old id means roll the app back |
+| any other `4xx` refusal | not committed | roll the app back to the old id, then investigate |
+| any other `503` (unknown) | maybe committed | run the binding check, then a dry run (retry a persistent `503` dry run until person-service answers), then pick rollback or repeat |
+
+The binding check is read-only, run in the delivery-postgres container on the host:
+`SELECT app_id FROM app_bindings WHERE app_id IN ('<old>', '<new>');`
+
+**Rollback:** until the old id is torn down, the reverse call (`app_id` the new id, `new_app_id` the old id)
+restores everything that moved.
+
 ---
 
 ## Migrating an existing app from its own senders
@@ -986,6 +1045,7 @@ The HTTP status stays `200` even when `heartbeat_checker.stale` or `heartbeat_pr
 | `GET /v1/admin/users`; `DELETE /v1/admin/users/{user_id}` | none                                                                                | provisioning-api's answer, as-is                 | 400 `user_id required` (empty, `.` or `..`), 502, 503                        |
 | `POST /v1/admin/test-notify`                         | `{"app_id","recipients"?:[…],"channel","message","title"?}`                                   | provisioning-api's answer, as-is                 | 400 `invalid app_id`, 404 `app has no approved binding`, 503 `binding check unavailable`, other 400, 502, 503 |
 | `POST /v1/admin/apps/{app_id}/deprovision`           | `{ "app_id" }` repeating the path app_id (confirmation)                                       | `200 {"app_id","removed","unbound","deleted":{"checks","routes","destinations","orphaned_routes","orphaned_checks","held_messages","personal_opt_ins","personal_destinations","dead_lettered_parked","removed_shares","reminder_rows"}}` (irreversible, idempotent) | 400 `invalid app_id`, `invalid JSON body` or `body app_id must repeat the path app_id` (missing or different), 409 `publisher mint already in progress, retry`, 502 `provisioning-api teardown failed`, 503 `app teardown unavailable` (or `provisioning unavailable` when teardown is not configured) |
+| `POST /v1/admin/apps/{app_id}/rename`                | `{"app_id","new_app_id","dry_run"}` (strict JSON; `app_id` repeats the path id, `dry_run` is required) | `200 {"app_id","new_app_id","dry_run","outcome":"dry_run"\|"renamed"\|"already_renamed","moved":{…},"pending_deliveries","held_messages","directory":{"created","deleted"},"leftover_on_old_id":{…}}` (see "Renaming an app id") | 400 `invalid app_id` / `invalid new_app_id` / `new_app_id must differ from app_id` / `dry_run is required` / `body app_id must repeat the path app_id`, 404 `app_not_found`, 409 `target_in_use` / `owned_objects` (includes reminder data) / `reserved_app_id` / `pending_deliveries` / `registrar_prefix_mismatch` / `directory_row_missing`, 503 `directory_cleanup_failed` (committed, repeat) or `app rename unavailable` (person-service unset or failing, or a database error) |
 | `GET /v1/admin/apps/{app_id}/ntfy-publisher`         | none                                                                                          | `200 {"publisher":{…}}` (never the token)        | 404 when none is stored                                                      |
 | `DELETE /v1/admin/apps/{app_id}/ntfy-publisher`      | none                                                                                          | `204` (idempotent)                               |                                                                              |
 | `POST /v1/admin/messages`                            | the `POST /v1/messages` envelope, any `app_id` (optional `?wait=0..10`)                       | `202`, same as `POST /v1/messages`               | as `POST /v1/messages`, no key needed (admin send-test uses it), plus 400 `to.broadcast is only accepted on POST /v1/messages with an app key` |
@@ -2420,7 +2480,7 @@ Notes:
   watchdog, not for apps.
 - Operator-only management (cross-app) lives under `/v1/admin`: `/v1/admin/provision`,
   `/v1/admin/deprovision`, `/v1/admin/reset-password`, `/v1/admin/users`, `/v1/admin/users/{user_id}`,
-  `/v1/admin/test-notify`, `/v1/admin/apps/{app_id}/deprovision` and
+  `/v1/admin/test-notify`, `/v1/admin/apps/{app_id}/deprovision`, `/v1/admin/apps/{app_id}/rename` and
   `/v1/admin/apps/{app_id}/ntfy-publisher`, plus `GET /healthz/provisioning`. Apps do not call them.
 
 ## ntfy reference — `notifs.4irl.app`

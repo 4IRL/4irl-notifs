@@ -24,6 +24,7 @@ import (
 	_ "time/tzdata"
 
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/appidentity"
+	"github.com/4IRL/4irl-notifs/delivery-api/internal/apprename"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/appteardown"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/broadcastlimit"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/database"
@@ -135,6 +136,16 @@ func buildAppTeardown(
 		Store:       store,
 		Logger:      logger,
 	})
+}
+
+// buildAppRename wires the operator app rename. Without a person-service client or a store it returns an
+// untyped nil (never a typed-nil *apprename.Service, and never a Service holding a typed-nil *personsvc.Client),
+// so the rename route answers 503.
+func buildAppRename(client *personsvc.Client, store apprename.Store, logger *slog.Logger) httpapi.AppRename {
+	if client == nil || store == nil {
+		return nil
+	}
+	return apprename.NewService(apprename.ServiceConfig{Store: store, Directory: client, Logger: logger})
 }
 
 // buildProvisionClient returns the provisioning-api client, or a nil client when it is unavailable. It needs
@@ -258,6 +269,13 @@ func buildPersonsvcClient(personServiceURL string, resolveSecret func(string) (s
 			personServiceURLEnv + " unset")
 		return nil
 	}
+	// personsvc errors wrap the request URL (*url.Error) and are logged, so a value carrying userinfo, a
+	// query or a fragment would leak into logs. Refuse it (fail closed) without echoing the value.
+	if parsed, parseErr := url.Parse(personServiceURL); parseErr != nil || parsed.User != nil ||
+		parsed.RawQuery != "" || parsed.Fragment != "" {
+		logger.Warn(personServiceURLEnv + " must be a plain origin without credentials, query or fragment; person-service disabled")
+		return nil
+	}
 	resolve := func(name string) string {
 		raw, resolveErr := resolveSecret(name)
 		if resolveErr != nil {
@@ -281,6 +299,7 @@ func buildPersonsvcClient(personServiceURL string, resolveSecret func(string) (s
 
 // Compile-time check that the production client satisfies the approval registrar.
 var _ appidentity.AppRegistrar = (*personsvc.Client)(nil)
+var _ apprename.Directory = (*personsvc.Client)(nil)
 
 // checkInternalProvisioningURL accepts only an http(s) URL, without userinfo, whose host is the compose
 // service name of provisioning-api. Plain http is allowed because the origin is on the compose network.
@@ -521,8 +540,9 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 	}
 	appIdentityStore := appidentity.NewPGStore(pool)
 	// The person-service client is built once; both interfaces are nil interfaces when unconfigured.
-	personRegistrar, personRegistry := personServiceInterfaces(
-		buildPersonsvcClient(os.Getenv(personServiceURLEnv), secretenv.Resolve, logger))
+	personClient := buildPersonsvcClient(os.Getenv(personServiceURLEnv), secretenv.Resolve, logger)
+	personRegistrar, personRegistry := personServiceInterfaces(personClient)
+	appRename := buildAppRename(personClient, apprename.NewPGStore(pool), logger)
 	appIdentityService := appidentity.NewService(appidentity.ServiceConfig{
 		Store:    appIdentityStore,
 		Admin:    appIdentityStore,
@@ -623,6 +643,7 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 		AdminProvisioning:    adminProvisioning,
 		BindingChecker:       appIdentityService,
 		AppTeardown:          appTeardown,
+		AppRename:            appRename,
 		AppIdentity:          appIdentityService,
 		ProvisioningHealth:   buildProvisioningHealth(provisionClient),
 		HeldSummary:          messageStore,
