@@ -1,4 +1,5 @@
-// Gate predicate for the sharded database job: reads the GitHub `needs` context JSON from NEEDS_JSON
+// Gate predicate for the sharded database and stack jobs (IntegrationDBGate, IntegrationGate).
+// Reads the GitHub `needs` context JSON from NEEDS_JSON
 // (`${{ toJSON(needs) }}`, shape `{<job>: {result, outputs}}`) and passes only when at least one needed
 // job is present and every `<job>.result` is exactly the string `success`. Everything else fails closed.
 import { realpathSync } from 'node:fs';

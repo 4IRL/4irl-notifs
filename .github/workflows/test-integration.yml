@@ -83,9 +83,16 @@ jobs:
         if: always()
         run: docker rm -f delivery-pgtest || true
 
+  # The full-stack job runs as a two-leg matrix, each leg with its own stack (DELIVERY_STACK_SHARD=<shard>/2, see the
+  # Makefile); IntegrationGate reports the required `Integration` check from the two legs.
   Integration:
-    name: Integration
+    name: Integration (stack shard ${{ matrix.shard }})
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     steps:
       - name: Checkout code
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -153,7 +160,9 @@ jobs:
           fi
           echo "delivery-migrate exited 0"
 
+      # Run once, in shard 1 only.
       - name: Run Go integration tests
+        if: matrix.shard == 1
         run: |
           CRED="$(COMPOSE='docker compose --project-directory . -f docker-compose.yml' sh scripts/internal-credential.sh)"
           echo "::add-mask::$CRED"
@@ -172,6 +181,8 @@ jobs:
           # Tests that call t.Parallel() own their data and run 4 at a time; serial tests (see the SERIAL RULE
           # header in delivery-api/integration/integration_test.go) finish first.
           DELIVERY_STACK_TEST_PARALLEL: "4"
+          # This leg's share of the stack tests (see DELIVERY_STACK_SHARD in the Makefile).
+          DELIVERY_STACK_SHARD: ${{ matrix.shard }}/2
         # Only the three stack packages (./integration, ./internal/migrate, ./internal/readiness) run here, -p 1: they
         # share the stack's one database, and the migrate test writes a transient failure row that /readyz would
         # report. Every other package runs in IntegrationDB.
@@ -189,6 +200,7 @@ jobs:
       # The make target cannot find this stack (different compose
       # project name), so hand it the provisioning-api credential straight from the running container, masked.
       - name: Run app onboarding integration test
+        if: matrix.shard == 1
         run: |
           set -o pipefail
           CRED="$(COMPOSE='docker compose --project-directory . -f docker-compose.yml' sh scripts/internal-credential.sh)"
@@ -370,6 +382,28 @@ jobs:
       - name: Tear down local stack
         if: always()
         run: docker compose --project-directory . -f docker-compose.yml down -v
+
+  # Reports the required `Integration` check once every stack shard passed
+  # (the result rule is scripts/ci-gate.mjs). Sits before IntegrationDBGate, which stays the last job.
+  IntegrationGate:
+    name: Integration
+    needs: [Integration]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Setup node
+        uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+        with:
+          node-version: '24'
+
+      - name: Check every stack shard passed
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+        run: node scripts/ci-gate.mjs
 
   # Reports the required `Integration (database packages)` context from the IntegrationDB legs; the result rule is
   # scripts/ci-gate.mjs. Must stay last (after IntegrationHold): the contract test slices IntegrationDB up to `  Integration:`.

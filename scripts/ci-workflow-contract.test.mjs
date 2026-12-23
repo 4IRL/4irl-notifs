@@ -44,9 +44,15 @@ const REQUIRED_CONTEXTS = [
   'Test Build Docker Container / Build delivery-api image',
 ];
 
-// Contexts reported by CI that the ruleset does not require (none today; a new job is listed here until the manual
-// ruleset edit adds it to REQUIRED_CONTEXTS).
-const REPORTED_NOT_REQUIRED = [];
+// Contexts reported by CI that the ruleset does not require (a new job is listed here until the manual ruleset edit
+// adds it to REQUIRED_CONTEXTS). The two stack shard legs stay not-required on purpose: the `Integration` gate
+// (IntegrationGate) fails whenever a leg fails, so requiring the legs would double-gate and tie the ruleset to the
+// shard count. This differs from the database legs above, which are required; for the stack, the `Integration` gate is
+// the only requirement.
+const REPORTED_NOT_REQUIRED = [
+  'Integration Test / Integration (stack shard 1)',
+  'Integration Test / Integration (stack shard 2)',
+];
 
 function stripComments(text) {
   return text
@@ -213,6 +219,23 @@ describe('CI.yml reports every required context', () => {
       const text = readRepo(rel);
       return rel.endsWith('test-integration.yml')
         ? text.replace('name: Integration (database packages shard ', 'name: DB shard ')
+        : text;
+    };
+    assert.notEqual(
+      mutatedCallee('.github/workflows/test-integration.yml'),
+      readRepo('.github/workflows/test-integration.yml'),
+    );
+    assert.notDeepEqual(
+      reportedContexts(CI, mutatedCallee).sort(),
+      [...REQUIRED_CONTEXTS, ...REPORTED_NOT_REQUIRED].sort(),
+    );
+  });
+
+  it('control: renaming the stack leg name template changes the expanded set', () => {
+    const mutatedCallee = (rel) => {
+      const text = readRepo(rel);
+      return rel.endsWith('test-integration.yml')
+        ? text.replace('name: Integration (stack shard ', 'name: Stack shard ')
         : text;
     };
     assert.notEqual(

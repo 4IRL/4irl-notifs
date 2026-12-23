@@ -1496,7 +1496,7 @@ describe('CI wiring of the backup live round trip job', () => {
 
   it('control: moving IntegrationHold before BackupLive or after the gate fails', () => {
     const holdAt = WORKFLOW.indexOf('  # The hold and hold-off sequence');
-    const gateAt = WORKFLOW.indexOf('  # Reports the required `Integration (database packages)`');
+    const gateAt = WORKFLOW.indexOf('  # Reports the required `Integration` check once');
     assert.ok(holdAt !== -1 && gateAt > holdAt, 'fixture has the hold block before the gate block');
     const holdBlock = WORKFLOW.slice(holdAt, gateAt);
     const without = WORKFLOW.slice(0, holdAt) + WORKFLOW.slice(gateAt);
@@ -1740,6 +1740,485 @@ describe('CI wiring of the sharded database job and its gate', () => {
     assertFails(
       assertGateNameUnique,
       mutate(WORKFLOW, '    name: Integration (database packages)\n', '    name: Gate\n'),
+    );
+  });
+});
+
+const STACK_JOB = 'Integration';
+const STACK_GATE_JOB = 'IntegrationGate';
+const STACK_GATE_NAME = 'Integration';
+const STACK_LEG_NAME = 'Integration (stack shard ${{ matrix.shard }})';
+const STACK_GO_STEP = 'Run Go integration tests';
+const STACK_RUN_ONCE_STEPS = [STACK_GO_STEP, ONBOARD_STEP];
+const STACK_RUN_ONCE_IF = 'matrix.shard == 1';
+const STACK_GATE_ANCHOR =
+  '  # Reports the required `Integration` check once every stack shard passed';
+const DB_GATE_ANCHOR = '  # Reports the required `Integration (database packages)`';
+
+/** The matrix `shard: [..]` list of the stack job as an array of strings. */
+function stackMatrixShards(workflow) {
+  const match = /^ {8}shard: \[([^\]]*)\]$/m.exec(jobText(workflow, STACK_JOB));
+  assert.ok(match, 'the Integration stack job has a matrix shard list');
+  return match[1]
+    .split(',')
+    .map((value) => value.trim())
+    .filter(Boolean);
+}
+
+function assertStackMatrix(workflow) {
+  const text = jobText(workflow, STACK_JOB);
+  assert.match(
+    text,
+    /^ {4}strategy:\n {6}fail-fast: false\n {6}matrix:\n/m,
+    'the Integration stack job is a matrix with fail-fast off',
+  );
+  assert.equal(stackMatrixShards(workflow).length, 2, 'the Integration stack job has two shards');
+  assert.equal(
+    /^ {4}name: (.+)$/m.exec(text)?.[1].trim(),
+    STACK_LEG_NAME,
+    'the Integration stack job leg name template',
+  );
+}
+
+function assertStackShardEnvMatchesMatrix(workflow) {
+  const steps = stepsOf(workflow, STACK_JOB);
+  const shardEnv = envOf(steps[stepIndex(steps, STACK_TEST_STEP)], 'DELIVERY_STACK_SHARD');
+  const match = /^\$\{\{ matrix\.shard \}\}\/(\d+)$/.exec(shardEnv ?? '');
+  assert.ok(
+    match,
+    'the Integration stack job DELIVERY_STACK_SHARD has the form ${{ matrix.shard }}/M',
+  );
+  const shards = stackMatrixShards(workflow);
+  assert.equal(
+    Number(match[1]),
+    shards.length,
+    'the Integration stack job DELIVERY_STACK_SHARD M equals the matrix shard list length',
+  );
+  assert.deepEqual(
+    shards,
+    shards.map((_, index) => String(index + 1)),
+    'the Integration stack job matrix shards are exactly 1..M',
+  );
+  assert.doesNotMatch(
+    jobText(workflow, STACK_JOB),
+    /^ {8}(include|exclude):/m,
+    'the Integration stack job matrix has no include or exclude',
+  );
+}
+
+/** Only the run-once steps carry `if: matrix.shard == 1`; dump and teardown keep failure() / always(); nothing else has an `if`. */
+function assertStackStepIfs(workflow) {
+  const expected = new Map([
+    ...STACK_RUN_ONCE_STEPS.map((name) => [name, STACK_RUN_ONCE_IF]),
+    [DUMP_STEP, 'failure()'],
+    [TEARDOWN_STEP, 'always()'],
+  ]);
+  for (const step of stepsOf(workflow, STACK_JOB)) {
+    const name = nameOf(step);
+    assert.equal(
+      keyOf(step, 'if'),
+      expected.get(name),
+      `the Integration stack job step "${name}" has the expected if`,
+    );
+  }
+  const names = stepsOf(workflow, STACK_JOB).map(nameOf);
+  for (const name of expected.keys()) {
+    assert.ok(names.includes(name), `the Integration stack job has the step: ${name}`);
+  }
+  assert.ok(
+    names.includes(AUDIT_STEP),
+    'the Integration stack job keeps the credential audit in every leg',
+  );
+}
+
+function assertStackGateJob(workflow) {
+  const text = jobText(workflow, STACK_GATE_JOB);
+  assert.equal(
+    /^ {4}name: (.+)$/m.exec(text)?.[1].trim(),
+    STACK_GATE_NAME,
+    'the IntegrationGate name is the required Integration context',
+  );
+  assert.match(text, /^ {4}needs: \[Integration\]$/m, 'IntegrationGate needs exactly Integration');
+  assert.match(
+    text,
+    /^ {4}if: always\(\)$/m,
+    'IntegrationGate runs even when a stack shard failed',
+  );
+  assert.match(text, /^ {4}timeout-minutes: 5$/m, 'IntegrationGate has a timeout');
+  const steps = stepsOf(workflow, STACK_GATE_JOB);
+  assert.ok(steps.length >= 3, 'IntegrationGate has checkout, node setup and gate steps');
+  assert.match(
+    steps[0],
+    /uses: actions\/checkout@[0-9a-f]{40}/,
+    'IntegrationGate checks out first',
+  );
+  const setup = steps.findIndex((step) => /^ {6}- name: Setup node$/m.test(step));
+  assert.ok(setup !== -1, 'IntegrationGate has a Setup node step');
+  assert.match(steps[setup], NODE_SETUP_SHA, 'IntegrationGate setup-node is pinned');
+  assert.match(steps[setup], /node-version: '24'/, 'IntegrationGate uses node 24');
+  const gate = steps.findIndex(
+    (step) => /^ {8}run:/m.test(step) && runLines(step).includes('node scripts/ci-gate.mjs'),
+  );
+  assert.ok(gate !== -1, 'IntegrationGate has a step that runs node scripts/ci-gate.mjs');
+  assert.ok(setup < gate, 'IntegrationGate Setup node precedes the gate step');
+  assert.equal(
+    envOf(steps[gate], 'NEEDS_JSON'),
+    '${{ toJSON(needs) }}',
+    'IntegrationGate NEEDS_JSON comes from toJSON(needs)',
+  );
+  assert.equal(runLines(steps[gate]).length, 1, 'IntegrationGate only runs ci-gate.mjs');
+  assert.ok(existsSync(path.join(ROOT, 'scripts/ci-gate.mjs')), 'the gate script exists');
+}
+
+function assertStackGateNameUnique(workflow) {
+  const names = [...stripComments(workflow).matchAll(/^ {4}name: (.+)$/gm)].map((match) =>
+    match[1].trim(),
+  );
+  assert.notEqual(
+    /^ {4}name: (.+)$/m.exec(jobText(workflow, STACK_JOB))?.[1].trim(),
+    STACK_GATE_NAME,
+    'no Integration stack leg is named like the required Integration context',
+  );
+  assert.equal(
+    names.filter((name) => name === STACK_GATE_NAME).length,
+    1,
+    'exactly one job is named Integration (the IntegrationGate)',
+  );
+}
+
+/** Only the two gates have `needs:`, each on exactly its own matrix job. */
+function assertOnlyGatesHaveNeeds(workflow) {
+  const expected = new Map([
+    [STACK_GATE_JOB, '[Integration]'],
+    [GATE_JOB, '[IntegrationDB]'],
+  ]);
+  const text = stripComments(workflow);
+  const jobsAt = text.indexOf('\njobs:\n');
+  assert.ok(jobsAt !== -1, 'the workflow has a jobs block');
+  const jobIds = [...text.slice(jobsAt).matchAll(/^ {2}([\w-]+):$/gm)].map((match) => match[1]);
+  for (const id of [
+    'IntegrationDB',
+    STACK_JOB,
+    'BackupLive',
+    HOLD_JOB,
+    STACK_GATE_JOB,
+    'IntegrationDBGate',
+  ]) {
+    assert.ok(jobIds.includes(id), `the workflow has job ${id}`);
+  }
+  for (const id of jobIds) {
+    assert.doesNotMatch(
+      jobText(workflow, id),
+      /^ {4}needs:\s*$/m,
+      `job ${id} uses inline needs (block-form needs is not allowed here)`,
+    );
+    assert.equal(
+      /^ {4}needs: (.+)$/m.exec(jobText(workflow, id))?.[1].trim(),
+      expected.get(id),
+      `job ${id} has the expected needs (only IntegrationGate and IntegrationDBGate have any)`,
+    );
+  }
+}
+
+function assertStackGateOrder(workflow) {
+  const holdStart = workflow.indexOf(`  ${HOLD_JOB}:\n`);
+  const stackGateStart = workflow.indexOf(`  ${STACK_GATE_JOB}:\n`);
+  const dbGateStart = workflow.indexOf('  IntegrationDBGate:\n');
+  assert.ok(
+    holdStart !== -1 && stackGateStart > holdStart,
+    'IntegrationGate is after IntegrationHold',
+  );
+  assert.ok(dbGateStart > stackGateStart, 'IntegrationDBGate is after IntegrationGate');
+}
+
+describe('CI wiring of the sharded stack job and its gate', () => {
+  it('Integration is a two-leg matrix with a per-shard leg name', () => {
+    assertStackMatrix(WORKFLOW);
+  });
+
+  it('control: no matrix, fail-fast on, a renamed leg or a third shard fails', () => {
+    const onStack = (transform) => mutateJobSlice(WORKFLOW, STACK_JOB, transform);
+    assertFails(
+      assertStackMatrix,
+      onStack((slice) =>
+        mutate(
+          slice,
+          '    strategy:\n      fail-fast: false\n      matrix:\n        shard: [1, 2]\n',
+          '',
+        ),
+      ),
+    );
+    assertFailsWith(
+      'fail-fast off',
+      assertStackMatrix,
+      onStack((slice) => mutate(slice, 'fail-fast: false', 'fail-fast: true')),
+    );
+    assertFailsWith(
+      'leg name template',
+      assertStackMatrix,
+      onStack((slice) => mutate(slice, 'name: Integration (stack shard ', 'name: Stack shard ')),
+    );
+    assertFailsWith(
+      'two shards',
+      assertStackMatrix,
+      onStack((slice) => mutate(slice, 'shard: [1, 2]', 'shard: [1, 2, 3]')),
+    );
+  });
+
+  it('DELIVERY_STACK_SHARD is ${{ matrix.shard }}/M with M equal to the matrix length', () => {
+    assertStackShardEnvMatchesMatrix(WORKFLOW);
+  });
+
+  it('control: changing M only, the env form or the matrix list fails', () => {
+    const onStack = (transform) => mutateJobSlice(WORKFLOW, STACK_JOB, transform);
+    const env = 'DELIVERY_STACK_SHARD: ${{ matrix.shard }}/2';
+    assertFailsWith(
+      'equals the matrix shard list length',
+      assertStackShardEnvMatchesMatrix,
+      onStack((slice) => mutate(slice, env, 'DELIVERY_STACK_SHARD: ${{ matrix.shard }}/3')),
+    );
+    assertFailsWith(
+      'equals the matrix shard list length',
+      assertStackShardEnvMatchesMatrix,
+      onStack((slice) => mutate(slice, 'shard: [1, 2]', 'shard: [1, 2, 3]')),
+    );
+    assertFailsWith(
+      'exactly 1..M',
+      assertStackShardEnvMatchesMatrix,
+      onStack((slice) => mutate(slice, 'shard: [1, 2]', 'shard: [1, 1]')),
+    );
+    assertFailsWith(
+      'no include or exclude',
+      assertStackShardEnvMatchesMatrix,
+      onStack((slice) =>
+        mutate(slice, 'shard: [1, 2]\n', 'shard: [1, 2]\n        include:\n          - shard: 3\n'),
+      ),
+    );
+    assertFailsWith(
+      'the form',
+      assertStackShardEnvMatchesMatrix,
+      onStack((slice) => mutate(slice, env, 'DELIVERY_STACK_SHARD: 1/2')),
+    );
+    assertFailsWith(
+      'the form',
+      assertStackShardEnvMatchesMatrix,
+      onStack((slice) => mutate(slice, `          ${env}\n`, '')),
+    );
+  });
+
+  it('only the run-once steps and dump/teardown have a step-level if', () => {
+    assertStackStepIfs(WORKFLOW);
+  });
+
+  it('control: a run-once step without its if, or an extra if, fails', () => {
+    const onStack = (transform) => mutateJobSlice(WORKFLOW, STACK_JOB, transform);
+    const ifLine = `        if: ${STACK_RUN_ONCE_IF}\n`;
+    for (const name of STACK_RUN_ONCE_STEPS) {
+      assertFailsWith(
+        `step "${name}" has the expected if`,
+        assertStackStepIfs,
+        onStack((slice) =>
+          mutate(slice, `      - name: ${name}\n${ifLine}`, `      - name: ${name}\n`),
+        ),
+      );
+    }
+    assertFailsWith(
+      'step "Verify delivery-migrate exited cleanly" has the expected if',
+      assertStackStepIfs,
+      onStack((slice) =>
+        mutate(
+          slice,
+          '      - name: Verify delivery-migrate exited cleanly\n',
+          '      - name: Verify delivery-migrate exited cleanly\n        if: success()\n',
+        ),
+      ),
+    );
+    assertFailsWith(
+      `step "${DUMP_STEP}" has the expected if`,
+      assertStackStepIfs,
+      onStack((slice) => mutate(slice, 'if: failure()', 'if: always()')),
+    );
+    assertFailsWith(
+      'keeps the credential audit',
+      assertStackStepIfs,
+      onStack((slice) => mutate(slice, `name: ${AUDIT_STEP}`, 'name: Audit')),
+    );
+  });
+
+  it('IntegrationGate keeps the required name, needs, always() and runs ci-gate.mjs', () => {
+    assertStackGateJob(WORKFLOW);
+  });
+
+  it('control: each IntegrationGate property is pinned', () => {
+    const onGate = (transform) => mutateJobSlice(WORKFLOW, STACK_GATE_JOB, transform);
+    assertFailsWith(
+      'runs even when a stack shard failed',
+      assertStackGateJob,
+      onGate((slice) => mutate(slice, '    if: always()\n', '')),
+    );
+    assertFailsWith(
+      'needs exactly Integration',
+      assertStackGateJob,
+      onGate((slice) => mutate(slice, '    needs: [Integration]\n', '')),
+    );
+    assertFailsWith(
+      'needs exactly Integration',
+      assertStackGateJob,
+      onGate((slice) => mutate(slice, 'needs: [Integration]', 'needs: [IntegrationDB]')),
+    );
+    assertFailsWith(
+      'required Integration context',
+      assertStackGateJob,
+      onGate((slice) => mutate(slice, '    name: Integration\n', '    name: Gate\n')),
+    );
+    assertFailsWith(
+      'runs node scripts/ci-gate.mjs',
+      assertStackGateJob,
+      onGate((slice) => mutate(slice, 'node scripts/ci-gate.mjs', 'echo ok')),
+    );
+    assertFailsWith(
+      'NEEDS_JSON',
+      assertStackGateJob,
+      onGate((slice) => mutate(slice, '          NEEDS_JSON: ${{ toJSON(needs) }}\n', '')),
+    );
+    assertFailsWith(
+      'has a timeout',
+      assertStackGateJob,
+      onGate((slice) => mutate(slice, '    timeout-minutes: 5\n', '')),
+    );
+    assertFailsWith(
+      'has a Setup node step',
+      assertStackGateJob,
+      onGate((slice) => mutate(slice, 'name: Setup node', 'name: Setup runtime')),
+    );
+    assertFailsWith(
+      'uses node 24',
+      assertStackGateJob,
+      onGate((slice) => mutate(slice, "node-version: '24'", "node-version: '20'")),
+    );
+    assertFailsWith(
+      'only runs ci-gate.mjs',
+      assertStackGateJob,
+      onGate((slice) =>
+        mutate(
+          slice,
+          '        run: node scripts/ci-gate.mjs\n',
+          '        run: |\n          node scripts/ci-gate.mjs\n          echo x\n',
+        ),
+      ),
+    );
+    assertFailsWith(
+      'checks out first',
+      assertStackGateJob,
+      onGate((slice) =>
+        mutate(slice, /actions\/checkout@[0-9a-f]{40}/.exec(slice)[0], 'actions/checkout@v6'),
+      ),
+    );
+    assertFailsWith(
+      'setup-node is pinned',
+      assertStackGateJob,
+      onGate((slice) =>
+        mutate(slice, /actions\/setup-node@[0-9a-f]{40}/.exec(slice)[0], 'actions/setup-node@v6'),
+      ),
+    );
+    assertFailsWith(
+      'precedes the gate step',
+      assertStackGateJob,
+      onGate((slice) => {
+        const setupAt = slice.indexOf('      - name: Setup node\n');
+        const gateAt = slice.indexOf('      - name: Check every stack shard passed\n');
+        assert.ok(setupAt !== -1 && gateAt > setupAt, 'fixture has setup before the gate step');
+        return `${slice.slice(0, setupAt)}${slice.slice(gateAt).trimEnd()}\n\n${slice.slice(setupAt, gateAt).trimEnd()}\n`;
+      }),
+    );
+  });
+
+  it('the IntegrationGate name is unique and no stack leg is named like it', () => {
+    assertStackGateNameUnique(WORKFLOW);
+  });
+
+  it('control: a leg or a second job named Integration, or a renamed gate, fails', () => {
+    assertFailsWith(
+      'no Integration stack leg is named',
+      assertStackGateNameUnique,
+      mutateJobSlice(WORKFLOW, STACK_JOB, (slice) =>
+        mutate(slice, 'name: Integration (stack shard ${{ matrix.shard }})', 'name: Integration'),
+      ),
+    );
+    assertFailsWith(
+      'exactly one job is named Integration',
+      assertStackGateNameUnique,
+      `${stripComments(WORKFLOW)}\n  Extra:\n    name: Integration\n    runs-on: ubuntu-latest\n`,
+    );
+    assertFailsWith(
+      'exactly one job is named Integration',
+      assertStackGateNameUnique,
+      mutateJobSlice(WORKFLOW, STACK_GATE_JOB, (slice) =>
+        mutate(slice, '    name: Integration\n', '    name: Gate\n'),
+      ),
+    );
+  });
+
+  it('only IntegrationGate needs Integration, IntegrationDBGate keeps needs IntegrationDB, no other job has needs', () => {
+    assertOnlyGatesHaveNeeds(WORKFLOW);
+  });
+
+  it('control: a changed or extra needs fails', () => {
+    assertFailsWith(
+      'job IntegrationDBGate has the expected needs',
+      assertOnlyGatesHaveNeeds,
+      mutateJobSlice(WORKFLOW, 'IntegrationDBGate', (slice) =>
+        mutate(slice, 'needs: [IntegrationDB]', 'needs: [IntegrationDB, Integration]'),
+      ),
+    );
+    assertFailsWith(
+      'job IntegrationGate has the expected needs',
+      assertOnlyGatesHaveNeeds,
+      mutateJobSlice(WORKFLOW, STACK_GATE_JOB, (slice) =>
+        mutate(slice, '    needs: [Integration]\n', ''),
+      ),
+    );
+    for (const id of ['IntegrationDB', STACK_JOB, 'BackupLive', HOLD_JOB]) {
+      assertFailsWith(
+        `job ${id} has the expected needs`,
+        assertOnlyGatesHaveNeeds,
+        mutateJobSlice(WORKFLOW, id, (slice) =>
+          mutate(
+            slice,
+            '    runs-on: ubuntu-latest\n',
+            '    runs-on: ubuntu-latest\n    needs: [Integration]\n',
+          ),
+        ),
+      );
+    }
+  });
+
+  it('jobs end IntegrationHold, IntegrationGate, IntegrationDBGate', () => {
+    assertStackGateOrder(WORKFLOW);
+  });
+
+  it('control: moving IntegrationGate before IntegrationHold or after IntegrationDBGate fails', () => {
+    const gateAt = WORKFLOW.indexOf(STACK_GATE_ANCHOR);
+    const dbGateAt = WORKFLOW.indexOf(DB_GATE_ANCHOR);
+    assert.ok(
+      gateAt !== -1 && dbGateAt > gateAt,
+      'fixture has the stack gate block before the database gate block',
+    );
+    const gateBlock = WORKFLOW.slice(gateAt, dbGateAt);
+    const without = WORKFLOW.slice(0, gateAt) + WORKFLOW.slice(dbGateAt);
+    assertFailsWith(
+      'IntegrationGate is after IntegrationHold',
+      assertStackGateOrder,
+      mutate(
+        without,
+        '  # The hold and hold-off sequence',
+        `${gateBlock}  # The hold and hold-off sequence`,
+      ),
+    );
+    assertFailsWith(
+      'IntegrationDBGate is after IntegrationGate',
+      assertStackGateOrder,
+      `${without}\n${gateBlock}`,
     );
   });
 });
