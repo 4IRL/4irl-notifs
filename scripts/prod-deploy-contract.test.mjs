@@ -159,6 +159,7 @@ function indexOfStep(steps, predicate, description) {
 // ---------------------------------------------------------------------------------------------
 
 const JOB = 'NotifsOpsKey';
+const DEPLOY_JOB = 'ProdDeploy';
 const NAME_VALIDATE = 'Validate NOTIFS_OPS secrets';
 const NAME_SSH_KEY = 'Install SSH key';
 const NAME_READY = 'Wait for delivery-api readiness';
@@ -320,11 +321,19 @@ function assertKeyDelivery(text) {
 }
 
 /** cloudflared comes from the sha256-pinned fetch-pinned.sh, never a moving latest URL or a bare curl. */
-function assertCloudflaredPinned(text) {
+function assertCloudflaredPinned(text, jobName = JOB) {
   const stripped = stripComments(text);
   assert.ok(!stripped.includes('releases/latest'), 'no moving latest release URL');
-  assert.ok(!/\bcurl\b/.test(stripped), 'no bare curl download in the workflow');
-  const install = stepByName(text, JOB, 'Install Cloudflared');
+  assert.ok(!/\bcurl\b[^\n]*cloudflared/.test(stripped), 'no bare curl download of cloudflared');
+  const steps = stepsOf(text, jobName);
+  const checkoutAt = indexOfStep(steps, (step) => step.name === 'Checkout code', 'Checkout code');
+  const installAt = indexOfStep(
+    steps,
+    (step) => step.name === 'Install Cloudflared',
+    'Install Cloudflared',
+  );
+  assert.ok(checkoutAt < installAt, 'the checkout runs before fetch-pinned.sh is read from it');
+  const install = stepByName(text, jobName, 'Install Cloudflared');
   assert.equal(
     install.run,
     'bash ops/backup/fetch-pinned.sh cloudflared --dest "${RUNNER_TEMP}/bin"',
@@ -333,7 +342,7 @@ function assertCloudflaredPinned(text) {
   const pins = readRepo('ops/backup/pins.env');
   assert.ok(/^CLOUDFLARED_VERSION=\d+\.\d+\.\d+$/m.test(pins), 'pins.env pins an exact version');
   assert.ok(/^CLOUDFLARED_SHA256_AMD64=[0-9a-f]{64}$/m.test(pins), 'pins.env pins a sha256');
-  const config = stepByName(text, JOB, 'Prepare SSH Config file');
+  const config = stepByName(text, jobName, 'Prepare SSH Config file');
   assert.ok(
     config.run.includes('ProxyCommand ${RUNNER_TEMP}/bin/cloudflared '),
     'ProxyCommand uses the pinned binary',
@@ -682,6 +691,31 @@ describe('notifs-ops-key.yml and the stack deploy workflows', () => {
 
   it('installs a sha256-pinned cloudflared', () => {
     assertCloudflaredPinned(KEY_WORKFLOW);
+    assertCloudflaredPinned(DEPLOY, DEPLOY_JOB);
+  });
+
+  it('control: prod-deploy cloudflared pin rules fail on violating fixtures', () => {
+    const check = (text) => assertCloudflaredPinned(text, DEPLOY_JOB);
+    assertFails(
+      check,
+      mutate(
+        DEPLOY,
+        'bash ops/backup/fetch-pinned.sh cloudflared --dest "${RUNNER_TEMP}/bin"',
+        'sudo curl -L https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o /usr/bin/cloudflared',
+      ),
+    );
+    assertFails(
+      check,
+      mutate(DEPLOY, '${RUNNER_TEMP}/bin/cloudflared access', '/usr/bin/cloudflared access'),
+    );
+    assertFails(
+      check,
+      mutate(
+        mutate(DEPLOY, '      - name: Checkout code\n', '      - name: Checkout later\n'),
+        '      - name: Create stack directory on VPS\n',
+        '      - name: Checkout code\n        run: "true"\n\n      - name: Create stack directory on VPS\n',
+      ),
+    );
   });
 
   it('control: cloudflared pin rules fail on violating fixtures', () => {
@@ -1151,7 +1185,7 @@ function assertUrlFingerprintKeyDeployRules(deployText, buildText, composeText, 
     .map((marker) => deploy.indexOf(marker))
     .filter((position) => position >= 0);
   assert.ok(validate < Math.min(...sshPositions), 'the key is validated before the first ssh step');
-  const run = stepByName(deployText, 'ProdDeploy', FINGERPRINT_VALIDATE_NAME).run;
+  const run = stepByName(deployText, DEPLOY_JOB, FINGERPRINT_VALIDATE_NAME).run;
   assert.ok(run.includes('"${URL_FINGERPRINT_KEY}" =~ ^[0-9a-f]{64}$'), 'format is checked');
   assert.ok(
     run.includes(`"\${URL_FINGERPRINT_KEY}" == "${FINGERPRINT_DEV_KEY}"`),
@@ -1343,7 +1377,7 @@ describe('the URL fingerprint key is deployed from a GitHub secret', () => {
   });
 
   describe('the real Validate step script', () => {
-    const script = stepByName(DEPLOY, 'ProdDeploy', FINGERPRINT_VALIDATE_NAME).run;
+    const script = stepByName(DEPLOY, DEPLOY_JOB, FINGERPRINT_VALIDATE_NAME).run;
     const validKey = 'a1'.repeat(32);
     const masterKey = 'b2'.repeat(32);
     const previousKey = 'c3'.repeat(32);
