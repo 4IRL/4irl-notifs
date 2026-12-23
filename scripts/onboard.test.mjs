@@ -6,6 +6,7 @@ import { afterEach, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { ApiError, resolveTarget } from './onboard-client.mjs';
+import { canonicalizeCatalog } from './onboard-reminders.mjs';
 import { main, parseArgs, runApply, runPlan, runVerify } from './onboard.mjs';
 
 afterEach(() => {
@@ -58,6 +59,9 @@ function createFakeApi({ createOwnerKind = 'operator', oldHub = false } = {}) {
   let pendingMidRunSeed = null;
   let pendingCheckSeed = null;
   let failCreateDestination = null;
+  // The hub's stored reminders catalog (`null` = none) and queued GET/PUT failures, consumed in order.
+  const catalogState = { stored: null };
+  const catalogFailures = { get: [], put: [] };
 
   let nextDestinationId = 1;
 
@@ -307,6 +311,19 @@ function createFakeApi({ createOwnerKind = 'operator', oldHub = false } = {}) {
       if (!checks.has(id)) throw apiError(404, 'check not found');
       checks.delete(id);
     },
+    async getReminderCatalog() {
+      calls.push({ method: 'getReminderCatalog' });
+      const failure = catalogFailures.get.shift();
+      if (failure) throw failure;
+      return catalogState.stored;
+    },
+    async putReminderCatalog(body) {
+      calls.push({ method: 'putReminderCatalog', body });
+      const failure = catalogFailures.put.shift();
+      if (failure) throw failure;
+      catalogState.stored = canonicalizeCatalog(body);
+      return catalogState.stored;
+    },
   };
 
   const appApi = {
@@ -393,6 +410,17 @@ function createFakeApi({ createOwnerKind = 'operator', oldHub = false } = {}) {
     },
     queueCancelMessage(entry) {
       cancelMessageQueue.push(entry);
+    },
+    storedCatalog: () => catalogState.stored,
+    seedCatalog(catalog) {
+      catalogState.stored = catalog;
+    },
+    /** Queues an error for the next catalog GET (`null` entries let a call through, in order). */
+    queueCatalogGetError(error) {
+      catalogFailures.get.push(error);
+    },
+    queueCatalogPutError(error) {
+      catalogFailures.put.push(error);
     },
   };
 }
@@ -2977,5 +3005,247 @@ describe('onboard.mjs docs cross-check', () => {
       const known = token.startsWith('--') ? knownFlags.has(token) : knownEnvVars.has(token);
       assert.ok(known, `${token} is named in the guide but not known to scripts/onboard.mjs`);
     }
+  });
+});
+
+const REMINDERS = {
+  version: 1,
+  slot_minutes: 15,
+  types: [
+    {
+      id: 'daily_ping',
+      kind: 'ping',
+      stages: ['due'],
+      templates: { title: '{label} due', body: 'Group {group}' },
+    },
+  ],
+};
+
+const CATALOG_PATH = '/v1/apps/myapp/reminders/catalog';
+const WRITE_METHOD = /^(create|patch|delete|putReminderCatalog)/;
+
+function catalogError({ status, message, method = 'GET', code }) {
+  return new ApiError({ status, method, path: CATALOG_PATH, message, code });
+}
+
+function remindersManifest(overrides = {}) {
+  return appManifest({ reminders: REMINDERS, ...overrides });
+}
+
+describe('onboard.mjs reminders catalog (--target app)', () => {
+  const NO_CATALOG_ENDPOINT =
+    `GET ${CATALOG_PATH} returned 404: this hub has no reminders catalog endpoint; ` +
+    'deploy a hub that includes it, then re-run';
+  const SWITCHED_OFF = 'the hub has its reminders catalog routes switched off';
+
+  function appArgs(command, manifestPath, ...extra) {
+    return [command, '--manifest', manifestPath, '--target', 'app', ...extra];
+  }
+
+  function setup(manifest = remindersManifest()) {
+    const { manifestPath } = appRepoManifest(manifest);
+    const fake = createFakeApi();
+    const deps = buildDeps(fake, { env: APP_ENV });
+    return { manifestPath, fake, deps };
+  }
+
+  it('plan creates the catalog, apply PUTs once, and a second plan is No changes with 4-resource labels', async () => {
+    const { manifestPath, fake, deps } = setup();
+
+    const plan = await captureOutput(() => main(appArgs('plan', manifestPath), deps));
+    assert.ok(plan.stdout.join('\n').includes('+ create reminders myapp'));
+    assert.ok(plan.stderr.join('\n').includes('plan: listing 4 resources'));
+
+    const apply = await captureOutput(() => main(appArgs('apply', manifestPath), deps));
+    assert.equal(process.exitCode, undefined);
+    const stderr = apply.stderr.join('\n');
+    assert.ok(stderr.includes('apply: listing 4 resources'));
+    assert.ok(stderr.includes('apply: re-listing 4 resources'));
+    assert.ok(!stderr.includes('did not converge'));
+    assert.equal(fake.calls.filter((c) => c.method === 'putReminderCatalog').length, 1);
+
+    const second = await captureOutput(() => main(appArgs('plan', manifestPath), deps));
+    assert.ok(second.stdout.includes('No changes.'));
+  });
+
+  it('a reminders-less manifest shows 3-resource labels', async () => {
+    const { manifestPath, deps } = setup(appManifest());
+    const plan = await captureOutput(() => main(appArgs('plan', manifestPath), deps));
+    assert.ok(plan.stderr.join('\n').includes('plan: listing 3 resources'));
+    const apply = await captureOutput(() => main(appArgs('apply', manifestPath), deps));
+    const stderr = apply.stderr.join('\n');
+    assert.ok(stderr.includes('apply: listing 3 resources'));
+    assert.ok(stderr.includes('apply: re-listing 3 resources'));
+  });
+
+  it('a 404 on the first catalog GET stops plan and apply with the hint and no writes', async () => {
+    for (const command of ['plan', 'apply']) {
+      const { manifestPath, fake, deps } = setup();
+      fake.queueCatalogGetError(catalogError({ status: 404, message: 'HTTP 404' }));
+      await assert.rejects(
+        main(appArgs(command, manifestPath), deps),
+        (err) => err.message === `404 HTTP 404 (${NO_CATALOG_ENDPOINT})`,
+        command,
+      );
+      assert.equal(fake.calls.filter((c) => WRITE_METHOD.test(c.method)).length, 0, command);
+    }
+  });
+
+  it('a 503 reminders unavailable, 401 and 403 on the catalog GET carry their hints with no writes', async () => {
+    const cases = [
+      { status: 503, message: 'reminders unavailable', hint: SWITCHED_OFF },
+      {
+        status: 401,
+        message: 'invalid app key',
+        hint: 'the app key was not accepted; it may be revoked or past its 24h grace, so redeploy to mint a new one',
+      },
+      {
+        status: 403,
+        message: 'app_id does not match app key',
+        hint: 'the app key does not belong to this manifest app_id',
+      },
+    ];
+    for (const { status, message, hint } of cases) {
+      const { manifestPath, fake, deps } = setup();
+      fake.queueCatalogGetError(catalogError({ status, message }));
+      await assert.rejects(
+        main(appArgs('plan', manifestPath), deps),
+        (err) => err.message === `${status} ${message} (${hint})`,
+        String(status),
+      );
+      assert.equal(fake.calls.filter((c) => WRITE_METHOD.test(c.method)).length, 0, String(status));
+    }
+  });
+
+  it('a 404 on the post-apply re-list fails after the writes, with the same hint', async () => {
+    const { manifestPath, fake, deps } = setup();
+    fake.queueCatalogGetError(null);
+    fake.queueCatalogGetError(catalogError({ status: 404, message: 'HTTP 404' }));
+    await assert.rejects(main(appArgs('apply', manifestPath), deps), (err) =>
+      err.message.includes(NO_CATALOG_ENDPOINT),
+    );
+    assert.equal(fake.calls.filter((c) => c.method === 'putReminderCatalog').length, 1);
+    assert.ok(fake.calls.some((c) => c.method === 'createDestination'));
+  });
+
+  it('a reminders-less manifest makes no catalog request and leaves a stored catalog unchanged', async () => {
+    const { manifestPath, fake, deps } = setup(appManifest());
+    const stored = canonicalizeCatalog(REMINDERS);
+    fake.seedCatalog(stored);
+    fake.queueCatalogGetError(catalogError({ status: 404, message: 'HTTP 404' }));
+
+    await captureOutput(() => main(appArgs('plan', manifestPath), deps));
+    await captureOutput(() => main(appArgs('apply', manifestPath), deps));
+    await captureOutput(() => main(appArgs('apply', manifestPath, '--prune'), deps));
+    await captureOutput(() => main(appArgs('verify', manifestPath), deps));
+
+    assert.equal(process.exitCode, undefined);
+    assert.equal(fake.calls.filter((c) => /ReminderCatalog$/.test(c.method)).length, 0);
+    assert.deepEqual(fake.storedCatalog(), stored);
+  });
+
+  it('a PUT refused with 400 invalid_catalog fails the run before any destination write', async () => {
+    const { manifestPath, fake, deps } = setup();
+    fake.queueCatalogPutError(
+      catalogError({
+        status: 400,
+        method: 'PUT',
+        message: 'slot_minutes: must be one of 5, 10, 15, 20, 30, 60',
+        code: 'invalid_catalog',
+      }),
+    );
+    const out = await captureOutput(() => main(appArgs('apply', manifestPath), deps));
+    assert.equal(process.exitCode, 1);
+    const stderr = out.stderr.join('\n');
+    assert.ok(
+      stderr.includes(
+        'failed: create-reminders myapp: 400 slot_minutes: must be one of 5, 10, 15, 20, 30, 60',
+      ),
+    );
+    assert.ok(!stderr.includes('(the server refused'));
+    assert.equal(fake.calls.filter((c) => /^(create|patch|delete)/.test(c.method)).length, 0);
+  });
+
+  it('a PUT 503 reminders unavailable carries the switched-off hint', async () => {
+    const { manifestPath, fake, deps } = setup();
+    fake.queueCatalogPutError(
+      catalogError({ status: 503, method: 'PUT', message: 'reminders unavailable' }),
+    );
+    const out = await captureOutput(() => main(appArgs('apply', manifestPath), deps));
+    assert.equal(process.exitCode, 1);
+    assert.ok(out.stderr.join('\n').includes(`503 reminders unavailable (${SWITCHED_OFF})`));
+  });
+
+  describe('verify', () => {
+    function verifyLines(out) {
+      return out.stdout.filter((line) => line.startsWith('reminders:'));
+    }
+
+    it('prints pass and exits 0 when the stored catalog matches', async () => {
+      const { manifestPath, fake, deps } = setup();
+      fake.seedCatalog(canonicalizeCatalog(REMINDERS));
+      const out = await captureOutput(() => main(appArgs('verify', manifestPath), deps));
+      assert.deepEqual(verifyLines(out), ['reminders: pass']);
+      assert.equal(process.exitCode, undefined);
+    });
+
+    it('prints fail and exits 1 when no catalog is stored', async () => {
+      const { manifestPath, deps } = setup();
+      const out = await captureOutput(() => main(appArgs('verify', manifestPath), deps));
+      assert.deepEqual(verifyLines(out), ['reminders: fail: no catalog stored (run apply)']);
+      assert.equal(process.exitCode, 1);
+    });
+
+    it('prints fail and exits 1 when the stored catalog differs', async () => {
+      const { manifestPath, fake, deps } = setup();
+      fake.seedCatalog(canonicalizeCatalog({ ...REMINDERS, slot_minutes: 30 }));
+      const out = await captureOutput(() => main(appArgs('verify', manifestPath), deps));
+      assert.deepEqual(verifyLines(out), ['reminders: fail: stored catalog differs (run apply)']);
+      assert.equal(process.exitCode, 1);
+    });
+
+    it('prints failed with the hint on a 404 and on a 503', async () => {
+      const cases = [
+        { status: 404, message: 'HTTP 404', hint: NO_CATALOG_ENDPOINT },
+        { status: 503, message: 'reminders unavailable', hint: SWITCHED_OFF },
+      ];
+      for (const { status, message, hint } of cases) {
+        const { manifestPath, fake, deps } = setup();
+        fake.queueCatalogGetError(catalogError({ status, message }));
+        const out = await captureOutput(() => main(appArgs('verify', manifestPath), deps));
+        assert.deepEqual(verifyLines(out), [`reminders: failed: ${status} ${message} (${hint})`]);
+        assert.equal(process.exitCode, 1, String(status));
+        process.exitCode = undefined;
+      }
+    });
+
+    it('still prints the reminders line when the destination listing then fails', async () => {
+      const manifest = remindersManifest({
+        destinations: [
+          { name: 'myapp_contact', type: 'discord', kind: 'business', registered: 'runtime' },
+        ],
+        routes: [{ channel: 'contact', destinations: ['myapp_contact'] }],
+        heartbeats: [],
+      });
+      const { manifestPath, fake, deps } = setup(manifest);
+      fake.seedCatalog(canonicalizeCatalog(REMINDERS));
+      deps.createAppScopedApi = withOverrides(fake, {
+        listDestinations: async () => {
+          throw refusal({ status: 503, method: 'GET' });
+        },
+      });
+      const out = await captureOutput(() => main(appArgs('verify', manifestPath), deps));
+      assert.deepEqual(verifyLines(out), ['reminders: pass']);
+      assert.equal(process.exitCode, 1);
+    });
+  });
+
+  it('operator-target plan of a manifest with reminders fails lint before any request', async () => {
+    const dir = tmpDir();
+    writeManifest(dir, 'myapp.json', remindersManifest());
+    const fake = createFakeApi();
+    const deps = buildDeps(fake, { env: APP_ENV });
+    await assert.rejects(main(['plan', path.join(dir, 'myapp.json')], deps), /reminders/);
+    assert.equal(fake.calls.length, 0);
   });
 });
