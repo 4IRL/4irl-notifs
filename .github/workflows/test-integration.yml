@@ -10,10 +10,16 @@ jobs:
   # The delivery-api packages that need only a Postgres (pgtest_<hex> schemas) run here, beside the full-stack job
   # below instead of after it. The package split lives in the Makefile (DELIVERY_STACK_INTEGRATION_PKGS); the
   # Integration job runs the stack packages. The backup live round trip has its own job (BackupLive) at the end.
+  # It runs as a two-leg matrix (DELIVERY_DB_SHARD=<shard>/2, see the Makefile); IntegrationDBGate at the end of the
+  # file reports the required `Integration (database packages)` check from the two legs.
   IntegrationDB:
-    name: Integration (database packages)
+    name: Integration (database packages shard ${{ matrix.shard }})
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     steps:
       - name: Checkout code
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -56,7 +62,7 @@ jobs:
           NOTIFS_DELIVERY_TEST_DSN: postgres://delivery:delivery-local-dev@127.0.0.1:55432/delivery?sslmode=disable
         run: |
           set -o pipefail
-          make delivery-integration-test-db DELIVERY_DB_TEST_PARALLEL=4 2>&1 | tee "$RUNNER_TEMP/delivery-db-integration.log"
+          make delivery-integration-test-db DELIVERY_DB_SHARD=${{ matrix.shard }}/2 DELIVERY_DB_TEST_PARALLEL=4 2>&1 | tee "$RUNNER_TEMP/delivery-db-integration-shard-${{ matrix.shard }}.log"
 
       - name: Setup node
         uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
@@ -66,7 +72,7 @@ jobs:
       # No `if:`, so it runs only when the tests passed. A package that quietly skips its stack-dependent tests for
       # lack of a live stack would otherwise pass green.
       - name: Check no silent skips
-        run: node scripts/check-no-silent-skips.mjs --log "$RUNNER_TEMP/delivery-db-integration.log" --allowlist scripts/integration-db-skip-allowlist.txt
+        run: node scripts/check-no-silent-skips.mjs --log "$RUNNER_TEMP/delivery-db-integration-shard-${{ matrix.shard }}.log" --allowlist scripts/integration-db-skip-allowlist.txt
 
       # Before the removal step, so the container still exists; steps 2-4 run before it is created, hence `|| true`.
       - name: Show Postgres logs on failure
@@ -285,3 +291,25 @@ jobs:
         env:
           REQUIRE_DOCKER: "1"
         run: make backup-test-live
+
+  # Reports the required `Integration (database packages)` context from the IntegrationDB legs; the result rule is
+  # scripts/ci-gate.mjs. Must stay last (after BackupLive): the contract test slices IntegrationDB up to `  Integration:`.
+  IntegrationDBGate:
+    name: Integration (database packages)
+    needs: [IntegrationDB]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Setup node
+        uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+        with:
+          node-version: '24'
+
+      - name: Check every database shard passed
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+        run: node scripts/ci-gate.mjs

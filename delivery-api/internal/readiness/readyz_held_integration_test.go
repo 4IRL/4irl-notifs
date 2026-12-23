@@ -44,7 +44,7 @@ func newHeldStores(testInstance *testing.T, pool *pgxpool.Pool) (*message.PGStor
 	if sealErr != nil {
 		testInstance.Fatalf("seal.New: %v", sealErr)
 	}
-	return message.NewPGStore(pool), heartbeat.NewPGStore(pool, sealer, map[string]bool{registry.TypeWebhook: true})
+	return message.NewPGStore(pool), heartbeat.NewPGStore(pool, sealer, map[string]bool{registry.TypeWebhook: true}, nil)
 }
 
 // serveReadyz serves GET /readyz through a real server around checker and held.

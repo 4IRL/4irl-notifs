@@ -70,9 +70,16 @@ type Store interface {
 	// check carries any alert the ping emitted in PendingAlert / AlertSeq.
 	RecordPing(ctx context.Context, appID string, name string, kind string, now time.Time) (StoredCheck, error)
 	// AdvanceDue applies the checker tick: every unpaused new or up check past
-	// its deadline goes down and emits a down alert. It returns the checks that
-	// changed, ordered by id.
+	// its deadline goes down and emits a down alert. It returns only the checks the
+	// due scan took down, ordered by id. It skips watchdog-owned rows
+	// (SettleWatchdogOwned handles them); owned-check reset and keep-alive rows are
+	// not returned.
 	AdvanceDue(ctx context.Context, now time.Time) ([]StoredCheck, error)
+	// SettleWatchdogOwned runs the owned-check pass in one transaction: a down
+	// watchdog-owned check resets silently to new and a stale new or up one gets its
+	// anchor refreshed. It returns nothing and emits no alert; a host read error
+	// commits nothing.
+	SettleWatchdogOwned(ctx context.Context, now time.Time) error
 	// ListPendingAlerts returns every check with an unflushed alert, ordered by
 	// id, never nil.
 	ListPendingAlerts(ctx context.Context) ([]StoredCheck, error)

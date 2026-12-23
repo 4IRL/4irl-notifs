@@ -334,7 +334,7 @@ func buildHeartbeat(
 	pool *pgxpool.Pool, sealer *seal.Sealer, supportedTypes map[string]bool,
 	messages heartbeat.Messages, probeClient *http.Client, apps heartbeat.AppLookup, logger *slog.Logger,
 ) (*heartbeat.PGStore, *heartbeat.Service) {
-	store := heartbeat.NewPGStore(pool, sealer, supportedTypes)
+	store := heartbeat.NewPGStore(pool, sealer, supportedTypes, logger)
 	service := heartbeat.NewService(heartbeat.ServiceConfig{
 		Store:          store,
 		Messages:       messages,

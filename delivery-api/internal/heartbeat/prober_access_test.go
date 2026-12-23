@@ -199,3 +199,47 @@ func TestProberSkipsAllowlistReadWithoutClaims(testInstance *testing.T) {
 		testInstance.Fatalf("reads = %d, want 0", lookup.reads.Load())
 	}
 }
+
+// TestProberSuppressionMatchesSharedOwnershipTable runs the same fixture slice the store-level tick table
+// uses, so the prober, the tick and SendsAccessToken cannot drift apart on which checks the watchdog owns.
+func TestProberSuppressionMatchesSharedOwnershipTable(testInstance *testing.T) {
+	sealer := newProbeEvalSealer(testInstance)
+	ownToken, sealErr := sealProbeAccessToken(sealer, 1, AccessToken{ClientID: "id", ClientSecret: "secret"})
+	if sealErr != nil {
+		testInstance.Fatalf("sealProbeAccessToken: %v", sealErr)
+	}
+	hostSet := NewAccessHostSet([]string{AccessParityHost})
+	for _, fixtureCase := range AccessParityFixtures {
+		testInstance.Run(fixtureCase.Name, func(testInstance *testing.T) {
+			if got := hostSet.SendsAccessToken(fixtureCase.URL, fixtureCase.External, fixtureCase.HasOwnToken); got != fixtureCase.Owned {
+				testInstance.Fatalf("SendsAccessToken = %v, want %v", got, fixtureCase.Owned)
+			}
+			claim := accessClaim(1, fixtureCase.URL, fixtureCase.External)
+			if fixtureCase.HasOwnToken {
+				claim.SealedAccessToken = ownToken
+			}
+			transportStub := &countingRoundTripper{}
+			store := newFakeProbeStore(claim)
+			proberFixture := newProberFixture(&http.Client{Transport: transportStub}, store)
+			proberFixture.config.Sealer = sealer
+			proberFixture.config.AccessHosts = &fakeAccessHostLookup{hosts: []string{AccessParityHost}}
+			prober := proberFixture.prober(testInstance)
+
+			if scanErr := prober.Scan(context.Background()); scanErr != nil {
+				testInstance.Fatalf("Scan: %v", scanErr)
+			}
+			prober.Wait()
+
+			wantRequests, wantRecords := int64(1), 1
+			if fixtureCase.Owned {
+				wantRequests, wantRecords = 0, 0
+			}
+			if transportStub.requests.Load() != wantRequests {
+				testInstance.Fatalf("requests = %d, want %d", transportStub.requests.Load(), wantRequests)
+			}
+			if records := store.recorded(); len(records) != wantRecords {
+				testInstance.Fatalf("records = %d, want %d", len(records), wantRecords)
+			}
+		})
+	}
+}

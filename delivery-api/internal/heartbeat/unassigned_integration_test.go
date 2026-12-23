@@ -133,7 +133,7 @@ func TestCountUnassignedAlerts(testInstance *testing.T) {
 	}
 
 	// A nil supported set counts every pending check as unassigned.
-	nilSetStore := heartbeat.NewPGStore(stack.pool, stack.sealer, nil)
+	nilSetStore := heartbeat.NewPGStore(stack.pool, stack.sealer, nil, nil)
 	gotNil, err := nilSetStore.CountUnassignedAlerts(stack.ctx)
 	if err != nil || gotNil != 6 {
 		testInstance.Fatalf("CountUnassignedAlerts(nil set) = (%d, %v), want 6", gotNil, err)

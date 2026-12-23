@@ -32,7 +32,16 @@ func (store *PGStore) AddAccessHost(ctx context.Context, host string, now time.T
 
 // ListAccessHosts implements AccessHostLookup: every registered host ordered by host, never nil.
 func (store *PGStore) ListAccessHosts(ctx context.Context) ([]string, error) {
-	rows, queryErr := store.pool.Query(ctx, `SELECT host FROM access_hosts ORDER BY host`)
+	return queryAccessHosts(ctx, store.pool)
+}
+
+// listAccessHostsSQL is shared by ListAccessHosts and the tick's transaction-bound read so the two
+// can never differ.
+const listAccessHostsSQL = `SELECT host FROM access_hosts ORDER BY host`
+
+// queryAccessHosts reads the host list on db (the pool, or a tick's transaction), never nil.
+func queryAccessHosts(ctx context.Context, db pgutil.Querier) ([]string, error) {
+	rows, queryErr := db.Query(ctx, listAccessHostsSQL)
 	if queryErr != nil {
 		return nil, pgutil.WrapDBError("list access hosts", queryErr)
 	}

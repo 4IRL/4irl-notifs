@@ -260,11 +260,16 @@ func (service *Service) recordPing(ctx context.Context, appID string, name strin
 	return service.store.RecordPing(ctx, appID, name, kind, service.now())
 }
 
-// Tick advances overdue checks (skipped during the startup hold-off, which never delays
-// flushing) and flushes pending alerts (an alert no deliverable destination accepted stays pending);
-// one check's failed flush never blocks the others.
+// Tick first settles watchdog-owned checks (always, even during the startup hold-off), then
+// advances overdue checks (skipped during the hold-off, which delays only that scan, never the
+// owned pass nor flushing) and flushes pending alerts (an alert no deliverable destination
+// accepted stays pending); one check's failed flush never blocks the others. An owned-pass
+// error returns before flushing, so flushing pauses until the pass succeeds.
 func (service *Service) Tick(ctx context.Context) error {
 	now := service.now()
+	if settleErr := service.store.SettleWatchdogOwned(ctx, now); settleErr != nil {
+		return fmt.Errorf("settle watchdog-owned heartbeat checks: %w", settleErr)
+	}
 	if now.Before(service.holdOffUntil) {
 		service.logger.Debug("heartbeat startup hold-off: overdue checks not advanced",
 			"hold_off_until", service.holdOffUntil)
