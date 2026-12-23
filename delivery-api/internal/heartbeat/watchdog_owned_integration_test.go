@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -116,12 +117,29 @@ func show[T any](value *T) string {
 	return fmt.Sprintf("%v", *value)
 }
 
-// markDown puts a check into a stored down state with known history values.
+// markDown puts a check into a stored down state with known history values. The DOWN is unsent
+// (pending_alert = 'down').
 func (stack fixture) markDown(testInstance *testing.T, id int64, reason string, downSince, pingAt time.Time) {
 	testInstance.Helper()
+	stack.markDownDelivery(testInstance, id, reason, downSince, pingAt, false)
+}
+
+// markDownDelivered is markDown with the DOWN already delivered (pending_alert = NULL).
+func (stack fixture) markDownDelivered(testInstance *testing.T, id int64, reason string, downSince, pingAt time.Time) {
+	testInstance.Helper()
+	stack.markDownDelivery(testInstance, id, reason, downSince, pingAt, true)
+}
+
+func (stack fixture) markDownDelivery(testInstance *testing.T, id int64, reason string, downSince, pingAt time.Time, delivered bool) {
+	testInstance.Helper()
+	var pending *string
+	if !delivered {
+		pending = new(string)
+		*pending = "down"
+	}
 	if _, markErr := stack.pool.Exec(stack.ctx, `UPDATE heartbeat_checks SET state = 'down', down_since = $2, down_reason = $3,
-alert_seq = 1, pending_alert = 'down', last_ping_at = $4, last_ping_kind = $5 WHERE id = $1`,
-		id, downSince, reason, pingAt, heartbeat.PingSuccess); markErr != nil {
+alert_seq = 1, pending_alert = $6, last_ping_at = $4, last_ping_kind = $5 WHERE id = $1`,
+		id, downSince, reason, pingAt, heartbeat.PingSuccess, pending); markErr != nil {
 		testInstance.Fatalf("mark down: %v", markErr)
 	}
 	if _, seedErr := stack.pool.Exec(stack.ctx, `UPDATE heartbeat_check_probes SET down_detail = $2, consecutive_failures = 2,
@@ -216,7 +234,10 @@ func TestNonOwnedChecksStillGoDownAsMissed(testInstance *testing.T) {
 	}
 }
 
-func TestOwnedDownCheckResetsSilentlyKeepingHistory(testInstance *testing.T) {
+// seqToken is the alert_seq field of the history string; the reset legitimately changes it.
+var seqToken = regexp.MustCompile(` seq=\d+`)
+
+func TestOwnedDownCheckResetsKeepingHistory(testInstance *testing.T) {
 	for _, reason := range []string{heartbeat.ReasonMissed, heartbeat.ReasonNetwork} {
 		testInstance.Run(reason, func(subTest *testing.T) {
 			stack := newFixture(subTest)
@@ -226,7 +247,7 @@ func TestOwnedDownCheckResetsSilentlyKeepingHistory(testInstance *testing.T) {
 			stack.addHost(subTest, ownedHost)
 			owned := stack.probeAt(subTest, "owned", ownedURL, true, nil)
 			downSince := created.Add(time.Hour)
-			stack.markDown(subTest, owned.ID, reason, downSince, created.Add(30*time.Minute))
+			stack.markDownDelivered(subTest, owned.ID, reason, downSince, created.Add(30*time.Minute))
 			beforeHistory, _ := stack.historyColumns(subTest, owned.ID)
 
 			now := created.Add(ownedFarFuture)
@@ -235,13 +256,17 @@ func TestOwnedDownCheckResetsSilentlyKeepingHistory(testInstance *testing.T) {
 			}
 
 			afterHistory, _ := stack.historyColumns(subTest, owned.ID)
-			if beforeHistory != afterHistory {
+			if seqToken.ReplaceAllString(beforeHistory, "") != seqToken.ReplaceAllString(afterHistory, "") {
 				subTest.Fatalf("history columns changed:\nbefore %s\nafter  %s", beforeHistory, afterHistory)
 			}
 			got := stack.get(subTest, owned.ID)
-			if got.State != heartbeat.StateNew || got.DownSince != nil || got.DownReason != nil || got.PendingAlert != nil ||
-				got.AlertSeq != 1 || got.Probe.DownDetail != nil || got.Probe.ConsecutiveFailures != 0 {
-				subTest.Fatalf("owned check after reset = %+v, want new, down fields cleared, alert_seq 1", got)
+			if got.State != heartbeat.StateNew || got.DownReason != nil || got.AlertSeq != 2 ||
+				got.PendingAlert == nil || *got.PendingAlert != heartbeat.AlertRecovered ||
+				got.Probe.DownDetail != nil || got.Probe.ConsecutiveFailures != 0 {
+				subTest.Fatalf("owned check after reset = %+v, want new, down fields cleared, alert_seq 2 pending recovered", got)
+			}
+			if got.DownSince == nil || !got.DownSince.Equal(downSince) {
+				subTest.Fatalf("down_since = %v, want retained %v", got.DownSince, downSince)
 			}
 			if anchor := stack.anchorOf(subTest, owned.ID); !anchor.Equal(now) {
 				subTest.Fatalf("anchor = %v, want %v", anchor, now)
@@ -267,6 +292,9 @@ func TestOwnedDownCheckResetsSilentlyKeepingHistory(testInstance *testing.T) {
 			if record["check_id"] != float64(owned.ID) || record["app_id"] != "billing" || record["check"] != "owned" {
 				subTest.Errorf("reset log identity fields wrong: %s", lines[0])
 			}
+			if record["alert_seq"] != float64(2) || record["alert"] != "recovered" {
+				subTest.Errorf("log alert_seq/alert = %v/%v, want 2/recovered: %s", record["alert_seq"], record["alert"], lines[0])
+			}
 			if loggedSince, ok := record["down_since"].(string); !ok || !strings.HasPrefix(loggedSince, "2026-10-18T13:00:00") {
 				subTest.Errorf("down_since = %v, want the former down_since %v", record["down_since"], downSince)
 			}
@@ -276,6 +304,94 @@ func TestOwnedDownCheckResetsSilentlyKeepingHistory(testInstance *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestOwnedUnsentDownIsDroppedWithoutRecovery(testInstance *testing.T) {
+	stack := newFixture(testInstance)
+	var logs bytes.Buffer
+	stack.store = heartbeat.NewPGStore(stack.pool, stack.sealer, map[string]bool{registry.TypeWebhook: true},
+		slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelInfo})))
+	stack.addHost(testInstance, ownedHost)
+	owned := stack.probeAt(testInstance, "owned", ownedURL, true, nil)
+	downSince := created.Add(time.Hour)
+	stack.markDown(testInstance, owned.ID, heartbeat.ReasonMissed, downSince, created.Add(30*time.Minute))
+
+	stack.tick(testInstance, created.Add(ownedFarFuture))
+
+	got := stack.get(testInstance, owned.ID)
+	if got.State != heartbeat.StateNew || got.AlertSeq != 1 || got.PendingAlert != nil || got.DownReason != nil {
+		testInstance.Fatalf("unsent-down reset = %+v, want new, alert_seq 1, no pending alert", got)
+	}
+	if got.DownSince == nil || !got.DownSince.Equal(downSince) {
+		testInstance.Fatalf("down_since = %v, want retained %v", got.DownSince, downSince)
+	}
+	pending, listErr := stack.store.ListPendingAlerts(stack.ctx)
+	if listErr != nil || len(pending) != 0 {
+		testInstance.Fatalf("ListPendingAlerts = (%+v, %v), want none", pending, listErr)
+	}
+	var record map[string]any
+	if unmarshalErr := json.Unmarshal([]byte(strings.TrimSpace(logs.String())), &record); unmarshalErr != nil {
+		testInstance.Fatalf("log is not one JSON line: %v (%q)", unmarshalErr, logs.String())
+	}
+	if record["alert_seq"] != float64(1) || record["alert"] != "none" {
+		testInstance.Errorf("log alert_seq/alert = %v/%v, want 1/none", record["alert_seq"], record["alert"])
+	}
+}
+
+func TestOwnedRecoveryIsEmittedOnceAndClearsBySeq(testInstance *testing.T) {
+	stack := newFixture(testInstance)
+	stack.addHost(testInstance, ownedHost)
+	owned := stack.probeAt(testInstance, "owned", ownedURL, true, nil)
+	stack.markDownDelivered(testInstance, owned.ID, heartbeat.ReasonMissed, created.Add(time.Hour), created.Add(30*time.Minute))
+
+	stack.tick(testInstance, created.Add(ownedFarFuture))
+	stack.tick(testInstance, created.Add(ownedFarFuture+time.Minute))
+	if got := stack.get(testInstance, owned.ID); got.AlertSeq != 2 {
+		testInstance.Fatalf("alert_seq after two ticks = %d, want 2 (no repeat)", got.AlertSeq)
+	}
+
+	pending, listErr := stack.store.ListPendingAlerts(stack.ctx)
+	if listErr != nil || len(pending) != 1 || pending[0].ID != owned.ID ||
+		pending[0].PendingAlert == nil || *pending[0].PendingAlert != heartbeat.AlertRecovered {
+		testInstance.Fatalf("ListPendingAlerts = (%+v, %v), want the one recovered alert", pending, listErr)
+	}
+	if cleared, clearErr := stack.store.ClearPendingAlert(stack.ctx, owned.ID, 1); clearErr != nil || cleared {
+		testInstance.Fatalf("ClearPendingAlert with an older seq = (%v, %v), want a no-op", cleared, clearErr)
+	}
+	if cleared, clearErr := stack.store.ClearPendingAlert(stack.ctx, owned.ID, 2); clearErr != nil || !cleared {
+		testInstance.Fatalf("ClearPendingAlert(2) = (%v, %v), want cleared", cleared, clearErr)
+	}
+}
+
+func TestOwnedResetMixedBatchBumpsOnlyDeliveredDown(testInstance *testing.T) {
+	stack := newFixture(testInstance)
+	stack.addHost(testInstance, ownedHost)
+	delivered := stack.probeAt(testInstance, "delivered", ownedURL, true, nil)
+	unsent := stack.probeAt(testInstance, "unsent", ownedURL, true, nil)
+	up := stack.probeAt(testInstance, "up", ownedURL, true, nil)
+	other := stack.probeAt(testInstance, "other", otherHostURL, true, nil)
+	stack.markDownDelivered(testInstance, delivered.ID, heartbeat.ReasonMissed, created.Add(time.Hour), created.Add(30*time.Minute))
+	stack.markDown(testInstance, unsent.ID, heartbeat.ReasonMissed, created.Add(time.Hour), created.Add(30*time.Minute))
+	if _, markUpErr := stack.pool.Exec(stack.ctx, `UPDATE heartbeat_checks SET state = 'up' WHERE id = $1`, up.ID); markUpErr != nil {
+		testInstance.Fatalf("mark up: %v", markUpErr)
+	}
+	stack.markDownDelivered(testInstance, other.ID, heartbeat.ReasonMissed, created.Add(time.Hour), created.Add(30*time.Minute))
+	beforeOther := stack.allColumns(testInstance, other.ID)
+
+	stack.tick(testInstance, created.Add(ownedFarFuture))
+
+	if got := stack.get(testInstance, delivered.ID); got.AlertSeq != 2 || got.PendingAlert == nil || *got.PendingAlert != heartbeat.AlertRecovered {
+		testInstance.Fatalf("delivered-down owned = %+v, want alert_seq 2 pending recovered", got)
+	}
+	if got := stack.get(testInstance, unsent.ID); got.AlertSeq != 1 || got.PendingAlert != nil {
+		testInstance.Fatalf("unsent-down owned = %+v, want alert_seq 1, nothing pending", got)
+	}
+	if got := stack.get(testInstance, up.ID); got.AlertSeq != 0 || got.PendingAlert != nil || got.State != heartbeat.StateUp {
+		testInstance.Fatalf("up owned = %+v, want untouched alert state", got)
+	}
+	if after := stack.allColumns(testInstance, other.ID); after != beforeOther {
+		testInstance.Fatalf("non-owned check changed:\nbefore %s\nafter  %s", beforeOther, after)
 	}
 }
 
@@ -364,9 +480,11 @@ func TestResumedOwnedChecksAreHealedOrKeptAlive(testInstance *testing.T) {
 	stack.tick(testInstance, tickAt)
 
 	gotDown := stack.get(testInstance, down.ID)
-	if gotDown.State != heartbeat.StateNew || gotDown.AlertSeq != 1 || gotDown.PendingAlert != nil ||
-		gotDown.DownSince != nil || gotDown.DownReason != nil || gotDown.Probe.ConsecutiveFailures != 0 {
-		testInstance.Fatalf("resumed down check = %+v, want reset to new, down fields cleared, alert_seq 1", gotDown)
+	// Pause clears the pending down, so the check reads as a delivered down at reset time.
+	if gotDown.State != heartbeat.StateNew || gotDown.AlertSeq != 2 || gotDown.PendingAlert == nil ||
+		*gotDown.PendingAlert != heartbeat.AlertRecovered ||
+		gotDown.DownSince == nil || gotDown.DownReason != nil || gotDown.Probe.ConsecutiveFailures != 0 {
+		testInstance.Fatalf("resumed down check = %+v, want reset to new, down_since kept, alert_seq 2 pending recovered", gotDown)
 	}
 	gotUp := stack.get(testInstance, up.ID)
 	if gotUp.State != heartbeat.StateUp || gotUp.AlertSeq != 0 {

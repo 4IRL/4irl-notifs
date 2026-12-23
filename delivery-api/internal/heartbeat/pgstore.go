@@ -457,6 +457,12 @@ func isWatchdogOwned(hosts AccessHostSet, check StoredCheck) bool {
 const settleOwnedWhere = `NOT c.paused AND EXISTS (SELECT 1 FROM heartbeat_check_probes p
 WHERE p.check_id = c.id AND p.external AND p.sealed_access_headers IS NULL)`
 
+// ownedReset pairs a down check with the row saveCheck committed for its reset.
+type ownedReset struct {
+	former StoredCheck
+	saved  StoredCheck
+}
+
 // SettleWatchdogOwned implements Store. Ownership is decided in Go with the shared predicate (the
 // watchdog Worker probes at most 12 opted-in checks, enforced at opt-in, so the owned set and the
 // watchdog's set coincide in practice; the cap is not re-implemented here).
@@ -468,7 +474,8 @@ WHERE p.check_id = c.id AND p.external AND p.sealed_access_headers IS NULL)`
 // it takes no lock and writes nothing.
 func (store *PGStore) SettleWatchdogOwned(ctx context.Context, now time.Time) error {
 	now = storeTime(now)
-	var resets, keptAlive []StoredCheck
+	var resets []ownedReset
+	var keptAlive []StoredCheck
 	txErr := pgutil.WithTx(ctx, store.pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 		// The closure may be given a fresh attempt state; start clean.
 		resets, keptAlive = nil, nil
@@ -492,11 +499,12 @@ func (store *PGStore) SettleWatchdogOwned(ctx context.Context, now time.Time) er
 			if !changed {
 				continue
 			}
-			if _, saveErr := saveCheck(ctx, tx, next, current, now); saveErr != nil {
+			saved, saveErr := saveCheck(ctx, tx, next, current, now)
+			if saveErr != nil {
 				return saveErr
 			}
 			if current.State == StateDown {
-				resets = append(resets, current)
+				resets = append(resets, ownedReset{former: current, saved: saved})
 			} else {
 				keptAlive = append(keptAlive, current)
 			}
@@ -507,14 +515,21 @@ func (store *PGStore) SettleWatchdogOwned(ctx context.Context, now time.Time) er
 		return txErr
 	}
 	// Logged after commit so a rolled-back pass never reports a reset that did not persist.
-	for _, current := range resets {
+	for _, reset := range resets {
+		current := reset.former
 		formerReason := ""
 		if current.DownReason != nil {
 			formerReason = *current.DownReason
 		}
+		// alert_seq and alert come from the committed row, never the pre-reset one.
+		alertKind := "none"
+		if reset.saved.PendingAlert != nil {
+			alertKind = *reset.saved.PendingAlert
+		}
 		store.logger.Info("heartbeat watchdog-owned check reset from down",
 			"check_id", current.ID, "app_id", current.AppID, "check", current.Name,
-			"down_reason", formerReason, "down_since", current.DownSince)
+			"down_reason", formerReason, "down_since", current.DownSince,
+			"alert_seq", reset.saved.AlertSeq, "alert", alertKind)
 	}
 	for _, current := range keptAlive {
 		store.logger.Debug("heartbeat watchdog-owned check kept alive",
