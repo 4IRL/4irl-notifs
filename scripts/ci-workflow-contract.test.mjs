@@ -30,6 +30,7 @@ const REQUIRED_CONTEXTS = [
   'Test / Test',
   'Test / End-to-end',
   'Test / Setup page end-to-end',
+  'Test / Backup tests',
   'Integration Test / Integration',
   'Integration Test / Integration (database packages)',
   'Test Build Docker Container / Build image',
@@ -45,8 +46,6 @@ const REPORTED_NOT_REQUIRED = [
   'Integration Test / Integration (database packages shard 2)',
   // Reported by the IntegrationHold job; becomes required only after the manual ruleset edit (plan Step 6/9).
   'Integration Test / Integration (hold unrouted)',
-  // Reported by the BackupTests job in test.yml; becomes required only after the user edits the main ruleset.
-  'Test / Backup tests',
 ];
 
 function stripComments(text) {
