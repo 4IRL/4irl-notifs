@@ -725,6 +725,36 @@ function validReminders() {
   };
 }
 
+describe('resolveManifest — reminders', () => {
+  it('canonicalizes a declared catalog under the app target', () => {
+    const resolved = resolveManifest(
+      { app_id: 'myapp', reminders: validReminders() },
+      { env: {}, target: 'app' },
+    );
+    assert.equal(resolved.reminders.caps.items, 2000);
+    assert.deepEqual(resolved.reminders.types[0].defaults, {
+      enabled: true,
+      routing: 'ntfy',
+      cadence: { every: 'once' },
+    });
+    assert.equal(resolved.reminders.types[0].expires_after_seconds, 604800);
+  });
+
+  it('is unaffected by an environment override', () => {
+    const manifest = { app_id: 'myapp', reminders: validReminders(), environments: { prod: {} } };
+    const plain = resolveManifest(manifest, { env: {}, target: 'app' });
+    const withEnv = resolveManifest(manifest, { env: {}, envName: 'prod', target: 'app' });
+    assert.deepEqual(withEnv.reminders, plain.reminders);
+  });
+
+  it('resolves reminders to null when not declared', () => {
+    const resolved = resolveManifest(baseAppManifest(), {
+      env: { MYAPP_OPS_WEBHOOK: 'https://example.invalid/hook' },
+    });
+    assert.equal(resolved.reminders, null);
+  });
+});
+
 describe('validateManifest — reminders section', () => {
   it('accepts a valid reminders section under the app target', () => {
     const result = validateManifest(

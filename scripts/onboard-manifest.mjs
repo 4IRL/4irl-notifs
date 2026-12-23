@@ -9,7 +9,7 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 
-import { validateCatalog } from './onboard-reminders.mjs';
+import { canonicalizeCatalog, validateCatalog } from './onboard-reminders.mjs';
 
 // Mirrors delivery-api/internal/registry/validate.go's destinationNamePattern / appIDPattern
 // and delivery-api/internal/heartbeat/validate.go's namePattern: lowercase letters, digits and
@@ -882,6 +882,8 @@ export function resolveManifest(manifest, { env = process.env, envName, target }
     shared: [...shared].sort(),
     routes,
     checks,
+    reminders:
+      kind === 'app' && manifest.reminders != null ? canonicalizeCatalog(manifest.reminders) : null,
     notices,
   };
 }

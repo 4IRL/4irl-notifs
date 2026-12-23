@@ -13,6 +13,8 @@
 // with `my_`, whenever `my_app` is itself a known app id. This is what makes `apply --prune` safe
 // even when the authoring-time lint (which also catches this collision) hasn't run.
 
+import { catalogsEqual } from './onboard-reminders.mjs';
+
 /** Action types that stop `apply` before any write; `onboard.mjs` filters on this list. */
 export const BLOCKING_ACTION_TYPES = ['replace-required', 'missing-shared', 'kind-mismatch'];
 
@@ -318,6 +320,63 @@ function updateCheckAction(want, existing) {
   };
 }
 
+const ids = (types) => types.map((type) => type.id);
+const idList = (list) => (list.length === 0 ? '-' : list.join(','));
+
+/** Scalar-only summary of how two canonical catalogs differ; never carries template text. */
+function reminderChanges(want, existing) {
+  const changes = [];
+  if (want.slot_minutes !== existing.slot_minutes) {
+    changes.push({
+      field: 'slot_minutes',
+      before: existing.slot_minutes,
+      after: want.slot_minutes,
+    });
+  }
+  for (const key of Object.keys(want.caps ?? {})) {
+    if (want.caps[key] !== existing.caps?.[key]) {
+      changes.push({ field: `caps.${key}`, before: existing.caps?.[key], after: want.caps[key] });
+    }
+  }
+  const wantIds = ids(want.types);
+  const existingTypes = existing.types ?? [];
+  const existingIds = ids(existingTypes);
+  const added = wantIds.filter((id) => !existingIds.includes(id));
+  const removed = existingIds.filter((id) => !wantIds.includes(id));
+  if (added.length > 0) changes.push({ field: 'types.added', before: '-', after: idList(added) });
+  if (removed.length > 0) {
+    changes.push({ field: 'types.removed', before: '-', after: idList(removed) });
+  }
+  const existingById = new Map(existingTypes.map((type) => [type.id, type]));
+  const changed = want.types
+    .filter((type) => existingById.has(type.id) && !catalogsEqual(type, existingById.get(type.id)))
+    .map((type) => type.id);
+  if (changed.length > 0)
+    changes.push({ field: 'types.changed', before: '-', after: idList(changed) });
+  const sharedWant = wantIds.filter((id) => existingIds.includes(id));
+  const sharedExisting = existingIds.filter((id) => wantIds.includes(id));
+  if (sharedWant.join(',') !== sharedExisting.join(',')) {
+    changes.push({
+      field: 'types.order',
+      before: sharedExisting.join(','),
+      after: sharedWant.join(','),
+    });
+  }
+  return changes;
+}
+
+/**
+ * The reminder catalog step. Not declared (null/undefined) plans nothing, ever (no DELETE route
+ * exists); declared with `server` undefined (not fetched) plans nothing; `null` server creates.
+ */
+function planReminders(want, server, appId) {
+  if (want == null || server === undefined) return null;
+  if (server === null) return { type: 'create-reminders', target: appId, body: want };
+  if (catalogsEqual(want, server)) return null;
+  const changes = reminderChanges(want, server);
+  return { type: 'update-reminders', target: appId, body: want, changes };
+}
+
 function unmanagedAction(kind, target) {
   return { type: `unmanaged-${kind}`, target };
 }
@@ -347,6 +406,9 @@ export function computePlan(
 ) {
   const actions = [];
   const declare = target === 'app';
+
+  const remindersAction = planReminders(desired.reminders, server.reminders, scope.appId);
+  if (remindersAction) actions.push(remindersAction);
 
   const serverDestinationsByName = new Map(server.destinations.map((d) => [d.name, d]));
   const serverRoutesByKey = new Map(

@@ -382,3 +382,54 @@ export function validateCatalog(value) {
     return { title: title.value, body: body.value };
   }
 }
+
+/**
+ * Resolve a lint-valid catalog into the hub's canonical form (mirrors Go `ParseCatalog`): every
+ * default filled in, kind-specific keys only where they belong. Never mutates its input.
+ */
+export function canonicalizeCatalog(value) {
+  const caps = {};
+  for (const [key, bounds] of Object.entries(CATALOG_CAPS)) {
+    caps[key] = value.caps?.[key] ?? bounds.default;
+  }
+  const types = value.types.map((type) => {
+    const defaults = {
+      enabled: type.defaults?.enabled ?? true,
+      routing: type.defaults?.routing ?? 'ntfy',
+    };
+    if (type.kind === 'ping') {
+      const cadence = type.defaults?.cadence;
+      const every = cadence?.every ?? 'once';
+      defaults.cadence = every === 'every_n_days' ? { every, days: cadence.days } : { every };
+    }
+    const canonical = {
+      id: type.id,
+      kind: type.kind,
+      stages: [...type.stages],
+      defaults,
+      expires_after_seconds: type.expires_after_seconds ?? CATALOG_EXPIRES.default,
+      templates: { title: type.templates.title, body: type.templates.body },
+    };
+    if (type.kind === 'digest') canonical.digest_window = type.digest_window;
+    if (type.kind === 'lookahead') canonical.lookahead_days = type.lookahead_days;
+    return canonical;
+  });
+  return { version: value.version, slot_minutes: value.slot_minutes, caps, types };
+}
+
+/** Deep equality ignoring object key order but respecting array order. */
+export function catalogsEqual(a, b) {
+  if (a === b) return true;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return (
+      Array.isArray(a) &&
+      Array.isArray(b) &&
+      a.length === b.length &&
+      a.every((item, index) => catalogsEqual(item, b[index]))
+    );
+  }
+  if (!isObject(a) || !isObject(b)) return false;
+  const keysA = Object.keys(a);
+  if (keysA.length !== Object.keys(b).length) return false;
+  return keysA.every((key) => has(b, key) && catalogsEqual(a[key], b[key]));
+}
