@@ -290,8 +290,8 @@ WHERE destination_id = $1 AND state = 'parked'`, saved.ID)
 // DeleteDestinationLocked is the one destination delete seam (master Step 3 extends it with the
 // parked-delivery rules). In one transaction it locks the named row with SELECT ... FOR UPDATE (absent
 // returns false, nil), runs guard on it (a non-nil guard error aborts with the row unchanged, and a nil
-// guard allows the delete), then deletes it. SQLSTATE 23503 (a route or heartbeat check still references
-// it) maps to ErrDestinationInUse.
+// guard allows the delete), then deletes it. SQLSTATE 23503 (a route, heartbeat check or reminder group still
+// references it) maps to ErrDestinationInUse.
 func (store *PGStore) DeleteDestinationLocked(
 	ctx context.Context, name string, guard func(StoredDestination) error, mode ParkedDeleteMode,
 ) (bool, error) {
@@ -378,8 +378,8 @@ WHERE owner_kind = 'app' AND owner_app_id = $1 ORDER BY name COLLATE "C"`, appID
 	return destinations, nil
 }
 
-// deleteDestinationError maps a failed destination DELETE: a foreign-key violation (a route or
-// heartbeat check still references the row) is ErrDestinationInUse.
+// deleteDestinationError maps a failed destination DELETE: a foreign-key violation (a route,
+// heartbeat check or reminder group still references the row) is ErrDestinationInUse.
 func deleteDestinationError(execErr error) error {
 	if pgutil.ErrorCode(execErr) == sqlStateForeignKeyViolation {
 		return ErrDestinationInUse

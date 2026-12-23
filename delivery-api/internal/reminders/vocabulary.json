@@ -1,0 +1,23 @@
+{
+  "statuses": ["claimed", "sent", "failed", "skipped"],
+  "outcomes": ["sent", "sent_fallback", "skipped", "failed"],
+  "reasons": [
+    {"value": "send_failed", "class": "reclaimable"},
+    {"value": "invalid_message", "class": "terminal"},
+    {"value": "paused", "class": "terminal"},
+    {"value": "over_cap", "class": "reclaimable"},
+    {"value": "stale", "class": "terminal"},
+    {"value": "unknown_type", "class": "terminal"},
+    {"value": "unknown_stage", "class": "terminal"},
+    {"value": "missing_timezone", "class": "reclaimable"},
+    {"value": "missing_template", "class": "reclaimable"},
+    {"value": "muted", "class": "terminal"},
+    {"value": "not_opted_in", "class": "terminal"},
+    {"value": "not_audience", "class": "terminal"},
+    {"value": "actor_excluded", "class": "terminal"},
+    {"value": "disabled", "class": "terminal"},
+    {"value": "empty", "class": "terminal"},
+    {"value": "recipient_refused", "class": "terminal"},
+    {"value": "destination_unavailable", "class": "reclaimable"}
+  ]
+}

@@ -20,6 +20,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	// The alpine runtime image has no system tzdata and reminders resolve IANA zones.
+	_ "time/tzdata"
 
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/appidentity"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/appteardown"
