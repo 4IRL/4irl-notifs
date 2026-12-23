@@ -79,6 +79,7 @@ func TestExchangeDisplayNameErrorsMapToExactBadRequests(testInstance *testing.T)
 	}{
 		{"invalid", appidentity.ErrInvalidDisplayName, `{"error":"invalid display_name"}`},
 		{"requires name", appidentity.ErrDisplayNameRequiresName, `{"error":"display_name requires name"}`},
+		{"required", appidentity.ErrDisplayNameRequired, `{"error":"display_name is required"}`},
 	} {
 		testInstance.Run(testCase.name, func(subTest *testing.T) {
 			recorder := serveIdentity(&fakeAppIdentity{err: testCase.err}, nil, http.MethodPost, exchangePath,
