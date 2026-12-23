@@ -167,10 +167,7 @@ func TestStuckOwnedCheckHealsThroughServiceTick(testInstance *testing.T) {
 	if addErr := harness.store.AddAccessHost(harness.ctx, suppressedHost, harness.clock.Now()); addErr != nil {
 		testInstance.Fatalf("AddAccessHost: %v", addErr)
 	}
-	if _, execErr := harness.pool.Exec(harness.ctx, `UPDATE heartbeat_checks SET state = 'down', down_since = $2,
-down_reason = 'missed', alert_seq = 1, pending_alert = 'down' WHERE id = $1`, check.ID, harness.clock.Now()); execErr != nil {
-		testInstance.Fatalf("force down: %v", execErr)
-	}
+	harness.forceDown(testInstance, check.ID, stringPointerValue("down"))
 
 	forced := harness.get(testInstance, check.ID)
 	if forced.DownSince == nil {
@@ -217,13 +214,23 @@ down_reason = 'missed', alert_seq = 1, pending_alert = 'down' WHERE id = $1`, ch
 	}
 }
 
+func stringPointerValue(value string) *string {
+	return &value
+}
+
+// forceDown puts a check into a down state (alert_seq 1) with the given pending_alert (nil = nothing pending).
+func (harness *proberHarness) forceDown(testInstance *testing.T, checkID int64, pendingAlert *string) {
+	testInstance.Helper()
+	if _, execErr := harness.pool.Exec(harness.ctx, `UPDATE heartbeat_checks SET state = 'down', down_since = $2,
+down_reason = 'missed', alert_seq = 1, pending_alert = $3 WHERE id = $1`, checkID, harness.clock.Now(), pendingAlert); execErr != nil {
+		testInstance.Fatalf("force down: %v", execErr)
+	}
+}
+
 // forceDeliveredDown puts a check into a down state whose DOWN was already delivered (alert_seq 1, nothing pending).
 func (harness *proberHarness) forceDeliveredDown(testInstance *testing.T, checkID int64) {
 	testInstance.Helper()
-	if _, execErr := harness.pool.Exec(harness.ctx, `UPDATE heartbeat_checks SET state = 'down', down_since = $2,
-down_reason = 'missed', alert_seq = 1, pending_alert = NULL WHERE id = $1`, checkID, harness.clock.Now()); execErr != nil {
-		testInstance.Fatalf("force delivered down: %v", execErr)
-	}
+	harness.forceDown(testInstance, checkID, nil)
 }
 
 // TestDeliveredDownOwnedCheckSendsOneRecoveryInsideHoldOff: a down whose DOWN already reached the destinations

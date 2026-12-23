@@ -121,22 +121,18 @@ func show[T any](value *T) string {
 // (pending_alert = 'down').
 func (stack fixture) markDown(testInstance *testing.T, id int64, reason string, downSince, pingAt time.Time) {
 	testInstance.Helper()
-	stack.markDownDelivery(testInstance, id, reason, downSince, pingAt, false)
+	pending := "down"
+	stack.markDownDelivery(testInstance, id, reason, downSince, pingAt, &pending)
 }
 
 // markDownDelivered is markDown with the DOWN already delivered (pending_alert = NULL).
 func (stack fixture) markDownDelivered(testInstance *testing.T, id int64, reason string, downSince, pingAt time.Time) {
 	testInstance.Helper()
-	stack.markDownDelivery(testInstance, id, reason, downSince, pingAt, true)
+	stack.markDownDelivery(testInstance, id, reason, downSince, pingAt, nil)
 }
 
-func (stack fixture) markDownDelivery(testInstance *testing.T, id int64, reason string, downSince, pingAt time.Time, delivered bool) {
+func (stack fixture) markDownDelivery(testInstance *testing.T, id int64, reason string, downSince, pingAt time.Time, pending *string) {
 	testInstance.Helper()
-	var pending *string
-	if !delivered {
-		pending = new(string)
-		*pending = "down"
-	}
 	if _, markErr := stack.pool.Exec(stack.ctx, `UPDATE heartbeat_checks SET state = 'down', down_since = $2, down_reason = $3,
 alert_seq = 1, pending_alert = $6, last_ping_at = $4, last_ping_kind = $5 WHERE id = $1`,
 		id, downSince, reason, pingAt, heartbeat.PingSuccess, pending); markErr != nil {

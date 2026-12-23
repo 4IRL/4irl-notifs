@@ -469,6 +469,20 @@ func TestApplyOutsideWatchNewUpAndPausedNeverEmit(t *testing.T) {
 	if after.AlertSeq != paused.AlertSeq || after.PendingAlert != nil {
 		t.Fatal("paused down emitted")
 	}
+	push := outsideWatchDown(ReasonMissed)
+	push.Probe = nil
+	push.PendingAlert = nil
+	pushAfter, pushChanged := ApplyOutsideWatch(push, push.AnchorAt.Add(time.Hour))
+	if pushChanged || pushAfter.State != StateDown || pushAfter.AlertSeq != push.AlertSeq || pushAfter.PendingAlert != nil {
+		t.Fatalf("push down = changed %v state %s seq %d pending %v, want untouched", pushChanged, pushAfter.State, pushAfter.AlertSeq, pushAfter.PendingAlert)
+	}
+	unknown := outsideWatchDown(ReasonMissed)
+	unknown.State = "unknown"
+	unknown.PendingAlert = nil
+	unknownAfter, unknownChanged := ApplyOutsideWatch(unknown, unknown.AnchorAt.Add(time.Hour))
+	if unknownChanged || unknownAfter.AlertSeq != unknown.AlertSeq || unknownAfter.PendingAlert != nil {
+		t.Fatalf("unknown state = changed %v seq %d pending %v, want untouched", unknownChanged, unknownAfter.AlertSeq, unknownAfter.PendingAlert)
+	}
 }
 
 func TestApplyOutsideWatchRetainedDownSinceIsNotActiveAndRenewsOnRealDown(t *testing.T) {

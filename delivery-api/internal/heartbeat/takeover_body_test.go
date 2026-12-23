@@ -17,9 +17,9 @@ func takeoverEnvelopeCheck(state string) StoredCheck {
 
 func TestBuildAlertEnvelopeTakeoverRecoveryBody(t *testing.T) {
 	check := takeoverEnvelopeCheck(StateNew)
-	envelope, err := buildAlertEnvelope(check, AlertRecovered, DestinationRef{ID: 3, Name: "ops"})
-	if err != nil {
-		t.Fatalf("buildAlertEnvelope: %v", err)
+	envelope, buildErr := buildAlertEnvelope(check, AlertRecovered, DestinationRef{ID: 3, Name: "ops"})
+	if buildErr != nil {
+		t.Fatalf("buildAlertEnvelope: %v", buildErr)
 	}
 	wantBody := "The outside watchdog now probes this check; down since " + *formatTime(check.DownSince) + "."
 	if envelope.Display == nil || envelope.Display.Body != wantBody {
@@ -32,8 +32,8 @@ func TestBuildAlertEnvelopeTakeoverRecoveryBody(t *testing.T) {
 		t.Fatalf("key = %q", envelope.IdempotencyKey)
 	}
 	var payload map[string]any
-	if err := json.Unmarshal(envelope.Payload, &payload); err != nil {
-		t.Fatalf("payload: %v", err)
+	if unmarshalErr := json.Unmarshal(envelope.Payload, &payload); unmarshalErr != nil {
+		t.Fatalf("payload: %v", unmarshalErr)
 	}
 	if payload["type"] != payloadTypeRecovered || payload["reason"] != nil {
 		t.Fatalf("type/reason = %v/%v", payload["type"], payload["reason"])
@@ -46,9 +46,9 @@ func TestBuildAlertEnvelopeTakeoverRecoveryBody(t *testing.T) {
 func TestBuildAlertEnvelopeTakeoverRecoveryUnknownDownSince(t *testing.T) {
 	check := takeoverEnvelopeCheck(StateNew)
 	check.DownSince = nil
-	envelope, err := buildAlertEnvelope(check, AlertRecovered, DestinationRef{ID: 3, Name: "ops"})
-	if err != nil {
-		t.Fatalf("buildAlertEnvelope: %v", err)
+	envelope, buildErr := buildAlertEnvelope(check, AlertRecovered, DestinationRef{ID: 3, Name: "ops"})
+	if buildErr != nil {
+		t.Fatalf("buildAlertEnvelope: %v", buildErr)
 	}
 	const wantBody = "The outside watchdog now probes this check; down since unknown."
 	if envelope.Display.Body != wantBody {
@@ -59,9 +59,9 @@ func TestBuildAlertEnvelopeTakeoverRecoveryUnknownDownSince(t *testing.T) {
 func TestBuildAlertEnvelopeUpProbeRecoveryKeepsOrdinaryBody(t *testing.T) {
 	check := takeoverEnvelopeCheck(StateUp)
 	check.LastPingAt = timePointer(baseTime)
-	envelope, err := buildAlertEnvelope(check, AlertRecovered, DestinationRef{ID: 3, Name: "ops"})
-	if err != nil {
-		t.Fatalf("buildAlertEnvelope: %v", err)
+	envelope, buildErr := buildAlertEnvelope(check, AlertRecovered, DestinationRef{ID: 3, Name: "ops"})
+	if buildErr != nil {
+		t.Fatalf("buildAlertEnvelope: %v", buildErr)
 	}
 	want := "Probe succeeded at " + *formatTime(check.LastPingAt) + "; down since " + *formatTime(check.DownSince) + "."
 	if envelope.Display.Body != want {
