@@ -320,11 +320,17 @@ function assertKeyDelivery(text) {
 }
 
 /** cloudflared comes from the sha256-pinned fetch-pinned.sh, never a moving latest URL or a bare curl. */
-function assertCloudflaredPinned(text) {
+function assertCloudflaredPinned(text, jobName = JOB) {
   const stripped = stripComments(text);
   assert.ok(!stripped.includes('releases/latest'), 'no moving latest release URL');
-  assert.ok(!/\bcurl\b/.test(stripped), 'no bare curl download in the workflow');
-  const install = stepByName(text, JOB, 'Install Cloudflared');
+  assert.ok(!/\bcurl\b[^\n]*cloudflared/.test(stripped), 'no bare curl download of cloudflared');
+  const steps = topBlock(text, 'jobs').join('\n');
+  const checkoutAt = steps.indexOf('- name: Checkout code');
+  assert.ok(
+    checkoutAt !== -1 && checkoutAt < steps.indexOf('- name: Install Cloudflared'),
+    'the checkout runs before fetch-pinned.sh is read from it',
+  );
+  const install = stepByName(text, jobName, 'Install Cloudflared');
   assert.equal(
     install.run,
     'bash ops/backup/fetch-pinned.sh cloudflared --dest "${RUNNER_TEMP}/bin"',
@@ -333,7 +339,7 @@ function assertCloudflaredPinned(text) {
   const pins = readRepo('ops/backup/pins.env');
   assert.ok(/^CLOUDFLARED_VERSION=\d+\.\d+\.\d+$/m.test(pins), 'pins.env pins an exact version');
   assert.ok(/^CLOUDFLARED_SHA256_AMD64=[0-9a-f]{64}$/m.test(pins), 'pins.env pins a sha256');
-  const config = stepByName(text, JOB, 'Prepare SSH Config file');
+  const config = stepByName(text, jobName, 'Prepare SSH Config file');
   assert.ok(
     config.run.includes('ProxyCommand ${RUNNER_TEMP}/bin/cloudflared '),
     'ProxyCommand uses the pinned binary',
@@ -682,6 +688,31 @@ describe('notifs-ops-key.yml and the stack deploy workflows', () => {
 
   it('installs a sha256-pinned cloudflared', () => {
     assertCloudflaredPinned(KEY_WORKFLOW);
+    assertCloudflaredPinned(DEPLOY, 'ProdDeploy');
+  });
+
+  it('control: prod-deploy cloudflared pin rules fail on violating fixtures', () => {
+    const check = (text) => assertCloudflaredPinned(text, 'ProdDeploy');
+    assertFails(
+      check,
+      mutate(
+        DEPLOY,
+        'bash ops/backup/fetch-pinned.sh cloudflared --dest "${RUNNER_TEMP}/bin"',
+        'sudo curl -L https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o /usr/bin/cloudflared',
+      ),
+    );
+    assertFails(
+      check,
+      mutate(DEPLOY, '${RUNNER_TEMP}/bin/cloudflared access', '/usr/bin/cloudflared access'),
+    );
+    assertFails(
+      check,
+      mutate(
+        mutate(DEPLOY, '      - name: Checkout code\n', '      - name: Checkout later\n'),
+        '      - name: Create stack directory on VPS\n',
+        '      - name: Checkout code\n        run: "true"\n\n      - name: Create stack directory on VPS\n',
+      ),
+    );
   });
 
   it('control: cloudflared pin rules fail on violating fixtures', () => {
