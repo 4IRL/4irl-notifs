@@ -226,6 +226,23 @@ describe('CI.yml reports every required context', () => {
     );
   });
 
+  it('control: renaming the Backup tests job changes the reported set', () => {
+    const mutatedCallee = (rel) => {
+      const text = readRepo(rel);
+      return rel.endsWith('test.yml')
+        ? text.replace('    name: Backup tests\n', '    name: Backup suite\n')
+        : text;
+    };
+    assert.notEqual(
+      mutatedCallee('.github/workflows/test.yml'),
+      readRepo('.github/workflows/test.yml'),
+    );
+    assert.notDeepEqual(
+      reportedContexts(CI, mutatedCallee).sort(),
+      [...REQUIRED_CONTEXTS, ...REPORTED_NOT_REQUIRED].sort(),
+    );
+  });
+
   it('control: a renamed caller drops a required context', () => {
     const mutated = CI.replace('name: Test Build Docker Container', 'name: Image Build');
     assert.notEqual(mutated, CI);
