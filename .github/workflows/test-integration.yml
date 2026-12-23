@@ -108,6 +108,14 @@ jobs:
       - name: Generate dev OIDC keys
         run: make dev-oidc-keys
 
+      # Build phase, timed apart from the start phase (faster-ci-round-3 Step 7). Services build in
+      # parallel (compose default), like today's cold `up --build`. `--progress=plain` logs a
+      # `#N DONE <seconds>s` line per build step; read each service's own build duration from the
+      # `[service stage]` lines in this step's log (provisioning-api, delivery-api, delivery-migrate,
+      # person-service); parallel builds interleave, so match each line by its `[service ...]` prefix. The step's own duration is the build phase, `Start local stack` the start phase.
+      - name: Build stack images
+        run: docker compose --project-directory . -f docker-compose.yml build --progress=plain
+
       - name: Start local stack
         env:
           # A cap of 2 lets the live per-app 429 test run (it skips on a larger cap). Keep in sync
@@ -115,9 +123,10 @@ jobs:
           # scheduled messages per app at once.
           DELIVERY_MAX_SCHEDULED_PER_APP: "2"
           # Shortens the heartbeat checker tick (default 30 s) so TestHeartbeatCheckPingFailAndDownAlert
-          # waits seconds, not up to 30 s. Set on all three delivery-api starts in this job.
+          # waits seconds, not up to 30 s. This is the job's only delivery-api start (the hold
+          # sequence has its own job, IntegrationHold, which sets it on both of its starts).
           DELIVERY_HEARTBEAT_CHECK_INTERVAL_SECONDS: "2"
-        run: docker compose --project-directory . -f docker-compose.yml up -d --build
+        run: docker compose --project-directory . -f docker-compose.yml up -d
 
       - name: Wait for provisioning-api to be healthy
         run: |
@@ -175,8 +184,9 @@ jobs:
           DELIVERY_STACK_TEST_LOG: /tmp/delivery-stack-integration.log
         run: node scripts/check-no-silent-skips.mjs --log "$DELIVERY_STACK_TEST_LOG" --allowlist scripts/integration-stack-skip-allowlist.txt
 
-      # The onboarding test runs on the default stack (hold on, default caps), before any hold-cap recreate, so
-      # no restore recreate is needed afterwards. The make target cannot find this stack (different compose
+      # The onboarding test runs on the default stack (hold on, default caps); this job never recreates
+      # delivery-api (the hold-cap and flag-off runs are in IntegrationHold).
+      # The make target cannot find this stack (different compose
       # project name), so hand it the provisioning-api credential straight from the running container, masked.
       - name: Run app onboarding integration test
         run: |
@@ -186,26 +196,120 @@ jobs:
           export NOTIFS_INTERNAL_CREDENTIAL="$CRED"
           make onboard-integration-test
 
-      # The plain run above is on the default stack (hold on), so it already runs TestHold* except the
-      # cap tests, which skip. The capped run: recreate delivery-api with small held caps, run the hold
-      # runners, then the flag-off pass. The env keeps the scheduled cap of 2 so the recreate does not
-      # drop it.
-      - name: Recreate delivery-api with the hold flag on
-        id: hold_recreate
+      # Enforcement is live in this job, so a credential-less harness fails twice: as a 401 in its own
+      # test and here as an audit hit (the audit also fails if the log is empty).
+      - name: Audit provisioning-api for missing internal credentials
+        run: |
+          set -o pipefail
+          docker compose --project-directory . -f docker-compose.yml logs --no-color provisioning-api | node scripts/credential-audit.mjs
+
+      - name: Dump container state on failure
+        if: failure()
+        run: |
+          docker compose --project-directory . -f docker-compose.yml ps
+          docker compose --project-directory . -f docker-compose.yml logs
+
+      - name: Tear down local stack
+        if: always()
+        run: docker compose --project-directory . -f docker-compose.yml down -v
+
+  # Must stay after Integration: scripts/ci-integration-contract.test.mjs slices IntegrationDB up to `  Integration:`.
+  # Runs on its own runner, in parallel with the other jobs, so it never competes with them for memory.
+  BackupLive:
+    name: Backup live round trip
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      # Restic comes from the one pinned definition in ops/backup/pins.env (sha256-checked), never a version literal here.
+      - name: Install pinned restic
+        run: bash ops/backup/fetch-pinned.sh restic --dest .local/bin
+
+      # Real backup.sh + restore.sh round trip against throwaway Postgres, sqlite and a local restic repo. CI fails
+      # (not skips) when docker or restic is missing.
+      - name: Backup live round trip
+        env:
+          REQUIRE_DOCKER: "1"
+        run: make backup-test-live
+
+  # The hold and hold-off sequence on its own runner and stack, in parallel with Integration. Nothing here depends on
+  # state from Integration's steps: the stack starts with the hold env already on (one recreate fewer), then one
+  # recreate flips the flag off for the 422 tests. No `needs:`; reports the new `Integration (hold unrouted)` check.
+  IntegrationHold:
+    name: Integration (hold unrouted)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Setup node
+        uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+        with:
+          node-version: '24'
+
+      - name: Setup Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: provisioning-api/go.mod
+          cache-dependency-path: |
+            provisioning-api/go.sum
+            delivery-api/go.sum
+
+      - name: Generate dev OIDC keys
+        run: make dev-oidc-keys
+
+      # Build phase, timed apart from the start phase; same shape and log reading as Integration's
+      # `Build stack images` (per-service durations from the `--progress=plain` log).
+      - name: Build stack images
+        run: docker compose --project-directory . -f docker-compose.yml build --progress=plain
+
+      - name: Start local stack
         env:
           DELIVERY_MAX_SCHEDULED_PER_APP: "2"
+          # Set on both delivery-api starts in this job (this one and the flag-off recreate).
           DELIVERY_HEARTBEAT_CHECK_INTERVAL_SECONDS: "2"
           DELIVERY_HOLD_UNROUTED: "1"
-          # Keep in sync with NOTIFS_DELIVERY_MAX_HELD in the next step (the live hold cap test fills it).
+          # Keep in sync with NOTIFS_DELIVERY_MAX_HELD in the hold-run step (the live hold cap test fills it).
           DELIVERY_MAX_HELD_PER_APP: "3"
-          # Keep in sync with NOTIFS_DELIVERY_MAX_HELD_TOTAL in the next step (the live total cap test fills it).
+          # Keep in sync with NOTIFS_DELIVERY_MAX_HELD_TOTAL in the hold-run step (the live total cap test fills it).
           DELIVERY_MAX_HELD_TOTAL: "20"
+        run: docker compose --project-directory . -f docker-compose.yml up -d
+
+      - name: Wait for provisioning-api to be healthy
         run: |
-          docker compose --project-directory . -f docker-compose.yml up -d --build delivery-api
-          node scripts/wait-ready.mjs --url http://127.0.0.1:8300/readyz --timeout-s 120
+          for _ in $(seq 1 60); do
+            STATUS="$(docker inspect -f '{{.State.Health.Status}}' "$(docker compose --project-directory . -f docker-compose.yml ps -q provisioning-api)" || echo "unknown")"
+            if [ "$STATUS" = "healthy" ]; then
+              echo "provisioning-api is healthy"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "provisioning-api did not become healthy in time"
+          exit 1
+
+      - name: Wait for delivery-api to be healthy
+        run: node scripts/wait-ready.mjs --url http://127.0.0.1:8300/readyz --timeout-s 120
+
+      - name: Verify delivery-migrate exited cleanly
+        run: |
+          EXIT_CODE="$(docker inspect -f '{{.State.ExitCode}}' "$(docker compose --project-directory . -f docker-compose.yml ps -aq delivery-migrate)")"
+          if [ "$EXIT_CODE" != "0" ]; then
+            echo "delivery-migrate exited with code $EXIT_CODE"
+            exit 1
+          fi
+          echo "delivery-migrate exited 0"
+
+      - name: Verify delivery-api is flag-on
+        run: |
           CONTAINER="$(docker compose --project-directory . -f docker-compose.yml ps -q delivery-api)"
           docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$CONTAINER" | grep -qx 'DELIVERY_HOLD_UNROUTED=1' || { echo "delivery-api is not flag-on"; exit 1; }
-          echo "delivery-api is ready with the hold flag on"
+          docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$CONTAINER" | grep -qx 'DELIVERY_MAX_HELD_PER_APP=3' || { echo "delivery-api held cap per app is not 3"; exit 1; }
+          docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$CONTAINER" | grep -qx 'DELIVERY_MAX_HELD_TOTAL=20' || { echo "delivery-api held cap total is not 20"; exit 1; }
+          echo "delivery-api is ready with the hold flag on and caps 3 / 20"
 
       # The runners target never touches the stack. A mis-set flag fails the tests' probe, and a runner
       # that ran zero hold tests fails the step. The make target cannot find this stack's containers
@@ -213,9 +317,9 @@ jobs:
       - name: Run hold integration tests (Go + onboard unrouted path)
         env:
           NOTIFS_DELIVERY_HOLD_UNROUTED: "1"
-          # Must equal DELIVERY_MAX_HELD_PER_APP on the stack recreated above.
+          # Must equal DELIVERY_MAX_HELD_PER_APP on the stack started above.
           NOTIFS_DELIVERY_MAX_HELD: "3"
-          # Must equal DELIVERY_MAX_HELD_TOTAL on the stack recreated above.
+          # Must equal DELIVERY_MAX_HELD_TOTAL on the stack started above.
           NOTIFS_DELIVERY_MAX_HELD_TOTAL: "20"
         run: |
           set -o pipefail
@@ -250,10 +354,6 @@ jobs:
           export NOTIFS_DELIVERY_DB_CONTAINER
           make delivery-integration-test-hold-off-run
 
-      # Nothing after the flag-off runner depends on delivery-api's flag or caps: the audit below reads only the
-      # provisioning-api log, and the dump and teardown steps are flag-agnostic. So no restore recreate is needed
-      # and the stack is left flag-off.
-
       # Enforcement is live in this job, so a credential-less harness fails twice: as a 401 in its own
       # test and here as an audit hit (the audit also fails if the log is empty).
       - name: Audit provisioning-api for missing internal credentials
@@ -271,29 +371,8 @@ jobs:
         if: always()
         run: docker compose --project-directory . -f docker-compose.yml down -v
 
-  # Must stay after Integration: scripts/ci-integration-contract.test.mjs slices IntegrationDB up to `  Integration:`.
-  # Runs on its own runner, in parallel with the two jobs above, so it never competes with them for memory.
-  BackupLive:
-    name: Backup live round trip
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-
-      # Restic comes from the one pinned definition in ops/backup/pins.env (sha256-checked), never a version literal here.
-      - name: Install pinned restic
-        run: bash ops/backup/fetch-pinned.sh restic --dest .local/bin
-
-      # Real backup.sh + restore.sh round trip against throwaway Postgres, sqlite and a local restic repo. CI fails
-      # (not skips) when docker or restic is missing.
-      - name: Backup live round trip
-        env:
-          REQUIRE_DOCKER: "1"
-        run: make backup-test-live
-
   # Reports the required `Integration (database packages)` context from the IntegrationDB legs; the result rule is
-  # scripts/ci-gate.mjs. Must stay last (after BackupLive): the contract test slices IntegrationDB up to `  Integration:`.
+  # scripts/ci-gate.mjs. Must stay last (after IntegrationHold): the contract test slices IntegrationDB up to `  Integration:`.
   IntegrationDBGate:
     name: Integration (database packages)
     needs: [IntegrationDB]
