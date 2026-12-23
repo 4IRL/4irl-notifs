@@ -9,6 +9,8 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 
+import { validateCatalog } from './onboard-reminders.mjs';
+
 // Mirrors delivery-api/internal/registry/validate.go's destinationNamePattern / appIDPattern
 // and delivery-api/internal/heartbeat/validate.go's namePattern: lowercase letters, digits and
 // underscores, starting with a letter or digit, 1-63 characters. Used for app_id, destination
@@ -535,9 +537,29 @@ function validateEnvironments(
 }
 
 function validateAppManifest(json, { push, fileName, appTarget = false }) {
-  const allowedTop = ['app_id', 'destinations', 'routes', 'heartbeats', 'environments'];
+  const allowedTop = [
+    'app_id',
+    'destinations',
+    'routes',
+    'heartbeats',
+    'environments',
+    'reminders',
+  ];
   for (const key of Object.keys(json)) {
     if (!allowedTop.includes(key)) push(key, 'unknown key');
+  }
+
+  if (Object.prototype.hasOwnProperty.call(json, 'reminders')) {
+    if (appTarget) {
+      for (const { field, problem } of validateCatalog(json.reminders)) {
+        push(field === '$' ? 'reminders' : `reminders.${field}`, problem);
+      }
+    } else {
+      push(
+        'reminders',
+        'reminders is only supported with --target app (the operator API has no reminders catalog route)',
+      );
+    }
   }
 
   const appId = json.app_id;
