@@ -218,8 +218,8 @@ DELIVERY_STACK_TEST_LOG ?= /tmp/delivery-stack-integration.log
 # Sharding: DELIVERY_STACK_SHARD=N/M (unset = every test, as before). Shard 1 runs only the ./integration tests
 # named in DELIVERY_STACK_SHARD1_TESTS (go test -run); shard 2 runs everything else (go test -skip), including
 # ./internal/migrate and ./internal/readiness, so a new test lands in shard 2 without any list edit. Names are
-# plain Go test function names (no whitespace or glob characters); balance data is in
-# plans/4irl-notifs/open/ci-shard-stack-integration/research/research-shard-balance.md.
+# plain Go test function names (no whitespace or glob characters); the balance data is in the shard-balance
+# research for the stack integration sharding plan.
 DELIVERY_STACK_SHARD1_TESTS := TestExchangeCapsPendingRequestsAt20 TestOperatorDeprovisionAppRemovesEverythingTheAppOwns TestHoldReleasedWhenARouteAppears TestBroadcastCapIs10PerHour TestBroadcastReachesOnlyTheAppsSubscribers TestOperatorRotateChangesTheStoredTokenAndReturnsNone TestRotatedPublisherStillDeliversToRecipients TestSimultaneousRotatesLeaveAWorkingToken TestMessagesBlockedAddressReplayAndRejections TestRecipientDeliveryThroughNtfy TestOperatorProvisionListResetDeleteUser TestHoldRouteToAnotherAppsDestinationIsHeld TestSharedDestinationCanBeLinkedButNeverManagedBySharedApp TestAnotherOwnersRouteIsNotFoundAndNeverChanged TestAppRoutePatternDestinationAndOwnerRules TestAppMintRateLimit TestAppResetAppCap TestRegistrarRefusals TestExchangeTokenFailuresAre401AndRecordNothing TestOperatorMintsAreNeverRateLimited TestAppPublisherMintRefusals
 
 # Prints the go test flag pair for DELIVERY_STACK_SHARD on two lines (the flag, then the bare regex; no quote

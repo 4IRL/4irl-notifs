@@ -366,10 +366,19 @@ describe('delivery-integration-stack-shards (real Go)', () => {
         [...new Set(tokens)].sort(),
         'shard 1 selects exactly its named tests',
       );
-      // Shard 2 is the universe minus shard 1 by construction (the partition is not re-derived here); this
-      // only checks that shard 2 is non-empty and that shard 1 never owns a non-./integration test.
-      const total = [...universe.values()].reduce((sum, names) => sum + names.length, 0);
-      assert.ok(total > shard1.size, 'shard 2 is not empty');
+      // `go test -list` ignores -skip (verified on go1.26.0), so a real -skip list call cannot prove the
+      // partition. Shard 2 is therefore computed as the universe minus the shard-1 names (no third go call).
+      const universeNames = [...universe.values()].flat();
+      const universeSet = new Set(universeNames);
+      for (const name of shard1)
+        assert.ok(universeSet.has(name), `shard-1 name ${name} is not in the universe`);
+      const shard2 = universeNames.filter((name) => !shard1.has(name));
+      assert.ok(shard2.length > 0, 'shard 2 is not empty');
+      assert.deepEqual(
+        [...shard1, ...shard2].sort(),
+        [...universeNames].sort(),
+        'shard 1 plus the shard-2 complement equals the universe',
+      );
 
       // Reuses the universe output of the same two calls: the file makes no third go call.
       const allowlisted = lines(ALLOWLIST)
@@ -381,6 +390,57 @@ describe('delivery-integration-stack-shards (real Go)', () => {
         assert.ok(all.has(name), `allowlisted test ${name} no longer exists`);
     },
   );
+});
+
+// ---- list target validation, through a make command-line override of DELIVERY_STACK_SHARD1_TESTS ----
+
+function listWithTests(value, { shard } = { shard: '1/2' }) {
+  const args = ['-s', '--no-print-directory', '-C', ROOT, LIST];
+  if (shard !== undefined) args.push(`DELIVERY_STACK_SHARD=${shard}`);
+  if (value !== undefined) args.push(`DELIVERY_STACK_SHARD1_TESTS=${value}`);
+  const result = spawnSync('make', args, {
+    encoding: 'utf8',
+    env: cleanEnv(),
+    timeout: SPAWN_TIMEOUT_MS,
+  });
+  assert.equal(result.error, undefined, `make ${LIST} did not run: ${result.error}`);
+  return result;
+}
+
+describe('delivery-integration-test-stack-list validation', () => {
+  const cases = [
+    ['a glob character', 'TestA Test*', 'contains a glob character'],
+    [
+      'a token without the Test prefix',
+      'TestA Foo',
+      "'Foo' in DELIVERY_STACK_SHARD1_TESTS is not a Go test function name",
+    ],
+    [
+      'a token with a dash',
+      'Test-A',
+      "'Test-A' in DELIVERY_STACK_SHARD1_TESTS is not a Go test function name",
+    ],
+    [
+      'a token with a slash',
+      'Test/A',
+      "'Test/A' in DELIVERY_STACK_SHARD1_TESTS is not a Go test function name",
+    ],
+    ['an empty list', '', 'DELIVERY_STACK_SHARD1_TESTS is empty'],
+  ];
+  for (const [label, value, message] of cases) {
+    it(`refuses ${label}`, () => {
+      const result = listWithTests(value);
+      assert.notEqual(result.status, 0, `exits non-zero: ${result.stdout}`);
+      assert.ok(result.stderr.includes(message), `stderr names the cause: ${result.stderr}`);
+      assert.equal(result.stdout, '', 'prints no flag or regex');
+    });
+  }
+
+  it('prints nothing and succeeds when DELIVERY_STACK_SHARD is unset', () => {
+    const result = listWithTests('TestA', { shard: undefined });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout, '');
+  });
 });
 
 // ---- runner-level test with a stub `go` ----
