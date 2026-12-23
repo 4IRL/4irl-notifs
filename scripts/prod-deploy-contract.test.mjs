@@ -159,6 +159,7 @@ function indexOfStep(steps, predicate, description) {
 // ---------------------------------------------------------------------------------------------
 
 const JOB = 'NotifsOpsKey';
+const DEPLOY_JOB = 'ProdDeploy';
 const NAME_VALIDATE = 'Validate NOTIFS_OPS secrets';
 const NAME_SSH_KEY = 'Install SSH key';
 const NAME_READY = 'Wait for delivery-api readiness';
@@ -324,12 +325,14 @@ function assertCloudflaredPinned(text, jobName = JOB) {
   const stripped = stripComments(text);
   assert.ok(!stripped.includes('releases/latest'), 'no moving latest release URL');
   assert.ok(!/\bcurl\b[^\n]*cloudflared/.test(stripped), 'no bare curl download of cloudflared');
-  const steps = topBlock(text, 'jobs').join('\n');
-  const checkoutAt = steps.indexOf('- name: Checkout code');
-  assert.ok(
-    checkoutAt !== -1 && checkoutAt < steps.indexOf('- name: Install Cloudflared'),
-    'the checkout runs before fetch-pinned.sh is read from it',
+  const steps = stepsOf(text, jobName);
+  const checkoutAt = indexOfStep(steps, (step) => step.name === 'Checkout code', 'Checkout code');
+  const installAt = indexOfStep(
+    steps,
+    (step) => step.name === 'Install Cloudflared',
+    'Install Cloudflared',
   );
+  assert.ok(checkoutAt < installAt, 'the checkout runs before fetch-pinned.sh is read from it');
   const install = stepByName(text, jobName, 'Install Cloudflared');
   assert.equal(
     install.run,
@@ -688,11 +691,11 @@ describe('notifs-ops-key.yml and the stack deploy workflows', () => {
 
   it('installs a sha256-pinned cloudflared', () => {
     assertCloudflaredPinned(KEY_WORKFLOW);
-    assertCloudflaredPinned(DEPLOY, 'ProdDeploy');
+    assertCloudflaredPinned(DEPLOY, DEPLOY_JOB);
   });
 
   it('control: prod-deploy cloudflared pin rules fail on violating fixtures', () => {
-    const check = (text) => assertCloudflaredPinned(text, 'ProdDeploy');
+    const check = (text) => assertCloudflaredPinned(text, DEPLOY_JOB);
     assertFails(
       check,
       mutate(
@@ -1182,7 +1185,7 @@ function assertUrlFingerprintKeyDeployRules(deployText, buildText, composeText, 
     .map((marker) => deploy.indexOf(marker))
     .filter((position) => position >= 0);
   assert.ok(validate < Math.min(...sshPositions), 'the key is validated before the first ssh step');
-  const run = stepByName(deployText, 'ProdDeploy', FINGERPRINT_VALIDATE_NAME).run;
+  const run = stepByName(deployText, DEPLOY_JOB, FINGERPRINT_VALIDATE_NAME).run;
   assert.ok(run.includes('"${URL_FINGERPRINT_KEY}" =~ ^[0-9a-f]{64}$'), 'format is checked');
   assert.ok(
     run.includes(`"\${URL_FINGERPRINT_KEY}" == "${FINGERPRINT_DEV_KEY}"`),
@@ -1374,7 +1377,7 @@ describe('the URL fingerprint key is deployed from a GitHub secret', () => {
   });
 
   describe('the real Validate step script', () => {
-    const script = stepByName(DEPLOY, 'ProdDeploy', FINGERPRINT_VALIDATE_NAME).run;
+    const script = stepByName(DEPLOY, DEPLOY_JOB, FINGERPRINT_VALIDATE_NAME).run;
     const validKey = 'a1'.repeat(32);
     const masterKey = 'b2'.repeat(32);
     const previousKey = 'c3'.repeat(32);
