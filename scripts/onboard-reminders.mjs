@@ -1,5 +1,6 @@
 // Offline validator for the manifest `reminders` section. Mirrors the hub's own rules in
-// delivery-api/internal/reminders/catalog.go so a lint pass here means the PUT will be accepted.
+// delivery-api/internal/reminders/catalog.go so a lint pass here means the PUT will be accepted
+// (duplicate object keys are caught on the raw manifest text, see findDuplicateKeys).
 // Never contacts the hub. Errors use the server's field path format and fixed problem texts.
 
 import { NAME_PATTERN } from './onboard-constants.mjs';
@@ -433,4 +434,96 @@ export function catalogsEqual(a, b) {
   const keysA = Object.keys(a);
   if (keysA.length !== Object.keys(b).length) return false;
   return keysA.every((key) => has(b, key) && catalogsEqual(a[key], b[key]));
+}
+
+/**
+ * Find repeated keys in the raw text of an already well-formed JSON document, which `JSON.parse`
+ * hides (the last duplicate wins). Mirrors the hub's "duplicate key" refusal. Returns
+ * `{ field, key }` per repeat, where `field` is the path of the object holding the repeated key in
+ * the server's format (`$` for the root, `types[0].templates`). Returns [] when the text is not
+ * scannable (the caller has already parsed it).
+ */
+export function findDuplicateKeys(text) {
+  const found = [];
+  let pos = 0;
+  const skipSpace = () => {
+    while (pos < text.length && ' \t\n\r'.includes(text[pos])) pos += 1;
+  };
+  const readString = () => {
+    const start = pos;
+    pos += 1;
+    while (text[pos] !== '"') pos += text[pos] === '\\' ? 2 : 1;
+    pos += 1;
+    return JSON.parse(text.slice(start, pos));
+  };
+  const readValue = (field) => {
+    skipSpace();
+    const ch = text[pos];
+    if (ch === '{') {
+      pos += 1;
+      const seen = new Set();
+      skipSpace();
+      if (text[pos] === '}') {
+        pos += 1;
+        return;
+      }
+      for (;;) {
+        skipSpace();
+        const key = readString();
+        if (seen.has(key)) found.push({ field, key });
+        seen.add(key);
+        skipSpace();
+        pos += 1; // ':'
+        readValue(field === '$' ? key : `${field}.${key}`);
+        skipSpace();
+        const next = text[pos];
+        pos += 1;
+        if (next === '}') return;
+      }
+    } else if (ch === '[') {
+      pos += 1;
+      skipSpace();
+      if (text[pos] === ']') {
+        pos += 1;
+        return;
+      }
+      for (let index = 0; ; index += 1) {
+        readValue(`${field === '$' ? '' : field}[${index}]`);
+        skipSpace();
+        const next = text[pos];
+        pos += 1;
+        if (next === ']') return;
+      }
+    } else if (ch === '"') {
+      readString();
+    } else {
+      while (pos < text.length && !',]} \t\n\r'.includes(text[pos])) pos += 1;
+    }
+  };
+  try {
+    readValue('$');
+  } catch {
+    return [];
+  }
+  return found;
+}
+
+/**
+ * Duplicate keys inside the manifest's top-level `reminders` value, as lint errors
+ * `{ path, message }` with the key's path (`reminders.types[0].kind`). Duplicates elsewhere in the
+ * manifest keep `JSON.parse`'s last-wins behavior.
+ */
+export function remindersDuplicateKeyErrors(manifestText) {
+  const errors = [];
+  for (const { field, key } of findDuplicateKeys(manifestText)) {
+    if (
+      field !== 'reminders' &&
+      !field.startsWith('reminders.') &&
+      !field.startsWith('reminders[')
+    ) {
+      continue;
+    }
+    errors.push({ path: `${field}.${key}`, message: 'duplicate key' });
+  }
+  return errors;
 }

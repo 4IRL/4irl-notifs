@@ -820,6 +820,27 @@ describe('validateManifest — reminders section', () => {
     const result = lintDirectory({ dir });
     assert.ok(result.errors.some((e) => e.includes(OPERATOR_REMINDERS_MESSAGE)));
   });
+
+  it('lintDirectory flags a duplicate key inside reminders but not outside it', () => {
+    const dir = tmpDir();
+    const text = JSON.stringify(baseAppManifest({ reminders: validReminders() }));
+    fs.writeFileSync(
+      path.join(dir, 'myapp.json'),
+      text.replace('"kind":"ping"', '"kind":"ping","kind":"ping"'),
+      'utf8',
+    );
+    const result = lintDirectory({ dir });
+    assert.ok(result.errors.some((e) => e.includes('reminders.types[0].kind: duplicate key')));
+
+    const outside = tmpDir();
+    fs.writeFileSync(
+      path.join(outside, 'myapp.json'),
+      text.replace('{', '{"owner":"a","owner":"b",'),
+      'utf8',
+    );
+    const outsideResult = lintDirectory({ dir: outside });
+    assert.ok(!outsideResult.errors.some((e) => e.includes('duplicate key')));
+  });
 });
 
 describe('lintDirectory', () => {

@@ -2,7 +2,12 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { describe, it } from 'node:test';
 
-import { MAX_CATALOG_BODY_BYTES, validateCatalog } from './onboard-reminders.mjs';
+import {
+  MAX_CATALOG_BODY_BYTES,
+  findDuplicateKeys,
+  remindersDuplicateKeyErrors,
+  validateCatalog,
+} from './onboard-reminders.mjs';
 
 const FIXTURE = new URL('../delivery-api/internal/reminders/catalog_cases.json', import.meta.url);
 const TOO_LARGE = { field: '$', problem: 'too large (max 512 KiB)' };
@@ -26,11 +31,24 @@ describe('validateCatalog fixture parity', () => {
   it('agrees with catalog_cases.json on every catalog row', () => {
     const rows = JSON.parse(fs.readFileSync(FIXTURE, 'utf8'));
     let checked = 0;
+    let duplicateRows = 0;
     for (const row of rows) {
       const isRaw = row.raw !== undefined;
       const isCatalog = 'catalog' in row;
       assert.ok(isRaw !== isCatalog, `row "${row.name}" must have exactly one of catalog/raw`);
-      if (isRaw) continue;
+      if (isRaw) {
+        // Duplicate-key rows run through findDuplicateKeys (it runs on the manifest text before
+        // JSON.parse). The other raw rows (malformed JSON, trailing data, depth, lone surrogate
+        // escapes, case variants) are skipped: lint only sees text JSON.parse already accepted,
+        // and JSON.parse itself rejects or normalizes those.
+        if (/duplicate .*key/.test(row.name)) {
+          const dups = findDuplicateKeys(row.raw);
+          assert.ok(dups.length > 0, `row "${row.name}": no duplicate key found`);
+          assert.equal(dups[0].field, row.field, `row "${row.name}"`);
+          duplicateRows += 1;
+        }
+        continue;
+      }
       checked += 1;
       const errors = validateCatalog(row.catalog);
       assert.equal(
@@ -46,6 +64,33 @@ describe('validateCatalog fixture parity', () => {
       }
     }
     assert.ok(checked >= 150, `only ${checked} catalog rows checked`);
+    assert.ok(duplicateRows >= 4, `only ${duplicateRows} duplicate-key rows checked`);
+  });
+});
+
+describe('remindersDuplicateKeyErrors', () => {
+  it('flags a nested duplicate in a type with the key path', () => {
+    const text = '{"app_id":"a","reminders":{"types":[{"kind":"ping","kind":"ping"}]}}';
+    assert.deepEqual(remindersDuplicateKeyErrors(text), [
+      { path: 'reminders.types[0].kind', message: 'duplicate key' },
+    ]);
+  });
+
+  it('flags a top-level duplicate in reminders', () => {
+    const text = '{"reminders":{"version":1,"version":1}}';
+    assert.deepEqual(remindersDuplicateKeyErrors(text), [
+      { path: 'reminders.version', message: 'duplicate key' },
+    ]);
+  });
+
+  it('does not flag a duplicate outside reminders', () => {
+    const text = '{"owner":"a","owner":"b","destinations":{"x":{"y":1,"y":2}},"reminders":{}}';
+    assert.deepEqual(remindersDuplicateKeyErrors(text), []);
+  });
+
+  it('handles escaped quotes in strings', () => {
+    const text = '{"reminders":{"a\\"b":"x\\"}","c":[1,true,null,-2.5e3]}}';
+    assert.deepEqual(remindersDuplicateKeyErrors(text), []);
   });
 });
 
@@ -106,8 +151,7 @@ describe('validateCatalog direct cases', () => {
     value.types[0].defaults = { cadence: { every: 'once' } };
     assert.ok(
       validateCatalog(value).some(
-        (e) =>
-          e.field === 'types[0].defaults.cadence' && e.problem === 'not allowed for this kind',
+        (e) => e.field === 'types[0].defaults.cadence' && e.problem === 'not allowed for this kind',
       ),
     );
     value.types[0].kind = 5;

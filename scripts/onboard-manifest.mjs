@@ -10,7 +10,11 @@ import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 
 import { NAME_PATTERN } from './onboard-constants.mjs';
-import { canonicalizeCatalog, validateCatalog } from './onboard-reminders.mjs';
+import {
+  canonicalizeCatalog,
+  remindersDuplicateKeyErrors,
+  validateCatalog,
+} from './onboard-reminders.mjs';
 
 // Mirrors registry/validate.go's channelExactPattern / channelPrefixPattern.
 export const CHANNEL_EXACT_PATTERN = /^[a-z0-9][a-z0-9_]{0,31}$/;
@@ -695,6 +699,7 @@ export function lintDirectory({ dir, readDir = readdirSync, readFile = readFileS
     }
 
     const { kind, errors: fileErrors } = validateManifest(parsed, { fileName: entry });
+    fileErrors.push(...remindersDuplicateKeyErrors(text));
     for (const { path: jsonPath, message } of fileErrors) {
       errors.push(`${label}: ${jsonPath || '(root)'}: ${message}`);
     }
