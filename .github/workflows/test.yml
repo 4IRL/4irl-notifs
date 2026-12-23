@@ -112,6 +112,9 @@ jobs:
         with:
           working-directory: web
 
+      - name: TEMPORARY measure runner vCPU count
+        run: nproc
+
       - name: Run Playwright e2e tests
         working-directory: web
         run: npx playwright test
