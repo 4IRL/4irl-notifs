@@ -170,3 +170,42 @@ func TestPersonalDestinationsAcrossTwoAppsAndTwoPeople(testInstance *testing.T) 
 		testInstance.Fatalf("rows left after delete = %s, want 0", got)
 	}
 }
+
+// The live stack runs with no VAPID key, so web push is unwired: create is refused with the
+// documented 422, the public-key endpoint answers the documented disabled body, and a missing app key
+// is refused before either.
+func TestWebPushIsDisabledOnAStackWithoutAVAPIDKey(testInstance *testing.T) {
+	waitForReady(testInstance)
+	testInstance.Parallel()
+	suffix := randomSuffix(testInstance)
+	app := personalAppPrefix + "w" + suffix
+	email := "it-webpush-" + suffix + "@example.com"
+	hash := personhash.Hash(email)
+	testInstance.Cleanup(func() {
+		psql(testInstance, fmt.Sprintf("delete from personal_destinations where person_hash = '%s'", hash))
+	})
+
+	status, body := personalRequest(testInstance, app, http.MethodPost, "", map[string]any{
+		"email": email, "label": "iPhone", "type": "webpush",
+		"secrets": map[string]string{
+			"endpoint": "https://fcm.googleapis.com/fcm/send/fixture-token-0001",
+			"p256dh":   "BFFcPW6545a5BNP-yn9U_c0MwemXvzddylFa0KbDtANfRTa-OlDzGPv5pUdZAqIhUCvvDVfgjFOyzApW8X2fk1Q",
+			"auth":     "AQIDBAUGBwgJCgsMDQ4PEA",
+		},
+	})
+	requireStatus(testInstance, "webpush create", status, http.StatusUnprocessableEntity, body)
+	requireErrorMessage(testInstance, "webpush create", body, "personal destination type not available")
+	if got := psql(testInstance, fmt.Sprintf("select count(*) from personal_destinations where person_hash = '%s'", hash)); got != "0" {
+		testInstance.Fatalf("rows after a refused webpush create = %s, want 0", got)
+	}
+
+	status, body = personalRequest(testInstance, app, http.MethodGet, "/webpush-key", nil)
+	requireStatus(testInstance, "webpush-key", status, http.StatusOK, body)
+	if got := strings.TrimSpace(string(body)); got != `{"enabled":false}` {
+		testInstance.Fatalf("webpush-key body = %q, want {\"enabled\":false}", got)
+	}
+
+	status, body = apiRequestWithAuthorization(testInstance, "", http.MethodGet,
+		"/v1/apps/"+app+"/personal-destinations/webpush-key", nil)
+	requireStatus(testInstance, "webpush-key without a key", status, http.StatusUnauthorized, body)
+}
