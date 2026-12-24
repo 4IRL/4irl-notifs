@@ -66,7 +66,9 @@ export interface NameSpec {
 
 /** The wire `label` (`app_id/name`) as `app / name`, each part cut and escaped on its own. */
 function appAndName(label: string): string {
-  const [app = '', name = ''] = label.split('/');
+  const slash = label.indexOf('/');
+  const app = slash === -1 ? label : label.slice(0, slash);
+  const name = slash === -1 ? '' : label.slice(slash + 1);
   return `${namePart(app)} / ${namePart(name)}`;
 }
 

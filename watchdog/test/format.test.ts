@@ -19,6 +19,14 @@ describe('discordName', () => {
     });
     expect(name).toBe(`**${'a'.repeat(79)}… (${'b'.repeat(79)}… / ${'\\_'.repeat(79)}…)**`);
   });
+
+  it('keeps the whole name when the label has a second slash', () => {
+    expect(discordName({ id: 'probe-1', spec: { label: 'app/na/me', displayLabel: null }, ambiguous: false })).toBe('**app / na/me**');
+  });
+
+  it('renders a label with no slash with a placeholder name', () => {
+    expect(discordName({ id: 'probe-1', spec: { label: 'app', displayLabel: null }, ambiguous: false })).toBe('**app / ?**');
+  });
 });
 
 describe('buildNameResolver', () => {
