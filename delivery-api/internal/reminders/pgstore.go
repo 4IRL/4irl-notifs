@@ -76,7 +76,7 @@ func mapWriteError(operation string, err error) error {
 func storableKeys(keys []string) []string {
 	kept := make([]string, 0, len(keys))
 	for _, key := range keys {
-		if validateKey("key", key) == nil {
+		if ValidateKey("key", key) == nil {
 			kept = append(kept, key)
 		}
 	}
@@ -250,21 +250,30 @@ func (store *PGStore) DeleteGroups(ctx context.Context, appID string, groupKeys 
 	if err := validateAppID(appID); err != nil {
 		return 0, err
 	}
-	keys := storableKeys(groupKeys)
+	deleted, err := deleteGroupRows(ctx, store.pool, appID, storableKeys(groupKeys))
+	if err != nil {
+		return 0, pgutil.WrapDBError("delete reminder groups", err)
+	}
+	return deleted, nil
+}
+
+// deleteGroupRows deletes the listed groups (cascading) on querier and returns
+// how many existed. keys must already be storable.
+func deleteGroupRows(ctx context.Context, querier pgutil.Querier, appID string, keys []string) (int, error) {
 	if len(keys) == 0 {
 		return 0, nil
 	}
-	tag, err := store.pool.Exec(ctx,
+	tag, err := querier.Exec(ctx,
 		`DELETE FROM reminder_groups WHERE app_id = $1 AND group_key = ANY($2::text[])`, appID, keys)
 	if err != nil {
-		return 0, pgutil.WrapDBError("delete reminder groups", err)
+		return 0, err
 	}
 	return int(tag.RowsAffected()), nil
 }
 
 // GetGroup implements Store.
 func (store *PGStore) GetGroup(ctx context.Context, appID, groupKey string) (Group, error) {
-	if validateAppID(appID) != nil || validateKey("group_key", groupKey) != nil {
+	if validateAppID(appID) != nil || ValidateKey("group_key", groupKey) != nil {
 		return Group{}, ErrGroupNotFound
 	}
 	var group Group
@@ -413,21 +422,30 @@ func (store *PGStore) DeleteItems(ctx context.Context, appID string, itemKeys []
 	if err := validateAppID(appID); err != nil {
 		return 0, err
 	}
-	keys := storableKeys(itemKeys)
+	deleted, err := deleteItemRows(ctx, store.pool, appID, storableKeys(itemKeys))
+	if err != nil {
+		return 0, pgutil.WrapDBError("delete reminder items", err)
+	}
+	return deleted, nil
+}
+
+// deleteItemRows deletes the listed items (cascading) on querier and returns how
+// many existed. keys must already be storable.
+func deleteItemRows(ctx context.Context, querier pgutil.Querier, appID string, keys []string) (int, error) {
 	if len(keys) == 0 {
 		return 0, nil
 	}
-	tag, err := store.pool.Exec(ctx,
+	tag, err := querier.Exec(ctx,
 		`DELETE FROM reminder_items WHERE app_id = $1 AND item_key = ANY($2::text[])`, appID, keys)
 	if err != nil {
-		return 0, pgutil.WrapDBError("delete reminder items", err)
+		return 0, err
 	}
 	return int(tag.RowsAffected()), nil
 }
 
 // GetItem implements Store.
 func (store *PGStore) GetItem(ctx context.Context, appID, itemKey string) (StoredItem, error) {
-	if validateAppID(appID) != nil || validateKey("item_key", itemKey) != nil {
+	if validateAppID(appID) != nil || ValidateKey("item_key", itemKey) != nil {
 		return StoredItem{}, ErrItemNotFound
 	}
 	var stored StoredItem

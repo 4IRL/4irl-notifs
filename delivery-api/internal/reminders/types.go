@@ -185,7 +185,130 @@ var (
 	ErrPeriodKeyConflict = errors.New("reminders: period key conflict")
 	// ErrCursorNotFound: no such digest cursor.
 	ErrCursorNotFound = errors.New("reminders: digest cursor not found")
+	// ErrNoCatalog: the app has no stored catalog, so state cannot be validated or capped.
+	ErrNoCatalog = errors.New("reminders: no catalog")
+	// ErrSnapshotNotFound: no such snapshot for the app.
+	ErrSnapshotNotFound = errors.New("reminders: snapshot not found")
+	// ErrSnapshotExpired: the snapshot is uncommitted and past its expiry.
+	ErrSnapshotExpired = errors.New("reminders: snapshot expired")
+	// ErrSnapshotCommitted: the snapshot was already committed.
+	ErrSnapshotCommitted = errors.New("reminders: snapshot already committed")
+	// ErrSnapshotInconsistent: a commit would cascade-delete an item stamped with the snapshot.
+	ErrSnapshotInconsistent = errors.New("reminders: snapshot inconsistent")
+	// ErrTooManySnapshots: the app has too many open snapshots.
+	ErrTooManySnapshots = errors.New("reminders: too many open snapshots")
+	// ErrPreferenceNotFound: no such preference for the app.
+	ErrPreferenceNotFound = errors.New("reminders: preference not found")
 )
+
+// Snapshot limits.
+const (
+	// SnapshotTTL is how long an opened snapshot stays usable (fixed, not sliding).
+	SnapshotTTL = time.Hour
+	// MaxOpenSnapshots bounds uncommitted, unexpired snapshots per app.
+	MaxOpenSnapshots = 4
+)
+
+// Cap kinds carried by CapError.
+const (
+	CapKindItems      = "items"
+	CapKindItemsTotal = "items_total"
+	CapKindGroups     = "groups"
+	CapKindPersons    = "persons"
+)
+
+// CapError reports a per-app state cap that a batch would exceed.
+type CapError struct {
+	// Kind is one of the CapKind constants.
+	Kind  string
+	Count int
+	Limit int
+}
+
+// Error implements error. The text carries no input.
+func (capErr *CapError) Error() string {
+	return fmt.Sprintf("reminders: %s cap exceeded (%d > %d)", capErr.Kind, capErr.Count, capErr.Limit)
+}
+
+// Preference is one person's reminder preferences for an app. Children replace
+// the stored children wholesale.
+type Preference struct {
+	PersonHash string
+	Enabled    bool
+	TimeZone   string
+	// SlotMinute and Weekday are pointers so an explicit wire value is distinct from omitted.
+	SlotMinute *int
+	Weekday    *int
+	Groups     []PreferenceGroup
+	Types      []PreferenceType
+	Items      []PreferenceItem
+}
+
+// PreferenceGroup is a per-group opt-in. GroupKey is a soft reference.
+type PreferenceGroup struct {
+	GroupKey string
+	OptedIn  bool
+}
+
+// PreferenceType is a per-type override. Pointers keep an explicit wire 0
+// distinguishable from omitted so validation can refuse it.
+type PreferenceType struct {
+	TypeID                string
+	Enabled               *bool
+	Routing               string
+	PersonalDestinationID *int64
+	Cadence               string
+	CadenceDays           *int
+}
+
+// PreferenceItem is a per-item override. ItemKey is a soft reference.
+type PreferenceItem struct {
+	ItemKey     string
+	Muted       bool
+	Enabled     *bool
+	Cadence     string
+	CadenceDays *int
+}
+
+// Batch is one all-or-nothing state change for an app.
+type Batch struct {
+	SnapshotID        string
+	UpsertGroups      []Group
+	DeleteGroups      []string
+	UpsertItems       []Item
+	DeleteItems       []string
+	UpsertPreferences []Preference
+	DeletePreferences []string
+}
+
+// BatchCounts counts batch elements applied for one resource.
+type BatchCounts struct {
+	Upserted int
+	Deleted  int
+}
+
+// BatchResult is what a batch applied.
+type BatchResult struct {
+	Groups      BatchCounts
+	Items       BatchCounts
+	Preferences BatchCounts
+}
+
+// Snapshot is a resync snapshot row.
+type Snapshot struct {
+	ID          string
+	CreatedAt   time.Time
+	ExpiresAt   time.Time
+	CommittedAt *time.Time
+}
+
+// SnapshotCommit is what a snapshot commit deleted.
+type SnapshotCommit struct {
+	SnapshotID         string
+	DeletedGroups      int
+	DeletedItems       int
+	DeletedPreferences int
+}
 
 // ValidationError reports one invalid input field. Nothing is written when a
 // store returns it.

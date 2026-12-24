@@ -103,6 +103,16 @@ const (
 // CatalogSlotMinutes is the allowed slot sizes (all divide 1440).
 var CatalogSlotMinutes = []int{5, 10, 15, 30, 60}
 
+// TypeByID returns the catalog type with the given id.
+func (catalog Catalog) TypeByID(id string) (CatalogType, bool) {
+	for _, catalogType := range catalog.Types {
+		if catalogType.ID == id {
+			return catalogType, true
+		}
+	}
+	return CatalogType{}, false
+}
+
 // Catalog is the canonical catalog document.
 type Catalog struct {
 	Version     int           `json:"version"`

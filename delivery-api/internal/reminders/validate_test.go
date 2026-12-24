@@ -65,7 +65,7 @@ func TestValidateKey(testInstance *testing.T) {
 		{"invalid utf8", "a\xffb", false},
 	}
 	for _, tc := range cases {
-		assertValidation(testInstance, validateKey("key", tc.key), !tc.valid, tc.name)
+		assertValidation(testInstance, ValidateKey("key", tc.key), !tc.valid, tc.name)
 	}
 }
 
