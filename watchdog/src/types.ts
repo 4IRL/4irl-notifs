@@ -54,6 +54,18 @@ export interface WatchdogState {
   held?: HeldState;
   /** Open pending-health alerts keyed by destination id; omitted (never null or empty) when none is open. */
   pending_health?: PendingHealthState;
+  /** Present only while the external target list is unavailable (source is not fresh); omitted (never null) otherwise. */
+  list_outage?: ListOutageState;
+}
+
+/** An open target-list outage. */
+export interface ListOutageState {
+  /** ISO timestamp of the first failed run. */
+  since: string;
+  /** Whether the TARGET LIST UNAVAILABLE alert has been posted. */
+  alerted: boolean;
+  /** Target ids announced NOT CHECKED during this outage (always every id, never capped). */
+  not_checked: string[];
 }
 
 /** One open pending-health alert. */

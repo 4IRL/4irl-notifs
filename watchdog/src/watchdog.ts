@@ -1,8 +1,9 @@
 import { probeAccessFor, resolveExternalTargets } from './external';
 import { buildNameResolver, formatDuration, formatSince, truncateContent } from './format';
 import { decideHeld } from './held';
+import { decideListOutage, fetchReason } from './list-outage';
 import { decidePendingHealth, dropUnpostedAlerts, type OpenedAlert } from './pending-health';
-import { PROBE_TIMEOUT_MS, STATUS_OK, discardBody, probeWithRetry } from './probe';
+import { PROBE_TIMEOUT_MS, discardBody, probeWithRetry } from './probe';
 import { buildReport, pushReport } from './report';
 import { readState, writeState } from './state';
 import type { StateRead } from './state';
@@ -16,6 +17,8 @@ export const EXTERNAL_PROBE_CONCURRENCY = 4;
 export const SUMMARY_HOUR_UTC = 16;
 
 const UNKNOWN_STATE_WARNING = '⚠️ Previous state unavailable, reporting all failing targets.';
+
+const HARDCODED_IDS: ReadonlySet<string> = new Set(HARDCODED_TARGETS.map((target) => target.id));
 
 interface Reconciled {
   next: WatchdogState;
@@ -33,15 +36,35 @@ function reconcile({
   nowIso,
   nowMs,
   nameOf,
+  untrustedIds,
+  source,
 }: {
   previous: WatchdogState | null;
   results: readonly ProbeResult[];
   nowIso: string;
   nowMs: number;
   nameOf: (id: string) => string;
+  /** Flagged cache entries that were not probed: their prior state is carried forward unchanged. */
+  untrustedIds: readonly string[];
+  source: ExternalTargetsOutcome['source'];
 }): Reconciled {
   const targets: Record<string, TargetState> = {};
   const changeLines: string[] = [];
+  // With no list at all nothing external is probed: keep every prior external state so nothing flaps.
+  const carried = new Set(untrustedIds);
+  if (source === 'none') {
+    for (const id of Object.keys(previous?.targets ?? {})) {
+      if (!HARDCODED_IDS.has(id)) {
+        carried.add(id);
+      }
+    }
+  }
+  for (const id of carried) {
+    const prior = previous?.targets[id];
+    if (prior !== undefined) {
+      targets[id] = prior;
+    }
+  }
   for (const { id, verdict } of results) {
     const prior = previous?.targets[id];
     const named = nameOf(id);
@@ -77,28 +100,37 @@ function staleListLine({ source, httpStatus }: { source: ExternalTargetsOutcome[
     return null;
   }
   const list = source === 'cache' ? 'the cached list' : 'no list';
-  let reason = 'got no response';
-  if (httpStatus === STATUS_OK) {
-    reason = 'returned an invalid list';
-  } else if (httpStatus !== null) {
-    reason = `failed with HTTP ${httpStatus}`;
-  }
-  return `⚠️ External probe list is stale: using ${list} (fetch ${reason})`;
+  return `⚠️ External probe list is stale: using ${list} (fetch ${fetchReason(httpStatus)})`;
 }
 
 function summaryBlock({
   targets,
   nameOf,
   external,
+  untrustedIds,
+  specIds,
+  outageSince,
+  now,
 }: {
+  now: number;
   targets: Record<string, TargetState>;
   /** Resolves a target id to its Discord name from this run's specs; state stores no labels. */
   nameOf: (id: string) => string;
-  external: { source: ExternalTargetsOutcome['source']; httpStatus: number | null };
+  external: { source: ExternalTargetsOutcome['source']; httpStatus: number | null; confirmedAt: number | null };
+  untrustedIds: readonly string[];
+  /** Ids of this run's external specs; carried-forward ids outside it (and the hardcoded ones) have no per-target line. */
+  specIds: ReadonlySet<string>;
+  /** `list_outage.since` (ISO), set whenever the list source is not fresh. */
+  outageSince: string;
 }): string {
-  const entries = Object.entries(targets);
+  const untrusted = new Set(untrustedIds);
+  const allEntries = Object.entries(targets);
+  const entries = allEntries.filter(([id]) => !untrusted.has(id) && (HARDCODED_IDS.has(id) || specIds.has(id)));
+  const unspecced = allEntries.filter(([id]) => !HARDCODED_IDS.has(id) && !specIds.has(id)).length;
+  const notChecked = untrusted.size + unspecced;
   const upCount = entries.filter(([, state]) => state.status === 'up').length;
-  const lines = [`📋 Daily watchdog summary: ${upCount}/${entries.length} up`];
+  const suffix = notChecked > 0 ? `, ${notChecked} not checked` : '';
+  const lines = [`📋 Daily watchdog summary: ${upCount}/${entries.length} up${suffix}`];
   for (const [id, state] of entries) {
     const since = formatSince(state.since);
     const named = nameOf(id);
@@ -106,6 +138,19 @@ function summaryBlock({
       state.status === 'up'
         ? `🟢 ${named} up since ${since}`
         : `🔴 ${named} down since ${since}: ${state.detail ?? 'unknown failure'}`,
+    );
+  }
+  const sinceText = formatSince(outageSince);
+  const permission =
+    external.confirmedAt === null
+      ? 'Access permission never confirmed'
+      : `Access permission last confirmed ${formatDuration(now - external.confirmedAt)} ago`;
+  for (const id of untrustedIds) {
+    lines.push(`⏸️ ${nameOf(id)} not checked: target list unavailable since ${sinceText}, ${permission}`);
+  }
+  if (unspecced > 0) {
+    lines.push(
+      `⏸️ ${unspecced} outside ${unspecced === 1 ? 'check' : 'checks'} not checked: target list unavailable since ${sinceText}`,
     );
   }
   const stale = staleListLine(external);
@@ -164,18 +209,25 @@ async function postToDiscord({ webhookUrl, content }: { webhookUrl: string; cont
 
 function buildMessage({
   stateRead,
+  outageLines,
   changeLines,
   heldLines,
   pendingHealthLines,
   summary,
 }: {
   stateRead: StateRead;
+  outageLines: readonly string[];
   changeLines: readonly string[];
   heldLines: readonly string[];
   pendingHealthLines: readonly string[];
   summary: string | null;
 }): string | null {
   const sections: string[] = [];
+  // First, so the end-of-post truncation can never cut away an outage alert whose `alerted` is persisted.
+  // It is built within OUTAGE_SECTION_MAX_CHARS, which leaves the rest of the post to the sections below.
+  if (outageLines.length > 0) {
+    sections.push(outageLines.join('\n'));
+  }
   if (changeLines.length > 0) {
     const header = stateRead.kind === 'unavailable' ? [UNKNOWN_STATE_WARNING] : [];
     sections.push([...header, ...changeLines].join('\n'));
@@ -228,8 +280,9 @@ export async function runWatchdog({ env, now }: { env: Env; now: number }): Prom
         probeAccess: probeAccessFor({ spec, source: outcome.source, confirmedAt: outcome.confirmedAt, now, env }),
       }),
     );
-    // An untrusted target (flagged in a cache too old to trust) is never fetched; Step 3 reports it.
+    // An untrusted target (flagged in a cache too old to trust) is never fetched; it is reported as NOT CHECKED.
     const externalTargets = allExternalTargets.filter((target) => target.probeAccess !== 'untrusted');
+    const untrustedIds = allExternalTargets.filter((target) => target.probeAccess === 'untrusted').map((target) => target.id);
     const missing = externalTargets.filter((target) => target.probeAccess === 'missing').length;
     if (missing > 0) {
       console.warn(`watchdog: probe access token not set flagged=${missing}`);
@@ -239,7 +292,7 @@ export async function runWatchdog({ env, now }: { env: Env; now: number }): Prom
       limit: EXTERNAL_PROBE_CONCURRENCY,
       task: (target) => probeWithRetry({ target, env, now }),
     });
-    return { outcome, results };
+    return { outcome, results, untrustedIds };
   });
   const [stateRead, hardcodedResults, external] = await Promise.all([statePromise, hardcodedPromise, externalPromise]);
   const results = [...hardcodedResults, ...external.results];
@@ -251,8 +304,18 @@ export async function runWatchdog({ env, now }: { env: Env; now: number }): Prom
       external.outcome.targets.map((spec) => [spec.id, { label: spec.label, displayLabel: spec.displayLabel }] as const),
     ),
   );
-  const { next, changeLines } = reconcile({ previous, results, nowIso, nowMs: now, nameOf });
+  const { untrustedIds } = external;
+  const { next, changeLines } = reconcile({
+    previous,
+    results,
+    nowIso,
+    nowMs: now,
+    nameOf,
+    untrustedIds,
+    source: external.outcome.source,
+  });
 
+  let listOutageStatus: 'skipped' | 'none' | 'pending' | 'alerted' = 'skipped';
   let discord: 'none' | 'posted' | 'failed' = 'none';
   let heldStatus: 'none' | 'absent' | 'ok' | 'stale' = 'none';
   let pendingHealthStatus: 'none' | 'absent' | 'ok' | 'stale' = 'none';
@@ -319,8 +382,26 @@ export async function runWatchdog({ env, now }: { env: Env; now: number }): Prom
       }
     }
 
+    // The target-list outage follows the same rule: decided only on a loaded state.
+    let outageLines: string[] = [];
+    if (stateRead.kind === 'loaded') {
+      const decision = decideListOutage({
+        previous: stateRead.state?.list_outage,
+        outcome: external.outcome,
+        untrustedIds,
+        now,
+        nameOf,
+      });
+      outageLines = decision.lines;
+      listOutageStatus = decision.status;
+      if (decision.next !== undefined) {
+        next.list_outage = decision.next;
+      }
+    }
+
     const builtContent = buildMessage({
       stateRead,
+      outageLines,
       changeLines,
       heldLines,
       pendingHealthLines,
@@ -328,7 +409,15 @@ export async function runWatchdog({ env, now }: { env: Env; now: number }): Prom
         ? summaryBlock({
             targets: next.targets,
             nameOf,
-            external: { source: external.outcome.source, httpStatus: external.outcome.httpStatus },
+            external: {
+              source: external.outcome.source,
+              httpStatus: external.outcome.httpStatus,
+              confirmedAt: external.outcome.confirmedAt,
+            },
+            untrustedIds,
+            specIds: new Set(external.outcome.targets.map((spec) => spec.id)),
+            outageSince: next.list_outage?.since ?? nowIso,
+            now,
           })
         : null,
     });
@@ -377,7 +466,8 @@ export async function runWatchdog({ env, now }: { env: Env; now: number }): Prom
         `discord=${discord} kv_write=${kvWrite} duration_ms=${Date.now() - startedAt} ` +
         `held=${heldStatus} held_alert=${next.held === undefined ? 'closed' : 'open'} ` +
         `pending_health=${pendingHealthStatus} pending_alerts=${Object.keys(next.pending_health ?? {}).length} ` +
-        `report=${report} external=${external.results.length} external_source=${external.outcome.source}`,
+        `report=${report} external=${external.results.length} external_source=${external.outcome.source} ` +
+        `list_outage=${listOutageStatus} not_checked=${untrustedIds.length}`,
     );
   }
 }

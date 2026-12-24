@@ -871,7 +871,7 @@ describe('probe and run logging', () => {
     await run({ at: MORNING, routes: healthyRoutes(MORNING) });
     expect(logLines()).toContainEqual(
       expect.stringMatching(
-        /^watchdog: run state=loaded up=4 down=0 transitions=0 discord=none kv_write=written duration_ms=\d+ held=absent held_alert=closed pending_health=absent pending_alerts=0 report=pushed external=\d+ external_source=\w+$/,
+        /^watchdog: run state=loaded up=4 down=0 transitions=0 discord=none kv_write=written duration_ms=\d+ held=absent held_alert=closed pending_health=absent pending_alerts=0 report=pushed external=\d+ external_source=\w+ list_outage=none not_checked=0$/,
       ),
     );
     logSpy.mockClear();
@@ -891,7 +891,7 @@ describe('probe and run logging', () => {
     await run({ at: MORNING, routes });
     expect(logLines()).toContainEqual(
       expect.stringMatching(
-        /^watchdog: run state=loaded up=3 down=1 transitions=1 discord=failed kv_write=skipped duration_ms=\d+ held=absent held_alert=closed pending_health=absent pending_alerts=0 report=pushed external=\d+ external_source=\w+$/,
+        /^watchdog: run state=loaded up=3 down=1 transitions=1 discord=failed kv_write=skipped duration_ms=\d+ held=absent held_alert=closed pending_health=absent pending_alerts=0 report=pushed external=\d+ external_source=\w+ list_outage=none not_checked=0$/,
       ),
     );
   });
@@ -1272,13 +1272,13 @@ describe('held messages', () => {
     await run({ at: day(9), routes: healthyRoutes(day(9)) });
     logSpy.mockClear();
     await run({ at: day(10), routes: withHeld(day(10), heldBlock()) });
-    expect(logLines()).toContainEqual(expect.stringMatching(/^watchdog: run .* held=ok held_alert=open pending_health=absent pending_alerts=0 report=pushed external=\d+ external_source=\w+$/));
+    expect(logLines()).toContainEqual(expect.stringMatching(/^watchdog: run .* held=ok held_alert=open pending_health=absent pending_alerts=0 report=pushed external=\d+ external_source=\w+ list_outage=\w+ not_checked=0$/));
     logSpy.mockClear();
     await run({ at: day(10, 5), routes: withHeld(day(10, 5), heldBlock({ stale: true })) });
-    expect(logLines()).toContainEqual(expect.stringMatching(/^watchdog: run .* held=stale held_alert=open pending_health=absent pending_alerts=0 report=pushed external=\d+ external_source=\w+$/));
+    expect(logLines()).toContainEqual(expect.stringMatching(/^watchdog: run .* held=stale held_alert=open pending_health=absent pending_alerts=0 report=pushed external=\d+ external_source=\w+ list_outage=\w+ not_checked=0$/));
     logSpy.mockClear();
     await run({ at: day(10, 10), routes: withHeld(day(10, 10), heldBlock()), kvOptions: { getThrows: true } });
-    expect(logLines()).toContainEqual(expect.stringMatching(/^watchdog: run .* held=none held_alert=closed pending_health=none pending_alerts=0 report=pushed external=\d+ external_source=\w+$/));
+    expect(logLines()).toContainEqual(expect.stringMatching(/^watchdog: run .* held=none held_alert=closed pending_health=none pending_alerts=0 report=pushed external=\d+ external_source=\w+ list_outage=skipped not_checked=0$/));
   });
 
   it('never puts the webhook URL or Access secrets in held lines', async () => {
@@ -1581,7 +1581,7 @@ describe('external targets', () => {
     expect(summary).toContain('**urls4irl / site** up since');
     expect(summary).toContain('`ntfy` up since');
     expect(summary).not.toContain('External probe list is stale');
-    expect(logLines()).toContainEqual(expect.stringMatching(/^watchdog: run .* external=1 external_source=fresh$/));
+    expect(logLines()).toContainEqual(expect.stringMatching(/^watchdog: run .* external=1 external_source=fresh list_outage=none not_checked=0$/));
   });
 
   it('names a down external target by label in the daily summary and keeps hardcoded lines id-only', async () => {
@@ -1757,7 +1757,7 @@ describe('external targets', () => {
     expect((await readStoredState())?.targets['probe-1']).toBeUndefined();
   });
 
-  it('loses an open external DOWN state, with no RECOVERED line, when there is no list and no cache', async () => {
+  it('keeps an open external DOWN state, with no RECOVERED line, when there is no list and no cache', async () => {
     await run({
       at: MORNING,
       routes: externalRoutes({ at: MORNING, specs: [externalSpec()], routes: { [EXT_URL]: boomRoute } }),
@@ -1769,6 +1769,18 @@ describe('external targets', () => {
       routes: { ...healthyRoutes(later), targets: () => new Response('no', { status: 500 }) },
     });
     expect(stub.discordPosts()).toHaveLength(0);
+    expect((await readStoredState())?.targets['probe-1']?.status).toBe('down');
+    // The list returns: the carried state reconciles normally (still down, no repeat DOWN line).
+    const back = later + 5 * MINUTE;
+    const returned = await run({
+      at: back,
+      routes: externalRoutes({ at: back, specs: [externalSpec()], routes: { [EXT_URL]: boomRoute } }),
+    });
+    expect(returned.stub.discordPosts().filter((post) => post.content.includes('DOWN'))).toHaveLength(0);
+    // A fresh list that omits the carried id drops it, with no line.
+    const dropped = back + 5 * MINUTE;
+    const gone = await run({ at: dropped, routes: externalRoutes({ at: dropped, specs: [], routes: {} }) });
+    expect(gone.stub.discordPosts().filter((post) => post.content.includes('RECOVERED'))).toHaveLength(0);
     expect((await readStoredState())?.targets['probe-1']).toBeUndefined();
   });
 
