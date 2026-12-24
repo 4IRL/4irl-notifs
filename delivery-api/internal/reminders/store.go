@@ -13,11 +13,57 @@ import (
 // now. Both stores normalise every stored instant to UTC truncated to the
 // microsecond, and set created_at/updated_at from now (never a column default).
 //
-// Not yet present: settings, preference, snapshot, due-candidate,
-// admin-read and retention methods, and P5's UTC-keyed re-claim (the
-// period_key rewrite) are absent on purpose; the phase that needs each extends
-// this interface, PGStore and MemStore together with contract cases.
+// Not yet present: settings, due-candidate, admin-read
+// and retention methods, and P5's UTC-keyed re-claim (the period_key rewrite)
+// are absent on purpose; the phase that needs each extends this interface,
+// PGStore and MemStore together with contract cases.
 type Store interface {
+	// ApplyBatch applies one mixed batch for an app in a single all-or-nothing
+	// transaction, in this order: group upserts, item upserts, preference
+	// upserts, item deletes, group deletes (cascading), preference deletes
+	// (cascading). It first locks the app's catalog (none: ErrNoCatalog, nothing
+	// written), then validates the whole batch against it (*ValidationError,
+	// nothing written; an item naming a group missing after the group upserts is
+	// ErrUnknownGroup, a destination the app does not own ErrUnknownDestination).
+	// Items' expires_at is computed here (latest stage instant plus the type's
+	// expires_after_seconds) and any caller value is ignored. Child rows of
+	// groups, items and preferences are replaced wholesale; updated_at moves only
+	// on a real difference. Counts are batch elements applied; Deleted counts
+	// rows that existed (items removed only by a group cascade are not counted).
+	//
+	// A batch carrying a SnapshotID is a resync chunk. After the catalog lock
+	// the id's shape is checked (*ValidationError, field snapshot_id), then the
+	// snapshot's state (ErrSnapshotNotFound, ErrSnapshotCommitted,
+	// ErrSnapshotExpired; nothing written), then the batch is validated (an item
+	// whose group is not stamped with the same snapshot, in this chunk or an
+	// earlier one, is a *ValidationError). Every upserted group, item and
+	// preference is stamped with the id (a stamp never moves updated_at or
+	// stage_epoch), and the cap counts cover only rows stamped with it. A batch
+	// without a SnapshotID leaves existing stamps as they are and inserts new
+	// rows unstamped.
+	ApplyBatch(ctx context.Context, appID string, batch Batch, now time.Time) (BatchResult, error)
+
+	// OpenSnapshot locks the app's catalog (none: ErrNoCatalog), purges the
+	// app's snapshot rows whose expires_at <= now (the only purge), refuses with
+	// ErrTooManySnapshots at MaxOpenSnapshots uncommitted unexpired snapshots,
+	// and records snapshotID (32 lowercase hex, else *ValidationError) expiring
+	// at now + SnapshotTTL.
+	OpenSnapshot(ctx context.Context, appID, snapshotID string, now time.Time) (Snapshot, error)
+
+	// CommitSnapshot locks the app's catalog (none: ErrNoCatalog). An unknown id
+	// is ErrSnapshotNotFound, an already committed one ErrSnapshotCommitted
+	// (checked before expiry), an uncommitted one with now >= expires_at
+	// ErrSnapshotExpired (the row is kept); none of these delete anything. If an
+	// item stamped with the id sits in a group not stamped with it, it returns
+	// ErrSnapshotInconsistent and deletes nothing. Otherwise it deletes the app's
+	// items, then groups, then preferences not stamped with the id, and sets
+	// committed_at = now.
+	CommitSnapshot(ctx context.Context, appID, snapshotID string, now time.Time) (SnapshotCommit, error)
+
+	// GetPreference returns ErrPreferenceNotFound when the app has no such
+	// preference. Children come back sorted by key and never nil.
+	GetPreference(ctx context.Context, appID, personHash string) (Preference, error)
+
 	// UpsertGroups validates every group first (*ValidationError, nothing
 	// written) and writes all of them in one transaction. Members and
 	// destinations are replaced wholesale (a destination's EnabledTypes is a set,

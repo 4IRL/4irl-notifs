@@ -22,13 +22,22 @@ type MemStore struct {
 	firesByPeriod   map[string]int64
 	cursors         map[CursorKey]DigestCursor
 	catalogs        map[string]StoredCatalog
+	preferences     map[string]map[string]*storedPreference
+	snapshots       map[string]map[string]Snapshot
 	nextFireID      int64
 }
 
+type storedPreference struct {
+	preference Preference
+	updatedAt  time.Time
+	snapshotID string
+}
+
 type storedGroup struct {
-	group     Group
-	createdAt time.Time
-	updatedAt time.Time
+	group      Group
+	createdAt  time.Time
+	updatedAt  time.Time
+	snapshotID string
 }
 
 var _ Store = (*MemStore)(nil)
@@ -43,6 +52,8 @@ func NewMemStore() *MemStore {
 		firesByPeriod:   map[string]int64{},
 		cursors:         map[CursorKey]DigestCursor{},
 		catalogs:        map[string]StoredCatalog{},
+		preferences:     map[string]map[string]*storedPreference{},
+		snapshots:       map[string]map[string]Snapshot{},
 		nextFireID:      1,
 	}
 }
@@ -102,6 +113,7 @@ func canonicalItem(item Item) Item {
 func copyItem(stored StoredItem) StoredItem {
 	copied := stored
 	copied.Item = canonicalItem(stored.Item)
+	copied.snapshotID = ""
 	return copied
 }
 
@@ -137,23 +149,48 @@ func (store *MemStore) UpsertGroups(_ context.Context, appID string, groups []Gr
 			}
 		}
 	}
+	for _, group := range groups {
+		store.putGroupLocked(appID, group, now)
+	}
+	return nil
+}
+
+// putGroupLocked writes one already-validated group; the caller holds the mutex.
+func (store *MemStore) putGroupLocked(appID string, group Group, now time.Time) {
 	if store.groups[appID] == nil {
 		store.groups[appID] = map[string]*storedGroup{}
 	}
-	for _, group := range groups {
-		incoming := canonicalGroup(group)
-		existing, found := store.groups[appID][group.Key]
-		switch {
-		case !found:
-			store.groups[appID][group.Key] = &storedGroup{group: incoming, createdAt: now, updatedAt: now}
-		case groupsEqual(existing.group, incoming):
-			existing.group = incoming
-		default:
-			existing.group = incoming
-			existing.updatedAt = now
-		}
+	incoming := canonicalGroup(group)
+	existing, found := store.groups[appID][group.Key]
+	switch {
+	case !found:
+		store.groups[appID][group.Key] = &storedGroup{group: incoming, createdAt: now, updatedAt: now}
+	case groupsEqual(existing.group, incoming):
+		existing.group = incoming
+	default:
+		existing.group = incoming
+		existing.updatedAt = now
 	}
-	return nil
+}
+
+// putItemLocked writes one already-validated item whose group exists; the
+// caller holds the mutex.
+func (store *MemStore) putItemLocked(appID string, item Item, now time.Time) {
+	if store.items[appID] == nil {
+		store.items[appID] = map[string]*StoredItem{}
+	}
+	incoming := canonicalItem(item)
+	existing, found := store.items[appID][item.Key]
+	if !found {
+		store.items[appID][item.Key] = &StoredItem{Item: incoming, StageEpoch: 0, CreatedAt: now, UpdatedAt: now}
+		return
+	}
+	epoch, different := compareItems(existing.Item, incoming)
+	existing.StageEpoch += epoch
+	existing.Item = incoming
+	if different {
+		existing.UpdatedAt = now
+	}
 }
 
 // DeleteGroups implements Store.
@@ -203,22 +240,8 @@ func (store *MemStore) UpsertItems(_ context.Context, appID string, items []Item
 			return ErrUnknownGroup
 		}
 	}
-	if store.items[appID] == nil {
-		store.items[appID] = map[string]*StoredItem{}
-	}
 	for _, item := range items {
-		incoming := canonicalItem(item)
-		existing, found := store.items[appID][item.Key]
-		if !found {
-			store.items[appID][item.Key] = &StoredItem{Item: incoming, StageEpoch: 0, CreatedAt: now, UpdatedAt: now}
-			continue
-		}
-		epoch, different := compareItems(existing.Item, incoming)
-		existing.StageEpoch += epoch
-		existing.Item = incoming
-		if different {
-			existing.UpdatedAt = now
-		}
+		store.putItemLocked(appID, item, now)
 	}
 	return nil
 }
