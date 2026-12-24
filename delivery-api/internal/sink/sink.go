@@ -1,9 +1,11 @@
 // Package sink delivers one stored message to one resolved destination.
 //
-// The generic HMAC webhook sink in webhook.go and the Discord sink in discord.go
-// are implemented so far; further sinks implement the same Sink interface. The
-// package imports registry and message for their types only and never the
-// dispatch package, so the worker can depend on it without a cycle.
+// Four sinks are implemented: the generic HMAC webhook sink in webhook.go, the
+// Discord sink in discord.go, the ntfy sink in ntfy.go and the Web Push sink in
+// webpush.go (not wired into the hub yet); further sinks implement the same Sink
+// interface. The package imports registry and message for their types (and the
+// leaf webpush package for the Web Push crypto) and never the dispatch package,
+// so the worker can depend on it without a cycle.
 package sink
 
 import (
