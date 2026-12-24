@@ -140,10 +140,11 @@ export interface Target {
   access: boolean;
   /**
    * External targets only, independent of `access`: `send` means the dedicated probe Access token is
-   * sent (fresh server-flagged target, pair configured); `missing` means it was flagged but the pair
-   * is not configured (probe runs unauthenticated, failures say so).
+   * sent (flagged target from a fresh list or a recently confirmed cache, pair configured); `missing`
+   * means it was flagged but the pair is not configured (probe runs unauthenticated, failures say so);
+   * `untrusted` means flagged in a cache too old to trust, so the target is never fetched.
    */
-  probeAccess?: 'send' | 'missing';
+  probeAccess?: 'send' | 'missing' | 'untrusted';
   /** The secret sent to this target as `X-Health-Token`; absent means no token is sent. */
   tokenSecret?: HealthTokenSecret;
   /** `<app_id>/<name>` of an external target, shown in DOWN/RECOVERED lines; absent for hardcoded targets. */
@@ -185,17 +186,19 @@ export interface ExternalProbeSpec {
   expected_statuses: number[];
   body_match: string | null;
   timeout_seconds: number;
-  /** Set only from a fresh targets response (wire `send_access_token === true`); never cached, never read from KV. */
+  /** Set from fresh responses (wire `send_access_token === true`), or from a cache confirmed within `CACHED_FLAG_MAX_AGE_MS`. */
   sendAccessToken?: true;
 }
 
-/** The KV document stored under `external_targets`: the last good list. */
+/** The KV document stored under `external_targets`: the last good list and when it was last confirmed. */
 export interface ExternalTargetsCache {
   version: 1;
+  /** ISO time of the run that last confirmed the list with a fresh fetch. */
+  confirmed_at: string;
   targets: ExternalCacheEntry[];
 }
 
-/** One cached target: the wire shape of a list entry minus the Access-token flag. */
+/** One cached target: the wire shape of a list entry; the flag is written only when true. */
 export interface ExternalCacheEntry {
   id: string;
   label: string;
@@ -204,6 +207,7 @@ export interface ExternalCacheEntry {
   expected_statuses: number[];
   body_match: string | null;
   timeout_seconds: number;
+  send_access_token?: true;
 }
 
 /** Where this run's external list came from, plus the fetch facts the summary status line needs. */
@@ -213,6 +217,8 @@ export interface ExternalTargetsOutcome {
   dropped: number;
   /** Status of this run's list fetch; null for a network error, timeout or missing token. */
   httpStatus: number | null;
+  /** Epoch ms of the cache's `confirmed_at` when `source === 'cache'`; null otherwise or when it is unknown. */
+  confirmedAt: number | null;
   durationMs: number;
 }
 

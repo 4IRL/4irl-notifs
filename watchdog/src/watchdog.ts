@@ -221,10 +221,15 @@ export async function runWatchdog({ env, now }: { env: Env; now: number }): Prom
   // targets are probed once the list resolves (fetch or cache).
   const hardcodedPromise = Promise.all(HARDCODED_TARGETS.map((target) => probeWithRetry({ target, env, now })));
   const statePromise = readState(env.WATCHDOG_STATE);
-  const externalPromise = resolveExternalTargets({ env, kv: env.WATCHDOG_STATE }).then(async (outcome) => {
-    const externalTargets = outcome.targets.map((spec) =>
-      externalTarget({ spec, probeAccess: probeAccessFor({ spec, source: outcome.source, env }) }),
+  const externalPromise = resolveExternalTargets({ env, kv: env.WATCHDOG_STATE, now }).then(async (outcome) => {
+    const allExternalTargets = outcome.targets.map((spec) =>
+      externalTarget({
+        spec,
+        probeAccess: probeAccessFor({ spec, source: outcome.source, confirmedAt: outcome.confirmedAt, now, env }),
+      }),
     );
+    // An untrusted target (flagged in a cache too old to trust) is never fetched; Step 3 reports it.
+    const externalTargets = allExternalTargets.filter((target) => target.probeAccess !== 'untrusted');
     const missing = externalTargets.filter((target) => target.probeAccess === 'missing').length;
     if (missing > 0) {
       console.warn(`watchdog: probe access token not set flagged=${missing}`);

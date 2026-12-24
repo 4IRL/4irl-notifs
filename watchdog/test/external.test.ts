@@ -1,6 +1,7 @@
 import { env } from 'cloudflare:test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  CACHED_FLAG_MAX_AGE_MS,
   EXTERNAL_TARGETS_KEY,
   fetchExternalTargets,
   parseExternalTargets,
@@ -42,17 +43,24 @@ function toWire(target: unknown): unknown {
   if (typeof target !== 'object' || target === null || !('displayLabel' in target)) {
     return target;
   }
-  const { displayLabel, ...rest } = target as Record<string, unknown>;
+  const { displayLabel, sendAccessToken, ...rest } = target as Record<string, unknown>;
   const { id, label, ...tail } = rest;
-  return { id, label, display_label: displayLabel, ...tail };
+  return { id, label, display_label: displayLabel, ...tail, ...(sendAccessToken === true ? { send_access_token: true } : {}) };
 }
 
-function cacheDoc(targets: unknown[]): string {
-  return JSON.stringify({ version: 1, targets: targets.map(toWire) });
+const MORNING_ISO = new Date(MORNING).toISOString();
+
+/** The cache document in contract key order; a null `confirmedAt` omits the key (a legacy document). */
+function cacheDoc(targets: unknown[], confirmedAt: string | null = MORNING_ISO): string {
+  return JSON.stringify({
+    version: 1,
+    ...(confirmedAt === null ? {} : { confirmed_at: confirmedAt }),
+    targets: targets.map(toWire),
+  });
 }
 
-async function seedCache(targets: unknown[]): Promise<void> {
-  await env.WATCHDOG_STATE.put(EXTERNAL_TARGETS_KEY, cacheDoc(targets));
+async function seedCache(targets: unknown[], confirmedAt: string | null = MORNING_ISO): Promise<void> {
+  await env.WATCHDOG_STATE.put(EXTERNAL_TARGETS_KEY, cacheDoc(targets, confirmedAt));
 }
 
 function entry(override: Record<string, unknown> = {}): Record<string, unknown> {
@@ -214,7 +222,7 @@ describe('external targets resolution', () => {
     const routes = { ...healthyRoutes(MORNING), targets: typeof targets === 'function' ? targets : () => targets.clone() };
     const stub = stubFetch(routes);
     const workerEnv = buildEnv({ kv: kv.kv });
-    return { stub, kv, run: () => resolveExternalTargets({ env: workerEnv, kv: kv.kv }) };
+    return { stub, kv, run: (now = MORNING) => resolveExternalTargets({ env: workerEnv, kv: kv.kv, now }) };
   }
 
   it('returns fresh and writes the cache once', async () => {
@@ -224,7 +232,7 @@ describe('external targets resolution', () => {
     expect(outcome.targets).toEqual([externalTarget()]);
     expect(outcome.httpStatus).toBe(200);
     expect(callsFor({ mock: kv.put, key: EXTERNAL_TARGETS_KEY })).toHaveLength(1);
-    expect(await readExternalCache(env.WATCHDOG_STATE)).toEqual([externalTarget()]);
+    expect(await readExternalCache(env.WATCHDOG_STATE)).toEqual({ targets: [externalTarget()], confirmedAt: MORNING });
   });
 
   it('overwrites the cache when the list changed', async () => {
@@ -241,9 +249,125 @@ describe('external targets resolution', () => {
     expect(await readExternalCache(env.WATCHDOG_STATE)).toBeNull();
     await seedCache([externalTarget()]);
     const kv = spyKv();
-    expect(await writeExternalCache({ kv: kv.kv, targets: [externalTarget()] })).toBe(false);
+    expect(await writeExternalCache({ kv: kv.kv, targets: [externalTarget()], now: MORNING })).toBe(false);
     expect(kv.put).not.toHaveBeenCalled();
-    expect(await writeExternalCache({ kv: kv.kv, targets: [externalTarget({ id: 'probe-2' })] })).toBe(true);
+    expect(await writeExternalCache({ kv: kv.kv, targets: [externalTarget({ id: 'probe-2' })], now: MORNING })).toBe(true);
+  });
+
+  describe('write rule', () => {
+    const MIN = 60_000;
+    const writesAt = async ({ confirmedAt, now }: { confirmedAt: string | null; now: number }) => {
+      await seedCache([externalTarget()], confirmedAt);
+      const kv = spyKv();
+      const wrote = await writeExternalCache({ kv: kv.kv, targets: [externalTarget()], now });
+      return { wrote, puts: callsFor({ mock: kv.put, key: EXTERNAL_TARGETS_KEY }) };
+    };
+
+    it('writes nothing for an unchanged list with a stamp under 30 minutes old', async () => {
+      const { wrote } = await writesAt({ confirmedAt: MORNING_ISO, now: MORNING + 29 * MIN });
+      expect(wrote).toBe(false);
+    });
+
+    it('does not write at 30 minutes minus 1 ms but writes at exactly 30 minutes, with a new stamp', async () => {
+      expect((await writesAt({ confirmedAt: MORNING_ISO, now: MORNING + 30 * MIN - 1 })).wrote).toBe(false);
+      const { wrote, puts } = await writesAt({ confirmedAt: MORNING_ISO, now: MORNING + 30 * MIN });
+      expect(wrote).toBe(true);
+      expect(puts).toEqual([[EXTERNAL_TARGETS_KEY, cacheDoc([externalTarget()], new Date(MORNING + 30 * MIN).toISOString())]]);
+    });
+
+    it.each([
+      ['a legacy document without confirmed_at', null],
+      ['an unparseable confirmed_at', 'not a date'],
+      ['a confirmed_at in the future', new Date(MORNING + 5 * MIN).toISOString()],
+    ])('refreshes the stamp for %s', async (_name, confirmedAt) => {
+      expect((await writesAt({ confirmedAt, now: MORNING })).wrote).toBe(true);
+    });
+
+    it('writes once for a flag-only change', async () => {
+      await seedCache([externalTarget()]);
+      const kv = spyKv();
+      expect(await writeExternalCache({ kv: kv.kv, targets: [externalTarget({ sendAccessToken: true })], now: MORNING })).toBe(true);
+      expect(kv.put).toHaveBeenCalledTimes(1);
+    });
+
+    it('writes nothing for an absent cache and an empty list', async () => {
+      const kv = spyKv();
+      expect(await writeExternalCache({ kv: kv.kv, targets: [], now: MORNING })).toBe(false);
+    });
+  });
+
+  describe('list fetch retry', () => {
+    it('uses a good second attempt: 502 then 200 is fresh with one retry warning', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      let calls = 0;
+      const { stub, run } = resolveWith({
+        targets: () => (++calls === 1 ? new Response('no', { status: 502 }) : Response.json({ targets: [externalTarget()] })),
+      });
+      const outcome = await run();
+      expect(outcome.source).toBe('fresh');
+      expect(stub.callsTo(TARGETS_URL)).toHaveLength(2);
+      const retries = warn.mock.calls.map((call) => String(call[0])).filter((line) => line.includes('external_targets retry'));
+      expect(retries).toEqual(['watchdog: external_targets retry first_http=502']);
+    });
+
+    it('retries when every entry of the first answer was dropped', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      let calls = 0;
+      const { run } = resolveWith({
+        targets: () => (++calls === 1 ? Response.json({ targets: [{ id: 'bad' }] }) : Response.json({ targets: [externalTarget()] })),
+      });
+      expect((await run()).source).toBe('fresh');
+    });
+
+    it('logs the external_targets source line once, for the final outcome', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+      const { run } = resolveWith({ targets: new Response('no', { status: 502 }) });
+      await run();
+      const lines = log.mock.calls.map((call) => String(call[0])).filter((line) => line.includes('external_targets source='));
+      expect(lines).toHaveLength(1);
+    });
+
+    it('both attempts failing uses the cache', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      await seedCache([externalTarget()]);
+      const { stub, run } = resolveWith({ targets: () => new Response('no', { status: 502 }) });
+      const outcome = await run();
+      expect(outcome.source).toBe('cache');
+      expect(stub.callsTo(TARGETS_URL)).toHaveLength(2);
+    });
+
+    it('does not send the second request until PROBE_RETRY_DELAY_MS elapses', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      vi.useFakeTimers();
+      try {
+        const stub = stubFetch({ ...healthyRoutes(MORNING), targets: () => new Response('no', { status: 502 }) });
+        const workerEnv = buildEnv({ kv: env.WATCHDOG_STATE, PROBE_RETRY_DELAY_MS: '30000' });
+        const pending = resolveExternalTargets({ env: workerEnv, kv: env.WATCHDOG_STATE, now: MORNING });
+        await vi.advanceTimersByTimeAsync(29_999);
+        expect(stub.callsTo(TARGETS_URL)).toHaveLength(1);
+        await vi.advanceTimersByTimeAsync(1);
+        await pending;
+        expect(stub.callsTo(TARGETS_URL)).toHaveLength(2);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('makes no request and waits for no retry delay without a report token', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      vi.useFakeTimers();
+      try {
+        const stub = stubFetch(healthyRoutes(MORNING));
+        const workerEnv = buildEnv({ kv: env.WATCHDOG_STATE, WATCHDOG_REPORT_TOKEN: undefined, PROBE_RETRY_DELAY_MS: '30000' });
+        const outcome = await resolveExternalTargets({ env: workerEnv, kv: env.WATCHDOG_STATE, now: MORNING });
+        expect(outcome.source).toBe('none');
+        expect(stub.callsTo(TARGETS_URL)).toHaveLength(0);
+        expect(warn.mock.calls.some((call) => String(call[0]).includes('external_targets retry'))).toBe(false);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 
   it('routes external URLs through the harness and throws on an unrouted one', async () => {
@@ -386,18 +510,35 @@ describe('external targets resolution', () => {
     await seedCache([externalTarget()]);
     vi.useFakeTimers();
     try {
+      let fetchCalls = 0;
       vi.stubGlobal('fetch', (_input: unknown, init: RequestInit) => {
+        fetchCalls += 1;
         const signal = init.signal as AbortSignal;
         return new Promise<Response>((_resolve, reject) => {
           signal.addEventListener('abort', () => reject(new Error('aborted')));
         });
       });
       let settled = false;
-      const pending = resolveExternalTargets({ env: buildEnv({ kv: env.WATCHDOG_STATE }), kv: env.WATCHDOG_STATE }).finally(
-        () => {
-          settled = true;
-        },
-      );
+      const pending = resolveExternalTargets({
+        env: buildEnv({ kv: env.WATCHDOG_STATE }),
+        kv: env.WATCHDOG_STATE,
+        now: MORNING,
+      }).finally(() => {
+        settled = true;
+      });
+      // The first attempt times out at 5 s, the retry (delay 0 in tests) starts at once and times out 5 s later.
+      await vi.advanceTimersByTimeAsync(TARGETS_FETCH_TIMEOUT_MS - 1);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      // Let the aborted attempt unwind (promise microtasks only, the clock stays at 5 s), then fire the 0 ms retry delay.
+      for (let tick = 0; tick < 50; tick += 1) {
+        await Promise.resolve();
+      }
+      await vi.runOnlyPendingTimersAsync();
+      for (let tick = 0; tick < 50; tick += 1) {
+        await Promise.resolve();
+      }
+      expect(fetchCalls).toBe(2);
       await vi.advanceTimersByTimeAsync(TARGETS_FETCH_TIMEOUT_MS - 1);
       expect(settled).toBe(false);
       await vi.advanceTimersByTimeAsync(1);
@@ -499,7 +640,7 @@ describe('send_access_token flag', () => {
   function resolveFresh({ body, kv = spyKv() }: { body: unknown; kv?: ReturnType<typeof spyKv> }) {
     const routes = { ...healthyRoutes(MORNING), targets: () => Response.json(body) };
     stubFetch(routes);
-    return { kv, run: () => resolveExternalTargets({ env: buildEnv({ kv: kv.kv }), kv: kv.kv }) };
+    return { kv, run: () => resolveExternalTargets({ env: buildEnv({ kv: kv.kv }), kv: kv.kv, now: MORNING }) };
   }
 
   it('parses the golden payload with the flag on probe-7 only', () => {
@@ -546,37 +687,88 @@ describe('send_access_token flag', () => {
     expect(validParsed([externalTarget({ url: 'https://app.example.com/a b' })]).targets).toHaveLength(1);
   });
 
-  it('ignores the flag in a cached entry', async () => {
-    await seedCache([entry({ send_access_token: true, sendAccessToken: true })]);
+  it('reads the flag and the stamp from a cached entry', async () => {
+    await seedCache([externalTarget({ sendAccessToken: true })]);
     const cached = await readExternalCache(env.WATCHDOG_STATE);
-    expect(cached).toEqual([externalTarget()]);
-    expect('sendAccessToken' in (cached?.[0] ?? {})).toBe(false);
+    expect(cached).toEqual({ targets: [externalTarget({ sendAccessToken: true })], confirmedAt: MORNING });
   });
 
-  it('ignores the flag in a cached entry on the fetch-failure fallback', async () => {
-    await seedCache([entry({ send_access_token: true, sendAccessToken: true })]);
+  it.each([
+    ['absent', null],
+    ['invalid', 'not a date'],
+  ])('reads a %s confirmed_at as null and still keeps the entry', async (_name, confirmedAt) => {
+    await seedCache([externalTarget({ sendAccessToken: true })], confirmedAt);
+    const cached = await readExternalCache(env.WATCHDOG_STATE);
+    expect(cached?.confirmedAt).toBeNull();
+    expect(cached?.targets).toHaveLength(1);
+  });
+
+  it.each([null, 'true', 1, {}, false])('treats a cached flag of %j as unflagged', async (value) => {
+    await env.WATCHDOG_STATE.put(
+      EXTERNAL_TARGETS_KEY,
+      JSON.stringify({ version: 1, confirmed_at: MORNING_ISO, targets: [{ ...toWire(externalTarget()) as object, send_access_token: value }] }),
+    );
+    const cached = await readExternalCache(env.WATCHDOG_STATE);
+    expect(cached?.targets).toHaveLength(1);
+    expect('sendAccessToken' in (cached?.targets[0] ?? {})).toBe(false);
+  });
+
+  it('honours the flag on the fetch-failure fallback', async () => {
+    await seedCache([externalTarget({ sendAccessToken: true })]);
     stubFetch({ ...healthyRoutes(MORNING), targets: () => new Response('boom', { status: 500 }) });
     const kv = spyKv();
-    const outcome = await resolveExternalTargets({ env: buildEnv({ kv: kv.kv }), kv: kv.kv });
+    const outcome = await resolveExternalTargets({ env: buildEnv({ kv: kv.kv }), kv: kv.kv, now: MORNING });
     expect(outcome.source).toBe('cache');
-    expect('sendAccessToken' in (outcome.targets[0] ?? {})).toBe(false);
+    expect(outcome.confirmedAt).toBe(MORNING);
+    expect(outcome.targets[0]?.sendAccessToken).toBe(true);
   });
 
-  it('keeps the flag out of the stored cache string', async () => {
+  it('stores the flag only on the flagged entry, in contract key order', async () => {
     const { run } = resolveFresh({ body: goldenTargets });
     const outcome = await run();
     expect(outcome.targets[0]?.sendAccessToken).toBe(true);
     const stored = (await env.WATCHDOG_STATE.get(EXTERNAL_TARGETS_KEY)) ?? '';
-    expect(stored.length).toBeGreaterThan(0);
-    expect(stored.includes('send_access_token')).toBe(false);
+    expect(stored.startsWith(`{"version":1,"confirmed_at":"${MORNING_ISO}","targets":[`)).toBe(true);
+    expect(stored.split('"send_access_token":true')).toHaveLength(2);
+    expect(stored.includes('"send_access_token":false')).toBe(false);
     expect(stored.includes('sendAccessToken')).toBe(false);
+    const entries = (JSON.parse(stored) as { targets: Record<string, unknown>[] }).targets;
+    expect(Object.keys(entries[0] ?? {}).at(-1)).toBe('send_access_token');
+    expect('send_access_token' in (entries[1] ?? {})).toBe(false);
   });
 
-  it('writes nothing when a fresh response differs from the cache only by the flag', async () => {
+  it('writes once when a fresh response differs from the cache only by the flag', async () => {
     await seedCache(noFlagTargets.targets);
     const { kv, run } = resolveFresh({ body: goldenTargets });
     await run();
-    expect(callsFor({ mock: kv.put, key: EXTERNAL_TARGETS_KEY })).toHaveLength(0);
+    expect(callsFor({ mock: kv.put, key: EXTERNAL_TARGETS_KEY })).toHaveLength(1);
+  });
+
+  it('stays readable by the version 1 rules of an older Worker (extra keys ignored)', async () => {
+    const { run } = resolveFresh({ body: goldenTargets });
+    await run();
+    const stored = JSON.parse((await env.WATCHDOG_STATE.get(EXTERNAL_TARGETS_KEY)) ?? 'null') as {
+      version: number;
+      targets: unknown[];
+    };
+    // Copy of the old v1 acceptance rule: version === 1 and an array of targets.
+    expect(stored.version === 1 && Array.isArray(stored.targets)).toBe(true);
+    // And the current parser tolerates unknown top-level and entry keys the same way.
+    await env.WATCHDOG_STATE.put(
+      EXTERNAL_TARGETS_KEY,
+      JSON.stringify({
+        version: 1,
+        confirmed_at: MORNING_ISO,
+        future_key: 1,
+        targets: [{ ...(toWire(externalTarget()) as object), future_entry_key: 'x' }],
+      }),
+    );
+    expect((await readExternalCache(env.WATCHDOG_STATE))?.targets).toEqual([externalTarget()]);
+  });
+
+  it('reads a non-ISO confirmed_at such as "2026" as null', async () => {
+    await seedCache([externalTarget()], '2026');
+    expect((await readExternalCache(env.WATCHDOG_STATE))?.confirmedAt).toBeNull();
   });
 });
 
@@ -590,8 +782,48 @@ describe('probeAccessFor', () => {
       CF_ACCESS_PROBE_CLIENT_SECRET: PROBE_ACCESS_SECRET,
     });
 
-  it.each(['cache', 'none'] as const)('returns undefined for a %s source even with the pair set', (source) => {
-    expect(probeAccessFor({ spec: flagged(), source, env: pairEnv() })).toBeUndefined();
+  const MIN = 60_000;
+  const NOW = MORNING;
+  const fromCache = ({
+    ageMs,
+    confirmedAt = NOW - ageMs,
+    spec = flagged(),
+    env: workerEnv = pairEnv(),
+  }: {
+    ageMs: number;
+    confirmedAt?: number | null;
+    spec?: ReturnType<typeof flagged>;
+    env?: ReturnType<typeof pairEnv>;
+  }) => probeAccessFor({ spec, source: 'cache', confirmedAt, now: NOW, env: workerEnv });
+
+  it('returns undefined for a none source even with the pair set', () => {
+    expect(probeAccessFor({ spec: flagged(), source: 'none', confirmedAt: null, now: NOW, env: pairEnv() })).toBeUndefined();
+  });
+
+  it('returns send for a trusted cached flagged target with the pair', () => {
+    expect(fromCache({ ageMs: 10 * MIN })).toBe('send');
+  });
+
+  it('returns missing for a trusted cached flagged target without the pair', () => {
+    expect(fromCache({ ageMs: 10 * MIN, env: buildEnv({ kv: spyKv().kv }) })).toBe('missing');
+  });
+
+  it('trusts a cache at exactly 90 minutes (inclusive) and not at 90 minutes plus 1 ms', () => {
+    expect(fromCache({ ageMs: CACHED_FLAG_MAX_AGE_MS })).toBe('send');
+    expect(fromCache({ ageMs: CACHED_FLAG_MAX_AGE_MS + 1 })).toBe('untrusted');
+  });
+
+  it('returns untrusted for a cache with a null confirmedAt', () => {
+    expect(fromCache({ ageMs: 0, confirmedAt: null })).toBe('untrusted');
+  });
+
+  it('returns untrusted for a confirmedAt in the future', () => {
+    expect(fromCache({ ageMs: -1 })).toBe('untrusted');
+  });
+
+  it('never trusts an unflagged or invalid-URL cached spec', () => {
+    expect(fromCache({ ageMs: 0, spec: externalTarget() })).toBeUndefined();
+    expect(fromCache({ ageMs: 0, spec: flagged({ url: 'http://app.example.com/health' }) })).toBeUndefined();
   });
 
   it.each([
@@ -599,11 +831,11 @@ describe('probeAccessFor', () => {
     ['IP literal', 'https://10.0.0.1/health'],
     ['backslash', 'https://app.example.com\\evil.test/health'],
   ])('returns undefined for a flagged %s URL built past the parser', (_name, url) => {
-    expect(probeAccessFor({ spec: flagged({ url }), source: 'fresh', env: pairEnv() })).toBeUndefined();
+    expect(probeAccessFor({ spec: flagged({ url }), source: 'fresh', confirmedAt: null, now: NOW, env: pairEnv() })).toBeUndefined();
   });
 
   it('returns send for a fresh flagged valid target with both secrets', () => {
-    expect(probeAccessFor({ spec: flagged(), source: 'fresh', env: pairEnv() })).toBe('send');
+    expect(probeAccessFor({ spec: flagged(), source: 'fresh', confirmedAt: null, now: NOW, env: pairEnv() })).toBe('send');
   });
 
   it.each([
@@ -612,10 +844,10 @@ describe('probeAccessFor', () => {
     ['neither', {}],
   ])('returns missing when the pair has %s', (_name, overrides) => {
     const workerEnv = buildEnv({ kv: spyKv().kv, ...overrides });
-    expect(probeAccessFor({ spec: flagged(), source: 'fresh', env: workerEnv })).toBe('missing');
+    expect(probeAccessFor({ spec: flagged(), source: 'fresh', confirmedAt: null, now: NOW, env: workerEnv })).toBe('missing');
   });
 
   it('returns undefined for an unflagged spec', () => {
-    expect(probeAccessFor({ spec: externalTarget(), source: 'fresh', env: pairEnv() })).toBeUndefined();
+    expect(probeAccessFor({ spec: externalTarget(), source: 'fresh', confirmedAt: null, now: NOW, env: pairEnv() })).toBeUndefined();
   });
 });

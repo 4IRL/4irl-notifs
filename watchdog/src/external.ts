@@ -1,4 +1,4 @@
-import { STATUS_OK, discardBody, hasProbeAccessPair, setAccessHeaders } from './probe';
+import { STATUS_OK, discardBody, hasProbeAccessPair, retryDelayMs, setAccessHeaders } from './probe';
 import { MAX_EXTERNAL_TARGETS, TARGETS_URL } from './targets';
 import type { Env, ExternalProbeSpec, ExternalTargetsCache, ExternalTargetsOutcome, ParsedExternalTargets } from './types';
 
@@ -25,24 +25,45 @@ function asRecord(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
+/** The cached Access-token flag is trusted while the list was last confirmed within this window (inclusive). */
+export const CACHED_FLAG_MAX_AGE_MS = 90 * 60_000;
+/** A fresh run re-puts an otherwise unchanged cache once its `confirmed_at` is at least this old. */
+export const CACHE_CONFIRM_REFRESH_MS = 30 * 60_000;
+
 /**
- * Decides whether a target gets the dedicated Access token: only a spec from a fresh list whose
- * server flag was exactly true and whose URL passes `validProbeUrl`. `send` when the pair is
- * configured, `missing` when it is not; otherwise undefined.
+ * Decides whether a target gets the dedicated Access token. Only a flagged spec whose URL passes
+ * `validProbeUrl` is ever considered: from a fresh list it is `send` (pair configured) or `missing`;
+ * from a cache it is the same while the cache's `confirmedAt` is within `CACHED_FLAG_MAX_AGE_MS`
+ * (and not in the future), else `untrusted` (never probed). Anything else, including `none`, is
+ * undefined: it never yields `send`.
  */
 export function probeAccessFor({
   spec,
   source,
+  confirmedAt,
+  now,
   env,
 }: {
   spec: ExternalProbeSpec;
   source: ExternalTargetsOutcome['source'];
+  confirmedAt: number | null;
+  now: number;
   env: Env;
-}): 'send' | 'missing' | undefined {
-  if (source !== 'fresh' || spec.sendAccessToken !== true || !validProbeUrl(spec.url)) {
+}): 'send' | 'missing' | 'untrusted' | undefined {
+  if (spec.sendAccessToken !== true || !validProbeUrl(spec.url)) {
     return undefined;
   }
-  return hasProbeAccessPair(env) ? 'send' : 'missing';
+  if (source === 'fresh') {
+    return hasProbeAccessPair(env) ? 'send' : 'missing';
+  }
+  if (source === 'cache') {
+    const trusted = confirmedAt !== null && now - confirmedAt >= 0 && now - confirmedAt <= CACHED_FLAG_MAX_AGE_MS;
+    if (!trusted) {
+      return 'untrusted';
+    }
+    return hasProbeAccessPair(env) ? 'send' : 'missing';
+  }
+  return undefined;
 }
 
 /**
@@ -107,7 +128,7 @@ function parseDisplayLabel(value: unknown): string | null {
   return Array.from(value).length <= MAX_DISPLAY_LABEL_CHARS ? value : null;
 }
 
-function parseEntry({ raw, readFlag }: { raw: unknown; readFlag: boolean }): ExternalProbeSpec | null {
+function parseEntry(raw: unknown): ExternalProbeSpec | null {
   const entry = asRecord(raw);
   if (entry === null) {
     return null;
@@ -131,7 +152,7 @@ function parseEntry({ raw, readFlag }: { raw: unknown; readFlag: boolean }): Ext
     body_match: bodyMatch,
     timeout_seconds: timeout,
   };
-  if (readFlag && entry.send_access_token === true) {
+  if (entry.send_access_token === true) {
     spec.sendAccessToken = true;
   }
   return spec;
@@ -139,20 +160,15 @@ function parseEntry({ raw, readFlag }: { raw: unknown; readFlag: boolean }): Ext
 
 /**
  * Validates entries, dropping invalid and duplicate ones, then truncates to `MAX_EXTERNAL_TARGETS`.
- * `readFlag` is true only for a fresh response; cached entries never carry the Access-token flag.
+ * Both fresh and cached entries read `send_access_token`; the trust decision for a cached flag is made
+ * later by `probeAccessFor`.
  */
-function validateEntries({
-  entries,
-  readFlag,
-}: {
-  entries: unknown[];
-  readFlag: boolean;
-}): { targets: ExternalProbeSpec[]; dropped: number } {
+function validateEntries(entries: unknown[]): { targets: ExternalProbeSpec[]; dropped: number } {
   const seen = new Set<string>();
   const targets: ExternalProbeSpec[] = [];
   let dropped = 0;
   for (const raw of entries) {
-    const spec = parseEntry({ raw, readFlag });
+    const spec = parseEntry(raw);
     if (spec === null || seen.has(spec.id)) {
       dropped += 1;
       continue;
@@ -169,7 +185,7 @@ export function parseExternalTargets(json: unknown): ParsedExternalTargets {
   if (document === null || !Array.isArray(document.targets)) {
     return { valid: false };
   }
-  return { valid: true, ...validateEntries({ entries: document.targets, readFlag: true }) };
+  return { valid: true, ...validateEntries(document.targets) };
 }
 
 interface FetchedList {
@@ -215,60 +231,102 @@ async function readRawCache(kv: KVNamespace): Promise<RawCache> {
   }
 }
 
-function parseCache(raw: string | null): ExternalProbeSpec[] | null {
+interface ParsedCache {
+  targets: ExternalProbeSpec[];
+  /** Epoch ms of `confirmed_at`; null when missing or not a valid ISO string (a legacy document). */
+  confirmedAt: number | null;
+}
+
+const ISO_UTC_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/;
+
+/** A `confirmed_at` that is an ISO UTC string `Date` can parse; anything else is null. */
+function parseConfirmedAt(value: unknown): number | null {
+  if (typeof value !== 'string' || !ISO_UTC_PATTERN.test(value)) {
+    return null;
+  }
+  const parsed = Date.parse(value);
+  return Number.isNaN(parsed) ? null : parsed;
+}
+
+function parseCache(raw: string | null): ParsedCache | null {
   if (raw === null) {
     return null;
   }
-  let targets: ExternalProbeSpec[] | null = null;
+  let parsed: ParsedCache | null = null;
   try {
     const document = asRecord(JSON.parse(raw));
     if (document !== null && document.version === 1 && Array.isArray(document.targets)) {
-      targets = validateEntries({ entries: document.targets, readFlag: false }).targets;
+      parsed = {
+        targets: validateEntries(document.targets).targets,
+        confirmedAt: parseConfirmedAt(document.confirmed_at),
+      };
     }
   } catch {
-    targets = null;
+    parsed = null;
   }
-  if (targets === null) {
+  if (parsed === null) {
     console.warn('watchdog: external_targets cache is malformed, ignoring it');
   }
-  return targets;
+  return parsed;
 }
 
 /** The re-validated last good list; null when absent, unreadable or malformed. Never throws. */
-export async function readExternalCache(kv: KVNamespace): Promise<ExternalProbeSpec[] | null> {
+export async function readExternalCache(kv: KVNamespace): Promise<ParsedCache | null> {
   const cache = await readRawCache(kv);
   return cache.failed ? null : parseCache(cache.raw);
 }
 
-function serializeCache(targets: ExternalProbeSpec[]): string {
-  // Explicit field map: the fresh-only `sendAccessToken` flag must never reach KV.
+/** The cache entries in the contract's key order; the flag key is present only when true. */
+function serializeEntries(targets: ExternalProbeSpec[]): ExternalTargetsCache['targets'] {
+  return targets.map((spec) => ({
+    id: spec.id,
+    label: spec.label,
+    display_label: spec.displayLabel,
+    url: spec.url,
+    expected_statuses: spec.expected_statuses,
+    body_match: spec.body_match,
+    timeout_seconds: spec.timeout_seconds,
+    ...(spec.sendAccessToken === true ? { send_access_token: true as const } : {}),
+  }));
+}
+
+function serializeCache({ targets, confirmedAt }: { targets: ExternalProbeSpec[]; confirmedAt: number }): string {
   const cache: ExternalTargetsCache = {
     version: 1,
-    targets: targets.map((spec) => ({
-      id: spec.id,
-      label: spec.label,
-      display_label: spec.displayLabel,
-      url: spec.url,
-      expected_statuses: spec.expected_statuses,
-      body_match: spec.body_match,
-      timeout_seconds: spec.timeout_seconds,
-    })),
+    confirmed_at: new Date(confirmedAt).toISOString(),
+    targets: serializeEntries(targets),
   };
   return JSON.stringify(cache);
 }
 
+/** The stored document's `targets` part and `confirmed_at`, or null when the raw value is not a readable document. */
+function readStoredCache(raw: string): { targetsJson: string; confirmedAt: number | null } | null {
+  try {
+    const document = asRecord(JSON.parse(raw));
+    if (document === null || !Array.isArray(document.targets)) {
+      return null;
+    }
+    return { targetsJson: JSON.stringify(document.targets), confirmedAt: parseConfirmedAt(document.confirmed_at) };
+  } catch {
+    return null;
+  }
+}
+
 /**
- * Writes the list unless it equals the raw cached value. An absent cache equals an empty list.
- * `rawCached` is the caller's already-read raw value (saves a second KV read); omit it to read here.
- * A failed read skips the write. Never throws.
+ * Writes the list when its targets part (entries including flags) differs from the stored one, or when
+ * the stored `confirmed_at` is missing, unparseable, in the future or at least `CACHE_CONFIRM_REFRESH_MS`
+ * old. An absent cache equals an empty list. `rawCached` is the caller's already-read raw value (saves a
+ * second KV read); omit it to read here. A failed read skips the write. Never throws.
  */
 export async function writeExternalCache({
   kv,
   targets,
+  now,
   rawCached,
 }: {
   kv: KVNamespace;
   targets: ExternalProbeSpec[];
+  now: number;
   rawCached?: string | null;
 }): Promise<boolean> {
   let raw: string | null;
@@ -281,10 +339,20 @@ export async function writeExternalCache({
   } else {
     raw = rawCached;
   }
-  const serialized = serializeCache(targets);
-  if (raw === serialized || (raw === null && targets.length === 0)) {
+  if (raw === null && targets.length === 0) {
     return false;
   }
+  const stored = raw === null ? null : readStoredCache(raw);
+  const targetsChanged = stored === null || stored.targetsJson !== JSON.stringify(serializeEntries(targets));
+  const stampDue =
+    stored === null ||
+    stored.confirmedAt === null ||
+    stored.confirmedAt > now ||
+    now - stored.confirmedAt >= CACHE_CONFIRM_REFRESH_MS;
+  if (!targetsChanged && !stampDue) {
+    return false;
+  }
+  const serialized = serializeCache({ targets, confirmedAt: now });
   try {
     await kv.put(EXTERNAL_TARGETS_KEY, serialized);
     return true;
@@ -301,17 +369,39 @@ function logOutcome(outcome: ExternalTargetsOutcome): void {
   );
 }
 
-/** Fresh list when the fetch is good, else the cache, else none. Never throws. */
-export async function resolveExternalTargets({ env, kv }: { env: Env; kv: KVNamespace }): Promise<ExternalTargetsOutcome> {
+function listUsable(parsed: ParsedExternalTargets): boolean {
+  return parsed.valid && !(parsed.dropped > 0 && parsed.targets.length === 0);
+}
+
+/**
+ * Fresh list when the fetch is good, else the cache, else none. A first attempt that fails (when a
+ * request was actually attempted, i.e. a report token is set) is retried once after `retryDelayMs`;
+ * the second attempt decides. Never throws.
+ */
+export async function resolveExternalTargets({
+  env,
+  kv,
+  now,
+}: {
+  env: Env;
+  kv: KVNamespace;
+  now: number;
+}): Promise<ExternalTargetsOutcome> {
   const started = Date.now();
-  const { parsed, httpStatus } = await fetchExternalTargets({ env });
+  let { parsed, httpStatus } = await fetchExternalTargets({ env });
+  if (!listUsable(parsed) && env.WATCHDOG_REPORT_TOKEN) {
+    console.warn(`watchdog: external_targets retry first_http=${httpStatus === null ? 'none' : httpStatus}`);
+    await new Promise<void>((resolve) => setTimeout(resolve, retryDelayMs(env)));
+    ({ parsed, httpStatus } = await fetchExternalTargets({ env }));
+  }
   const cache = await readRawCache(kv);
   let base: Omit<ExternalTargetsOutcome, 'durationMs'>;
-  if (parsed.valid && !(parsed.dropped > 0 && parsed.targets.length === 0)) {
+  // `parsed.valid` is repeated only to narrow the type; `listUsable` also rejects a list whose every entry dropped.
+  if (parsed.valid && listUsable(parsed)) {
     if (!cache.failed) {
-      await writeExternalCache({ kv, targets: parsed.targets, rawCached: cache.raw });
+      await writeExternalCache({ kv, targets: parsed.targets, now, rawCached: cache.raw });
     }
-    base = { source: 'fresh', targets: parsed.targets, dropped: parsed.dropped, httpStatus };
+    base = { source: 'fresh', targets: parsed.targets, dropped: parsed.dropped, httpStatus, confirmedAt: null };
   } else {
     const dropped = parsed.valid ? parsed.dropped : 0;
     if (parsed.valid) {
@@ -320,8 +410,8 @@ export async function resolveExternalTargets({ env, kv }: { env: Env; kv: KVName
     const cached = cache.failed ? null : parseCache(cache.raw);
     base =
       cached === null
-        ? { source: 'none', targets: [], dropped, httpStatus }
-        : { source: 'cache', targets: cached, dropped, httpStatus };
+        ? { source: 'none', targets: [], dropped, httpStatus, confirmedAt: null }
+        : { source: 'cache', targets: cached.targets, dropped, httpStatus, confirmedAt: cached.confirmedAt };
   }
   const outcome: ExternalTargetsOutcome = { ...base, durationMs: Date.now() - started };
   logOutcome(outcome);

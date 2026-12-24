@@ -94,7 +94,7 @@ function decorateVerdict({
   httpStatus: number | null;
   statusDecided: boolean;
 }): ProbeVerdict {
-  if (verdict.ok || target.probeAccess === undefined) {
+  if (verdict.ok || target.probeAccess === undefined || target.probeAccess === 'untrusted') {
     return verdict;
   }
   const original = verdict.detail ?? 'probe failed';
@@ -134,6 +134,18 @@ export async function probeTarget({
   now: number;
 }): Promise<ProbeResult> {
   const startedAt = Date.now();
+  if (target.probeAccess === 'untrusted') {
+    // Log-only, fail-closed backstop: `runScheduled` filters untrusted targets out, so this is
+    // unreachable from a run. It never fetches, so an Access host is never probed unauthenticated.
+    return {
+      id: target.id,
+      verdict: { ok: false, detail: 'not checked: Access permission could not be confirmed (target list unavailable)' },
+      httpStatus: null,
+      durationMs: 0,
+      ...(target.label === undefined ? {} : { label: target.label }),
+      ...(target.displayLabel === undefined ? {} : { displayLabel: target.displayLabel }),
+    };
+  }
   const abort = new AbortController();
   const timeoutMs = target.timeoutMs ?? PROBE_TIMEOUT_MS;
   const timer = setTimeout(() => abort.abort(), timeoutMs);
@@ -188,7 +200,7 @@ const DEFAULT_RETRY_DELAY_MS = 30_000;
 const MAX_RETRY_DELAY_MS = 60_000;
 
 /** The override must be a finite number between 0 and 60 s; anything else gets the default. */
-function retryDelayMs(env: Env): number {
+export function retryDelayMs(env: Env): number {
   const raw = env.PROBE_RETRY_DELAY_MS?.trim();
   if (raw === undefined || raw === '') {
     return DEFAULT_RETRY_DELAY_MS;

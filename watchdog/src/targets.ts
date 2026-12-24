@@ -315,7 +315,7 @@ export function externalTarget({
   probeAccess,
 }: {
   spec: ExternalProbeSpec;
-  probeAccess?: 'send' | 'missing';
+  probeAccess?: 'send' | 'missing' | 'untrusted';
 }): Target {
   const { expected_statuses: expected, body_match: bodyMatch } = spec;
   return {

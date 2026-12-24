@@ -1294,7 +1294,22 @@ describe('held messages', () => {
 });
 
 describe('write budget', () => {
-  it('never performs more than one put per run, so 288 runs cannot exceed 288 writes', async () => {
+  it('writes the external list exactly 48 times across 288 healthy runs (30-minute stamp refresh)', async () => {
+    let listPuts = 0;
+    for (let runIndex = 0; runIndex < 288; runIndex += 1) {
+      const at = MORNING + runIndex * 5 * MINUTE;
+      const routes: Routes = {
+        ...healthyRoutes(at),
+        targets: () => Response.json({ targets: [externalSpec()] }),
+        external: { 'https://api.example.com/health': () => new Response('ok') },
+      };
+      const { kv } = await run({ at, routes });
+      listPuts += kv.put.mock.calls.filter(([key]) => key === 'external_targets').length;
+    }
+    expect(listPuts).toBe(48);
+  });
+
+  it('never performs more than two puts per run, so 288 runs cannot exceed 336 writes', async () => {
     let totalPuts = 0;
     for (let runIndex = 0; runIndex < 288; runIndex += 1) {
       const at = MORNING + runIndex * 5 * MINUTE;
@@ -1302,10 +1317,10 @@ describe('write budget', () => {
       const flapping = runIndex % 2 === 0 ? () => new Response('x', { status: 500 }) : () => Response.json({ healthy: true });
       const { kv } = await run({ at, routes: { ...healthyRoutes(at), ntfy: flapping } });
       expect(kv.get.mock.calls.length).toBe(2);
-      expect(kv.put.mock.calls.length).toBeLessThanOrEqual(1);
+      expect(kv.put.mock.calls.length).toBeLessThanOrEqual(2);
       totalPuts += kv.put.mock.calls.length;
     }
-    expect(totalPuts).toBeLessThanOrEqual(288);
+    expect(totalPuts).toBeLessThanOrEqual(288 + 48);
   });
 });
 
@@ -1789,6 +1804,8 @@ describe('external targets', () => {
     const second = await run({ at: MORNING + 5 * MINUTE, routes });
     expect(second.kv.put.mock.calls.filter(([key]) => key === 'external_targets')).toHaveLength(0);
     expect(second.kv.get.mock.calls.map(([key]) => key).sort()).toEqual(['external_targets', 'state']);
+    const refreshed = await run({ at: MORNING + 30 * MINUTE, routes });
+    expect(refreshed.kv.put.mock.calls.filter(([key]) => key === 'external_targets')).toHaveLength(1);
   });
 
   it('builds a valid report for 4 hardcoded and 12 external targets under 16 KiB', () => {
@@ -1840,6 +1857,25 @@ describe('probeTarget with both Access markers', () => {
     const headers = new Headers(stub.callsTo(target.url)[0]!.init.headers);
     expect(headers.get('CF-Access-Client-Id')).toBe(ACCESS_ID);
     expect(headers.get('CF-Access-Client-Secret')).toBe(ACCESS_SECRET);
+  });
+
+  it('fails closed without any request for an untrusted target', async () => {
+    const target: Target = {
+      id: 'untrusted',
+      url: 'https://api.example.com/health',
+      access: false,
+      probeAccess: 'untrusted',
+      evaluate: async (): Promise<ProbeResult['verdict']> => ({ ok: true, detail: null }),
+    };
+    const stub = stubFetch({ ...healthyRoutes(MORNING), external: { [target.url]: () => new Response('ok') } });
+    const workerEnv = buildEnv({ kv: spyKv().kv, CF_ACCESS_PROBE_CLIENT_ID: PROBE_ACCESS_ID, CF_ACCESS_PROBE_CLIENT_SECRET: PROBE_ACCESS_SECRET });
+    const result = await probeTarget({ target, env: workerEnv, now: MORNING });
+    expect(result.verdict).toEqual({
+      ok: false,
+      detail: 'not checked: Access permission could not be confirmed (target list unavailable)',
+    });
+    expect(result.httpStatus).toBeNull();
+    expect(stub.callsTo(target.url)).toHaveLength(0);
   });
 });
 
@@ -1935,7 +1971,45 @@ describe('dedicated Access token', () => {
     expect(probeHeaders(stub.callsTo(EXT_URL)[0]!)).toEqual({ id: null, secret: null });
   });
 
-  it('sends nothing from the cache: the first run is fresh, the second has a failing list route', async () => {
+  it('sends nothing and makes no request for a flagged target from a cache older than 90 min', async () => {
+    await runWith({
+      routes: routesFor({ list: [wire(externalSpec(), true)], routes: { [EXT_URL]: okRoute } }),
+      overrides: PAIR,
+    });
+    const later = await runWith({
+      at: MORNING + 90 * MINUTE + 1,
+      routes: routesFor({
+        list: [],
+        routes: { [EXT_URL]: okRoute },
+        targets: () => new Response('bad gateway', { status: 502 }),
+      }),
+      overrides: PAIR,
+    });
+    expect(later.stub.callsTo(EXT_URL)).toHaveLength(0);
+    expect(later.stub.discordPosts()).toHaveLength(0);
+    const everything = JSON.stringify(later.stub.reportPosts()) + consoleOutput();
+    expect(everything.includes('Access permission could not be confirmed')).toBe(false);
+  });
+
+  it('still sends the pair from a cache exactly 90 min after the last fresh run', async () => {
+    await runWith({
+      routes: routesFor({ list: [wire(externalSpec(), true)], routes: { [EXT_URL]: okRoute } }),
+      overrides: PAIR,
+    });
+    const later = await runWith({
+      at: MORNING + 90 * MINUTE,
+      routes: routesFor({
+        list: [],
+        routes: { [EXT_URL]: okRoute },
+        targets: () => new Response('bad gateway', { status: 502 }),
+      }),
+      overrides: PAIR,
+    });
+    expect(later.stub.callsTo(EXT_URL)).toHaveLength(1);
+    expect(probeHeaders(later.stub.callsTo(EXT_URL)[0]!).id).toBe(PROBE_ACCESS_ID);
+  });
+
+  it('sends the dedicated pair from a cache confirmed within 90 min', async () => {
     const first = await runWith({
       routes: routesFor({ list: [wire(externalSpec(), true)], routes: { [EXT_URL]: okRoute } }),
       overrides: PAIR,
@@ -1951,7 +2025,8 @@ describe('dedicated Access token', () => {
       overrides: PAIR,
     });
     expect(second.stub.callsTo(EXT_URL)).toHaveLength(1);
-    expect(probeHeaders(second.stub.callsTo(EXT_URL)[0]!)).toEqual({ id: null, secret: null });
+    expect(probeHeaders(second.stub.callsTo(EXT_URL)[0]!)).toEqual({ id: PROBE_ACCESS_ID, secret: PROBE_ACCESS_SECRET });
+    expect(second.stub.discordPosts()).toHaveLength(0);
   });
 
   it('sends no Access headers on run two when the second fresh list omits the flag', async () => {
@@ -2048,7 +2123,7 @@ describe('dedicated Access token', () => {
     expect(warnLines().filter((line) => line.includes('probe access token not set'))).toHaveLength(0);
   });
 
-  it('does not warn for a flagged target that is cache-sourced and the pair is unset', async () => {
+  it('warns for a flagged target that is cache-sourced and trusted while the pair is unset', async () => {
     await runWith({
       routes: routesFor({ list: [wire(externalSpec(), true)], routes: { [EXT_URL]: okRoute } }),
       overrides: PAIR,
@@ -2062,7 +2137,9 @@ describe('dedicated Access token', () => {
       }),
     });
     expect(cached.stub.callsTo(EXT_URL)).toHaveLength(1);
-    expect(warnLines().filter((line) => line.includes('probe access token not set'))).toHaveLength(0);
+    expect(warnLines().filter((line) => line.includes('probe access token not set'))).toEqual([
+      'watchdog: probe access token not set flagged=1',
+    ]);
   });
 
   it.each([401, 403, 302])('says "Access token not set" without a rejected hint on a %i when the pair is unset', async (status) => {
@@ -2153,15 +2230,14 @@ describe('dedicated Access token', () => {
     expect(downDetail(stub)).toBe('expected text not found');
   });
 
-  it('sends the dedicated headers while the stored external_targets KV string has no flag key', async () => {
+  it('sends the dedicated headers and stores the flag in the external_targets KV string', async () => {
     const { stub } = await runWith({
       routes: routesFor({ list: [wire(externalSpec(), true)], routes: { [EXT_URL]: okRoute } }),
       overrides: PAIR,
     });
     expect(probeHeaders(stub.callsTo(EXT_URL)[0]!).id).toBe(PROBE_ACCESS_ID);
     const stored = (await env.WATCHDOG_STATE.get('external_targets')) ?? '';
-    expect(stored.length).toBeGreaterThan(0);
-    expect(stored.includes('send_access_token')).toBe(false);
+    expect(stored.includes('"send_access_token":true')).toBe(true);
     expect(stored.includes('sendAccessToken')).toBe(false);
   });
 
