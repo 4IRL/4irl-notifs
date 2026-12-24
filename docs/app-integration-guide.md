@@ -974,8 +974,67 @@ from these routes carries a `label`. Pings and watchdog targets stay keyed on `a
 stages, defaults and message templates) with `GET /v1/apps/{app_id}/reminders/catalog` (`200 {"catalog": …}`,
 `null` when none is stored) and `PUT /v1/apps/{app_id}/reminders/catalog` (the bare catalog object, up to 512 KiB;
 `200` with the stored canonical catalog, `400` with `code` `invalid_catalog` for a rule failure, `413` over the
-cap), with the same key rules (`401`, `403`, `503 reminders unavailable`). Nothing reads the catalog yet; the
+cap), with the same key rules (`401`, `403`, `503 reminders unavailable`). Only the reminder state routes read the catalog (for validation and caps); the scheduler does not yet. The
 reminders chapter of this guide lands in a later step (reminders-engine master Step 9).
+
+**Reminder state (app key).** An app mirrors its reminder groups, items and people's preferences to the hub; all
+routes need the app key (`401`, `403`, `503 reminders unavailable`) and the app's stored catalog (`409` code
+`no_catalog` without one).
+
+- `POST /v1/apps/{app_id}/reminders/state` (body up to 256 KiB, `413` over it) applies one batch all-or-nothing:
+  `{"snapshot_id"?, "groups": {"upsert": [...], "delete": [...]}, "items": {...}, "preferences": {...}}`; every
+  key and array is optional and unknown keys are `400`. Answer: `200 {"applied": {"groups": {"upserted": N,
+  "deleted": N}, "items": {...}, "preferences": {...}}}`. Deleting a missing key is not an error; items removed
+  only by a group's cascade are not counted.
+- A group is `key`, `label`, optional `time_zone`, `members` (person hashes) and `destinations`
+  (`destination_id` your app owns, `slot_minute`, `enabled_types`). An item is `key`, `group_key`, `type_id`,
+  `label`, optional `url` and `actor_person_hash`, `audience` (empty = every member) and `stages`
+  (`{name, at}`, 1-16, `at` RFC3339). Never send `expires_at` or `stage_epoch` (unknown key, `400`): the hub sets
+  `expires_at` to the latest stage instant plus the type's `expires_after_seconds`. A preference is `person_hash`,
+  `enabled` (omitted or `null` means `true`), optional `time_zone`, `slot_minute` and `weekday`, and child arrays
+  `groups`, `types` and `items` that replace the stored children wholesale. A present `0` for
+  `personal_destination_id` or `cadence_days` is `400`.
+- A group destination's `slot_minute` is required (omitted or `null` is `400`; an explicit `0` is valid). A batch `snapshot_id` must be 32 lowercase hex
+  characters (`400` otherwise). Bodies must be JSON objects (`null` is `400`).
+- Within a batch a key may not appear twice or in both `upsert` and `delete`. Apply order is group upserts, item
+  upserts, preference upserts, item deletes, group deletes (cascading members, destinations and items),
+  preference deletes; an item may name a group created earlier in the same batch.
+- Reads: `GET /v1/apps/{app_id}/reminders/groups/{group_key}` (`{"group": …}`),
+  `GET /v1/apps/{app_id}/reminders/items/{item_key}` (`{"item": …}` with `stage_epoch` and `expires_at`) and
+  `GET /v1/apps/{app_id}/reminders/preferences/{person_hash}` (`{"preference": …}`); a missing row is `404` code
+  `not_found`. Keys in the URL must be percent-encoded (a `/` is sent as `%2F`). The keys `.` and `..` can be
+  written but not read. An empty key segment is a router `404`; a key over 128 bytes, with a control character
+  (`%00`) or with invalid UTF-8 (`%FF`) is `400`.
+- Errors found while validating path ids or decoding the body (malformed JSON, unknown key, wrong JSON type,
+  unparsable RFC3339 `at`, malformed `{snapshot_id}` or GET key) are raised before the store is consulted, so they
+  are `400` even for an app with no catalog or a dead snapshot. Messages are fixed text and never echo your input.
+  Every other refusal, in order: no catalog `409`, malformed `snapshot_id` `400`, snapshot state `404` / `409` /
+  `410`, body rules `400`, caps `429`.
+- Caps: the catalog's `caps.items` (items not yet expired), `caps.groups` and `caps.persons` (distinct person
+  hashes over group members and preferences), plus a hard ceiling of `2 x caps.items` stored item rows regardless
+  of expiry. All are `429` code `over_cap` (messages `items cap exceeded`, `items hard ceiling exceeded`,
+  `groups cap exceeded`, `persons cap exceeded`) with no `Retry-After`; only growth past a cap is refused, so an
+  update at the cap succeeds and a lowered cap never evicts.
+- Full resync: `POST /v1/apps/{app_id}/reminders/snapshots` (empty body or `{}`) answers `201 {"snapshot_id",
+  "expires_at"}` (valid for one hour, fixed). Send chunks as ordinary state batches carrying that `snapshot_id`
+  (no `delete` allowed, send a group before its items; an item must belong to a group stamped with the same
+  snapshot), then `POST /v1/apps/{app_id}/reminders/snapshots/{snapshot_id}/commit` (empty body or `{}`), which
+  deletes every group, item and preference of the app not stamped with the snapshot and answers `200
+  {"snapshot_id", "deleted": {"groups", "items", "preferences"}}`. Rows inserted outside the open snapshot by a
+  non-snapshot batch are deleted at commit unless re-sent in the snapshot. Committing a snapshot with no chunks
+  deletes the app's whole mirror. Snapshot chunks count only their own stamped rows against the caps (stored rows
+  can briefly reach about twice the cap); the hard ceiling for a chunk ignores unstamped already-expired rows, but
+  the resync's own stamped rows, live or expired, all count, so an app at its live cap should not re-send
+  already-expired items. Run one resync at a time. An app that crashes mid-resync should reuse its persisted
+  snapshot id (chunks to an open snapshot are idempotent) rather than open a new one. There is no abort route.
+- Snapshot refusals: unknown id `404` `snapshot_not_found`; committed `409` `snapshot_committed` (a repeat commit
+  or chunk keeps answering `409`, even past the expiry, until the app's next open purges the row, after which the
+  id is `404`); uncommitted and expired `410` `snapshot_expired` on every attempt until that next open; a commit
+  that would cascade-delete an item stamped with the snapshot (a stamped item in a group the snapshot did not
+  stamp) is `409` `snapshot_inconsistent`, deletes nothing and leaves the snapshot open, so re-send the group and
+  commit again. A fifth open while four unexpired uncommitted snapshots exist is `429` `too_many_snapshots` (no
+  `Retry-After`; it clears when the oldest expires, at most an hour after it was opened).
+- An app rename is refused while the app has any stored reminder state.
 
 *Manifest onboarding.* With `--target app`, a top-level `reminders` section in the manifest is linted offline
 with the same rules, planned against the stored catalog, uploaded on `apply` and compared on `verify`

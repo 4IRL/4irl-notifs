@@ -31,6 +31,12 @@ const (
 type AppReminders interface {
 	GetCatalog(ctx context.Context, appID string) (reminders.StoredCatalog, error)
 	PutCatalog(ctx context.Context, appID string, catalog reminders.Catalog, now time.Time) (reminders.StoredCatalog, error)
+	ApplyBatch(ctx context.Context, appID string, batch reminders.Batch, now time.Time) (reminders.BatchResult, error)
+	GetGroup(ctx context.Context, appID, groupKey string) (reminders.Group, error)
+	GetItem(ctx context.Context, appID, itemKey string) (reminders.StoredItem, error)
+	GetPreference(ctx context.Context, appID, personHash string) (reminders.Preference, error)
+	OpenSnapshot(ctx context.Context, appID, snapshotID string, now time.Time) (reminders.Snapshot, error)
+	CommitSnapshot(ctx context.Context, appID, snapshotID string, now time.Time) (reminders.SnapshotCommit, error)
 }
 
 var _ AppReminders = (*reminders.PGStore)(nil)

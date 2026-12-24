@@ -34,10 +34,21 @@ type remindersRig struct {
 }
 
 func newRemindersRig(store AppReminders) *remindersRig {
+	return newRemindersRigWithClock(store, nil)
+}
+
+// newRemindersRigWithClock is newRemindersRig with ServerConfig.Now reading *clock (nil keeps the real clock),
+// so a test advances time by assigning to *clock between calls.
+func newRemindersRigWithClock(store AppReminders, clock *time.Time) *remindersRig {
 	logs := &bytes.Buffer{}
+	var now func() time.Time
+	if clock != nil {
+		now = func() time.Time { return *clock }
+	}
 	return &remindersRig{
 		logs: logs,
 		server: NewServer(ServerConfig{
+			Now:          now,
 			AppReminders: store,
 			AppIdentity:  &fakeAppIdentity{resolved: appidentity.ResolvedKey{ID: 4, AppID: keyApp, Hint: "dak_abcd"}},
 			Logger:       slog.New(slog.NewTextHandler(logs, nil)),

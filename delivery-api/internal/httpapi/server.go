@@ -406,6 +406,12 @@ func (server *Server) routes() {
 	server.mux.HandleFunc("POST /v1/apps/{app_id}/heartbeats/{id}/resume", server.appHeartbeatScoped(server.handleAppResumeCheck))
 	server.mux.HandleFunc("GET /v1/apps/{app_id}/reminders/catalog", server.appRemindersScoped(server.handleAppGetReminderCatalog))
 	server.mux.HandleFunc("PUT /v1/apps/{app_id}/reminders/catalog", server.appRemindersScoped(server.handleAppPutReminderCatalog))
+	server.mux.HandleFunc("POST /v1/apps/{app_id}/reminders/state", server.appRemindersScoped(server.handleAppPostReminderState))
+	server.mux.HandleFunc("GET /v1/apps/{app_id}/reminders/groups/{group_key}", server.appRemindersScoped(server.handleAppGetReminderGroup))
+	server.mux.HandleFunc("GET /v1/apps/{app_id}/reminders/items/{item_key}", server.appRemindersScoped(server.handleAppGetReminderItem))
+	server.mux.HandleFunc("GET /v1/apps/{app_id}/reminders/preferences/{person_hash}", server.appRemindersScoped(server.handleAppGetReminderPreference))
+	server.mux.HandleFunc("POST /v1/apps/{app_id}/reminders/snapshots", server.appRemindersScoped(server.handleAppOpenReminderSnapshot))
+	server.mux.HandleFunc("POST /v1/apps/{app_id}/reminders/snapshots/{snapshot_id}/commit", server.appRemindersScoped(server.handleAppCommitReminderSnapshot))
 
 	// App-scoped personal destinations: the person is always in the body (never the URL), every app may
 	// list and opt in, only the registering app edits or deletes.
