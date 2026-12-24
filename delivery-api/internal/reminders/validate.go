@@ -28,6 +28,7 @@ const (
 var (
 	zonePattern           = regexp.MustCompile(`^[A-Za-z0-9_+\-/]+$`)
 	periodKeyPattern      = regexp.MustCompile(`^rem1:[0-9a-f]{64}$`)
+	snapshotIDPattern     = regexp.MustCompile(`^[0-9a-f]{32}$`)
 	destinationRefPattern = regexp.MustCompile(`^[1-9][0-9]{0,18}$`)
 )
 
@@ -63,18 +64,27 @@ func validateText(field, value string) error {
 	return nil
 }
 
-func validateKey(field, key string) error {
+// ValidateKey checks a group, item, type or other key for the HTTP layer.
+func ValidateKey(field, key string) error {
 	if len(key) < 1 || len(key) > maxKeyBytes {
 		return invalid(field, "must be 1-%d bytes", maxKeyBytes)
 	}
 	return validateText(field, key)
 }
 
+// ValidateSnapshotID checks a snapshot id is 32 lowercase hex characters.
+func ValidateSnapshotID(field, id string) error {
+	if !snapshotIDPattern.MatchString(id) {
+		return invalid(field, "must be 32 lowercase hex characters")
+	}
+	return nil
+}
+
 func validateOptionalKey(field, key string) error {
 	if key == "" {
 		return nil
 	}
-	return validateKey(field, key)
+	return ValidateKey(field, key)
 }
 
 func validateLabel(field, label string) error {
@@ -164,7 +174,7 @@ func validateFireKey(key FireKey) error {
 	if err := validateTarget(key.Target); err != nil {
 		return err
 	}
-	if err := validateKey("type_id", key.TypeID); err != nil {
+	if err := ValidateKey("type_id", key.TypeID); err != nil {
 		return err
 	}
 	if err := validateOptionalKey("item_key", key.ItemKey); err != nil {
@@ -180,10 +190,10 @@ func validateCursorKey(key CursorKey) error {
 	if err := validateTarget(key.Target); err != nil {
 		return err
 	}
-	if err := validateKey("group_key", key.GroupKey); err != nil {
+	if err := ValidateKey("group_key", key.GroupKey); err != nil {
 		return err
 	}
-	return validateKey("type_id", key.TypeID)
+	return ValidateKey("type_id", key.TypeID)
 }
 
 func validateGroups(appID string, groups []Group) error {
@@ -192,27 +202,32 @@ func validateGroups(appID string, groups []Group) error {
 	}
 	seen := make(map[string]struct{}, len(groups))
 	for _, group := range groups {
-		if err := validateKey("group.key", group.Key); err != nil {
+		if err := validateGroupFields(group); err != nil {
 			return err
 		}
 		if _, dup := seen[group.Key]; dup {
-			return invalid("group.key", "duplicate key %q in batch", group.Key)
+			return invalid("group.key", "duplicate key in batch")
 		}
 		seen[group.Key] = struct{}{}
-		if err := validateLabel("group.label", group.Label); err != nil {
-			return err
-		}
-		if err := validateZone("group.time_zone", group.TimeZone); err != nil {
-			return err
-		}
-		if err := validateHashes("group.members", group.Members); err != nil {
-			return err
-		}
-		if err := validateGroupDestinations(group.Destinations); err != nil {
-			return err
-		}
 	}
 	return nil
+}
+
+// validateGroupFields holds every per-group field rule.
+func validateGroupFields(group Group) error {
+	if err := ValidateKey("group.key", group.Key); err != nil {
+		return err
+	}
+	if err := validateLabel("group.label", group.Label); err != nil {
+		return err
+	}
+	if err := validateZone("group.time_zone", group.TimeZone); err != nil {
+		return err
+	}
+	if err := validateHashes("group.members", group.Members); err != nil {
+		return err
+	}
+	return validateGroupDestinations(group.Destinations)
 }
 
 func validateGroupDestinations(destinations []GroupDestination) error {
@@ -230,7 +245,7 @@ func validateGroupDestinations(destinations []GroupDestination) error {
 		}
 		typeSeen := make(map[string]struct{}, len(destination.EnabledTypes))
 		for _, typeID := range destination.EnabledTypes {
-			if err := validateKey("group.destinations.enabled_types", typeID); err != nil {
+			if err := ValidateKey("group.destinations.enabled_types", typeID); err != nil {
 				return err
 			}
 			if _, dup := typeSeen[typeID]; dup {
@@ -252,21 +267,34 @@ func validateItems(appID string, items []Item) error {
 			return err
 		}
 		if _, dup := seen[item.Key]; dup {
-			return invalid("item.key", "duplicate key %q in batch", item.Key)
+			return invalid("item.key", "duplicate key in batch")
 		}
 		seen[item.Key] = struct{}{}
 	}
 	return nil
 }
 
+// validateItem is validateItemFields plus the stored-item expiry requirement.
 func validateItem(item Item) error {
-	if err := validateKey("item.key", item.Key); err != nil {
+	if err := validateItemFields(item); err != nil {
 		return err
 	}
-	if err := validateKey("item.group_key", item.GroupKey); err != nil {
+	if item.ExpiresAt.IsZero() {
+		return invalid("item.expires_at", "must be set")
+	}
+	return nil
+}
+
+// validateItemFields holds every item field rule except the expires_at
+// requirement (batch items get a server-computed expiry).
+func validateItemFields(item Item) error {
+	if err := ValidateKey("item.key", item.Key); err != nil {
 		return err
 	}
-	if err := validateKey("item.type_id", item.TypeID); err != nil {
+	if err := ValidateKey("item.group_key", item.GroupKey); err != nil {
+		return err
+	}
+	if err := ValidateKey("item.type_id", item.TypeID); err != nil {
 		return err
 	}
 	if err := validateLabel("item.label", item.Label); err != nil {
@@ -278,15 +306,12 @@ func validateItem(item Item) error {
 	if item.ActorPersonHash != "" && !personhash.IsHash(item.ActorPersonHash) {
 		return invalid("item.actor_person_hash", "malformed person hash")
 	}
-	if item.ExpiresAt.IsZero() {
-		return invalid("item.expires_at", "must be set")
-	}
 	if len(item.Stages) < 1 || len(item.Stages) > maxStages {
 		return invalid("item.stages", "must have 1-%d stages", maxStages)
 	}
 	stageNames := make(map[string]struct{}, len(item.Stages))
 	for _, stage := range item.Stages {
-		if err := validateKey("item.stages.name", stage.Name); err != nil {
+		if err := ValidateKey("item.stages.name", stage.Name); err != nil {
 			return err
 		}
 		if _, dup := stageNames[stage.Name]; dup {
