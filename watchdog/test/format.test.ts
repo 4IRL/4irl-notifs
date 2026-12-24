@@ -43,4 +43,17 @@ describe('buildNameResolver', () => {
     expect(nameOf('probe-3')).toBe('**c / z**');
     expect(nameOf('delivery-api')).toBe('`delivery-api`');
   });
+
+  it('suffixes both lines when an unlabelled fallback name collides with a display label', () => {
+    const nameOf = buildNameResolver(
+      new Map([
+        ['probe-1', { label: 'a/x', displayLabel: null }],
+        ['probe-2', { label: 'b/y', displayLabel: 'a / x' }],
+        ['probe-3', { label: 'c/z', displayLabel: null }],
+      ]),
+    );
+    expect(nameOf('probe-1')).toBe('**a / x (a / x)**');
+    expect(nameOf('probe-2')).toBe('**a / x (b / y)**');
+    expect(nameOf('probe-3')).toBe('**c / z**');
+  });
 });

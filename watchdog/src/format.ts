@@ -74,17 +74,15 @@ function appAndName(label: string): string {
 
 /**
  * The name a person reads in Discord. An external target is its display label, else `app / name`,
- * in bold. `ambiguous` (another external target resolves to the same name) adds ` (app / name)`.
+ * in bold. `ambiguous` (another external target resolves to the same name, labelled or not) adds
+ * ` (app / name)`.
  * A target with no spec (hardcoded, or an id not in this run) keeps its code-formatted id.
  */
 export function discordName({ id, spec, ambiguous }: { id: string; spec: NameSpec | undefined; ambiguous: boolean }): string {
   if (spec === undefined) {
     return `\`${id}\``;
   }
-  if (spec.displayLabel === null) {
-    return `**${appAndName(spec.label)}**`;
-  }
-  const label = namePart(spec.displayLabel);
+  const label = spec.displayLabel === null ? appAndName(spec.label) : namePart(spec.displayLabel);
   return ambiguous ? `**${label} (${appAndName(spec.label)})**` : `**${label}**`;
 }
 
