@@ -450,6 +450,22 @@ describe('decideListOutage', () => {
     expect(decision.lines.at(-1)).toBe('• +12 more');
   });
 
+  it('stays pending one millisecond before the 5-minute alert boundary', () => {
+    const previous = { since: new Date(NOW - 5 * MINUTE + 1).toISOString(), alerted: false, not_checked: [] };
+    const decision = decideListOutage({ previous, outcome: outcome(), untrustedIds: ids(2), now: NOW, nameOf });
+    expect(decision.status).toBe('pending');
+    expect(decision.lines).toEqual([]);
+    expect(decision.next).toEqual(previous);
+  });
+
+  it('alerts exactly at the 5-minute boundary', () => {
+    const previous = { since: new Date(NOW - 5 * MINUTE).toISOString(), alerted: false, not_checked: [] };
+    const decision = decideListOutage({ previous, outcome: outcome(), untrustedIds: ids(2), now: NOW, nameOf });
+    expect(decision.status).toBe('alerted');
+    expect(decision.lines[0]).toContain('TARGET LIST UNAVAILABLE');
+    expect(decision.next?.alerted).toBe(true);
+  });
+
   it('prints a plain BACK line when every announced id left the list', () => {
     const decision = decideListOutage({
       previous: { since: new Date(NOW - 12 * MINUTE).toISOString(), alerted: true, not_checked: ['probe-9'] },
