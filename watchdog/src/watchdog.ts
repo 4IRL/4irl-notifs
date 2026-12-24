@@ -1,5 +1,5 @@
 import { probeAccessFor, resolveExternalTargets } from './external';
-import { formatDuration, formatSince, truncateContent } from './format';
+import { buildNameResolver, formatDuration, formatSince, truncateContent } from './format';
 import { decideHeld } from './held';
 import { decidePendingHealth, dropUnpostedAlerts, type OpenedAlert } from './pending-health';
 import { PROBE_TIMEOUT_MS, STATUS_OK, discardBody, probeWithRetry } from './probe';
@@ -32,17 +32,19 @@ function reconcile({
   results,
   nowIso,
   nowMs,
+  nameOf,
 }: {
   previous: WatchdogState | null;
   results: readonly ProbeResult[];
   nowIso: string;
   nowMs: number;
+  nameOf: (id: string) => string;
 }): Reconciled {
   const targets: Record<string, TargetState> = {};
   const changeLines: string[] = [];
-  for (const { id, verdict, label } of results) {
+  for (const { id, verdict } of results) {
     const prior = previous?.targets[id];
-    const named = label === undefined ? `\`${id}\`` : `\`${id}\` ${label}`;
+    const named = nameOf(id);
     if (!verdict.ok) {
       if (prior?.status === 'down') {
         targets[id] = prior;
@@ -86,12 +88,12 @@ function staleListLine({ source, httpStatus }: { source: ExternalTargetsOutcome[
 
 function summaryBlock({
   targets,
-  labels,
+  nameOf,
   external,
 }: {
   targets: Record<string, TargetState>;
-  /** This run's labels by target id (external targets only); state stores none. */
-  labels: ReadonlyMap<string, string>;
+  /** Resolves a target id to its Discord name from this run's specs; state stores no labels. */
+  nameOf: (id: string) => string;
   external: { source: ExternalTargetsOutcome['source']; httpStatus: number | null };
 }): string {
   const entries = Object.entries(targets);
@@ -99,8 +101,7 @@ function summaryBlock({
   const lines = [`📋 Daily watchdog summary: ${upCount}/${entries.length} up`];
   for (const [id, state] of entries) {
     const since = formatSince(state.since);
-    const label = labels.get(id);
-    const named = label === undefined ? `\`${id}\`` : `\`${id}\` ${label}`;
+    const named = nameOf(id);
     lines.push(
       state.status === 'up'
         ? `🟢 ${named} up since ${since}`
@@ -240,7 +241,12 @@ export async function runWatchdog({ env, now }: { env: Env; now: number }): Prom
 
   const previous = stateRead.kind === 'loaded' ? stateRead.state : null;
   const nowIso = new Date(now).toISOString();
-  const { next, changeLines } = reconcile({ previous, results, nowIso, nowMs: now });
+  const nameOf = buildNameResolver(
+    new Map(
+      external.outcome.targets.map((spec) => [spec.id, { label: spec.label, displayLabel: spec.displayLabel }] as const),
+    ),
+  );
+  const { next, changeLines } = reconcile({ previous, results, nowIso, nowMs: now, nameOf });
 
   let discord: 'none' | 'posted' | 'failed' = 'none';
   let heldStatus: 'none' | 'absent' | 'ok' | 'stale' = 'none';
@@ -316,7 +322,7 @@ export async function runWatchdog({ env, now }: { env: Env; now: number }): Prom
       summary: summaryDue
         ? summaryBlock({
             targets: next.targets,
-            labels: new Map(results.flatMap(({ id, label }) => (label === undefined ? [] : [[id, label] as const]))),
+            nameOf,
             external: { source: external.outcome.source, httpStatus: external.outcome.httpStatus },
           })
         : null,

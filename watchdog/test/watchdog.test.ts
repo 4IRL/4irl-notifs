@@ -1343,12 +1343,12 @@ describe('external targets', () => {
     const specs = [externalSpec()];
     const down = await run({ at: MORNING, routes: externalRoutes({ at: MORNING, specs, routes: { [EXT_URL]: boomRoute } }) });
     expect(down.stub.discordPosts().map((post) => post.content)).toEqual([
-      '🔴 **DOWN** `probe-1` urls4irl/site: unexpected status (HTTP 500)',
+      '🔴 **DOWN** **urls4irl / site**: unexpected status (HTTP 500)',
     ]);
     const later = MORNING + 5 * MINUTE;
     const up = await run({ at: later, routes: externalRoutes({ at: later, specs, routes: { [EXT_URL]: okRoute } }) });
     expect(up.stub.discordPosts().map((post) => post.content)).toEqual([
-      '🟢 **RECOVERED** `probe-1` urls4irl/site after 5 min',
+      '🟢 **RECOVERED** **urls4irl / site** after 5 min',
     ]);
   });
 
@@ -1364,7 +1364,7 @@ describe('external targets', () => {
     const { stub } = await run({ at: later, routes: outage });
     const content = stub.discordPosts().map((post) => post.content).join('\n');
     expect(content).toContain('🔴 **DOWN** `delivery-api`');
-    expect(content).toContain('🔴 **DOWN** `probe-1` urls4irl/site: unexpected status (HTTP 500)');
+    expect(content).toContain('🔴 **DOWN** **urls4irl / site**: unexpected status (HTTP 500)');
   });
 
   it('probes hardcoded targets only, without throwing, when the list fails and there is no cache', async () => {
@@ -1394,7 +1394,7 @@ describe('external targets', () => {
       routes: externalRoutes({ at: MORNING, specs: [externalSpec()], routes: { [EXT_URL]: redirect } }),
     });
     expect(unlisted.stub.discordPosts().map((post) => post.content)).toEqual([
-      '🔴 **DOWN** `probe-1` urls4irl/site: unexpected redirect (HTTP 301)',
+      '🔴 **DOWN** **urls4irl / site**: unexpected redirect (HTTP 301)',
     ]);
     await env.WATCHDOG_STATE.delete('state');
     const hardcoded = await run({
@@ -1419,7 +1419,7 @@ describe('external targets', () => {
       routes: externalRoutes({ at: MORNING, specs, routes: { [EXT_URL]: () => new Response('nope') } }),
     });
     expect(miss.stub.discordPosts().map((post) => post.content)).toEqual([
-      '🔴 **DOWN** `probe-1` urls4irl/site: expected text not found',
+      '🔴 **DOWN** **urls4irl / site**: expected text not found',
     ]);
   });
 
@@ -1434,7 +1434,7 @@ describe('external targets', () => {
       }),
     });
     expect(late.stub.discordPosts().map((post) => post.content)).toEqual([
-      '🔴 **DOWN** `probe-1` urls4irl/site: expected text not found',
+      '🔴 **DOWN** **urls4irl / site**: expected text not found',
     ]);
     await env.WATCHDOG_STATE.delete('state');
     const early = await run({
@@ -1475,7 +1475,7 @@ describe('external targets', () => {
     await vi.advanceTimersByTimeAsync(5_100);
     await pending;
     expect(stub.discordPosts().map((post) => post.content)).toEqual([
-      '🔴 **DOWN** `probe-1` urls4irl/site: timeout after 5 s',
+      '🔴 **DOWN** **urls4irl / site**: timeout after 5 s',
     ]);
   });
 
@@ -1563,7 +1563,7 @@ describe('external targets', () => {
       routes: externalRoutes({ at: SUMMARY_AT, specs: [externalSpec()], routes: { [EXT_URL]: okRoute } }),
     });
     const summary = stub.discordPosts().map((post) => post.content).join('\n');
-    expect(summary).toContain('`probe-1` urls4irl/site up since');
+    expect(summary).toContain('**urls4irl / site** up since');
     expect(summary).toContain('`ntfy` up since');
     expect(summary).not.toContain('External probe list is stale');
     expect(logLines()).toContainEqual(expect.stringMatching(/^watchdog: run .* external=1 external_source=fresh$/));
@@ -1575,9 +1575,95 @@ describe('external targets', () => {
       routes: externalRoutes({ at: SUMMARY_AT, specs: [externalSpec()], routes: { [EXT_URL]: boomRoute } }),
     });
     const summary = stub.discordPosts().map((post) => post.content).join('\n');
-    expect(summary).toMatch(/`probe-1` urls4irl\/site down since [^\n]*: unexpected status \(HTTP 500\)/);
+    expect(summary).toMatch(/\*\*urls4irl \/ site\*\* down since [^\n]*: unexpected status \(HTTP 500\)/);
     expect(summary).toMatch(/`ntfy` up since/);
     expect(summary).not.toContain('`ntfy` urls4irl');
+  });
+
+  describe('readable names', () => {
+    const NAME_AT = MORNING;
+
+    /** A wire entry: the spec plus the wire-only `display_label` key. */
+    function wire(id: string, label: string, displayLabel: unknown, url: string): ReturnType<typeof externalSpec> {
+      return { ...externalSpec({ id, label, url }), display_label: displayLabel } as unknown as ReturnType<typeof externalSpec>;
+    }
+
+    async function downPosts(specs: ReturnType<typeof externalSpec>[]): Promise<string[]> {
+      const routes: Record<string, Routes['ntfy']> = {};
+      for (const spec of specs) routes[spec.url] = boomRoute;
+      const { stub } = await run({ at: NAME_AT, routes: externalRoutes({ at: NAME_AT, specs, routes }) });
+      return stub.discordPosts().map((post) => post.content);
+    }
+
+    it('shows only the label for a labelled target', async () => {
+      const posts = await downPosts([wire('probe-1', 'urls4irl/site', 'Chores site', EXT_URL)]);
+      expect(posts).toEqual(['🔴 **DOWN** **Chores site**: unexpected status (HTTP 500)']);
+    });
+
+    it('escapes markdown, link, heading and mention syntax in a label', async () => {
+      const posts = await downPosts([
+        wire('probe-1', 'urls4irl/site', 'a*b_c [x](http://e) <@everyone> # h', EXT_URL),
+      ]);
+      expect(posts[0]).toBe(
+        '🔴 **DOWN** **a\\*b\\_c \\[x\\]\\(http://e\\) \\<@everyone\\> \\# h**: unexpected status (HTTP 500)',
+      );
+    });
+
+    it('falls back to app / name for an over-long display label without dropping the target', async () => {
+      const posts = await downPosts([wire('probe-1', 'urls4irl/site', '*'.repeat(90), EXT_URL)]);
+      expect(posts).toEqual(['🔴 **DOWN** **urls4irl / site**: unexpected status (HTTP 500)']);
+    });
+
+    it('disambiguates two targets with the same name, cutting each part on its own', async () => {
+      const posts = await downPosts([
+        wire('probe-1', 'urls4irl/site', 'Same', EXT_URL),
+        wire('probe-2', 'chores4irl/chores_site', 'Same', 'https://b.example.com/health'),
+        wire('probe-3', 'x/y', 'Unique', 'https://c.example.com/health'),
+      ]);
+      const content = posts.join('\n');
+      expect(content).toContain('**Same (urls4irl / site)**');
+      expect(content).toContain('**Same (chores4irl / chores\\_site)**');
+      expect(content).toContain('**Unique**:');
+      const long = 'a'.repeat(80);
+      const longPosts = await downPosts([
+        wire('probe-4', `${'b'.repeat(63)}/${'c'.repeat(63)}`, long, 'https://d.example.com/health'),
+        wire('probe-5', `${'b'.repeat(63)}/${'c'.repeat(63)}`, long, 'https://e.example.com/health'),
+      ]);
+      expect(longPosts.join('\n')).toContain(`**${long} (${'b'.repeat(63)} / ${'c'.repeat(63)})**`);
+    });
+
+    it('never posts a probe id, in DOWN, RECOVERED or the summary', async () => {
+      const specs = [wire('probe-1', 'urls4irl/site', null, EXT_URL), wire('probe-2', 'a/b', 'Named', 'https://b.example.com/health')];
+      const contents: string[] = [];
+      const down = await run({
+        at: SUMMARY_AT,
+        routes: externalRoutes({ at: SUMMARY_AT, specs, routes: { [EXT_URL]: boomRoute, 'https://b.example.com/health': okRoute } }),
+      });
+      contents.push(...down.stub.discordPosts().map((post) => post.content));
+      const later = SUMMARY_AT + 5 * MINUTE;
+      const up = await run({
+        at: later,
+        routes: externalRoutes({ at: later, specs, routes: { [EXT_URL]: okRoute, 'https://b.example.com/health': okRoute } }),
+      });
+      contents.push(...up.stub.discordPosts().map((post) => post.content));
+      expect(contents.join('\n')).toMatch(/up since/);
+      expect(contents.join('\n')).toContain('RECOVERED');
+      for (const content of contents) {
+        expect(content).not.toMatch(/probe-\d/);
+      }
+    });
+
+    it('shows the label on the summary healthy line', async () => {
+      const { stub } = await run({
+        at: SUMMARY_AT,
+        routes: externalRoutes({
+          at: SUMMARY_AT,
+          specs: [wire('probe-1', 'urls4irl/site', 'Chores site', EXT_URL)],
+          routes: { [EXT_URL]: okRoute },
+        }),
+      });
+      expect(stub.discordPosts().map((post) => post.content).join('\n')).toContain('🟢 **Chores site** up since');
+    });
   });
 
   it('adds the stale-list line to the summary for a cached list after a 401', async () => {

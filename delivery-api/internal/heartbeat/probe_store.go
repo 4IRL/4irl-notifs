@@ -275,11 +275,13 @@ type ExternalProbe struct {
 	BodyMatch        *string
 	TimeoutSeconds   int
 	HasAccessToken   bool
+	// Label is the check's operator display label (nil when unset), the same column the admin view reads.
+	Label *string
 }
 
 // listExternalProbesSQL selects only whether sealed_access_headers is set, never its value.
 const listExternalProbesSQL = `SELECT p.check_id, c.app_id, c.name, p.url, p.expected_statuses, p.body_match,
-	p.timeout_seconds, p.sealed_access_headers IS NOT NULL
+	p.timeout_seconds, p.sealed_access_headers IS NOT NULL, c.label
 FROM heartbeat_check_probes p
 JOIN heartbeat_checks c ON c.id = p.check_id
 WHERE p.external AND NOT c.paused
@@ -300,7 +302,7 @@ func (store *PGStore) ListExternalProbes(ctx context.Context) ([]ExternalProbe, 
 		var probe ExternalProbe
 		if scanErr := rows.Scan(
 			&probe.CheckID, &probe.AppID, &probe.Name, &probe.URL, &probe.ExpectedStatuses, &probe.BodyMatch,
-			&probe.TimeoutSeconds, &probe.HasAccessToken); scanErr != nil {
+			&probe.TimeoutSeconds, &probe.HasAccessToken, &probe.Label); scanErr != nil {
 			return nil, pgutil.WrapDBError("list external heartbeat probes", scanErr)
 		}
 		probes = append(probes, probe)

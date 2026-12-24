@@ -321,6 +321,7 @@ export function externalTarget({
   return {
     id: spec.id,
     label: spec.label,
+    displayLabel: spec.displayLabel,
     url: spec.url,
     access: false,
     ...(probeAccess === undefined ? {} : { probeAccess }),

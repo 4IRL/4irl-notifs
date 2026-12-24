@@ -95,6 +95,18 @@ function validBodyMatch(value: unknown): value is string | null {
   return value === null || (typeof value === 'string' && value.length >= 1 && value.length <= MAX_BODY_MATCH_LENGTH);
 }
 
+const MAX_DISPLAY_LABEL_CHARS = 80;
+// eslint-disable-next-line no-control-regex
+const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f\u{2028}\u{2029}]/u;
+
+/** A display label of 1-80 code points with no control characters; anything else is `null`. */
+function parseDisplayLabel(value: unknown): string | null {
+  if (typeof value !== 'string' || value === '' || CONTROL_CHARS.test(value)) {
+    return null;
+  }
+  return Array.from(value).length <= MAX_DISPLAY_LABEL_CHARS ? value : null;
+}
+
 function parseEntry({ raw, readFlag }: { raw: unknown; readFlag: boolean }): ExternalProbeSpec | null {
   const entry = asRecord(raw);
   if (entry === null) {
@@ -113,6 +125,7 @@ function parseEntry({ raw, readFlag }: { raw: unknown; readFlag: boolean }): Ext
   const spec: ExternalProbeSpec = {
     id,
     label,
+    displayLabel: parseDisplayLabel(entry.display_label),
     url,
     expected_statuses: [...statuses],
     body_match: bodyMatch,
@@ -234,6 +247,7 @@ function serializeCache(targets: ExternalProbeSpec[]): string {
     targets: targets.map((spec) => ({
       id: spec.id,
       label: spec.label,
+      display_label: spec.displayLabel,
       url: spec.url,
       expected_statuses: spec.expected_statuses,
       body_match: spec.body_match,

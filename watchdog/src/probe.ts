@@ -144,6 +144,7 @@ export async function probeTarget({
     httpStatus,
     durationMs: Date.now() - startedAt,
     ...(target.label === undefined ? {} : { label: target.label }),
+    ...(target.displayLabel === undefined ? {} : { displayLabel: target.displayLabel }),
   });
   try {
     const response = await fetch(target.url, {

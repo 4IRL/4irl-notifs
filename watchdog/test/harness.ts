@@ -50,6 +50,7 @@ export function externalTarget(overrides: Partial<ExternalProbeSpec> = {}): Exte
   return {
     id: 'probe-1',
     label: 'urls4irl/site',
+    displayLabel: null,
     url: 'https://api.example.com/health',
     expected_statuses: [200],
     body_match: null,

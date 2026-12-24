@@ -148,6 +148,8 @@ export interface Target {
   tokenSecret?: HealthTokenSecret;
   /** `<app_id>/<name>` of an external target, shown in DOWN/RECOVERED lines; absent for hardcoded targets. */
   label?: string;
+  /** The operator display label of an external target (null when unset); absent for hardcoded targets. */
+  displayLabel?: string | null;
   /** Per-target timeout in ms; absent means `PROBE_TIMEOUT_MS`. */
   timeoutMs?: number;
   /** 3xx codes that reach `evaluate` instead of failing as an unexpected redirect. */
@@ -163,6 +165,8 @@ export interface ProbeResult {
   durationMs: number;
   /** The target's label (external targets only). */
   label?: string;
+  /** The target's display label (external targets only; null when unset). */
+  displayLabel?: string | null;
   /** Copied from the verdict only for a non-aborted probe. */
   held?: HeldSnapshot;
   /** Copied from the verdict only for a non-aborted probe. */
@@ -175,6 +179,8 @@ export interface ExternalProbeSpec {
   id: string;
   /** `<app_id>/<name>` of the check. */
   label: string;
+  /** The check's operator display label (wire `display_label`); null when unset or invalid. */
+  displayLabel: string | null;
   url: string;
   expected_statuses: number[];
   body_match: string | null;
@@ -186,7 +192,18 @@ export interface ExternalProbeSpec {
 /** The KV document stored under `external_targets`: the last good list. */
 export interface ExternalTargetsCache {
   version: 1;
-  targets: ExternalProbeSpec[];
+  targets: ExternalCacheEntry[];
+}
+
+/** One cached target: the wire shape of a list entry minus the Access-token flag. */
+export interface ExternalCacheEntry {
+  id: string;
+  label: string;
+  display_label: string | null;
+  url: string;
+  expected_statuses: number[];
+  body_match: string | null;
+  timeout_seconds: number;
 }
 
 /** Where this run's external list came from, plus the fetch facts the summary status line needs. */

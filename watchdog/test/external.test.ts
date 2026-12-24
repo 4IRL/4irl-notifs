@@ -37,8 +37,18 @@ function callsFor({ mock, key }: { mock: ReturnType<typeof vi.fn>; key: string }
   return mock.mock.calls.filter((call) => call[0] === key);
 }
 
+/** Spec objects use `displayLabel`; the cache document and the wire use `display_label`. */
+function toWire(target: unknown): unknown {
+  if (typeof target !== 'object' || target === null || !('displayLabel' in target)) {
+    return target;
+  }
+  const { displayLabel, ...rest } = target as Record<string, unknown>;
+  const { id, label, ...tail } = rest;
+  return { id, label, display_label: displayLabel, ...tail };
+}
+
 function cacheDoc(targets: unknown[]): string {
-  return JSON.stringify({ version: 1, targets });
+  return JSON.stringify({ version: 1, targets: targets.map(toWire) });
 }
 
 async function seedCache(targets: unknown[]): Promise<void> {
@@ -105,6 +115,29 @@ describe('parseExternalTargets', () => {
     const parsed = validParsed([entry(override), externalTarget({ id: 'probe-2' })]);
     expect(parsed.targets.map((target) => target.id)).toEqual(['probe-2']);
     expect(parsed.dropped).toBe(1);
+  });
+
+  it('reads a valid display_label and keeps the entry as null for an invalid one', () => {
+    const wireEntry = (displayLabel: unknown) => ({ ...(toWire(externalTarget()) as object), display_label: displayLabel });
+    const parsed = validParsed([
+      { ...wireEntry('Chores site'), id: 'probe-1' },
+      { ...wireEntry(''), id: 'probe-2' },
+      { ...wireEntry('a'.repeat(81)), id: 'probe-3' },
+      { ...wireEntry(5), id: 'probe-4' },
+      { ...wireEntry('bad\nlabel'), id: 'probe-5' },
+      { ...wireEntry('a'.repeat(80)), id: 'probe-6' },
+      { ...(toWire(externalTarget()) as object), id: 'probe-7', display_label: undefined },
+    ]);
+    expect(parsed.dropped).toBe(0);
+    expect(parsed.targets.map((target) => target.displayLabel)).toEqual([
+      'Chores site',
+      null,
+      null,
+      null,
+      null,
+      'a'.repeat(80),
+      null,
+    ]);
   });
 
   it('accepts the boundary values', () => {
