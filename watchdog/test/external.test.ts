@@ -151,8 +151,8 @@ describe('parseExternalTargets', () => {
   it.each([
     ['DEL', 'bad\u007flabel'],
     ['NEL', 'bad\u0085label'],
-    ['LINE SEPARATOR', 'bad label'],
-    ['PARAGRAPH SEPARATOR', 'bad label'],
+    ['LINE SEPARATOR', 'bad\u2028label'],
+    ['PARAGRAPH SEPARATOR', 'bad\u2029label'],
   ])('reads a display_label with an embedded %s as null', (_name, displayLabel) => {
     const wire = { ...(toWire(externalTarget()) as object), display_label: displayLabel };
     const parsed = validParsed([wire]);
