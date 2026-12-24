@@ -1,6 +1,7 @@
 package reminders
 
 import (
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -15,6 +16,56 @@ func (store *MemStore) groupTimes(appID, groupKey string) (time.Time, time.Time,
 		return time.Time{}, time.Time{}, ErrGroupNotFound
 	}
 	return stored.createdAt, stored.updatedAt, nil
+}
+
+// itemTimes reads an item's created_at/updated_at for the contract suite.
+func (store *MemStore) itemTimes(appID, itemKey string) (time.Time, time.Time, error) {
+	store.mutex.Lock()
+	defer store.mutex.Unlock()
+	stored, found := store.items[appID][itemKey]
+	if !found {
+		return time.Time{}, time.Time{}, ErrItemNotFound
+	}
+	return stored.CreatedAt, stored.UpdatedAt, nil
+}
+
+// preferenceUpdatedAt reads a preference's updated_at for the contract suite.
+func (store *MemStore) preferenceUpdatedAt(appID, personHash string) (time.Time, error) {
+	store.mutex.Lock()
+	defer store.mutex.Unlock()
+	stored, found := store.preferences[appID][personHash]
+	if !found {
+		return time.Time{}, ErrPreferenceNotFound
+	}
+	return stored.updatedAt, nil
+}
+
+// rowSnapshotID reads a row's raw snapshot stamp for the contract suite (empty
+// means unstamped); found is false for a missing row.
+func (store *MemStore) rowSnapshotID(appID, kind, key string) (string, bool, error) {
+	store.mutex.Lock()
+	defer store.mutex.Unlock()
+	switch kind {
+	case "group":
+		stored, found := store.groups[appID][key]
+		if !found {
+			return "", false, nil
+		}
+		return stored.snapshotID, true, nil
+	case "item":
+		stored, found := store.items[appID][key]
+		if !found {
+			return "", false, nil
+		}
+		return stored.snapshotID, true, nil
+	case "preference":
+		stored, found := store.preferences[appID][key]
+		if !found {
+			return "", false, nil
+		}
+		return stored.snapshotID, true, nil
+	}
+	return "", false, fmt.Errorf("unknown row kind %q", kind)
 }
 
 func TestMemStoreDeepCopies(testInstance *testing.T) {
@@ -98,8 +149,11 @@ func TestMemStoreContract(testInstance *testing.T) {
 		store := NewMemStore()
 		var next int64 = 100
 		return Harness{
-			Store:      store,
-			GroupTimes: store.groupTimes,
+			Store:               store,
+			GroupTimes:          store.groupTimes,
+			PreferenceUpdatedAt: store.preferenceUpdatedAt,
+			ItemTimes:           store.itemTimes,
+			RowSnapshotID:       store.rowSnapshotID,
 			SeedAppDestination: func(appID string) int64 {
 				next++
 				store.AddAppDestination(appID, next)
