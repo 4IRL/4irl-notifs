@@ -231,7 +231,7 @@ async function readRawCache(kv: KVNamespace): Promise<RawCache> {
   }
 }
 
-interface ParsedCache {
+export interface ParsedCache {
   targets: ExternalProbeSpec[];
   /** Epoch ms of `confirmed_at`; null when missing or not a valid ISO string (a legacy document). */
   confirmedAt: number | null;
