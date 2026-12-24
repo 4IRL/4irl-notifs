@@ -369,7 +369,7 @@ function logOutcome(outcome: ExternalTargetsOutcome): void {
   );
 }
 
-function listUsable(parsed: ParsedExternalTargets): boolean {
+function listUsable(parsed: ParsedExternalTargets): parsed is Extract<ParsedExternalTargets, { valid: true }> {
   return parsed.valid && !(parsed.dropped > 0 && parsed.targets.length === 0);
 }
 
@@ -396,15 +396,16 @@ export async function resolveExternalTargets({
   }
   const cache = await readRawCache(kv);
   let base: Omit<ExternalTargetsOutcome, 'durationMs'>;
-  // `parsed.valid` is repeated only to narrow the type; `listUsable` also rejects a list whose every entry dropped.
-  if (parsed.valid && listUsable(parsed)) {
+  // The predicate's false branch narrows `parsed` to never-valid, but an all-dropped list is still valid.
+  const fetched: ParsedExternalTargets = parsed;
+  if (listUsable(parsed)) {
     if (!cache.failed) {
       await writeExternalCache({ kv, targets: parsed.targets, now, rawCached: cache.raw });
     }
     base = { source: 'fresh', targets: parsed.targets, dropped: parsed.dropped, httpStatus, confirmedAt: null };
   } else {
-    const dropped = parsed.valid ? parsed.dropped : 0;
-    if (parsed.valid) {
+    const dropped = fetched.valid ? fetched.dropped : 0;
+    if (fetched.valid) {
       console.warn('watchdog: external_targets fetch dropped every entry, keeping the cache');
     }
     const cached = cache.failed ? null : parseCache(cache.raw);
