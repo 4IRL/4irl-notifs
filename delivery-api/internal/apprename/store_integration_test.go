@@ -621,12 +621,14 @@ func TestRenameGuardPrecedence(testInstance *testing.T) {
 }
 
 // The pending guard counts every non-terminal delivery state, so it fails closed on a state added later. This
-// pins the schema's state list: a new state must be reviewed here against the guard.
+// pins the schema's state list: a new state must be reviewed here against the guard. The query is scoped to this
+// test's own table, since parallel packages create the same constraint in their own schemas.
 func TestDeliveryStateListIsPinned(testInstance *testing.T) {
 	ctx, pool, _ := newPool(testInstance)
 	var definition string
 	if err := pool.QueryRow(ctx,
-		`SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'message_deliveries_state_check'`).
+		`SELECT pg_get_constraintdef(oid) FROM pg_constraint
+		 WHERE conname = 'message_deliveries_state_check' AND conrelid = 'message_deliveries'::regclass`).
 		Scan(&definition); err != nil {
 		testInstance.Fatalf("load constraint: %v", err)
 	}
