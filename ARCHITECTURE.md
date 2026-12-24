@@ -220,7 +220,18 @@ the VPS; person-service + admin UI are Cloudflare-native.
   `null` when the app has none; `PUT` takes the bare catalog object (512 KiB cap, `413` over it), replaces the
   whole document and answers the stored canonical form (`400` with `code` `invalid_catalog` on any rule
   failure). Dark `503 {"error":"reminders unavailable"}` when the field is unwired; `main.go` wires it
-  unconditionally whenever the Postgres store exists, so there is no env flag. Nothing reads the catalog yet.
+  unconditionally whenever the Postgres store exists, so there is no env flag. Only the reminder state routes read the catalog (for validation and caps); the scheduler does not yet.
+- Reminder state routes, all app key only behind the same dark 503 (`appRemindersScoped`): `POST /v1/apps/{app_id}/reminders/state`
+  (one all-or-nothing batch of group, item and preference upserts and deletes, 256 KiB cap, `200 {"applied": …}`),
+  `GET /v1/apps/{app_id}/reminders/groups/{group_key}`, `GET /v1/apps/{app_id}/reminders/items/{item_key}` (adds
+  `stage_epoch` and the hub-computed `expires_at`), `GET /v1/apps/{app_id}/reminders/preferences/{person_hash}`,
+  `POST /v1/apps/{app_id}/reminders/snapshots` (open a resync, `201`) and
+  `POST /v1/apps/{app_id}/reminders/snapshots/{snapshot_id}/commit`. A batch runs in one transaction that first locks
+  the app's catalog row, validates the whole body against the catalog, writes, then checks the catalog's caps
+  (`429 over_cap`; items, items hard ceiling of `2 x caps.items`, groups, persons). Errors: `400
+  invalid_reminder_state`, `404 not_found` / `snapshot_not_found`, `409 no_catalog` / `snapshot_committed` /
+  `snapshot_inconsistent`, `410 snapshot_expired`, `413`, `429 over_cap` / `too_many_snapshots`. An app rename is
+  refused while the app has any stored reminder state. The app-facing contract is in `docs/app-integration-guide.md`.
 - `/v1/admin/apps/{app_id}/ntfy-publisher` (`POST`, `GET`, `DELETE`) — the per-app ntfy publisher token
   that `to.recipient` delivery publishes with. `POST` mints one through provisioning-api
   (`DELIVERY_PROVISIONING_URL`, sending the internal credential `DELIVERY_PROVISIONING_CREDENTIAL`;

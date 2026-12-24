@@ -152,6 +152,18 @@ func appKeyRoutes() []appKeyRoute {
 			name: "reminder catalog put", method: http.MethodPut, pathFormat: "/v1/apps/%s/reminders/catalog", source: "path",
 			bodyFormat: minimalCatalogJSON,
 		},
+		{
+			name: "reminder state apply", method: http.MethodPost, pathFormat: "/v1/apps/%s/reminders/state", source: "path",
+			bodyFormat: `{}`,
+		},
+		{name: "reminder group get", method: http.MethodGet, pathFormat: "/v1/apps/%s/reminders/groups/g1", source: "path"},
+		{name: "reminder item get", method: http.MethodGet, pathFormat: "/v1/apps/%s/reminders/items/i1", source: "path"},
+		{name: "reminder preference get", method: http.MethodGet, pathFormat: "/v1/apps/%s/reminders/preferences/" + testPersonHash, source: "path"},
+		{name: "reminder snapshot open", method: http.MethodPost, pathFormat: "/v1/apps/%s/reminders/snapshots", source: "path"},
+		{
+			name: "reminder snapshot commit", method: http.MethodPost, source: "path",
+			pathFormat: "/v1/apps/%s/reminders/snapshots/" + testSnapshotID + "/commit",
+		},
 	}
 }
 
@@ -168,6 +180,43 @@ type fakeReminders struct {
 	putErr error
 	// lastPut is the catalog the last PutCatalog call received.
 	lastPut reminders.Catalog
+
+	// stateCalls counts the state-route methods; stateErr is what each returns when set (else a zero value).
+	stateCalls int
+	stateErr   error
+	// lastBatch is the batch the last ApplyBatch call received.
+	lastBatch reminders.Batch
+}
+
+func (fake *fakeReminders) ApplyBatch(_ context.Context, _ string, batch reminders.Batch, _ time.Time) (reminders.BatchResult, error) {
+	fake.stateCalls++
+	fake.lastBatch = batch
+	return reminders.BatchResult{}, fake.stateErr
+}
+
+func (fake *fakeReminders) GetGroup(_ context.Context, _, _ string) (reminders.Group, error) {
+	fake.stateCalls++
+	return reminders.Group{}, fake.stateErr
+}
+
+func (fake *fakeReminders) GetItem(_ context.Context, _, _ string) (reminders.StoredItem, error) {
+	fake.stateCalls++
+	return reminders.StoredItem{}, fake.stateErr
+}
+
+func (fake *fakeReminders) GetPreference(_ context.Context, _, _ string) (reminders.Preference, error) {
+	fake.stateCalls++
+	return reminders.Preference{}, fake.stateErr
+}
+
+func (fake *fakeReminders) OpenSnapshot(_ context.Context, _, snapshotID string, _ time.Time) (reminders.Snapshot, error) {
+	fake.stateCalls++
+	return reminders.Snapshot{ID: snapshotID}, fake.stateErr
+}
+
+func (fake *fakeReminders) CommitSnapshot(_ context.Context, _, snapshotID string, _ time.Time) (reminders.SnapshotCommit, error) {
+	fake.stateCalls++
+	return reminders.SnapshotCommit{SnapshotID: snapshotID}, fake.stateErr
 }
 
 func (fake *fakeReminders) GetCatalog(_ context.Context, _ string) (reminders.StoredCatalog, error) {
@@ -187,7 +236,7 @@ func (fake *fakeReminders) PutCatalog(_ context.Context, _ string, catalog remin
 	return reminders.StoredCatalog{Catalog: catalog}, nil
 }
 
-func (fake *fakeReminders) totalCalls() int { return fake.getCalls + fake.putCalls }
+func (fake *fakeReminders) totalCalls() int { return fake.getCalls + fake.putCalls + fake.stateCalls }
 
 // appKeyRig is a Server wired to scripted fakes, with the logs captured.
 type appKeyRig struct {
