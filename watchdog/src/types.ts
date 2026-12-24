@@ -54,6 +54,18 @@ export interface WatchdogState {
   held?: HeldState;
   /** Open pending-health alerts keyed by destination id; omitted (never null or empty) when none is open. */
   pending_health?: PendingHealthState;
+  /** Present only while the external target list is unavailable (source is not fresh); omitted (never null) otherwise. */
+  list_outage?: ListOutageState;
+}
+
+/** An open target-list outage. */
+export interface ListOutageState {
+  /** ISO timestamp of the first failed run. */
+  since: string;
+  /** Whether the TARGET LIST UNAVAILABLE alert has been posted. */
+  alerted: boolean;
+  /** Target ids announced NOT CHECKED during this outage (always every id, never capped). */
+  not_checked: string[];
 }
 
 /** One open pending-health alert. */
@@ -140,14 +152,17 @@ export interface Target {
   access: boolean;
   /**
    * External targets only, independent of `access`: `send` means the dedicated probe Access token is
-   * sent (fresh server-flagged target, pair configured); `missing` means it was flagged but the pair
-   * is not configured (probe runs unauthenticated, failures say so).
+   * sent (flagged target from a fresh list or a recently confirmed cache, pair configured); `missing`
+   * means it was flagged but the pair is not configured (probe runs unauthenticated, failures say so);
+   * `untrusted` means flagged in a cache too old to trust, so the target is never fetched.
    */
-  probeAccess?: 'send' | 'missing';
+  probeAccess?: 'send' | 'missing' | 'untrusted';
   /** The secret sent to this target as `X-Health-Token`; absent means no token is sent. */
   tokenSecret?: HealthTokenSecret;
   /** `<app_id>/<name>` of an external target, shown in DOWN/RECOVERED lines; absent for hardcoded targets. */
   label?: string;
+  /** The operator display label of an external target (null when unset); absent for hardcoded targets. */
+  displayLabel?: string | null;
   /** Per-target timeout in ms; absent means `PROBE_TIMEOUT_MS`. */
   timeoutMs?: number;
   /** 3xx codes that reach `evaluate` instead of failing as an unexpected redirect. */
@@ -163,6 +178,8 @@ export interface ProbeResult {
   durationMs: number;
   /** The target's label (external targets only). */
   label?: string;
+  /** The target's display label (external targets only; null when unset). */
+  displayLabel?: string | null;
   /** Copied from the verdict only for a non-aborted probe. */
   held?: HeldSnapshot;
   /** Copied from the verdict only for a non-aborted probe. */
@@ -175,18 +192,34 @@ export interface ExternalProbeSpec {
   id: string;
   /** `<app_id>/<name>` of the check. */
   label: string;
+  /** The check's operator display label (wire `display_label`); null when unset or invalid. */
+  displayLabel: string | null;
   url: string;
   expected_statuses: number[];
   body_match: string | null;
   timeout_seconds: number;
-  /** Set only from a fresh targets response (wire `send_access_token === true`); never cached, never read from KV. */
+  /** Set from fresh responses (wire `send_access_token === true`), or from a cache confirmed within `CACHED_FLAG_MAX_AGE_MS`. */
   sendAccessToken?: true;
 }
 
-/** The KV document stored under `external_targets`: the last good list. */
+/** The KV document stored under `external_targets`: the last good list and when it was last confirmed. */
 export interface ExternalTargetsCache {
   version: 1;
-  targets: ExternalProbeSpec[];
+  /** ISO time of the run that last confirmed the list with a fresh fetch. */
+  confirmed_at: string;
+  targets: ExternalCacheEntry[];
+}
+
+/** One cached target: the wire shape of a list entry; the flag is written only when true. */
+export interface ExternalCacheEntry {
+  id: string;
+  label: string;
+  display_label: string | null;
+  url: string;
+  expected_statuses: number[];
+  body_match: string | null;
+  timeout_seconds: number;
+  send_access_token?: true;
 }
 
 /** Where this run's external list came from, plus the fetch facts the summary status line needs. */
@@ -196,6 +229,8 @@ export interface ExternalTargetsOutcome {
   dropped: number;
   /** Status of this run's list fetch; null for a network error, timeout or missing token. */
   httpStatus: number | null;
+  /** Epoch ms of the cache's `confirmed_at` when `source === 'cache'`; null otherwise or when it is unknown. */
+  confirmedAt: number | null;
   durationMs: number;
 }
 

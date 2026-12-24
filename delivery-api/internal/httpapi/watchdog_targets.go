@@ -16,6 +16,7 @@ const watchdogTargetsStoreTimeout = 3 * time.Second
 type watchdogTargetResponseBody struct {
 	ID               string  `json:"id"`
 	Label            string  `json:"label"`
+	DisplayLabel     *string `json:"display_label"`
 	URL              string  `json:"url"`
 	ExpectedStatuses []int   `json:"expected_statuses"`
 	BodyMatch        *string `json:"body_match"`
@@ -54,6 +55,7 @@ func (server *Server) handleWatchdogTargets(responseWriter http.ResponseWriter, 
 		body.Targets = append(body.Targets, watchdogTargetResponseBody{
 			ID:               "probe-" + strconv.FormatInt(probe.CheckID, 10),
 			Label:            probe.AppID + "/" + probe.Name,
+			DisplayLabel:     probe.Label,
 			URL:              probe.URL,
 			ExpectedStatuses: statuses,
 			BodyMatch:        probe.BodyMatch,

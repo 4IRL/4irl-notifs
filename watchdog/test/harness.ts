@@ -50,6 +50,7 @@ export function externalTarget(overrides: Partial<ExternalProbeSpec> = {}): Exte
   return {
     id: 'probe-1',
     label: 'urls4irl/site',
+    displayLabel: null,
     url: 'https://api.example.com/health',
     expected_statuses: [200],
     body_match: null,
@@ -257,6 +258,7 @@ export async function readStoredState(): Promise<{
   last_summary_date: string | null;
   held?: { alert_since: string; last_reminder_date: string; zero_seen_at: string | null };
   pending_health?: Record<string, { alert_since: string; name: string }>;
+  list_outage?: { since: string; alerted: boolean; not_checked: string[] };
 } | null> {
   const raw = await env.WATCHDOG_STATE.get('state');
   return raw === null ? null : JSON.parse(raw);

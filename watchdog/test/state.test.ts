@@ -25,6 +25,35 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe('parseState list_outage', () => {
+  const VALID = { since: '2026-11-09T10:00:00.000Z', alerted: false, not_checked: ['probe-1', 'probe-12'] };
+  const WARNING = 'watchdog: state list_outage malformed, dropping it';
+  const withOutage = (value: unknown): string => JSON.stringify({ ...JSON.parse(stateJson({})), list_outage: value });
+
+  it('adds no list_outage key when absent and round-trips a valid block in key order', () => {
+    expect(parseState(stateJson({}))).not.toHaveProperty('list_outage');
+    const raw = withOutage(VALID);
+    expect(JSON.stringify(parseState(raw))).toBe(raw);
+  });
+
+  it.each([
+    ['null', null],
+    ['an unparseable since', { ...VALID, since: 'soon' }],
+    ['a null since', { ...VALID, since: null }],
+    ['a non-boolean alerted', { ...VALID, alerted: 1 }],
+    ['a non-array not_checked', { ...VALID, not_checked: 'probe-1' }],
+    ['a hardcoded id', { ...VALID, not_checked: ['ntfy'] }],
+    ['a zero id', { ...VALID, not_checked: ['probe-0'] }],
+    ['a leading-zero id', { ...VALID, not_checked: ['probe-01'] }],
+  ])('drops %s with a warn and keeps the document', (_name, value) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const state = parseState(withOutage(value));
+    expect(state).not.toBeNull();
+    expect(state).not.toHaveProperty('list_outage');
+    expect(warn).toHaveBeenCalledWith(WARNING);
+  });
+});
+
 describe('parseState held', () => {
   it('loads a document without held and adds no held key', () => {
     const state = parseState(stateJson({}));

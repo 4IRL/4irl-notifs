@@ -1,4 +1,4 @@
-import type { HeldState, PendingHealthEntry, PendingHealthState, TargetState, WatchdogState } from './types';
+import type { HeldState, ListOutageState, PendingHealthEntry, PendingHealthState, TargetState, WatchdogState } from './types';
 
 export const STATE_KEY = 'state';
 
@@ -50,6 +50,22 @@ function isHeldState(value: unknown): value is HeldState {
     ISO_DATE_PATTERN.test(candidate.last_reminder_date) &&
     isRealDate(candidate.last_reminder_date) &&
     (candidate.zero_seen_at === null || isParseableTimestamp(candidate.zero_seen_at))
+  );
+}
+
+const LIST_OUTAGE_MALFORMED_WARNING = 'watchdog: state list_outage malformed, dropping it';
+const PROBE_ID_PATTERN = /^probe-[1-9]\d*$/;
+
+function isListOutageState(value: unknown): value is ListOutageState {
+  if (typeof value !== 'object' || value === null) {
+    return false;
+  }
+  const candidate = value as Record<string, unknown>;
+  return (
+    isParseableTimestamp(candidate.since) &&
+    typeof candidate.alerted === 'boolean' &&
+    Array.isArray(candidate.not_checked) &&
+    candidate.not_checked.every((id) => typeof id === 'string' && PROBE_ID_PATTERN.test(id))
   );
 }
 
@@ -130,6 +146,14 @@ export function parseState(raw: string): WatchdogState | null {
     const pendingHealth = parsePendingHealthState(candidate.pending_health);
     if (pendingHealth !== undefined) {
       state.pending_health = pendingHealth;
+    }
+  }
+  if (candidate.list_outage !== undefined) {
+    if (isListOutageState(candidate.list_outage)) {
+      const { since, alerted, not_checked } = candidate.list_outage;
+      state.list_outage = { since, alerted, not_checked: [...not_checked] };
+    } else {
+      console.warn(LIST_OUTAGE_MALFORMED_WARNING);
     }
   }
   return state;

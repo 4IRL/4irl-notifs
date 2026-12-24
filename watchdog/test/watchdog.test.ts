@@ -871,7 +871,7 @@ describe('probe and run logging', () => {
     await run({ at: MORNING, routes: healthyRoutes(MORNING) });
     expect(logLines()).toContainEqual(
       expect.stringMatching(
-        /^watchdog: run state=loaded up=4 down=0 transitions=0 discord=none kv_write=written duration_ms=\d+ held=absent held_alert=closed pending_health=absent pending_alerts=0 report=pushed external=\d+ external_source=\w+$/,
+        /^watchdog: run state=loaded up=4 down=0 transitions=0 discord=none kv_write=written duration_ms=\d+ held=absent held_alert=closed pending_health=absent pending_alerts=0 report=pushed external=\d+ external_source=\w+ list_outage=none not_checked=0$/,
       ),
     );
     logSpy.mockClear();
@@ -891,7 +891,7 @@ describe('probe and run logging', () => {
     await run({ at: MORNING, routes });
     expect(logLines()).toContainEqual(
       expect.stringMatching(
-        /^watchdog: run state=loaded up=3 down=1 transitions=1 discord=failed kv_write=skipped duration_ms=\d+ held=absent held_alert=closed pending_health=absent pending_alerts=0 report=pushed external=\d+ external_source=\w+$/,
+        /^watchdog: run state=loaded up=3 down=1 transitions=1 discord=failed kv_write=skipped duration_ms=\d+ held=absent held_alert=closed pending_health=absent pending_alerts=0 report=pushed external=\d+ external_source=\w+ list_outage=none not_checked=0$/,
       ),
     );
   });
@@ -1272,13 +1272,13 @@ describe('held messages', () => {
     await run({ at: day(9), routes: healthyRoutes(day(9)) });
     logSpy.mockClear();
     await run({ at: day(10), routes: withHeld(day(10), heldBlock()) });
-    expect(logLines()).toContainEqual(expect.stringMatching(/^watchdog: run .* held=ok held_alert=open pending_health=absent pending_alerts=0 report=pushed external=\d+ external_source=\w+$/));
+    expect(logLines()).toContainEqual(expect.stringMatching(/^watchdog: run .* held=ok held_alert=open pending_health=absent pending_alerts=0 report=pushed external=\d+ external_source=\w+ list_outage=\w+ not_checked=0$/));
     logSpy.mockClear();
     await run({ at: day(10, 5), routes: withHeld(day(10, 5), heldBlock({ stale: true })) });
-    expect(logLines()).toContainEqual(expect.stringMatching(/^watchdog: run .* held=stale held_alert=open pending_health=absent pending_alerts=0 report=pushed external=\d+ external_source=\w+$/));
+    expect(logLines()).toContainEqual(expect.stringMatching(/^watchdog: run .* held=stale held_alert=open pending_health=absent pending_alerts=0 report=pushed external=\d+ external_source=\w+ list_outage=\w+ not_checked=0$/));
     logSpy.mockClear();
     await run({ at: day(10, 10), routes: withHeld(day(10, 10), heldBlock()), kvOptions: { getThrows: true } });
-    expect(logLines()).toContainEqual(expect.stringMatching(/^watchdog: run .* held=none held_alert=closed pending_health=none pending_alerts=0 report=pushed external=\d+ external_source=\w+$/));
+    expect(logLines()).toContainEqual(expect.stringMatching(/^watchdog: run .* held=none held_alert=closed pending_health=none pending_alerts=0 report=pushed external=\d+ external_source=\w+ list_outage=skipped not_checked=0$/));
   });
 
   it('never puts the webhook URL or Access secrets in held lines', async () => {
@@ -1294,7 +1294,22 @@ describe('held messages', () => {
 });
 
 describe('write budget', () => {
-  it('never performs more than one put per run, so 288 runs cannot exceed 288 writes', async () => {
+  it('writes the external list exactly 48 times across 288 healthy runs (30-minute stamp refresh)', async () => {
+    let listPuts = 0;
+    for (let runIndex = 0; runIndex < 288; runIndex += 1) {
+      const at = MORNING + runIndex * 5 * MINUTE;
+      const routes: Routes = {
+        ...healthyRoutes(at),
+        targets: () => Response.json({ targets: [externalSpec()] }),
+        external: { 'https://api.example.com/health': () => new Response('ok') },
+      };
+      const { kv } = await run({ at, routes });
+      listPuts += kv.put.mock.calls.filter(([key]) => key === 'external_targets').length;
+    }
+    expect(listPuts).toBe(48);
+  });
+
+  it('never performs more than two puts per run, so 288 runs cannot exceed 336 writes', async () => {
     let totalPuts = 0;
     for (let runIndex = 0; runIndex < 288; runIndex += 1) {
       const at = MORNING + runIndex * 5 * MINUTE;
@@ -1302,10 +1317,10 @@ describe('write budget', () => {
       const flapping = runIndex % 2 === 0 ? () => new Response('x', { status: 500 }) : () => Response.json({ healthy: true });
       const { kv } = await run({ at, routes: { ...healthyRoutes(at), ntfy: flapping } });
       expect(kv.get.mock.calls.length).toBe(2);
-      expect(kv.put.mock.calls.length).toBeLessThanOrEqual(1);
+      expect(kv.put.mock.calls.length).toBeLessThanOrEqual(2);
       totalPuts += kv.put.mock.calls.length;
     }
-    expect(totalPuts).toBeLessThanOrEqual(288);
+    expect(totalPuts).toBeLessThanOrEqual(288 + 48);
   });
 });
 
@@ -1343,12 +1358,12 @@ describe('external targets', () => {
     const specs = [externalSpec()];
     const down = await run({ at: MORNING, routes: externalRoutes({ at: MORNING, specs, routes: { [EXT_URL]: boomRoute } }) });
     expect(down.stub.discordPosts().map((post) => post.content)).toEqual([
-      '🔴 **DOWN** `probe-1` urls4irl/site: unexpected status (HTTP 500)',
+      '🔴 **DOWN** **urls4irl / site**: unexpected status (HTTP 500)',
     ]);
     const later = MORNING + 5 * MINUTE;
     const up = await run({ at: later, routes: externalRoutes({ at: later, specs, routes: { [EXT_URL]: okRoute } }) });
     expect(up.stub.discordPosts().map((post) => post.content)).toEqual([
-      '🟢 **RECOVERED** `probe-1` urls4irl/site after 5 min',
+      '🟢 **RECOVERED** **urls4irl / site** after 5 min',
     ]);
   });
 
@@ -1364,7 +1379,7 @@ describe('external targets', () => {
     const { stub } = await run({ at: later, routes: outage });
     const content = stub.discordPosts().map((post) => post.content).join('\n');
     expect(content).toContain('🔴 **DOWN** `delivery-api`');
-    expect(content).toContain('🔴 **DOWN** `probe-1` urls4irl/site: unexpected status (HTTP 500)');
+    expect(content).toContain('🔴 **DOWN** **urls4irl / site**: unexpected status (HTTP 500)');
   });
 
   it('probes hardcoded targets only, without throwing, when the list fails and there is no cache', async () => {
@@ -1394,7 +1409,7 @@ describe('external targets', () => {
       routes: externalRoutes({ at: MORNING, specs: [externalSpec()], routes: { [EXT_URL]: redirect } }),
     });
     expect(unlisted.stub.discordPosts().map((post) => post.content)).toEqual([
-      '🔴 **DOWN** `probe-1` urls4irl/site: unexpected redirect (HTTP 301)',
+      '🔴 **DOWN** **urls4irl / site**: unexpected redirect (HTTP 301)',
     ]);
     await env.WATCHDOG_STATE.delete('state');
     const hardcoded = await run({
@@ -1419,7 +1434,7 @@ describe('external targets', () => {
       routes: externalRoutes({ at: MORNING, specs, routes: { [EXT_URL]: () => new Response('nope') } }),
     });
     expect(miss.stub.discordPosts().map((post) => post.content)).toEqual([
-      '🔴 **DOWN** `probe-1` urls4irl/site: expected text not found',
+      '🔴 **DOWN** **urls4irl / site**: expected text not found',
     ]);
   });
 
@@ -1434,7 +1449,7 @@ describe('external targets', () => {
       }),
     });
     expect(late.stub.discordPosts().map((post) => post.content)).toEqual([
-      '🔴 **DOWN** `probe-1` urls4irl/site: expected text not found',
+      '🔴 **DOWN** **urls4irl / site**: expected text not found',
     ]);
     await env.WATCHDOG_STATE.delete('state');
     const early = await run({
@@ -1475,7 +1490,7 @@ describe('external targets', () => {
     await vi.advanceTimersByTimeAsync(5_100);
     await pending;
     expect(stub.discordPosts().map((post) => post.content)).toEqual([
-      '🔴 **DOWN** `probe-1` urls4irl/site: timeout after 5 s',
+      '🔴 **DOWN** **urls4irl / site**: timeout after 5 s',
     ]);
   });
 
@@ -1563,10 +1578,10 @@ describe('external targets', () => {
       routes: externalRoutes({ at: SUMMARY_AT, specs: [externalSpec()], routes: { [EXT_URL]: okRoute } }),
     });
     const summary = stub.discordPosts().map((post) => post.content).join('\n');
-    expect(summary).toContain('`probe-1` urls4irl/site up since');
+    expect(summary).toContain('**urls4irl / site** up since');
     expect(summary).toContain('`ntfy` up since');
     expect(summary).not.toContain('External probe list is stale');
-    expect(logLines()).toContainEqual(expect.stringMatching(/^watchdog: run .* external=1 external_source=fresh$/));
+    expect(logLines()).toContainEqual(expect.stringMatching(/^watchdog: run .* external=1 external_source=fresh list_outage=none not_checked=0$/));
   });
 
   it('names a down external target by label in the daily summary and keeps hardcoded lines id-only', async () => {
@@ -1575,9 +1590,95 @@ describe('external targets', () => {
       routes: externalRoutes({ at: SUMMARY_AT, specs: [externalSpec()], routes: { [EXT_URL]: boomRoute } }),
     });
     const summary = stub.discordPosts().map((post) => post.content).join('\n');
-    expect(summary).toMatch(/`probe-1` urls4irl\/site down since [^\n]*: unexpected status \(HTTP 500\)/);
+    expect(summary).toMatch(/\*\*urls4irl \/ site\*\* down since [^\n]*: unexpected status \(HTTP 500\)/);
     expect(summary).toMatch(/`ntfy` up since/);
     expect(summary).not.toContain('`ntfy` urls4irl');
+  });
+
+  describe('readable names', () => {
+    const NAME_AT = MORNING;
+
+    /** A wire entry: the spec plus the wire-only `display_label` key. */
+    function wire(id: string, label: string, displayLabel: unknown, url: string): ReturnType<typeof externalSpec> {
+      return { ...externalSpec({ id, label, url }), display_label: displayLabel } as unknown as ReturnType<typeof externalSpec>;
+    }
+
+    async function downPosts(specs: ReturnType<typeof externalSpec>[]): Promise<string[]> {
+      const routes: Record<string, Routes['ntfy']> = {};
+      for (const spec of specs) routes[spec.url] = boomRoute;
+      const { stub } = await run({ at: NAME_AT, routes: externalRoutes({ at: NAME_AT, specs, routes }) });
+      return stub.discordPosts().map((post) => post.content);
+    }
+
+    it('shows only the label for a labelled target', async () => {
+      const posts = await downPosts([wire('probe-1', 'urls4irl/site', 'Chores site', EXT_URL)]);
+      expect(posts).toEqual(['🔴 **DOWN** **Chores site**: unexpected status (HTTP 500)']);
+    });
+
+    it('escapes markdown, link, heading and mention syntax in a label', async () => {
+      const posts = await downPosts([
+        wire('probe-1', 'urls4irl/site', 'a*b_c [x](http://e) <@everyone> # h', EXT_URL),
+      ]);
+      expect(posts[0]).toBe(
+        '🔴 **DOWN** **a\\*b\\_c \\[x\\]\\(http://e\\) \\<@everyone\\> \\# h**: unexpected status (HTTP 500)',
+      );
+    });
+
+    it('falls back to app / name for an over-long display label without dropping the target', async () => {
+      const posts = await downPosts([wire('probe-1', 'urls4irl/site', '*'.repeat(90), EXT_URL)]);
+      expect(posts).toEqual(['🔴 **DOWN** **urls4irl / site**: unexpected status (HTTP 500)']);
+    });
+
+    it('disambiguates two targets with the same name, cutting each part on its own', async () => {
+      const posts = await downPosts([
+        wire('probe-1', 'urls4irl/site', 'Same', EXT_URL),
+        wire('probe-2', 'chores4irl/chores_site', 'Same', 'https://b.example.com/health'),
+        wire('probe-3', 'x/y', 'Unique', 'https://c.example.com/health'),
+      ]);
+      const content = posts.join('\n');
+      expect(content).toContain('**Same (urls4irl / site)**');
+      expect(content).toContain('**Same (chores4irl / chores\\_site)**');
+      expect(content).toContain('**Unique**:');
+      const long = 'a'.repeat(80);
+      const longPosts = await downPosts([
+        wire('probe-4', `${'b'.repeat(63)}/${'c'.repeat(63)}`, long, 'https://d.example.com/health'),
+        wire('probe-5', `${'b'.repeat(63)}/${'c'.repeat(63)}`, long, 'https://e.example.com/health'),
+      ]);
+      expect(longPosts.join('\n')).toContain(`**${long} (${'b'.repeat(63)} / ${'c'.repeat(63)})**`);
+    });
+
+    it('never posts a probe id, in DOWN, RECOVERED or the summary', async () => {
+      const specs = [wire('probe-1', 'urls4irl/site', null, EXT_URL), wire('probe-2', 'a/b', 'Named', 'https://b.example.com/health')];
+      const contents: string[] = [];
+      const down = await run({
+        at: SUMMARY_AT,
+        routes: externalRoutes({ at: SUMMARY_AT, specs, routes: { [EXT_URL]: boomRoute, 'https://b.example.com/health': okRoute } }),
+      });
+      contents.push(...down.stub.discordPosts().map((post) => post.content));
+      const later = SUMMARY_AT + 5 * MINUTE;
+      const up = await run({
+        at: later,
+        routes: externalRoutes({ at: later, specs, routes: { [EXT_URL]: okRoute, 'https://b.example.com/health': okRoute } }),
+      });
+      contents.push(...up.stub.discordPosts().map((post) => post.content));
+      expect(contents.join('\n')).toMatch(/up since/);
+      expect(contents.join('\n')).toContain('RECOVERED');
+      for (const content of contents) {
+        expect(content).not.toMatch(/probe-\d/);
+      }
+    });
+
+    it('shows the label on the summary healthy line', async () => {
+      const { stub } = await run({
+        at: SUMMARY_AT,
+        routes: externalRoutes({
+          at: SUMMARY_AT,
+          specs: [wire('probe-1', 'urls4irl/site', 'Chores site', EXT_URL)],
+          routes: { [EXT_URL]: okRoute },
+        }),
+      });
+      expect(stub.discordPosts().map((post) => post.content).join('\n')).toContain('🟢 **Chores site** up since');
+    });
   });
 
   it('adds the stale-list line to the summary for a cached list after a 401', async () => {
@@ -1656,7 +1757,7 @@ describe('external targets', () => {
     expect((await readStoredState())?.targets['probe-1']).toBeUndefined();
   });
 
-  it('loses an open external DOWN state, with no RECOVERED line, when there is no list and no cache', async () => {
+  it('keeps an open external DOWN state, with no RECOVERED line, when there is no list and no cache', async () => {
     await run({
       at: MORNING,
       routes: externalRoutes({ at: MORNING, specs: [externalSpec()], routes: { [EXT_URL]: boomRoute } }),
@@ -1668,6 +1769,18 @@ describe('external targets', () => {
       routes: { ...healthyRoutes(later), targets: () => new Response('no', { status: 500 }) },
     });
     expect(stub.discordPosts()).toHaveLength(0);
+    expect((await readStoredState())?.targets['probe-1']?.status).toBe('down');
+    // The list returns: the carried state reconciles normally (still down, no repeat DOWN line).
+    const back = later + 5 * MINUTE;
+    const returned = await run({
+      at: back,
+      routes: externalRoutes({ at: back, specs: [externalSpec()], routes: { [EXT_URL]: boomRoute } }),
+    });
+    expect(returned.stub.discordPosts().filter((post) => post.content.includes('DOWN'))).toHaveLength(0);
+    // A fresh list that omits the carried id drops it, with no line.
+    const dropped = back + 5 * MINUTE;
+    const gone = await run({ at: dropped, routes: externalRoutes({ at: dropped, specs: [], routes: {} }) });
+    expect(gone.stub.discordPosts().filter((post) => post.content.includes('RECOVERED'))).toHaveLength(0);
     expect((await readStoredState())?.targets['probe-1']).toBeUndefined();
   });
 
@@ -1703,6 +1816,8 @@ describe('external targets', () => {
     const second = await run({ at: MORNING + 5 * MINUTE, routes });
     expect(second.kv.put.mock.calls.filter(([key]) => key === 'external_targets')).toHaveLength(0);
     expect(second.kv.get.mock.calls.map(([key]) => key).sort()).toEqual(['external_targets', 'state']);
+    const refreshed = await run({ at: MORNING + 30 * MINUTE, routes });
+    expect(refreshed.kv.put.mock.calls.filter(([key]) => key === 'external_targets')).toHaveLength(1);
   });
 
   it('builds a valid report for 4 hardcoded and 12 external targets under 16 KiB', () => {
@@ -1754,6 +1869,25 @@ describe('probeTarget with both Access markers', () => {
     const headers = new Headers(stub.callsTo(target.url)[0]!.init.headers);
     expect(headers.get('CF-Access-Client-Id')).toBe(ACCESS_ID);
     expect(headers.get('CF-Access-Client-Secret')).toBe(ACCESS_SECRET);
+  });
+
+  it('fails closed without any request for an untrusted target', async () => {
+    const target: Target = {
+      id: 'untrusted',
+      url: 'https://api.example.com/health',
+      access: false,
+      probeAccess: 'untrusted',
+      evaluate: async (): Promise<ProbeResult['verdict']> => ({ ok: true, detail: null }),
+    };
+    const stub = stubFetch({ ...healthyRoutes(MORNING), external: { [target.url]: () => new Response('ok') } });
+    const workerEnv = buildEnv({ kv: spyKv().kv, CF_ACCESS_PROBE_CLIENT_ID: PROBE_ACCESS_ID, CF_ACCESS_PROBE_CLIENT_SECRET: PROBE_ACCESS_SECRET });
+    const result = await probeTarget({ target, env: workerEnv, now: MORNING });
+    expect(result.verdict).toEqual({
+      ok: false,
+      detail: 'not checked: Access permission could not be confirmed (target list unavailable)',
+    });
+    expect(result.httpStatus).toBeNull();
+    expect(stub.callsTo(target.url)).toHaveLength(0);
   });
 });
 
@@ -1849,7 +1983,45 @@ describe('dedicated Access token', () => {
     expect(probeHeaders(stub.callsTo(EXT_URL)[0]!)).toEqual({ id: null, secret: null });
   });
 
-  it('sends nothing from the cache: the first run is fresh, the second has a failing list route', async () => {
+  it('sends nothing and makes no request for a flagged target from a cache older than 90 min', async () => {
+    await runWith({
+      routes: routesFor({ list: [wire(externalSpec(), true)], routes: { [EXT_URL]: okRoute } }),
+      overrides: PAIR,
+    });
+    const later = await runWith({
+      at: MORNING + 90 * MINUTE + 1,
+      routes: routesFor({
+        list: [],
+        routes: { [EXT_URL]: okRoute },
+        targets: () => new Response('bad gateway', { status: 502 }),
+      }),
+      overrides: PAIR,
+    });
+    expect(later.stub.callsTo(EXT_URL)).toHaveLength(0);
+    expect(later.stub.discordPosts()).toHaveLength(0);
+    const everything = JSON.stringify(later.stub.reportPosts()) + consoleOutput();
+    expect(everything.includes('Access permission could not be confirmed')).toBe(false);
+  });
+
+  it('still sends the pair from a cache exactly 90 min after the last fresh run', async () => {
+    await runWith({
+      routes: routesFor({ list: [wire(externalSpec(), true)], routes: { [EXT_URL]: okRoute } }),
+      overrides: PAIR,
+    });
+    const later = await runWith({
+      at: MORNING + 90 * MINUTE,
+      routes: routesFor({
+        list: [],
+        routes: { [EXT_URL]: okRoute },
+        targets: () => new Response('bad gateway', { status: 502 }),
+      }),
+      overrides: PAIR,
+    });
+    expect(later.stub.callsTo(EXT_URL)).toHaveLength(1);
+    expect(probeHeaders(later.stub.callsTo(EXT_URL)[0]!).id).toBe(PROBE_ACCESS_ID);
+  });
+
+  it('sends the dedicated pair from a cache confirmed within 90 min', async () => {
     const first = await runWith({
       routes: routesFor({ list: [wire(externalSpec(), true)], routes: { [EXT_URL]: okRoute } }),
       overrides: PAIR,
@@ -1865,7 +2037,8 @@ describe('dedicated Access token', () => {
       overrides: PAIR,
     });
     expect(second.stub.callsTo(EXT_URL)).toHaveLength(1);
-    expect(probeHeaders(second.stub.callsTo(EXT_URL)[0]!)).toEqual({ id: null, secret: null });
+    expect(probeHeaders(second.stub.callsTo(EXT_URL)[0]!)).toEqual({ id: PROBE_ACCESS_ID, secret: PROBE_ACCESS_SECRET });
+    expect(second.stub.discordPosts()).toHaveLength(0);
   });
 
   it('sends no Access headers on run two when the second fresh list omits the flag', async () => {
@@ -1962,7 +2135,7 @@ describe('dedicated Access token', () => {
     expect(warnLines().filter((line) => line.includes('probe access token not set'))).toHaveLength(0);
   });
 
-  it('does not warn for a flagged target that is cache-sourced and the pair is unset', async () => {
+  it('warns for a flagged target that is cache-sourced and trusted while the pair is unset', async () => {
     await runWith({
       routes: routesFor({ list: [wire(externalSpec(), true)], routes: { [EXT_URL]: okRoute } }),
       overrides: PAIR,
@@ -1976,7 +2149,9 @@ describe('dedicated Access token', () => {
       }),
     });
     expect(cached.stub.callsTo(EXT_URL)).toHaveLength(1);
-    expect(warnLines().filter((line) => line.includes('probe access token not set'))).toHaveLength(0);
+    expect(warnLines().filter((line) => line.includes('probe access token not set'))).toEqual([
+      'watchdog: probe access token not set flagged=1',
+    ]);
   });
 
   it.each([401, 403, 302])('says "Access token not set" without a rejected hint on a %i when the pair is unset', async (status) => {
@@ -2067,15 +2242,14 @@ describe('dedicated Access token', () => {
     expect(downDetail(stub)).toBe('expected text not found');
   });
 
-  it('sends the dedicated headers while the stored external_targets KV string has no flag key', async () => {
+  it('sends the dedicated headers and stores the flag in the external_targets KV string', async () => {
     const { stub } = await runWith({
       routes: routesFor({ list: [wire(externalSpec(), true)], routes: { [EXT_URL]: okRoute } }),
       overrides: PAIR,
     });
     expect(probeHeaders(stub.callsTo(EXT_URL)[0]!).id).toBe(PROBE_ACCESS_ID);
     const stored = (await env.WATCHDOG_STATE.get('external_targets')) ?? '';
-    expect(stored.length).toBeGreaterThan(0);
-    expect(stored.includes('send_access_token')).toBe(false);
+    expect(stored.includes('"send_access_token":true')).toBe(true);
     expect(stored.includes('sendAccessToken')).toBe(false);
   });
 

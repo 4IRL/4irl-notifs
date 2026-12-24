@@ -17,7 +17,7 @@ const heartbeatsSource = readRepoFile('delivery-api/internal/httpapi/heartbeats.
 const architectureDoc = readRepoFile('ARCHITECTURE.md');
 const guideDoc = readRepoFile('docs/app-integration-guide.md');
 
-const WATCHDOG_LIST_FIELDS = ['targets', 'label'];
+const WATCHDOG_LIST_FIELDS = ['targets', 'label', 'display_label'];
 
 const PROBE_JSON_TAGS = [
   'url',

@@ -32,8 +32,9 @@ func getWatchdogTargetsWithHosts(beats Heartbeats, hosts AccessHosts, logger *sl
 }
 
 func TestWatchdogTargetsMatchesGoldenFixture(testInstance *testing.T) {
+	goldenLabel := "Chores site"
 	beats := &fakeHeartbeats{externalResult: []heartbeat.ExternalProbe{
-		{CheckID: 7, AppID: "app", Name: "site", URL: "https://app.example.com/health", ExpectedStatuses: []int{200}, TimeoutSeconds: 5},
+		{CheckID: 7, AppID: "app", Name: "site", URL: "https://app.example.com/health", ExpectedStatuses: []int{200}, TimeoutSeconds: 5, Label: &goldenLabel},
 		{CheckID: 9, AppID: "app", Name: "other", URL: "https://other.example.com/", ExpectedStatuses: []int{200}, TimeoutSeconds: 5},
 	}}
 	recorder := getWatchdogTargetsWithHosts(beats, &fakeAccessHosts{setHosts: []string{"app.example.com"}}, nil)
@@ -145,7 +146,7 @@ func TestWatchdogTargetsShapeAndOrdering(testInstance *testing.T) {
 	if len(decoded.Targets) != 2 {
 		testInstance.Fatalf("targets = %d, want 2", len(decoded.Targets))
 	}
-	wantKeys := []string{"body_match", "expected_statuses", "id", "label", "send_access_token", "timeout_seconds", "url"}
+	wantKeys := []string{"body_match", "display_label", "expected_statuses", "id", "label", "send_access_token", "timeout_seconds", "url"}
 	for index, target := range decoded.Targets {
 		gotKeys := make([]string, 0, len(target))
 		for key := range target {
@@ -167,21 +168,25 @@ func TestWatchdogTargetsShapeAndOrdering(testInstance *testing.T) {
 	}
 }
 
-// TestWatchdogTargetLabelStaysAppIDSlashNameForALabelledCheck: the operator display label is not
-// part of the probe the Worker receives, so the target label is still app_id/name.
-func TestWatchdogTargetLabelStaysAppIDSlashNameForALabelledCheck(testInstance *testing.T) {
+// TestWatchdogTargetDisplayLabel: label stays app_id/name; display_label carries the stored check
+// label when set and is always present (JSON null when unset).
+func TestWatchdogTargetDisplayLabel(testInstance *testing.T) {
 	label := "Outside view of the site"
-	labelled := sampleProbeCheck()
-	labelled.Label = &label
 	beats := &fakeHeartbeats{
-		getResult:      labelled,
-		externalResult: []heartbeat.ExternalProbe{{CheckID: 9, AppID: labelled.AppID, Name: labelled.Name, URL: "https://x.example/", TimeoutSeconds: 5}},
+		externalResult: []heartbeat.ExternalProbe{
+			{CheckID: 9, AppID: "app", Name: "site", URL: "https://x.example/", TimeoutSeconds: 5, Label: &label},
+			{CheckID: 10, AppID: "app", Name: "other", URL: "https://y.example/", TimeoutSeconds: 5},
+		},
 	}
 
 	recorder := getWatchdogTargets(watchdogTestToken, beats, "Bearer "+watchdogTestToken)
 
-	if !strings.Contains(recorder.Body.String(), `"label":"`+labelled.AppID+`/`+labelled.Name+`"`) || strings.Contains(recorder.Body.String(), label) {
-		testInstance.Fatalf("targets body = %s, want label app_id/name and no display label", recorder.Body.String())
+	body := recorder.Body.String()
+	if !strings.Contains(body, `"label":"app/site","display_label":"`+label+`","url"`) {
+		testInstance.Fatalf("targets body = %s, want label app/site then display_label", body)
+	}
+	if !strings.Contains(body, `"label":"app/other","display_label":null,"url"`) {
+		testInstance.Fatalf("targets body = %s, want display_label null for an unlabelled check", body)
 	}
 }
 

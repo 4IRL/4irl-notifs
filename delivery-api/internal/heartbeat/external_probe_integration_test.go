@@ -259,9 +259,17 @@ func TestListExternalProbesFiltersPausedAndLimits(testInstance *testing.T) {
 		testInstance.Fatalf("create live: %v", err)
 	}
 
+	if _, execErr := stack.pool.Exec(stack.ctx,
+		`UPDATE heartbeat_checks SET label = $2 WHERE id = $1`, live.ID, "Live site"); execErr != nil {
+		testInstance.Fatalf("label live: %v", execErr)
+	}
+
 	listed, err := stack.store.ListExternalProbes(stack.ctx)
 	if err != nil {
 		testInstance.Fatalf("list: %v", err)
+	}
+	if len(listed) == 1 && (listed[0].Label == nil || *listed[0].Label != "Live site") {
+		testInstance.Fatalf("labelled check Label = %v, want %q", listed[0].Label, "Live site")
 	}
 	if len(listed) != 1 || listed[0].CheckID != live.ID || listed[0].Name != "live" || listed[0].AppID != "billing" {
 		testInstance.Fatalf("list = %+v, want only the unpaused external check %d (not plain %d or paused %d)",
@@ -288,6 +296,9 @@ func TestListExternalProbesFiltersPausedAndLimits(testInstance *testing.T) {
 			len(listed), heartbeat.MaxExternalProbes, live.ID)
 	}
 	for index := 1; index < len(listed); index++ {
+		if listed[index].Label != nil {
+			testInstance.Fatalf("unlabelled check %d Label = %q, want nil", listed[index].CheckID, *listed[index].Label)
+		}
 		if listed[index].CheckID <= listed[index-1].CheckID {
 			testInstance.Fatalf("not ordered by check id: %+v", listed)
 		}

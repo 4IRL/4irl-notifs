@@ -46,6 +46,62 @@ export function sanitiseLine({ text, maxLength, fallback }: { text: string; maxL
   return `${chars.slice(0, maxLength - 1).join('')}${ELLIPSIS}`;
 }
 
+const MAX_NAME_PART_CHARS = 80;
+const DISCORD_MARKDOWN_CHARS = /[*_~`|>\\[\]()<#]/g;
+
+function escapeMarkdown(text: string): string {
+  return text.replace(DISCORD_MARKDOWN_CHARS, '\\$&');
+}
+
+/** Cuts one name part to 80 code points, then escapes it, so a cut never splits an escape pair. */
+function namePart(text: string): string {
+  return escapeMarkdown(sanitiseLine({ text, maxLength: MAX_NAME_PART_CHARS, fallback: '?' }));
+}
+
+/** The target info `discordName` needs; external targets only. */
+export interface NameSpec {
+  label: string;
+  displayLabel: string | null;
+}
+
+/** The wire `label` (`app_id/name`) as `app / name`, each part cut and escaped on its own. */
+function appAndName(label: string): string {
+  const slash = label.indexOf('/');
+  const app = slash === -1 ? label : label.slice(0, slash);
+  const name = slash === -1 ? '' : label.slice(slash + 1);
+  return `${namePart(app)} / ${namePart(name)}`;
+}
+
+/**
+ * The name a person reads in Discord. An external target is its display label, else `app / name`,
+ * in bold. `ambiguous` (another external target resolves to the same name, labelled or not) adds
+ * ` (app / name)`.
+ * A target with no spec (hardcoded, or an id not in this run) keeps its code-formatted id.
+ */
+export function discordName({ id, spec, ambiguous }: { id: string; spec: NameSpec | undefined; ambiguous: boolean }): string {
+  if (spec === undefined) {
+    return `\`${id}\``;
+  }
+  const label = spec.displayLabel === null ? appAndName(spec.label) : namePart(spec.displayLabel);
+  return ambiguous ? `**${label} (${appAndName(spec.label)})**` : `**${label}**`;
+}
+
+/** Name resolver built once per run over every external spec (untrusted ones included). */
+export function buildNameResolver(specs: ReadonlyMap<string, NameSpec>): (id: string) => string {
+  const counts = new Map<string, number>();
+  const base = new Map<string, string>();
+  for (const [id, spec] of specs) {
+    const name = discordName({ id, spec, ambiguous: false });
+    base.set(id, name);
+    counts.set(name, (counts.get(name) ?? 0) + 1);
+  }
+  return (id) => {
+    const spec = specs.get(id);
+    const name = base.get(id);
+    return name === undefined ? discordName({ id, spec, ambiguous: false }) : discordName({ id, spec, ambiguous: (counts.get(name) ?? 0) > 1 });
+  };
+}
+
 /** Cuts text to the Discord content limit without splitting a surrogate pair. */
 export function truncateContent(text: string): string {
   if (text.length <= DISCORD_CONTENT_LIMIT) {
