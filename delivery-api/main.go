@@ -8,6 +8,7 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -655,6 +656,7 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 		AccessHosts:          heartbeatService,
 		AppHeartbeats:        heartbeatService,
 		PersonalDestinations: personalService,
+		WebPushKey:           webPushPublicKeyFrom(webPushKeys),
 		AppProvisioning:      appProvisioning,
 		ResetLimiter:         resetWired.limiter,
 		AdminProvisioning:    adminProvisioning,
@@ -928,6 +930,23 @@ func loadVAPIDKeys(resolve func(string) (string, error), logger *slog.Logger) we
 	}
 	logger.Info("webpush", "state", "enabled")
 	return keys
+}
+
+// webPushKeyAdapter serves the loaded VAPID public key to the webpush-key endpoint.
+type webPushKeyAdapter struct {
+	publicKey string
+}
+
+// PublicKey returns the base64url (unpadded) public point and true.
+func (adapter webPushKeyAdapter) PublicKey() (string, bool) { return adapter.publicKey, true }
+
+// webPushPublicKeyFrom returns an untyped nil interface when keys is nil (never a typed nil adapter), so
+// the endpoint answers the disabled body.
+func webPushPublicKeyFrom(keys webpush.VAPIDKeys) httpapi.WebPushPublicKey {
+	if keys == nil {
+		return nil
+	}
+	return webPushKeyAdapter{publicKey: base64.RawURLEncoding.EncodeToString(keys.PublicKeyBytes())}
 }
 
 // loadFingerprintKey resolves the URL fingerprint key and refuses one equal to

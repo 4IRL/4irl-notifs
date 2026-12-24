@@ -131,6 +131,7 @@ func appKeyRoutes() []appKeyRoute {
 			name: "personal lookup", method: http.MethodPost, pathFormat: "/v1/apps/%s/personal-destinations/lookup", source: "path",
 			bodyFormat: `{"email":"person@example.com"}`,
 		},
+		{name: "personal webpush key", method: http.MethodGet, pathFormat: "/v1/apps/%s/personal-destinations/webpush-key", source: "path"},
 		{
 			name: "personal patch", method: http.MethodPatch, pathFormat: "/v1/apps/%s/personal-destinations/7", source: "path",
 			bodyFormat: `{"email":"person@example.com","label":"x"}`,
@@ -248,9 +249,20 @@ type appKeyRig struct {
 	personal   *fakePersonal
 	identity   *fakeAppIdentity
 	reminders  *fakeReminders
+	webPushKey *countingWebPushKey
 	logs       *bytes.Buffer
 	server     *Server
 }
+
+// countingWebPushKey counts reads so the key route's handler reach is observable.
+type countingWebPushKey struct{ calls int }
+
+func (counter *countingWebPushKey) PublicKey() (string, bool) {
+	counter.calls++
+	return "", false
+}
+
+func (counter *countingWebPushKey) totalCalls() int { return counter.calls }
 
 // newAppKeyRig builds a Server whose identity fake resolves every key to keyApp (resolved)
 // unless the test rescripts rig.identity before serving.
@@ -264,6 +276,7 @@ func newAppKeyRig() *appKeyRig {
 		personal:   &fakePersonal{view: samplePersonalView()},
 		identity:   &fakeAppIdentity{resolved: appidentity.ResolvedKey{ID: 4, AppID: keyApp, Hint: "dak_abcd"}},
 		reminders:  &fakeReminders{},
+		webPushKey: &countingWebPushKey{},
 		logs:       &bytes.Buffer{},
 	}
 	rig.rebuild()
@@ -283,7 +296,8 @@ func (rig *appKeyRig) rebuild() {
 		AppReminders: appReminders,
 		Messages:     rig.messages, Heartbeats: rig.heartbeats, AppIdentity: identity, AppProvisioning: rig.provision,
 		ResetLimiter: rig.limiter, Publishers: rig.publishers, PersonalDestinations: rig.personal,
-		Logger: slog.New(slog.NewTextHandler(rig.logs, nil)),
+		WebPushKey: rig.webPushKey,
+		Logger:     slog.New(slog.NewTextHandler(rig.logs, nil)),
 	})
 }
 
@@ -299,7 +313,7 @@ func (rig *appKeyRig) serve(method string, path string, body string, authorizati
 
 func (rig *appKeyRig) handlerCalls() int {
 	return rig.messages.totalCalls() + rig.heartbeats.totalCalls() + rig.provision.totalCalls() + rig.limiter.totalCalls() + rig.publishers.mintCalls +
-		rig.personal.totalCalls() + rig.reminders.totalCalls()
+		rig.personal.totalCalls() + rig.reminders.totalCalls() + rig.webPushKey.totalCalls()
 }
 
 func (rig *appKeyRig) assertNoHandlerCall(testInstance *testing.T) {

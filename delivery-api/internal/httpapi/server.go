@@ -144,6 +144,10 @@ type ServerConfig struct {
 	// when no service exists: a typed-nil pointer stored here is a non-nil interface and would bypass
 	// that guard.
 	PersonalDestinations PersonalDestinations
+	// WebPushKey answers GET /v1/apps/{app_id}/personal-destinations/webpush-key. A nil value means web
+	// push is off and the route answers the disabled body. Callers must leave this an untyped nil when no
+	// VAPID keys are loaded: a typed-nil pointer here is a non-nil interface.
+	WebPushKey WebPushPublicKey
 	// AppProvisioning backs the app-scoped /v1/apps/{app_id}/provision, /deprovision,
 	// /set-password and /reset-password endpoints. When nil, all answer 503 (fail closed).
 	// Callers must leave this an untyped nil when no client exists: a typed-nil pointer
@@ -225,6 +229,8 @@ type Server struct {
 	appReminders AppReminders
 	// personalDestinations backs the app-scoped personal destination endpoints.
 	personalDestinations PersonalDestinations
+	// webPushKey backs the webpush-key endpoint; nil means disabled.
+	webPushKey WebPushPublicKey
 	// appProvisioning backs the app-scoped provisioning endpoints (provision, deprovision, set and reset password).
 	appProvisioning AppProvisioning
 	// resetLimiter is the door limit of the app reset-password route.
@@ -317,6 +323,7 @@ func NewServer(config ServerConfig) *Server {
 		appHeartbeats:        config.AppHeartbeats,
 		appReminders:         config.AppReminders,
 		personalDestinations: config.PersonalDestinations,
+		webPushKey:           config.WebPushKey,
 		appProvisioning:      config.AppProvisioning,
 		resetLimiter:         config.ResetLimiter,
 		adminProvisioning:    config.AdminProvisioning,
@@ -417,6 +424,7 @@ func (server *Server) routes() {
 	// list and opt in, only the registering app edits or deletes.
 	server.mux.HandleFunc("POST /v1/apps/{app_id}/personal-destinations", server.appPersonalScoped(server.handleAppCreatePersonal))
 	server.mux.HandleFunc("POST /v1/apps/{app_id}/personal-destinations/lookup", server.appPersonalScoped(server.handleAppLookupPersonal))
+	server.mux.HandleFunc("GET /v1/apps/{app_id}/personal-destinations/webpush-key", server.appPersonalScoped(server.handleAppGetWebPushKey))
 	server.mux.HandleFunc("PATCH /v1/apps/{app_id}/personal-destinations/{id}", server.appPersonalScoped(server.handleAppUpdatePersonal))
 	server.mux.HandleFunc("DELETE /v1/apps/{app_id}/personal-destinations/{id}", server.appPersonalScoped(server.handleAppDeletePersonal))
 	server.mux.HandleFunc("PUT /v1/apps/{app_id}/personal-destinations/{id}/opt-in", server.appPersonalScoped(server.handleAppOptInPersonal))

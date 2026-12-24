@@ -644,6 +644,22 @@ func TestBuildSinksAddsWebPushOnlyWithKeys(testInstance *testing.T) {
 	}
 }
 
+func TestWebPushPublicKeyFrom(testInstance *testing.T) {
+	if got := webPushPublicKeyFrom(nil); got != nil {
+		testInstance.Fatalf("nil keys: got %#v, want an untyped nil interface", got)
+	}
+	// A typed-nil loader result never reaches here: loadVAPIDKeys returns an untyped nil.
+	keys, keysErr := webpush.NewVAPIDKeys(testVAPIDKey, testVAPIDSubject)
+	if keysErr != nil {
+		testInstance.Fatalf("NewVAPIDKeys: %v", keysErr)
+	}
+	publicKey, enabled := webPushPublicKeyFrom(keys).PublicKey()
+	const want = "BFFcPW6545a5BNP-yn9U_c0MwemXvzddylFa0KbDtANfRTa-OlDzGPv5pUdZAqIhUCvvDVfgjFOyzApW8X2fk1Q"
+	if !enabled || publicKey != want {
+		testInstance.Fatalf("PublicKey() = %q, %v; want %q, true", publicKey, enabled, want)
+	}
+}
+
 func TestLoadVAPIDKeys(testInstance *testing.T) {
 	readFailure := errors.New("read failed")
 	testCases := []struct {
