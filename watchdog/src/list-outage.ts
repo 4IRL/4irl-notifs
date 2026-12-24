@@ -140,12 +140,12 @@ export function decideListOutage({
     return { next: previous, lines: [], status: 'alerted' };
   }
   const age = confirmedAge({ confirmedAt: outcome.confirmedAt, now });
-  const plural = added.length === 1;
-  const sites = plural ? '1 Access site' : `${added.length} Access sites`;
+  const single = added.length === 1;
+  const sites = single ? '1 Access site' : `${added.length} Access sites`;
   const confirmed = age === null ? '(never confirmed)' : `(last confirmed ${age})`;
   const header =
     `⏸️ **NOT CHECKED** ${sites}: delivery-api's target list has been unavailable since ${utcClock(previous.since)} ` +
-    `(fetch ${fetchReason(outcome.httpStatus)}), so the watchdog can't confirm ${plural ? 'it is' : 'they are'} still allowed the Access token ${confirmed}`;
+    `(fetch ${fetchReason(outcome.httpStatus)}), so the watchdog can't confirm ${single ? 'it is' : 'they are'} still allowed the Access token ${confirmed}`;
   return {
     next: { since: previous.since, alerted: true, not_checked: [...previous.not_checked, ...added] },
     lines: section({ headers: [header], names: added.map(nameOf) }),
