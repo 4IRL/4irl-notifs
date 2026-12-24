@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/transport"
+	"github.com/4IRL/4irl-notifs/delivery-api/internal/webpush"
 )
 
 const (
@@ -18,6 +19,8 @@ const (
 	// Field names echoed in registration-time URL errors.
 	webhookURLField     = "secrets.url"
 	discordWebhookField = "secrets.webhook_url"
+	// webpushEndpointField names the Web Push subscription endpoint.
+	webpushEndpointField = "secrets.endpoint"
 
 	// lookupNetwork asks the resolver for both IPv4 and IPv6 addresses.
 	lookupNetwork = "ip"
@@ -71,6 +74,13 @@ func (checker *URLChecker) CheckDestinationSecrets(
 		return checker.checkURL(ctx, webhookURLField, secrets["url"])
 	case TypeDiscord:
 		return checker.checkURL(ctx, discordWebhookField, secrets["webhook_url"])
+	case TypeWebpush:
+		// The host allowlist is stricter than a public-address check, so no DNS
+		// lookup runs; the dial-time guard stays as the second defence.
+		if webpush.CheckEndpoint(secrets["endpoint"]) != nil {
+			return &ValidationError{Message: "invalid " + webpushEndpointField}
+		}
+		return nil
 	default:
 		return &ValidationError{Message: "invalid type"}
 	}

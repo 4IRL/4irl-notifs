@@ -7,8 +7,10 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/appid"
+	"github.com/4IRL/4irl-notifs/delivery-api/internal/webpush"
 )
 
 // destinationNamePattern matches a destination name (and an exact app_id):
@@ -52,6 +54,14 @@ const (
 	// maxReportedKeyLength bounds how much of a client-chosen unknown key is
 	// echoed back in a validation message.
 	maxReportedKeyLength = 64
+	// maxDeviceLabelRunes bounds a webpush config.device label in runes.
+	maxDeviceLabelRunes = 32
+	// knownGoodWebpushP256DH is the base64url uncompressed P-256 public key for
+	// the test scalar 0x01..0x20, and knownGoodWebpushAuth is a 16-byte auth
+	// secret. Each stands in for the other half of a subscription so
+	// ParseSubscriptionKeys reports only the field under test.
+	knownGoodWebpushP256DH = "BFFcPW6545a5BNP-yn9U_c0MwemXvzddylFa0KbDtANfRTa-OlDzGPv5pUdZAqIhUCvvDVfgjFOyzApW8X2fk1Q"
+	knownGoodWebpushAuth   = "AAECAwQFBgcICQoLDA0ODw"
 )
 
 // discordWebhookPathPattern matches the escaped path of a Discord webhook:
@@ -169,6 +179,8 @@ func ValidateDestinationFields(destinationType string, config, secrets map[strin
 		return validateDiscordFields(config, secrets)
 	case TypeWebhook:
 		return validateWebhookFields(config, secrets)
+	case TypeWebpush:
+		return validateWebpushFields(config, secrets)
 	default:
 		return &ValidationError{Message: "invalid type"}
 	}
@@ -227,6 +239,49 @@ func validateWebhookFields(config, secrets map[string]string) error {
 		return &ValidationError{Message: "invalid secrets.signing_secret"}
 	}
 	return validateRotationFields(config, secrets)
+}
+
+// validateWebpushFields allows an optional config.device label and requires
+// secrets.endpoint, secrets.p256dh and secrets.auth. No message echoes a value.
+func validateWebpushFields(config, secrets map[string]string) error {
+	if err := rejectUnknownKeys("config", config, "device"); err != nil {
+		return err
+	}
+	if err := rejectUnknownKeys("secrets", secrets, "endpoint", "p256dh", "auth"); err != nil {
+		return err
+	}
+	if device, present := config["device"]; present && !validDeviceLabel(device) {
+		return &ValidationError{Message: "invalid config.device"}
+	}
+	endpoint := secrets["endpoint"]
+	if len(endpoint) > maxURLLength || webpush.CheckEndpoint(endpoint) != nil {
+		return &ValidationError{Message: "invalid secrets.endpoint"}
+	}
+	// Parse each key against a known-good counterpart so a failure names the
+	// field that is actually bad.
+	if _, err := webpush.ParseSubscriptionKeys(secrets["p256dh"], knownGoodWebpushAuth); err != nil {
+		return &ValidationError{Message: "invalid secrets.p256dh"}
+	}
+	if _, err := webpush.ParseSubscriptionKeys(knownGoodWebpushP256DH, secrets["auth"]); err != nil {
+		return &ValidationError{Message: "invalid secrets.auth"}
+	}
+	return nil
+}
+
+// validDeviceLabel reports whether device is 1-32 printable runes with no
+// leading or trailing whitespace.
+func validDeviceLabel(device string) bool {
+	if strings.TrimSpace(device) != device {
+		return false
+	}
+	count := 0
+	for _, char := range device {
+		if !unicode.IsPrint(char) {
+			return false
+		}
+		count++
+	}
+	return count >= 1 && count <= maxDeviceLabelRunes
 }
 
 // validateRotationFields checks the optional previous-secret overlap pair of a
