@@ -17,7 +17,8 @@ enabled = true
 
 # Last-known state of every probe target lives in one KV key (`state`; its optional `held` and
 # `pending_health` parts are inside that document). A second key, `external_targets`, caches the
-# last good operator-chosen probe list fetched from delivery-api.
+# last good operator-chosen probe list fetched from delivery-api, with its Access flag and a
+# `confirmed_at` stamp (a list outage posts a TARGET LIST UNAVAILABLE alert).
 # The id is the account-specific namespace created with
 # `wrangler kv namespace create WATCHDOG_STATE` (a resource identifier, not a credential); see the
 # ARCHITECTURE.md "Operator runbook: heartbeat watchdog" section. Setting it back to the all-zero
