@@ -148,6 +148,24 @@ describe('parseExternalTargets', () => {
     ]);
   });
 
+  it.each([
+    ['DEL', 'bad\u007flabel'],
+    ['NEL', 'bad\u0085label'],
+    ['LINE SEPARATOR', 'bad label'],
+    ['PARAGRAPH SEPARATOR', 'bad label'],
+  ])('reads a display_label with an embedded %s as null', (_name, displayLabel) => {
+    const wire = { ...(toWire(externalTarget()) as object), display_label: displayLabel };
+    const parsed = validParsed([wire]);
+    expect(parsed.dropped).toBe(0);
+    expect(parsed.targets.map((target) => target.displayLabel)).toEqual([null]);
+  });
+
+  it('keeps a whitespace-only display_label as is (current behavior, pinned)', () => {
+    const wire = { ...(toWire(externalTarget()) as object), display_label: '   ' };
+    const parsed = validParsed([wire]);
+    expect(parsed.targets.map((target) => target.displayLabel)).toEqual(['   ']);
+  });
+
   it('accepts the boundary values', () => {
     const parsed = validParsed([
       externalTarget({ id: 'probe-1', timeout_seconds: 1, body_match: 'a'.repeat(256) }),
