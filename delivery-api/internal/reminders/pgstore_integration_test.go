@@ -49,6 +49,43 @@ VALUES ($1, 'webhook', '\x00', 'app', $2) RETURNING id`, name, appID).Scan(&dest
 			}
 			return normalizeTime(createdAt), normalizeTime(updatedAt), err
 		},
+		ItemTimes: func(appID, itemKey string) (time.Time, time.Time, error) {
+			var createdAt, updatedAt time.Time
+			err := pool.QueryRow(ctx,
+				`SELECT created_at, updated_at FROM reminder_items WHERE app_id = $1 AND item_key = $2`,
+				appID, itemKey).Scan(&createdAt, &updatedAt)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return time.Time{}, time.Time{}, ErrItemNotFound
+			}
+			return normalizeTime(createdAt), normalizeTime(updatedAt), err
+		},
+		PreferenceUpdatedAt: func(appID, personHash string) (time.Time, error) {
+			var updatedAt time.Time
+			err := pool.QueryRow(ctx,
+				`SELECT updated_at FROM reminder_preferences WHERE app_id = $1 AND person_hash = $2`,
+				appID, personHash).Scan(&updatedAt)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return time.Time{}, ErrPreferenceNotFound
+			}
+			return normalizeTime(updatedAt), err
+		},
+		RowSnapshotID: func(appID, kind, key string) (string, bool, error) {
+			queries := map[string]string{
+				"group":      `SELECT COALESCE(snapshot_id, '') FROM reminder_groups WHERE app_id = $1 AND group_key = $2`,
+				"item":       `SELECT COALESCE(snapshot_id, '') FROM reminder_items WHERE app_id = $1 AND item_key = $2`,
+				"preference": `SELECT COALESCE(snapshot_id, '') FROM reminder_preferences WHERE app_id = $1 AND person_hash = $2`,
+			}
+			query, known := queries[kind]
+			if !known {
+				return "", false, fmt.Errorf("unknown row kind %q", kind)
+			}
+			var snapshotID string
+			err := pool.QueryRow(ctx, query, appID, key).Scan(&snapshotID)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return "", false, nil
+			}
+			return snapshotID, err == nil, err
+		},
 	}
 }
 
@@ -109,6 +146,173 @@ func TestPGStoreConcurrentNewClaim(testInstance *testing.T) {
 	}
 	if rows != 1 {
 		testInstance.Fatalf("rows = %d, want 1", rows)
+	}
+}
+
+// Two batches that each fit under the items cap alone but not together: the
+// catalog-row lock serialises them, so exactly one succeeds and the other is
+// refused with a CapError.
+func TestPGStoreConcurrentBatchesRespectCaps(testInstance *testing.T) {
+	store, pool := newPGStoreAndPool(testInstance)
+	catalog := contractCatalog(testInstance, func(edit *Catalog) { edit.Caps.Items = 1 })
+	_, err := store.PutCatalog(contractCtx, contractApp, catalog, contractNow)
+	mustNoError(testInstance, err, "put catalog")
+	_, err = store.ApplyBatch(contractCtx, contractApp, Batch{UpsertGroups: []Group{storeBatchGroup("g")}}, contractNow)
+	mustNoError(testInstance, err, "seed group")
+
+	const workers = 6
+	start := make(chan struct{})
+	errs := make(chan error, workers)
+	var group sync.WaitGroup
+	for index := range workers {
+		group.Add(1)
+		go func() {
+			defer group.Done()
+			<-start
+			_, applyErr := store.ApplyBatch(contractCtx, contractApp,
+				Batch{UpsertItems: []Item{storeBatchItem(fmt.Sprintf("i%d", index), "g", nil)}}, contractNow)
+			errs <- applyErr
+		}()
+	}
+	close(start)
+	group.Wait()
+	close(errs)
+	succeeded, refused := 0, 0
+	for applyErr := range errs {
+		var capErr *CapError
+		switch {
+		case applyErr == nil:
+			succeeded++
+		case errors.As(applyErr, &capErr) && capErr.Kind == CapKindItems:
+			refused++
+		default:
+			testInstance.Errorf("unexpected error: %v", applyErr)
+		}
+	}
+	if succeeded != 1 || refused != workers-1 {
+		testInstance.Fatalf("succeeded=%d refused=%d, want exactly one success and %d cap refusals", succeeded, refused, workers-1)
+	}
+	var rows int
+	if err = pool.QueryRow(contractCtx, `SELECT count(*) FROM reminder_items WHERE app_id = $1`, contractApp).Scan(&rows); err != nil {
+		testInstance.Fatalf("count: %v", err)
+	}
+	if rows != 1 {
+		testInstance.Fatalf("stored items = %d, want 1 (refused batches rolled back)", rows)
+	}
+}
+
+// TestPGCommitSnapshotWaitsForCatalogLock proves the commit takes the app's
+// catalog-row lock: while another transaction holds it, the commit cannot finish.
+func TestPGCommitSnapshotWaitsForCatalogLock(testInstance *testing.T) {
+	store, pool := newPGStoreAndPool(testInstance)
+	_, err := store.PutCatalog(contractCtx, contractApp, contractCatalog(testInstance, nil), contractNow)
+	mustNoError(testInstance, err, "put catalog")
+	_, err = store.OpenSnapshot(contractCtx, contractApp, snapID(1), contractNow)
+	mustNoError(testInstance, err, "open snapshot")
+
+	holder, err := pool.Begin(contractCtx)
+	mustNoError(testInstance, err, "begin lock holder")
+	released := false
+	defer func() {
+		if !released {
+			_ = holder.Rollback(contractCtx)
+		}
+	}()
+	_, err = holder.Exec(contractCtx, `SELECT 1 FROM reminder_catalogs WHERE app_id = $1 FOR UPDATE`, contractApp)
+	mustNoError(testInstance, err, "lock catalog row")
+
+	done := make(chan error, 1)
+	go func() {
+		_, commitErr := store.CommitSnapshot(contractCtx, contractApp, snapID(1), contractNow.Add(time.Minute))
+		done <- commitErr
+	}()
+	// Wait until Postgres reports a backend blocked on a lock, so the check
+	// below cannot pass before the commit has even reached the catalog row.
+	lockWaitDeadline := time.Now().Add(pgTestBudget)
+	for {
+		select {
+		case commitErr := <-done:
+			testInstance.Fatalf("commit finished while the catalog row was locked: %v", commitErr)
+		default:
+		}
+		var blockedBackends int
+		err = pool.QueryRow(contractCtx,
+			`SELECT count(*) FROM pg_stat_activity
+			 WHERE datname = current_database() AND pid <> pg_backend_pid() AND wait_event_type = 'Lock'`).
+			Scan(&blockedBackends)
+		mustNoError(testInstance, err, "poll lock waiters")
+		if blockedBackends > 0 {
+			break
+		}
+		if time.Now().After(lockWaitDeadline) {
+			testInstance.Fatal("commit never blocked on the catalog row lock")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	select {
+	case commitErr := <-done:
+		testInstance.Fatalf("commit finished while the catalog row was locked: %v", commitErr)
+	default:
+	}
+	mustNoError(testInstance, holder.Commit(contractCtx), "release lock")
+	released = true
+	select {
+	case commitErr := <-done:
+		mustNoError(testInstance, commitErr, "commit after release")
+	case <-time.After(pgTestBudget):
+		testInstance.Fatal("commit did not finish after the lock was released")
+	}
+	var committed bool
+	err = pool.QueryRow(contractCtx,
+		`SELECT committed_at IS NOT NULL FROM reminder_snapshots WHERE app_id = $1 AND snapshot_id = $2`,
+		contractApp, snapID(1)).Scan(&committed)
+	mustNoError(testInstance, err, "read snapshot")
+	if !committed {
+		testInstance.Fatal("snapshot not committed")
+	}
+}
+
+// TestPGSnapshotCommitVersusChunkSmoke is a smoke test, not the lock proof:
+// a concurrent chunk and commit end in one of the two serial orders.
+func TestPGSnapshotCommitVersusChunkSmoke(testInstance *testing.T) {
+	store, pool := newPGStoreAndPool(testInstance)
+	_, err := store.PutCatalog(contractCtx, contractApp, contractCatalog(testInstance, nil), contractNow)
+	mustNoError(testInstance, err, "put catalog")
+	const rounds = 20
+	for round := 1; round <= rounds; round++ {
+		snapshotID := snapID(round)
+		groupKey := fmt.Sprintf("g%d", round)
+		_, err = store.OpenSnapshot(contractCtx, contractApp, snapshotID, contractNow.Add(time.Duration(round)*time.Second))
+		mustNoError(testInstance, err, "open snapshot")
+
+		start := make(chan struct{})
+		var chunkErr, commitErr error
+		var waitGroup sync.WaitGroup
+		waitGroup.Add(2)
+		go func() {
+			defer waitGroup.Done()
+			<-start
+			_, chunkErr = store.ApplyBatch(contractCtx, contractApp,
+				Batch{SnapshotID: snapshotID, UpsertGroups: []Group{storeBatchGroup(groupKey)}}, contractNow.Add(time.Minute))
+		}()
+		go func() {
+			defer waitGroup.Done()
+			<-start
+			_, commitErr = store.CommitSnapshot(contractCtx, contractApp, snapshotID, contractNow.Add(time.Minute))
+		}()
+		close(start)
+		waitGroup.Wait()
+		mustNoError(testInstance, commitErr, "commit")
+		var stampedGroupCount int
+		err = pool.QueryRow(contractCtx, `SELECT count(*) FROM reminder_groups WHERE app_id = $1 AND group_key = $2 AND snapshot_id = $3`,
+			contractApp, groupKey, snapshotID).Scan(&stampedGroupCount)
+		mustNoError(testInstance, err, "count stamped groups")
+		switch {
+		case chunkErr == nil && stampedGroupCount == 1:
+		case errors.Is(chunkErr, ErrSnapshotCommitted) && stampedGroupCount == 0:
+		default:
+			testInstance.Fatalf("round %d: chunk err = %v with %d stamped groups, want one serial order", round, chunkErr, stampedGroupCount)
+		}
 	}
 }
 

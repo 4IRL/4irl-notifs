@@ -21,6 +21,14 @@ type Harness struct {
 	// GroupTimes reads a group's created_at/updated_at, which Group does not
 	// expose (a test hook; the Postgres harness reads the columns directly).
 	GroupTimes func(appID, groupKey string) (createdAt, updatedAt time.Time, err error)
+	// PreferenceUpdatedAt reads a preference's updated_at (the table has no
+	// created_at).
+	PreferenceUpdatedAt func(appID, personHash string) (updatedAt time.Time, err error)
+	// ItemTimes reads an item's created_at/updated_at, same shape as GroupTimes.
+	ItemTimes func(appID, itemKey string) (createdAt, updatedAt time.Time, err error)
+	// RowSnapshotID reads a row's raw snapshot stamp; kind is "group", "item" or
+	// "preference". An empty id means unstamped; found is false for a missing row.
+	RowSnapshotID func(appID, kind, key string) (snapshotID string, found bool, err error)
 }
 
 const (
@@ -162,12 +170,57 @@ func RunStoreContract(testInstance *testing.T, newHarness func(*testing.T) Harne
 		{"catalog_copies", contractCatalogCopies},
 		{"catalog_invalid_app_id_get", contractCatalogInvalidAppGet},
 		{"catalog_put_input_copy", contractCatalogPutInputCopy},
+		{"batch_requires_catalog", contractBatchRequiresCatalog},
+		{"batch_catalog_rules", contractBatchCatalogRules},
+		{"batch_expires_at", contractBatchExpiresAt},
+		{"batch_order_and_same_batch_group", contractBatchOrderAndSameBatchGroup},
+		{"batch_all_or_nothing", contractBatchAllOrNothing},
+		{"batch_deletes_and_person_removal", contractBatchDeletesAndPersonRemoval},
+		{"preferences_round_trip", contractPreferencesRoundTrip},
+		{"batch_updated_at_rules", contractBatchUpdatedAtRules},
+		{"batch_app_isolation", contractBatchAppIsolation},
+		{"batch_keeps_ledger", contractBatchKeepsLedger},
+		{"snapshot_commit_replaces_mirror", contractSnapshotCommitReplacesMirror},
+		{"snapshot_never_committed_deletes_nothing", contractSnapshotNeverCommittedDeletesNothing},
+		{"snapshot_expired_commit", contractSnapshotExpiredCommit},
+		{"snapshot_unknown_id", contractSnapshotUnknownID},
+		{"snapshot_second_commit", contractSnapshotSecondCommit},
+		{"snapshot_app_isolation", contractSnapshotAppIsolation},
+		{"snapshot_purge_on_open", contractSnapshotPurgeOnOpen},
+		{"snapshot_open_limit", contractSnapshotOpenLimit},
+		{"snapshot_stamp_is_not_a_change", contractSnapshotStampIsNotAChange},
+		{"snapshot_commit_refuses_restamped_group", contractSnapshotCommitRefusesRestampedGroup},
+		{"caps_snapshot_replaces_at_cap", contractCapsSnapshotReplacesAtCap},
+		{"snapshot_hard_ceiling_counts_stamped_and_live", contractSnapshotHardCeilingCountsStampedAndLive},
+		{"snapshot_committed_then_expired", contractSnapshotCommittedThenExpired},
+		{"snapshot_check_precedence", contractSnapshotCheckPrecedence},
+		{"snapshot_empty_commit_wipes_mirror", contractSnapshotEmptyCommitWipesMirror},
+		{"snapshot_chunk_group_not_stamped", contractSnapshotChunkGroupNotStamped},
+		{"snapshot_chunk_expired", contractSnapshotChunkExpired},
+		{"snapshot_chunk_committed", contractSnapshotChunkCommitted},
+		{"snapshot_non_snapshot_batch_keeps_stamps", contractSnapshotNonSnapshotBatchKeepsStamps},
+		{"snapshot_chunk_all_or_nothing", contractSnapshotChunkAllOrNothing},
+		{"snapshot_open_requires_catalog", contractSnapshotOpenRequiresCatalog},
+		{"snapshot_malformed_batch_id", contractSnapshotMalformedBatchID},
+		{"caps_at_limit", contractCapsAtLimit},
+		{"caps_update_at_limit", contractCapsUpdateAtLimit},
+		{"caps_mixed_batch", contractCapsMixedBatch},
+		{"caps_lowered_never_evicts", contractCapsLoweredNeverEvicts},
+		{"caps_expired_items_free", contractCapsExpiredItemsFree},
+		{"caps_persons_union", contractCapsPersonsUnion},
+		{"caps_net_zero_swap", contractCapsNetZeroSwap},
+		{"caps_expired_upsert_at_limit", contractCapsExpiredUpsertAtLimit},
+		{"caps_expired_excluded_both_counts", contractCapsExpiredExcludedBothCounts},
+		{"caps_hard_item_ceiling", contractCapsHardItemCeiling},
+		{"caps_ceiling_kind_precedence", contractCapsCeilingKindPrecedence},
+		{"caps_hard_ceiling_never_evicts", contractCapsHardCeilingNeverEvicts},
 	}
 	for _, tc := range cases {
 		testInstance.Run(tc.name, func(testInstance *testing.T) {
 			harness := newHarness(testInstance)
-			if harness.Store == nil || harness.SeedAppDestination == nil || harness.GroupTimes == nil {
-				testInstance.Fatal("harness must set Store, SeedAppDestination and GroupTimes")
+			if harness.Store == nil || harness.SeedAppDestination == nil || harness.GroupTimes == nil ||
+				harness.PreferenceUpdatedAt == nil || harness.ItemTimes == nil || harness.RowSnapshotID == nil {
+				testInstance.Fatal("harness must set Store, SeedAppDestination, GroupTimes, PreferenceUpdatedAt, ItemTimes and RowSnapshotID")
 			}
 			tc.run(testInstance, harness)
 		})
