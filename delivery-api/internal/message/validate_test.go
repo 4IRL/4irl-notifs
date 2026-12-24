@@ -323,6 +323,7 @@ func TestValidateDisplay(testInstance *testing.T) {
 	}{
 		{name: "nil", display: nil},
 		{name: "empty", display: &Display{}},
+		{name: "url with a hash-route fragment", display: &Display{URL: "https://dates.example.com/#/b/42"}},
 		{
 			name: "fully populated",
 			display: &Display{

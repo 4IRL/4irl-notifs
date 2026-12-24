@@ -30,6 +30,7 @@ import (
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/message"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/personsvc"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/resetlimit"
+	"github.com/4IRL/4irl-notifs/delivery-api/internal/webpush"
 )
 
 // resultTimeout bounds how long a test waits on serve or a request before
@@ -584,7 +585,7 @@ func TestComposeStopGracePeriodCoversShutdown(testInstance *testing.T) {
 func TestBuildSinksAddsNtfyOnlyWhenConfigured(testInstance *testing.T) {
 	guardedClient := http.DefaultClient
 
-	configured, configuredTypes := buildSinks(guardedClient, "http://ntfy:80", newTestLogger())
+	configured, configuredTypes := buildSinks(guardedClient, "http://ntfy:80", nil, newTestLogger())
 	for _, destinationType := range []string{"webhook", "discord", "ntfy"} {
 		if configured[destinationType] == nil {
 			testInstance.Errorf("configured: no sink for %q", destinationType)
@@ -595,7 +596,7 @@ func TestBuildSinksAddsNtfyOnlyWhenConfigured(testInstance *testing.T) {
 	}
 
 	var logOutput bytes.Buffer
-	unconfigured, unconfiguredTypes := buildSinks(guardedClient, "", slog.New(slog.NewTextHandler(&logOutput, nil)))
+	unconfigured, unconfiguredTypes := buildSinks(guardedClient, "", nil, slog.New(slog.NewTextHandler(&logOutput, nil)))
 	if unconfigured["ntfy"] != nil || unconfiguredTypes["ntfy"] {
 		testInstance.Error("unconfigured: ntfy must be left out of both the sinks and the supported types")
 	}
@@ -612,6 +613,111 @@ func TestBuildSinksAddsNtfyOnlyWhenConfigured(testInstance *testing.T) {
 	}
 }
 
+const (
+	testVAPIDKey     = "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA"
+	testVAPIDSubject = "mailto:ops@example.com"
+)
+
+func TestBuildSinksAddsWebPushOnlyWithKeys(testInstance *testing.T) {
+	keys, keysErr := webpush.NewVAPIDKeys(testVAPIDKey, testVAPIDSubject)
+	if keysErr != nil {
+		testInstance.Fatalf("NewVAPIDKeys: %v", keysErr)
+	}
+	withKeys, withKeyTypes := buildSinks(http.DefaultClient, "", keys, newTestLogger())
+	if withKeys["webpush"] == nil || !withKeyTypes["webpush"] {
+		testInstance.Error("keys present: want a webpush sink and supported type")
+	}
+	withoutKeys, withoutKeyTypes := buildSinks(http.DefaultClient, "", nil, newTestLogger())
+	if withoutKeys["webpush"] != nil || withoutKeyTypes["webpush"] {
+		testInstance.Error("nil keys: webpush must be absent from sinks and supported types")
+	}
+	// An invalid key goes through the loader, which must hand buildSinks an untyped nil.
+	invalidKeys := loadVAPIDKeys(func(name string) (string, error) {
+		if name == vapidPrivateKeyEnv {
+			return "not-a-key", nil
+		}
+		return testVAPIDSubject, nil
+	}, newTestLogger())
+	loaded, loadedTypes := buildSinks(http.DefaultClient, "", invalidKeys, newTestLogger())
+	if loaded["webpush"] != nil || loadedTypes["webpush"] {
+		testInstance.Error("invalid_key loader result: webpush must be absent")
+	}
+}
+
+func TestLoadVAPIDKeys(testInstance *testing.T) {
+	readFailure := errors.New("read failed")
+	testCases := []struct {
+		name        string
+		key         string
+		keyErr      error
+		subject     string
+		wantEnabled bool
+		wantLevel   string
+		wantState   string
+		wantReason  string
+		wantMissing string
+	}{
+		{name: "unset", wantLevel: "INFO", wantState: "disabled", wantReason: "unset"},
+		{
+			name: "incomplete without key", subject: testVAPIDSubject, wantLevel: "WARN",
+			wantState: "disabled", wantReason: "incomplete", wantMissing: vapidPrivateKeyEnv,
+		},
+		{
+			name: "incomplete without subject", key: testVAPIDKey, wantLevel: "WARN",
+			wantState: "disabled", wantReason: "incomplete", wantMissing: vapidSubjectEnv,
+		},
+		{
+			name: "invalid key", key: "not-a-key", subject: testVAPIDSubject, wantLevel: "ERROR",
+			wantState: "disabled", wantReason: "invalid_key",
+		},
+		{
+			name: "invalid subject", key: testVAPIDKey, subject: "ops at example.com", wantLevel: "ERROR",
+			wantState: "disabled", wantReason: "invalid_subject",
+		},
+		{
+			name: "read error", key: testVAPIDKey, keyErr: readFailure, subject: testVAPIDSubject,
+			wantLevel: "ERROR", wantState: "disabled", wantReason: "read_error",
+		},
+		{
+			name: "enabled", key: testVAPIDKey, subject: testVAPIDSubject, wantEnabled: true,
+			wantLevel: "INFO", wantState: "enabled",
+		},
+	}
+	for _, testCase := range testCases {
+		testInstance.Run(testCase.name, func(subTest *testing.T) {
+			var logOutput bytes.Buffer
+			keys := loadVAPIDKeys(func(name string) (string, error) {
+				if name == vapidPrivateKeyEnv {
+					return testCase.key, testCase.keyErr
+				}
+				return testCase.subject, nil
+			}, slog.New(slog.NewTextHandler(&logOutput, nil)))
+			if (keys != nil) != testCase.wantEnabled {
+				subTest.Fatalf("keys != nil is %v, want %v", keys != nil, testCase.wantEnabled)
+			}
+			logged := logOutput.String()
+			for _, want := range []string{
+				"level=" + testCase.wantLevel, "msg=webpush", "state=" + testCase.wantState,
+			} {
+				if !strings.Contains(logged, want) {
+					subTest.Errorf("log %q lacks %q", logged, want)
+				}
+			}
+			if testCase.wantReason != "" && !strings.Contains(logged, "reason="+testCase.wantReason) {
+				subTest.Errorf("log %q lacks reason=%s", logged, testCase.wantReason)
+			}
+			if testCase.wantMissing != "" && !strings.Contains(logged, testCase.wantMissing) {
+				subTest.Errorf("log %q does not name %s", logged, testCase.wantMissing)
+			}
+			for _, secret := range []string{testCase.key, testCase.subject, "not-a-key", "ops at example.com"} {
+				if secret != "" && strings.Contains(logged, secret) {
+					subTest.Errorf("log leaks %q", secret)
+				}
+			}
+		})
+	}
+}
+
 type stubHeartbeatMessages struct{}
 
 func (stubHeartbeatMessages) Submit(context.Context, message.Envelope) (message.StoredMessage, message.SubmitOutcome, error) {
@@ -619,7 +725,7 @@ func (stubHeartbeatMessages) Submit(context.Context, message.Envelope) (message.
 }
 
 func TestBuildHeartbeatWiresSupportedTypesIntoStoreAndService(testInstance *testing.T) {
-	_, supportedTypes := buildSinks(http.DefaultClient, "", newTestLogger())
+	_, supportedTypes := buildSinks(http.DefaultClient, "", nil, newTestLogger())
 	store, service := buildHeartbeat(nil, nil, supportedTypes, stubHeartbeatMessages{}, http.DefaultClient, nil, newTestLogger())
 
 	if want := []string{"discord", "webhook"}; !slices.Equal(store.SupportedTypes(), want) {
@@ -648,7 +754,7 @@ func (transport hostRewriteTransport) RoundTrip(request *http.Request) (*http.Re
 }
 
 func TestBuildHeartbeatWiresTheProbeClient(testInstance *testing.T) {
-	_, supportedTypes := buildSinks(http.DefaultClient, "", newTestLogger())
+	_, supportedTypes := buildSinks(http.DefaultClient, "", nil, newTestLogger())
 	// An Access-style 403 makes a wired service refuse the opt-in before it touches the store (the
 	// store here has no pool); a nil client must refuse with the unavailable message instead.
 	server := httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {

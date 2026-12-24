@@ -48,6 +48,7 @@ import (
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/transport"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/urlfingerprint"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/watchdogreport"
+	"github.com/4IRL/4irl-notifs/delivery-api/internal/webpush"
 	"github.com/4IRL/4irl-notifs/delivery-api/migrations"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -73,6 +74,12 @@ const (
 	// (resolved through secretenv, so the _FILE forms work in production).
 	personServiceAccessIDEnv     = "PERSON_SERVICE_ACCESS_CLIENT_ID"
 	personServiceAccessSecretEnv = "PERSON_SERVICE_ACCESS_CLIENT_SECRET"
+
+	// vapidPrivateKeyEnv and vapidSubjectEnv name the optional Web Push VAPID key (base64url P-256 scalar) and
+	// contact (mailto: or https URL), resolved through secretenv so the _FILE forms work. Web push is on only
+	// when both are set and valid.
+	vapidPrivateKeyEnv = "DELIVERY_VAPID_PRIVATE_KEY"
+	vapidSubjectEnv    = "DELIVERY_VAPID_SUBJECT"
 
 	defaultListenAddress = ":8080"
 	readHeaderTimeout    = 10 * time.Second
@@ -331,7 +338,10 @@ func lateWake(target *func()) func() {
 // accepted at submit that the worker could not deliver. The ntfy sink is added
 // only when ntfyURL is set; otherwise it is left out of both (fail closed: an
 // ntfy destination is rejected at submit rather than dead-lettered later).
-func buildSinks(guardedClient *http.Client, ntfyURL string, logger *slog.Logger) (map[string]sink.Sink, map[string]bool) {
+//
+// The webpush sink is added only when webPushKeys is non-nil (loadVAPIDKeys returns an untyped nil
+// interface on every failure, so a failed load never wires it).
+func buildSinks(guardedClient *http.Client, ntfyURL string, webPushKeys webpush.VAPIDKeys, logger *slog.Logger) (map[string]sink.Sink, map[string]bool) {
 	sinks := map[string]sink.Sink{
 		registry.TypeWebhook: sink.NewWebhookSink(guardedClient),
 		registry.TypeDiscord: sink.NewDiscordSink(guardedClient),
@@ -341,6 +351,9 @@ func buildSinks(guardedClient *http.Client, ntfyURL string, logger *slog.Logger)
 		sinks[registry.TypeNtfy] = ntfySink
 	} else {
 		logger.Warn("ntfy sink disabled: " + ntfyURLEnv + " unset")
+	}
+	if webPushKeys != nil {
+		sinks[registry.TypeWebpush] = sink.NewWebPushSink(guardedClient, webPushKeys, logger)
 	}
 
 	supportedTypes := make(map[string]bool, len(sinks))
@@ -562,9 +575,15 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 	// Personal destinations share the registry's SSRF registration check. The sealer is mandatory at
 	// startup (seal.FromEnv fails otherwise), so the service is always wired here. It is built first
 	// because it is the registry's source for "shared with" (personal imports registry, not the reverse).
+	// The VAPID load, the guarded client and the sinks come first so the personal service, the message
+	// service and the heartbeat service all see the one supportedTypes answer.
+	guardedClient := transport.New(transport.Config{})
+	webPushKeys := loadVAPIDKeys(secretenv.Resolve, logger)
+	sinks, supportedTypes := buildSinks(guardedClient, envOrDefault(ntfyURLEnv, ""), webPushKeys, logger)
 	personalService := personal.NewService(personal.NewPGStore(pool, sealer), sealer, logger,
 		personal.WithURLChecker(registry.NewURLChecker(nil, logger)),
-		personal.WithURLFingerprintKey(fingerprintKey))
+		personal.WithURLFingerprintKey(fingerprintKey),
+		personal.WithTypeSupport(supportedTypeSet(supportedTypes)))
 	registryService := registry.NewService(registry.NewPGStore(pool), sealer, logger,
 		registry.WithURLChecker(registry.NewURLChecker(nil, logger)),
 		registry.WithURLFingerprintKey(fingerprintKey),
@@ -574,9 +593,7 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 
 	// One transport client per process: it owns the connection pool and the SSRF guard. Production passes
 	// the zero Config, so the address policy and TLS settings are the guarded defaults.
-	guardedClient := transport.New(transport.Config{})
 	messageStore := message.NewPGStore(pool)
-	sinks, supportedTypes := buildSinks(guardedClient, envOrDefault(ntfyURLEnv, ""), logger)
 	provisionClient, provisionClientErr := buildProvisionClient(envOrDefault(provisioningURLEnv, ""), secretenv.Resolve, logger)
 	if provisionClientErr != nil {
 		return provisionClientErr
@@ -871,6 +888,46 @@ func (started *backgroundTasks) stop(logger *slog.Logger, timeout time.Duration)
 	case <-timer.C:
 		logger.Error("background workers did not stop in time", "timeout", timeout.String())
 	}
+}
+
+// supportedTypeSet adapts the supported-types map to personal.TypeSupport.
+type supportedTypeSet map[string]bool
+
+// Supports reports whether the destination type's sink is wired.
+func (set supportedTypeSet) Supports(destinationType string) bool { return set[destinationType] }
+
+// loadVAPIDKeys resolves the optional Web Push VAPID key and contact and logs one startup line. Every
+// failure returns an untyped nil interface (never a typed nil pointer, which would pass a != nil gate) so
+// web push stays off and the hub still starts. No log line carries the key or the subject.
+func loadVAPIDKeys(resolve func(string) (string, error), logger *slog.Logger) webpush.VAPIDKeys {
+	privateKey, keyErr := resolve(vapidPrivateKeyEnv)
+	subject, subjectErr := resolve(vapidSubjectEnv)
+	if keyErr != nil || subjectErr != nil {
+		logger.Error("webpush", "state", "disabled", "reason", "read_error")
+		return nil
+	}
+	switch {
+	case privateKey == "" && subject == "":
+		logger.Info("webpush", "state", "disabled", "reason", "unset")
+		return nil
+	case privateKey == "":
+		logger.Warn("webpush", "state", "disabled", "reason", "incomplete", "missing", vapidPrivateKeyEnv)
+		return nil
+	case subject == "":
+		logger.Warn("webpush", "state", "disabled", "reason", "incomplete", "missing", vapidSubjectEnv)
+		return nil
+	}
+	keys, newErr := webpush.NewVAPIDKeys(privateKey, subject)
+	if newErr != nil {
+		reason := "invalid_key"
+		if errors.Is(newErr, webpush.ErrInvalidVAPIDSubject) {
+			reason = "invalid_subject"
+		}
+		logger.Error("webpush", "state", "disabled", "reason", reason)
+		return nil
+	}
+	logger.Info("webpush", "state", "enabled")
+	return keys
 }
 
 // loadFingerprintKey resolves the URL fingerprint key and refuses one equal to

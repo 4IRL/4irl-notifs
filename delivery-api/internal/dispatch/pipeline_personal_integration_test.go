@@ -263,8 +263,8 @@ func TestPipelineGoneDisablesOnlyThePersonalDestination(testInstance *testing.T)
 		time.Sleep(pipelinePollInterval)
 	}
 	if enabled || disabledBy == nil || *disabledBy != "system" ||
-		disabledReason == nil || *disabledReason != "Endpoint returned 410 Gone." {
-		testInstance.Fatalf("personal destination = (enabled %v, by %v, reason %v), want system-disabled with the 410 reason",
+		disabledReason == nil || *disabledReason != "Endpoint reported the destination is gone." {
+		testInstance.Fatalf("personal destination = (enabled %v, by %v, reason %v), want system-disabled with the gone reason",
 			enabled, disabledBy, disabledReason)
 	}
 }
