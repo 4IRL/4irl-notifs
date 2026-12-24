@@ -72,6 +72,10 @@ type StoredItem struct {
 	StageEpoch int
 	CreatedAt  time.Time
 	UpdatedAt  time.Time
+
+	// snapshotID is MemStore's raw snapshot stamp; reads zero it, so it never
+	// reaches a caller (the Postgres store keeps the stamp only in its column).
+	snapshotID string
 }
 
 // FireKey identifies what a ledger row is about. An empty ItemKey or GroupKey
@@ -200,6 +204,10 @@ var (
 	// ErrPreferenceNotFound: no such preference for the app.
 	ErrPreferenceNotFound = errors.New("reminders: preference not found")
 )
+
+// errDuplicateSnapshot: OpenSnapshot was given an id the app already has (the
+// handler mints random ids, so this is a collision or a caller bug, never a 4xx).
+var errDuplicateSnapshot = errors.New("reminders: snapshot id already exists")
 
 // Snapshot limits.
 const (
