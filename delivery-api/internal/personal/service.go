@@ -34,7 +34,7 @@ const (
 	msgExactlyOnePerson = "exactly one of email or person_hash required"
 	msgInvalidEmail     = "invalid email"
 	msgInvalidPerson    = "invalid person_hash"
-	msgInvalidType      = "type must be discord or webhook"
+	msgInvalidType      = "type must be discord, webhook or webpush"
 	msgInvalidLabel     = "invalid label"
 	msgInvalidReason    = "invalid disabled_reason"
 )
@@ -112,10 +112,36 @@ type Service struct {
 	logger     *slog.Logger
 	// fingerprintKey is nil unless WithURLFingerprintKey is set; SharedURLEntries then fails closed.
 	fingerprintKey *urlfingerprint.Key
+	// typeSupport is nil unless WithTypeSupport is set; only discord and webhook are then supported.
+	typeSupport TypeSupport
+}
+
+// TypeSupport reports whether the hub can deliver to a destination type (its sink is wired).
+type TypeSupport interface {
+	Supports(destinationType string) bool
 }
 
 // Option configures a Service.
 type Option func(*Service)
+
+// WithTypeSupport sets the collaborator that says which destination types are wired. Without it only
+// discord and webhook are supported, so webpush fails closed.
+func WithTypeSupport(support TypeSupport) Option {
+	return func(service *Service) { service.typeSupport = support }
+}
+
+// typeSupported reports whether destinationType can be created and delivered to right now.
+func (service *Service) typeSupported(destinationType string) bool {
+	if service.typeSupport != nil {
+		return service.typeSupport.Supports(destinationType)
+	}
+	switch destinationType {
+	case TypeDiscord, TypeWebhook:
+		return true
+	default:
+		return false
+	}
+}
 
 // WithURLFingerprintKey sets the key behind SharedURLEntries digests. Without it SharedURLEntries fails.
 func WithURLFingerprintKey(key urlfingerprint.Key) Option {
@@ -204,8 +230,11 @@ func (service *Service) Create(ctx context.Context, appID string, input CreateIn
 	if personErr != nil {
 		return AppView{}, personErr
 	}
-	if input.Type != TypeDiscord && input.Type != TypeWebhook {
+	if input.Type != TypeDiscord && input.Type != TypeWebhook && input.Type != TypeWebpush {
 		return AppView{}, &ValidationError{Message: msgInvalidType}
+	}
+	if !service.typeSupported(input.Type) {
+		return AppView{}, ErrTypeUnavailable
 	}
 	label, labelErr := normalizeLabel(input.Label)
 	if labelErr != nil {
@@ -290,6 +319,9 @@ func (service *Service) Update(
 	if getErr != nil {
 		return AppView{}, getErr
 	}
+	if current.Type == TypeWebpush && !service.typeSupported(current.Type) {
+		return AppView{}, ErrTypeUnavailable
+	}
 	if enableErr := checkEnable(current, patch.Enabled); enableErr != nil {
 		return AppView{}, enableErr
 	}
@@ -348,8 +380,12 @@ func (service *Service) OptIn(ctx context.Context, appID string, id int64, perso
 	if personErr != nil {
 		return AppView{}, personErr
 	}
-	if _, getErr := service.getForPerson(ctx, id, personHash); getErr != nil {
-		return AppView{}, getErr
+	existing, existingErr := service.getForPerson(ctx, id, personHash)
+	if existingErr != nil {
+		return AppView{}, existingErr
+	}
+	if registry.PersonalOnly(existing.Type) && existing.RegisteredByAppID != appID {
+		return AppView{}, ErrSingleAppType
 	}
 	if optErr := service.store.OptIn(ctx, appID, id); optErr != nil {
 		return AppView{}, optErr
@@ -431,6 +467,10 @@ func (service *Service) SharedURLEntries(ctx context.Context) ([]registry.Shared
 	}
 	entries := make([]registry.SharedURLEntry, 0, len(stored))
 	for _, destination := range stored {
+		// A single-app type is never shared, so it has no url to match; skip before opening its secrets.
+		if registry.PersonalOnly(destination.Type) {
+			continue
+		}
 		secrets, openErr := OpenSecrets(service.sealer, destination.ID, destination.SealedSecrets)
 		if openErr != nil {
 			service.logger.ErrorContext(ctx, "personal destination secrets could not be opened for url matching",
@@ -705,7 +745,7 @@ func (service *Service) buildAppView(
 		Type:              stored.Type,
 		Config:            cloneMap(stored.Config),
 		Secrets:           service.maskedSecrets(ctx, stored),
-		Enabled:           stored.Enabled,
+		Enabled:           stored.Enabled && service.typeSupported(stored.Type),
 		DisabledBy:        stored.DisabledBy,
 		DisabledReason:    stored.DisabledReason,
 		RegisteredByAppID: stored.RegisteredByAppID,
@@ -763,6 +803,8 @@ func urlSecretKey(destinationType string) string {
 		return "url"
 	case TypeDiscord:
 		return "webhook_url"
+	case TypeWebpush:
+		return "endpoint"
 	default:
 		return ""
 	}

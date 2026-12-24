@@ -12,11 +12,13 @@ import (
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/registry"
 )
 
-// Personal destination types: discord or webhook only. A personal ntfy type is
-// refused on purpose (the ntfy sink skips the SSRF-guarded transport).
+// Personal destination types: discord, webhook or webpush. A personal ntfy type is
+// refused on purpose (the ntfy sink skips the SSRF-guarded transport). Webpush is
+// accepted only while a TypeSupport says its sink is wired.
 const (
 	TypeDiscord = registry.TypeDiscord
 	TypeWebhook = registry.TypeWebhook
+	TypeWebpush = registry.TypeWebpush
 )
 
 // DisabledBy says who disabled a personal destination.
@@ -56,6 +58,10 @@ var (
 	ErrNotOptedIn = errors.New("personal destination is not opted in for the app")
 	// ErrDisabled means the destination is disabled.
 	ErrDisabled = errors.New("personal destination is disabled")
+	// ErrTypeUnavailable means the destination type is accepted by the hub but its sink is not wired.
+	ErrTypeUnavailable = errors.New("personal destination type not available")
+	// ErrSingleAppType means the type is registrar-only and cannot be opted in by another app.
+	ErrSingleAppType = errors.New("personal destination type cannot be shared with other apps")
 )
 
 // Destination is one stored personal destination. SealedSecrets stays sealed;

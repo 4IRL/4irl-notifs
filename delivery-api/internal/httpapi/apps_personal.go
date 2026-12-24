@@ -289,6 +289,10 @@ func (server *Server) writePersonalError(responseWriter http.ResponseWriter, req
 		writeError(responseWriter, http.StatusConflict, personal.ErrDisabledByOperator.Error())
 	case errors.Is(err, personal.ErrLimitReached):
 		writeError(responseWriter, http.StatusConflict, personal.ErrLimitReached.Error())
+	case errors.Is(err, personal.ErrTypeUnavailable):
+		writeError(responseWriter, http.StatusUnprocessableEntity, personal.ErrTypeUnavailable.Error())
+	case errors.Is(err, personal.ErrSingleAppType):
+		writeError(responseWriter, http.StatusConflict, personal.ErrSingleAppType.Error())
 	case errors.Is(err, registry.ErrURLCheckUnavailable):
 		writeError(responseWriter, http.StatusServiceUnavailable, errMsgURLCheckUnavailable)
 	default:

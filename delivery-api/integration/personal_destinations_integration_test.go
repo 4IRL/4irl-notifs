@@ -154,7 +154,7 @@ func TestPersonalDestinationsAcrossTwoAppsAndTwoPeople(testInstance *testing.T) 
 		"email": emailTwo, "label": "Topic", "type": "ntfy", "secrets": map[string]string{},
 	})
 	requireStatus(testInstance, "ntfy type", status, http.StatusBadRequest, body)
-	requireErrorMessage(testInstance, "ntfy type", body, "type must be discord or webhook")
+	requireErrorMessage(testInstance, "ntfy type", body, "type must be discord, webhook or webpush")
 
 	// The registering app can still edit and then delete its own.
 	status, body = personalRequest(testInstance, appA, http.MethodPatch, idPath, map[string]any{"email": emailOne, "label": "Renamed"})
