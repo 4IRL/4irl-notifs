@@ -24,6 +24,7 @@ type MemStore struct {
 	catalogs        map[string]StoredCatalog
 	preferences     map[string]map[string]*storedPreference
 	snapshots       map[string]map[string]Snapshot
+	settings        map[string]AppSettings
 	nextFireID      int64
 }
 
@@ -54,6 +55,7 @@ func NewMemStore() *MemStore {
 		catalogs:        map[string]StoredCatalog{},
 		preferences:     map[string]map[string]*storedPreference{},
 		snapshots:       map[string]map[string]Snapshot{},
+		settings:        map[string]AppSettings{},
 		nextFireID:      1,
 	}
 }

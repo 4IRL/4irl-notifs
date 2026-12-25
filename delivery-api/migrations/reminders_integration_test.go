@@ -190,7 +190,7 @@ func TestRemindersIndexes(testInstance *testing.T) {
 		"reminder_group_members_person_idx", "reminder_items_group_idx", "reminder_items_expires_idx",
 		"reminder_item_stages_at_idx", "reminder_snapshots_expires_idx", "reminder_fires_key_idx",
 		"reminder_fires_claimed_idx", "reminder_fires_app_claimed_idx", "reminder_fires_created_idx",
-		"reminder_fires_app_created_idx",
+		"reminder_fires_app_created_idx", "reminder_fires_open_slot_idx",
 	} {
 		indexDef(name)
 	}
@@ -205,6 +205,11 @@ func TestRemindersIndexes(testInstance *testing.T) {
 	}
 	if !strings.Contains(keyDef, "created_at DESC, id DESC)") {
 		testInstance.Fatalf("key index %q must end with created_at DESC, id DESC to serve the newest-first lookup", keyDef)
+	}
+	openDef := indexDef("reminder_fires_open_slot_idx")
+	if !strings.Contains(openDef, "(app_id, slot_at, id)") || !strings.Contains(openDef, "WHERE") ||
+		!strings.Contains(openDef, "failed") || !strings.Contains(openDef, "claimed") {
+		testInstance.Fatalf("open-slot index %q must be (app_id, slot_at, id) partial on failed and claimed", openDef)
 	}
 	appCreated := indexDef("reminder_fires_app_created_idx")
 	if !strings.Contains(appCreated, "(app_id, created_at DESC, id DESC)") {
