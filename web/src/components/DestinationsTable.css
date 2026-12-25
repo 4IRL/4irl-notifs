@@ -117,21 +117,15 @@
   margin-top: var(--space-2);
 }
 
-/* The result reads under the row's state (the actions live in the kebab): a long reason wraps
-   inside a capped width instead of widening the nowrap table. The cap leaves room for the Kind,
-   Target, Fingerprint and Shared with columns so a long result still fits a 1280px viewport
-   without sideways scrolling. The 14rem cap is tuned so the 1280px e2e (actionsFitViolations in
-   web/e2e/admin.spec.ts) has no sideways scroll with the Fingerprint and Shared with columns
-   added.
+/* The result reads under the row's state (the actions live in the kebab): a long reason stays
+   on one line and widens the table, and the wrapper scrolls horizontally to reach it.
 
    No column takes the spare width (Target used to be the `admin-table__fill` column, which left a
    wide empty gap before Fingerprint and gave the other columns no more than their content), so
-   at 1280px every column, the Status pill included, keeps its content width left of the pinned
-   row menu. */
+   every column, the Status pill included, keeps its content width. */
 .admin-table td .destinations__result {
-  max-width: 14rem;
-  white-space: normal;
-  overflow-wrap: anywhere;
+  flex-wrap: nowrap;
+  white-space: nowrap;
 }
 
 /* The screen-reader-only reason sits in an absolutely positioned span; anchoring it to the cell
@@ -147,33 +141,27 @@
   color: var(--text);
 }
 
-/* Shared with: a wrapping row of chips; the cap sits on the inner list, not the nowrap td. */
+/* Shared with: one line of chips that never wraps; a long list widens the table and the
+   wrapper scrolls. */
 .admin-table td .destinations__shared-list {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: var(--space-1);
-  max-width: 20rem;
-  /* Wide enough for a ~12-character name plus the "personal" pill on one line. */
-  min-width: 11rem;
-  white-space: normal;
+  white-space: nowrap;
   list-style: none;
   margin: 0;
   padding: 0;
 }
 
-/* Break-word (not anywhere) keeps the name's min-content width, so short names never split. */
 .destinations__shared-name {
-  overflow-wrap: break-word;
-  word-break: normal;
-  min-width: 0;
+  white-space: nowrap;
 }
 
 .destinations__shared-item {
   display: inline-flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   gap: var(--space-1);
-  max-width: 100%;
   padding: 0 var(--space-2);
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -181,7 +169,7 @@
   font-family: var(--mono);
   font-size: 0.75rem;
   color: var(--text-h);
-  white-space: normal;
+  white-space: nowrap;
 }
 
 .destinations__shared-item .destinations__pill {

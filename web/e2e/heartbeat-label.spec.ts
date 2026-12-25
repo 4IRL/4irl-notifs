@@ -3,6 +3,7 @@ import type { Locator, Page } from '@playwright/test';
 
 import {
   expectNoPageOverflow,
+  expectOneLine,
   expectWrapped,
   heartbeatWire,
   mockDelivery,
@@ -119,7 +120,9 @@ test.describe('heartbeat display label: add, edit, clear', () => {
 });
 
 test.describe('heartbeat display label: long label layout', () => {
-  test('desktop: an unbroken 80-character label wraps inside the lead cell', async ({ page }) => {
+  test('desktop: an unbroken 80-character label stays on one line in the lead cell', async ({
+    page,
+  }) => {
     await openHeartbeats({
       page,
       seed: {
@@ -128,8 +131,10 @@ test.describe('heartbeat display label: long label layout', () => {
     });
     const label = page.locator(`${ROW_SELECTOR} .heartbeats__label`);
     await expect(label).toHaveText(LONG_LABEL);
-    // Not cut off by the ellipsis: the text is wider than nothing and fits its own box.
-    await expectNotClipped(label);
+    // Table cells never wrap: one line (the pinned lead cell caps a pathological value with an
+    // ellipsis), and the page itself never scrolls sideways.
+    await expectOneLine(label);
+    await expectNoPageOverflow(page);
   });
 
   test('phone: an unbroken 80-character label causes no page overflow and stays readable', async ({
@@ -145,8 +150,13 @@ test.describe('heartbeat display label: long label layout', () => {
     const label = page.locator(`${ROW_SELECTOR} .heartbeats__label`);
     await expect(label).toHaveText(LONG_LABEL);
     await expectNoPageOverflow(page);
-    // The table wrapper may scroll sideways, but the label itself is not clipped.
-    await expectNotClipped(label);
+    // One line: the table wrapper (not the page) scrolls sideways to reach the rest.
+    await expectOneLine(label);
+    const wrapperScrolls = await label.evaluate((element) => {
+      const wrapper = element.closest('.admin-table__scroll');
+      return wrapper !== null && wrapper.scrollWidth > wrapper.clientWidth;
+    });
+    expect(wrapperScrolls).toBe(true);
   });
 });
 

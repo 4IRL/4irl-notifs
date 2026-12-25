@@ -96,8 +96,7 @@
 }
 
 .personal__email {
-  white-space: normal;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
 }
 
 .personal__target {
@@ -110,12 +109,12 @@
   margin-top: var(--space-1);
   color: var(--text);
   font-size: 0.75rem;
-  white-space: normal;
+  white-space: nowrap;
 }
 
 .personal__chips {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: var(--space-1);
 }
 
@@ -248,11 +247,10 @@
   white-space: nowrap;
 }
 
-/* The label is free text: it wraps instead of widening the table. */
+/* The label is free text: it stays on one line and the wrapper scrolls. */
 .personal__expand-line--sub {
-  flex-wrap: wrap;
-  white-space: normal;
-  overflow-wrap: anywhere;
+  flex-wrap: nowrap;
+  white-space: nowrap;
   color: var(--text);
   font-size: 0.75rem;
   gap: var(--space-1);
@@ -279,9 +277,7 @@
 
 .personal__details {
   margin: var(--space-2) 0 var(--space-1);
-  max-width: min(20rem, calc(100vw - 6rem));
-  white-space: normal;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
 }
 
 .personal__details[hidden] {
@@ -308,5 +304,5 @@
   margin: var(--space-2) 0 0;
   font-size: 0.8125rem;
   color: var(--danger);
-  white-space: normal;
+  white-space: nowrap;
 }

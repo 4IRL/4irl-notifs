@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import type { JSX } from 'react';
 
 import type {
@@ -25,6 +25,8 @@ const PENDING_LIMIT = 50;
 const TICK_MS = 30_000;
 // Matches the `data-message-id` attribute rendered on each row.
 const ROW_ID_ATTRIBUTE = 'data-message-id';
+// State, App / channel, Destinations, Deliver at, Created and the Actions cell.
+const PENDING_COLUMN_COUNT = 6;
 const NOT_FOUND = 'not_found';
 
 function isDue({ deliverAt, now }: { deliverAt: string; now: number }): boolean {
@@ -364,61 +366,67 @@ export function PendingSends({ client }: PendingSendsProps): JSX.Element {
                 const due = isDue({ deliverAt: item.deliverAt, now });
                 const rowError = rowErrors[id];
                 return (
-                  <tr key={id} data-message-id={id}>
-                    <td>
-                      <span
-                        className={`pending-sends__pill pending-sends__pill--${due ? 'due' : 'scheduled'}`}
-                      >
-                        {due ? strings.pendingStateDue : strings.pendingStateScheduled}
-                      </span>
-                      {due && (
-                        <span className="pending-sends__sub">{strings.pendingReleasing}</span>
-                      )}
-                    </td>
-                    <td className="pending-sends__fill">
-                      <span className="pending-sends__mono">{item.appId}</span>
-                      {strings.separator}
-                      <span className="pending-sends__mono">{item.channel}</span>
-                      <span className="pending-sends__sub pending-sends__mono">{key}</span>
-                    </td>
-                    <td>{renderDestinations(item)}</td>
-                    <td>
-                      <LocalTime timestamp={item.deliverAt} className="pending-sends__mono" />
-                      <span className="pending-sends__sub">
-                        {formatRelativeFuture({ deliverAt: item.deliverAt, now })}
-                      </span>
-                    </td>
-                    <td className="pending-sends__mono">
-                      <LocalTime timestamp={item.createdAt} />
-                    </td>
-                    <td className="pending-sends__actions-cell">
-                      <div className="pending-sends__actions">
-                        <ConfirmButton
-                          triggerLabel={strings.cancelSend}
-                          triggerAriaLabel={strings.cancelSendNamed({ key })}
-                          confirmLabel={strings.confirmCancelSend}
-                          confirmAriaLabel={strings.confirmCancelSendNamed({ key })}
-                          dismissLabel={strings.keepSend}
-                          dismissAriaLabel={strings.keepSendNamed({ key })}
-                          className="pending-sends__button pending-sends__button--danger"
-                          confirmNotice={strings.cancelSendNotice({ key })}
-                          dialogTitle={strings.cancelSendDialogTitle}
-                          dialogItem={{ label: strings.dialogItemSend, value: key }}
-                          ownerRow={{ attribute: ROW_ID_ATTRIBUTE, id }}
-                          busy={busyIds[id] === true}
-                          busyLabel={strings.cancellingSend}
-                          busyAriaLabel={strings.cancellingSendNamed({ key })}
-                          registerTrigger={(element) => registerTrigger({ id, element })}
-                          onConfirm={() => handleCancel(id)}
-                        />
-                        {rowError !== undefined && (
+                  <Fragment key={id}>
+                    <tr data-message-id={id}>
+                      <td>
+                        <span
+                          className={`pending-sends__pill pending-sends__pill--${due ? 'due' : 'scheduled'}`}
+                        >
+                          {due ? strings.pendingStateDue : strings.pendingStateScheduled}
+                        </span>
+                        {due && (
+                          <span className="pending-sends__sub">{strings.pendingReleasing}</span>
+                        )}
+                      </td>
+                      <td className="pending-sends__fill">
+                        <span className="pending-sends__mono">{item.appId}</span>
+                        {strings.separator}
+                        <span className="pending-sends__mono">{item.channel}</span>
+                        <span className="pending-sends__sub pending-sends__mono">{key}</span>
+                      </td>
+                      <td>{renderDestinations(item)}</td>
+                      <td>
+                        <LocalTime timestamp={item.deliverAt} className="pending-sends__mono" />
+                        <span className="pending-sends__sub">
+                          {formatRelativeFuture({ deliverAt: item.deliverAt, now })}
+                        </span>
+                      </td>
+                      <td className="pending-sends__mono">
+                        <LocalTime timestamp={item.createdAt} />
+                      </td>
+                      <td className="pending-sends__actions-cell">
+                        <div className="pending-sends__actions">
+                          <ConfirmButton
+                            triggerLabel={strings.cancelSend}
+                            triggerAriaLabel={strings.cancelSendNamed({ key })}
+                            confirmLabel={strings.confirmCancelSend}
+                            confirmAriaLabel={strings.confirmCancelSendNamed({ key })}
+                            dismissLabel={strings.keepSend}
+                            dismissAriaLabel={strings.keepSendNamed({ key })}
+                            className="pending-sends__button pending-sends__button--danger"
+                            confirmNotice={strings.cancelSendNotice({ key })}
+                            dialogTitle={strings.cancelSendDialogTitle}
+                            dialogItem={{ label: strings.dialogItemSend, value: key }}
+                            ownerRow={{ attribute: ROW_ID_ATTRIBUTE, id }}
+                            busy={busyIds[id] === true}
+                            busyLabel={strings.cancellingSend}
+                            busyAriaLabel={strings.cancellingSendNamed({ key })}
+                            registerTrigger={(element) => registerTrigger({ id, element })}
+                            onConfirm={() => handleCancel(id)}
+                          />
+                        </div>
+                      </td>
+                    </tr>
+                    {rowError !== undefined && (
+                      <tr>
+                        <td colSpan={PENDING_COLUMN_COUNT}>
                           <p role="alert" className="pending-sends__row-error">
                             {rowError}
                           </p>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
                 );
               })}
             </tbody>

@@ -5,6 +5,7 @@ import {
   destinationWire,
   expectDialogInViewport,
   expectNoPageOverflow,
+  expectOneLine,
   expectTouchTarget,
   expectWrapped,
   heartbeatAppBindings,
@@ -149,7 +150,7 @@ test.describe('Access hosts: error states', () => {
 });
 
 test.describe('Access hosts: phone layout', () => {
-  test('long hosts wrap, nothing overflows, and every control is a 44px target', async ({
+  test('long hosts wrap in the card list, table cells never wrap, nothing overflows, and every control is a 44px target', async ({
     page,
   }) => {
     const { mock } = await openHeartbeats({
@@ -166,9 +167,14 @@ test.describe('Access hosts: phone layout', () => {
     await expect(hosts.locator('.access-hosts__list')).toBeVisible();
     await expectNoPageOverflow(page);
     await expectWrapped(longHost);
-    await expectWrapped(
-      page.locator('.heartbeats__sub--wrap').filter({ hasText: OUTSIDE_ONLY_NOTE }),
-    );
+    // The note sits in a table cell: one line, and the wrapper (not the page) scrolls to it.
+    const note = page.locator('.heartbeats__sub--wrap').filter({ hasText: OUTSIDE_ONLY_NOTE });
+    await expectOneLine(note);
+    const wrapperScrolls = await note.evaluate((element) => {
+      const wrapper = element.closest('.admin-table__scroll');
+      return wrapper !== null && wrapper.scrollWidth > wrapper.clientWidth;
+    });
+    expect(wrapperScrolls).toBe(true);
 
     await expectTouchTarget(hosts.getByRole('button', { name: 'Register host' }));
     await expectTouchTarget(hosts.getByRole('button', { name: `Remove ${LONG_HOST}` }));

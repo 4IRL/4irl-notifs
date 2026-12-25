@@ -5,6 +5,7 @@ import {
   appWire,
   destinationWire,
   expectNoPageOverflow,
+  expectOneLine,
   identityBindingWire,
   identityRequestWire,
   mockDelivery,
@@ -90,7 +91,7 @@ test.describe('App display names, wide layout', () => {
 const NAMED_APP = 'apps_birthdays';
 const UNNAMED_APP = 'plainapp';
 const PENDING_APP = 'apps_longname';
-// 70+ characters, a few words: it must wrap inside the pending cell, never widen the table.
+// 70+ characters, a few words: it stays on one line in the pending cell and the wrapper scrolls.
 const PENDING_LONG_NAME =
   'The Extraordinarily Verbose Birthday Reminder And Celebration Planner Service';
 
@@ -169,12 +170,11 @@ for (const { label, viewport, compact } of [
       await expect(lead.locator('.app-label__name')).toHaveText(PENDING_LONG_NAME);
       await expect(lead.locator('.app-label__id')).toHaveText(PENDING_APP);
 
-      // The cell wraps the name (max 16rem) instead of growing with it.
+      // The name never wraps: one line (wider than the old 16rem cap), so the wrapper scrolls
+      // sideways to reach it instead, never the page.
+      await expectOneLine(lead.locator('.app-label__name'));
       const nameBox = await lead.locator('.app-label__name').boundingBox();
-      expect(nameBox!.width).toBeLessThanOrEqual(260);
-      // The whole cell is bounded by the 16rem name plus padding, not by the name's length.
-      const leadBox = await lead.boundingBox();
-      expect(leadBox!.width).toBeLessThanOrEqual(nameBox!.width + 64);
+      expect(nameBox!.width).toBeGreaterThan(260);
       await expectNoPageOverflow(page);
     });
 

@@ -93,7 +93,7 @@
   color: var(--text);
 }
 
-/* Columns can be wide (topic previews) on narrow screens; scroll the table
+/* Cells never wrap: a wide column (a topic preview) widens the table and it scrolls
    inside its own container rather than the page body. */
 .send-test__table-wrap {
   overflow-x: auto;
@@ -109,6 +109,7 @@
   padding: var(--space-2) var(--space-3);
   text-align: left;
   vertical-align: middle;
+  white-space: nowrap;
   border-bottom: 1px solid var(--border);
 }
 

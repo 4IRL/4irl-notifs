@@ -9,6 +9,7 @@ import {
   heartbeatWire,
   mockDelivery,
   mockProvisioning,
+  maxRenderedLines,
   openRowMenu,
   personalDestinationWire,
   rowKebab,
@@ -59,31 +60,25 @@ test.describe('people and personal destinations together', () => {
     await expect(provisioned.getByRole('button', { name: `Delete ${LONG_EMAIL}` })).toBeVisible();
     await expect(hashOnly.getByRole('button')).toHaveCount(0);
 
-    // The hint stays within 20rem and the hash-only row does not widen the table.
+    // The hint never wraps: it is one text line tall and the table scrolls inside its wrapper.
     const hint = hashOnly.locator('.people-table__hint');
     await expect(hint).toBeVisible();
-    const hintBox = await hint.boundingBox();
-    expect(hintBox!.width).toBeLessThanOrEqual(320.5);
-    // The long unbreakable email already makes the table scroll inside its wrapper, so compare
-    // the table's width with and without the hash-only row rather than against the wrapper.
-    const table = people.locator('.people-table__table');
-    const widthWith = await table.evaluate((element) => element.getBoundingClientRect().width);
-    await hashOnly.evaluate((element) => {
-      element.style.display = 'none';
+    const hintLines = await hint.evaluate((element) => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      return range.getClientRects().length;
     });
-    const widthWithout = await table.evaluate((element) => element.getBoundingClientRect().width);
-    expect(widthWith).toBeLessThanOrEqual(widthWithout + 0.5);
-    await hashOnly.evaluate((element) => {
-      element.style.display = '';
-    });
+    expect(hintLines).toBe(1);
 
     const section = page.getByRole('region', { name: 'Personal destinations' });
     const emailCell = section.locator('tr', { hasText: 'EmiVanni' }).first().locator('td').first();
     await expect(emailCell.locator('.personal__email')).toHaveText(LONG_EMAIL);
-    const cellFits = await emailCell.evaluate(
-      (element) => element.scrollWidth <= element.clientWidth,
-    );
-    expect(cellFits).toBe(true);
+    // A long email stays on one line (no wrapping in table cells).
+    expect(await maxRenderedLines({ root: emailCell.locator('.personal__email') })).toBe(1);
+    // The pinned first cell is clamped (ellipsis past 32rem) so it cannot hide the other columns.
+    const cellWidth = await emailCell.evaluate((element) => element.getBoundingClientRect().width);
+    expect(cellWidth).toBeLessThanOrEqual(32 * 16 + 1);
+    await expectNoPageOverflow(page);
     // The hash-only person's row carries no email line.
     await expect(
       section.locator('tr', { hasText: 'Solo' }).locator('.personal__email'),
@@ -328,7 +323,7 @@ test.describe('personal destinations', () => {
       await page.setViewportSize({ width: 390, height: 844 });
     });
 
-    test('a long label wraps and keeps the kebab in view, collapsed and expanded', async ({
+    test('a long label stays on one line, the wrapper scrolls and the kebab stays in view, collapsed and expanded', async ({
       page,
     }) => {
       await mockDelivery(page, {
@@ -341,6 +336,12 @@ test.describe('personal destinations', () => {
       const expand = section.locator('button[aria-controls^="personal-details-"]').first();
       await expect(expand).toBeVisible();
       await expectNoPageOverflow(page);
+      expect(await maxRenderedLines({ root: expand })).toBe(1);
+      const wrapperSizes = await expand.evaluate((element) => {
+        const wrapper = element.closest('.admin-table__scroll');
+        return { scrollWidth: wrapper?.scrollWidth ?? 0, clientWidth: wrapper?.clientWidth ?? 0 };
+      });
+      expect(wrapperSizes.scrollWidth).toBeGreaterThan(wrapperSizes.clientWidth);
       const kebab = section.getByRole('button', { name: /^Actions for / });
       const viewportWidth = page.viewportSize()?.width ?? 0;
       const collapsedBox = await kebab.boundingBox();

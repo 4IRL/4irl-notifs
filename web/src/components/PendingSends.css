@@ -105,18 +105,12 @@
   box-shadow: -0.5rem 0 0.5rem -0.5rem rgb(0 0 0 / 60%);
 }
 
-/* Re-enables wrapping for the row error inside the capped cell; the buttons keep
-   their labels on one line. */
+/* The Cancel button, never wrapped. */
 .pending-sends__actions {
-  white-space: normal;
-  /* Content width up to the cap, also as the cell's minimum, so the fill column
-     never squeezes an error into a narrow strip. */
-  width: max-content;
+  white-space: nowrap;
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
-  max-width: 14rem;
 }
 
 .pending-sends time {
@@ -214,11 +208,9 @@
   outline-offset: 2px;
 }
 
-/* Inside the width-capped actions wrapper (full-width flex line) so a long
-   server message wraps there instead of widening the sticky Actions cell. */
+/* A server message sits in its own full-width row under the item, on one line: a long one
+   widens the table and the wrapper scrolls, so the pinned Actions cell is never stretched. */
 .pending-sends__row-error {
-  flex: 1 1 100%;
-  min-width: 0;
   margin: 0;
   border: 1px solid var(--danger);
   background: var(--danger-bg);
@@ -226,5 +218,4 @@
   padding: var(--space-2) var(--space-3);
   color: var(--danger);
   font-size: 0.8125rem;
-  overflow-wrap: anywhere;
 }

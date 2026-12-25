@@ -829,6 +829,22 @@ export async function expectWrapped(target: Locator): Promise<void> {
     .toBe(true);
 }
 
+/**
+ * The element's text sits on exactly one rendered line (retried). A Range over the contents
+ * reports one client rect per line box, which holds whatever `line-height` is.
+ */
+export async function expectOneLine(target: Locator): Promise<void> {
+  await expect
+    .poll(() =>
+      target.evaluate((element) => {
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        return range.getClientRects().length;
+      }),
+    )
+    .toBe(1);
+}
+
 /** Mocks the stack, opens the Heartbeats tab and waits until Add check is enabled. */
 export async function openHeartbeats({
   page,
