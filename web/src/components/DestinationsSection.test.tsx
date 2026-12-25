@@ -2590,12 +2590,14 @@ describe('change destination kind', () => {
   it('backstop: announces no success when the rowGone prop was already true at settle time', async () => {
     const user = userEvent.setup();
     const pending = deferred<DestinationSummary>();
+    const reload = deferred<DestinationSummary[]>();
     const both = [buildWebhook(), buildDestination({ name: 'zz' })];
     const client = buildClient({
       listDestinations: vi
         .fn()
         .mockResolvedValueOnce(both)
         .mockResolvedValueOnce([buildDestination({ name: 'zz' })])
+        .mockReturnValueOnce(reload.promise)
         .mockResolvedValue(both),
       updateDestination: vi.fn().mockReturnValue(pending.promise),
     });
@@ -2605,15 +2607,21 @@ describe('change destination kind', () => {
     rerender(<SectionHost client={client} refreshSignal={1} />);
     expect(await screen.findByText(strings.editRowGone)).toBeInTheDocument();
 
-    // The reload lists the row again, so the outcome says present; only the prop says gone.
+    // The settle-time reload is held, so the test (not React's scheduler) decides when the list lands.
     pending.resolve(buildWebhook({ kind: 'health' }));
-
     await waitFor(() => expect(client.listDestinations).toHaveBeenCalledTimes(3));
-    await waitFor(() => expect(screen.queryByText(strings.editRowGone)).toBeNull());
-    // Let the settled update's continuation flush before asserting the absence of an announcement.
+
+    // The reload lists the row again, so the outcome says present while the prop still says gone. Inside
+    // one act scope React commits only on exit, so the continuation always runs against the gone prop;
+    // outside it, a commit could land first and flip the prop, which would make the form announce.
     await act(async () => {
-      await pending.promise;
+      reload.resolve(both);
+      await reload.promise;
+      for (let tick = 0; tick < 20; tick += 1) {
+        await Promise.resolve();
+      }
     });
+    await waitFor(() => expect(screen.queryByText(strings.editRowGone)).toBeNull());
     expect(screen.queryByText(kindChangedText(healthLabel))).toBeNull();
   });
 
