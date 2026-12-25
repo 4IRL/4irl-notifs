@@ -465,7 +465,8 @@ End users can receive an app's `to.recipient` messages at their own Discord or w
 
 - **`webpush` type:** secrets `{endpoint,p256dh,auth}` (sealed; the masked view keeps only the endpoint host),
   optional `config.device`, single-app (opt-in by another app is 409), on only when the VAPID key and subject
-  are loaded (otherwise create is 422, the lookup shows `enabled=false`, a `to.recipient` send is 422).
+  are loaded (`DELIVERY_VAPID_PRIVATE_KEY`, a base64url P-256 scalar, and `DELIVERY_VAPID_SUBJECT`, a `mailto:` or
+  `https:` URI; both unset by default, `_FILE` forms supported) (otherwise create is 422, the lookup shows `enabled=false`, a `to.recipient` send is 422).
   `GET /v1/apps/{app_id}/personal-destinations/webpush-key` (`appPersonalScoped`, `no-store`) returns
   `{"enabled":true,"public_key":"…"}` or `{"enabled":false}` from `httpapi.ServerConfig.WebPushKey` (nil means
   disabled; `main.go` `webPushPublicKeyFrom`). An old hub answers that GET 404 or 405 and a `webpush` create

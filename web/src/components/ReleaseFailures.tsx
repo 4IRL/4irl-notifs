@@ -71,7 +71,7 @@ export function ReleaseFailures({
                       <span className="delivery-log__sub delivery-log__mono">{failure.reason}</span>
                     </>
                   ) : (
-                    <span className="delivery-log__mono delivery-log__wrap">{failure.reason}</span>
+                    <span className="delivery-log__mono">{failure.reason}</span>
                   )}
                 </td>
                 <td className="delivery-log__mono">

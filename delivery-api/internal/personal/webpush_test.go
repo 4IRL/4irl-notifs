@@ -77,6 +77,12 @@ func TestTypeSupportedDefaultsDenyWebpushAndUnknown(testInstance *testing.T) {
 	}
 }
 
+func TestURLSecretKeyWebpush(testInstance *testing.T) {
+	if got := urlSecretKey(TypeWebpush); got != "endpoint" {
+		testInstance.Fatalf("urlSecretKey(webpush) = %q, want endpoint", got)
+	}
+}
+
 func TestWebpushCreateUnwiredIsUnavailableBeforeAnyOtherCheck(testInstance *testing.T) {
 	fix, _ := newWebpushFixture(testInstance, false)
 	_, createErr := fix.service.Create(context.Background(), appA, CreateInput{

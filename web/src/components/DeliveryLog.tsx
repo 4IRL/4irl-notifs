@@ -472,7 +472,7 @@ export function DeliveryLog({ client, deadFilterRequest }: DeliveryLogProps): JS
               <td className="delivery-log__mono">
                 <LocalTime timestamp={attempt.startedAt} format="timeOfDaySeconds" />
               </td>
-              <td className="delivery-log__mono delivery-log__wrap">
+              <td className="delivery-log__mono">
                 {attempt.error !== null && <div>{attempt.error}</div>}
                 {attempt.responseSnippet !== null && (
                   <pre className="delivery-log__snippet">{attempt.responseSnippet}</pre>

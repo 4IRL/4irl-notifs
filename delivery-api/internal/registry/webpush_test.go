@@ -2,6 +2,7 @@ package registry
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -35,71 +36,63 @@ func webpushSecrets(endpoint string) map[string]string {
 	return map[string]string{"endpoint": endpoint, "p256dh": knownGoodWebpushP256DH, "auth": knownGoodWebpushAuth}
 }
 
-func validationMessage(t *testing.T, err error) string {
-	t.Helper()
+func validationMessage(testInstance *testing.T, err error) string {
+	testInstance.Helper()
 	var validation *ValidationError
 	if err == nil {
 		return ""
 	}
-	if !asValidationError(err, &validation) {
-		t.Fatalf("error %v is not a *ValidationError", err)
+	if !errors.As(err, &validation) {
+		testInstance.Fatalf("error %v is not a *ValidationError", err)
 	}
 	return validation.Message
 }
 
-func asValidationError(err error, target **ValidationError) bool {
-	validation, ok := err.(*ValidationError)
-	if ok {
-		*target = validation
-	}
-	return ok
-}
-
-func TestPersonalOnlyTruthTable(t *testing.T) {
+func TestPersonalOnlyTruthTable(testInstance *testing.T) {
 	for destinationType, want := range map[string]bool{
 		TypeWebpush: true, TypeDiscord: false, TypeWebhook: false, TypeNtfy: false, "": false, "sms": false,
 	} {
 		if got := PersonalOnly(destinationType); got != want {
-			t.Errorf("PersonalOnly(%q) = %v, want %v", destinationType, got, want)
+			testInstance.Errorf("PersonalOnly(%q) = %v, want %v", destinationType, got, want)
 		}
 	}
 }
 
-func TestOperatorTypeStillRefusesWebpush(t *testing.T) {
+func TestOperatorTypeStillRefusesWebpush(testInstance *testing.T) {
 	if err := ValidateDestinationType(TypeWebpush); err == nil {
-		t.Fatal("ValidateDestinationType(webpush) = nil, want a refusal")
+		testInstance.Fatal("ValidateDestinationType(webpush) = nil, want a refusal")
 	}
 	if got := URLSecretKey(TypeWebpush); got != "" {
-		t.Fatalf("URLSecretKey(webpush) = %q, want empty", got)
+		testInstance.Fatalf("URLSecretKey(webpush) = %q, want empty", got)
 	}
 }
 
-func TestValidateWebpushFieldsEndpointTable(t *testing.T) {
-	for _, tc := range webpushEndpointCases {
-		t.Run(tc.endpoint, func(t *testing.T) {
-			err := ValidateDestinationFields(TypeWebpush, nil, webpushSecrets(tc.endpoint))
-			if tc.accepted {
+func TestValidateWebpushFieldsEndpointTable(testInstance *testing.T) {
+	for _, testCase := range webpushEndpointCases {
+		testInstance.Run(testCase.endpoint, func(testInstance *testing.T) {
+			err := ValidateDestinationFields(TypeWebpush, nil, webpushSecrets(testCase.endpoint))
+			if testCase.accepted {
 				if err != nil {
-					t.Fatalf("got %v, want accepted", err)
+					testInstance.Fatalf("got %v, want accepted", err)
 				}
 				return
 			}
-			if got := validationMessage(t, err); got != "invalid secrets.endpoint" {
-				t.Fatalf("message = %q, want invalid secrets.endpoint", got)
+			if got := validationMessage(testInstance, err); got != "invalid secrets.endpoint" {
+				testInstance.Fatalf("message = %q, want invalid secrets.endpoint", got)
 			}
 		})
 	}
 }
 
-func TestValidateWebpushFieldsEndpointTooLong(t *testing.T) {
+func TestValidateWebpushFieldsEndpointTooLong(testInstance *testing.T) {
 	endpoint := testWebpushEndpoint + strings.Repeat("a", maxURLLength)
 	err := ValidateDestinationFields(TypeWebpush, nil, webpushSecrets(endpoint))
-	if got := validationMessage(t, err); got != "invalid secrets.endpoint" {
-		t.Fatalf("message = %q, want invalid secrets.endpoint", got)
+	if got := validationMessage(testInstance, err); got != "invalid secrets.endpoint" {
+		testInstance.Fatalf("message = %q, want invalid secrets.endpoint", got)
 	}
 }
 
-func TestValidateWebpushFieldsSecrets(t *testing.T) {
+func TestValidateWebpushFieldsSecrets(testInstance *testing.T) {
 	with := func(key, value string) map[string]string {
 		secrets := webpushSecrets(testWebpushEndpoint)
 		if value == "<delete>" {
@@ -124,17 +117,17 @@ func TestValidateWebpushFieldsSecrets(t *testing.T) {
 		{"extra secret", with("extra", "x"), "unknown field secrets.extra"},
 		{"no secrets", nil, "invalid secrets.endpoint"},
 	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			err := ValidateDestinationFields(TypeWebpush, nil, tc.secrets)
-			if got := validationMessage(t, err); got != tc.want {
-				t.Fatalf("message = %q, want %q", got, tc.want)
+	for _, testCase := range tests {
+		testInstance.Run(testCase.name, func(testInstance *testing.T) {
+			err := ValidateDestinationFields(TypeWebpush, nil, testCase.secrets)
+			if got := validationMessage(testInstance, err); got != testCase.want {
+				testInstance.Fatalf("message = %q, want %q", got, testCase.want)
 			}
 		})
 	}
 }
 
-func TestValidateWebpushFieldsConfigDevice(t *testing.T) {
+func TestValidateWebpushFieldsConfigDevice(testInstance *testing.T) {
 	tests := []struct {
 		name   string
 		config map[string]string
@@ -151,66 +144,66 @@ func TestValidateWebpushFieldsConfigDevice(t *testing.T) {
 		{"control character", map[string]string{"device": "iPh\x07one"}, "invalid config.device"},
 		{"unknown key", map[string]string{"model": "x"}, "unknown field config.model"},
 	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			err := ValidateDestinationFields(TypeWebpush, tc.config, webpushSecrets(testWebpushEndpoint))
-			if got := validationMessage(t, err); got != tc.want {
-				t.Fatalf("message = %q, want %q", got, tc.want)
+	for _, testCase := range tests {
+		testInstance.Run(testCase.name, func(testInstance *testing.T) {
+			err := ValidateDestinationFields(TypeWebpush, testCase.config, webpushSecrets(testWebpushEndpoint))
+			if got := validationMessage(testInstance, err); got != testCase.want {
+				testInstance.Fatalf("message = %q, want %q", got, testCase.want)
 			}
 		})
 	}
 }
 
-func TestValidateWebpushMessagesNeverEchoValues(t *testing.T) {
+func TestValidateWebpushMessagesNeverEchoValues(testInstance *testing.T) {
 	secrets := webpushSecrets("https://fcm.googleapis.com.evil.test/fcm/send/" + testWebpushToken)
 	err := ValidateDestinationFields(TypeWebpush, nil, secrets)
 	if err == nil || strings.Contains(err.Error(), testWebpushToken) || strings.Contains(err.Error(), "evil") {
-		t.Fatalf("error %v quotes the endpoint", err)
+		testInstance.Fatalf("error %v quotes the endpoint", err)
 	}
 	secrets = webpushSecrets(testWebpushEndpoint)
 	secrets["p256dh"] = "secret-bad-p256dh"
 	err = ValidateDestinationFields(TypeWebpush, nil, secrets)
 	if err == nil || strings.Contains(err.Error(), "secret-bad-p256dh") {
-		t.Fatalf("error %v quotes the p256dh", err)
+		testInstance.Fatalf("error %v quotes the p256dh", err)
 	}
 }
 
-func TestCheckDestinationSecretsWebpush(t *testing.T) {
+func TestCheckDestinationSecretsWebpush(testInstance *testing.T) {
 	checker := newTestChecker(&fakeResolver{})
-	for _, tc := range webpushEndpointCases {
-		t.Run(tc.endpoint, func(t *testing.T) {
-			err := checker.CheckDestinationSecrets(context.Background(), TypeWebpush, map[string]string{"endpoint": tc.endpoint})
-			if tc.accepted {
+	for _, testCase := range webpushEndpointCases {
+		testInstance.Run(testCase.endpoint, func(testInstance *testing.T) {
+			err := checker.CheckDestinationSecrets(context.Background(), TypeWebpush, map[string]string{"endpoint": testCase.endpoint})
+			if testCase.accepted {
 				if err != nil {
-					t.Fatalf("got %v, want accepted", err)
+					testInstance.Fatalf("got %v, want accepted", err)
 				}
 				return
 			}
-			if got := validationMessage(t, err); got != "invalid secrets.endpoint" {
-				t.Fatalf("message = %q, want invalid secrets.endpoint", got)
+			if got := validationMessage(testInstance, err); got != "invalid secrets.endpoint" {
+				testInstance.Fatalf("message = %q, want invalid secrets.endpoint", got)
 			}
 			if strings.Contains(err.Error(), "evil") || strings.Contains(err.Error(), "10.0.0.5") {
-				t.Fatalf("error %v quotes the endpoint", err)
+				testInstance.Fatalf("error %v quotes the endpoint", err)
 			}
 		})
 	}
 	if err := checker.CheckDestinationSecrets(context.Background(), TypeWebpush, nil); err == nil {
-		t.Fatal("missing endpoint accepted")
+		testInstance.Fatal("missing endpoint accepted")
 	}
 }
 
-func TestCheckDestinationSecretsWebpushDoesNoLookup(t *testing.T) {
+func TestCheckDestinationSecretsWebpushDoesNoLookup(testInstance *testing.T) {
 	resolver := &fakeResolver{}
 	checker := newTestChecker(resolver)
 	if err := checker.CheckDestinationSecrets(context.Background(), TypeWebpush, map[string]string{"endpoint": testWebpushEndpoint}); err != nil {
-		t.Fatal(err)
+		testInstance.Fatal(err)
 	}
 	if len(resolver.lookups) != 0 {
-		t.Fatalf("lookups = %v, want none", resolver.lookups)
+		testInstance.Fatalf("lookups = %v, want none", resolver.lookups)
 	}
 }
 
-func TestMaskSecretsWebpush(t *testing.T) {
+func TestMaskSecretsWebpush(testInstance *testing.T) {
 	got := MaskSecrets(map[string]string{
 		"endpoint": "https://web.push.apple.com/3/device/" + testWebpushToken,
 		"p256dh":   knownGoodWebpushP256DH,
@@ -218,6 +211,6 @@ func TestMaskSecretsWebpush(t *testing.T) {
 	})
 	want := map[string]string{"endpoint": "https://web.push.apple.com/****", "p256dh": "****", "auth": "****"}
 	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("MaskSecrets = %v, want %v", got, want)
+		testInstance.Fatalf("MaskSecrets = %v, want %v", got, want)
 	}
 }

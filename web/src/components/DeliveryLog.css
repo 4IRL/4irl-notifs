@@ -94,11 +94,6 @@
   font-size: 0.75rem;
 }
 
-/* Kept as a stable hook (a reason in a table cell); it no longer wraps. */
-.delivery-log__wrap {
-  white-space: nowrap;
-}
-
 .delivery-log__pill {
   display: inline-block;
   font-size: 0.75rem;

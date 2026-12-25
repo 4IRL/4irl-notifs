@@ -48,8 +48,8 @@ func TestWebpushTypeKeepsExistingRows(testInstance *testing.T) {
 	if err := pool.QueryRow(ctx, "SELECT destination_type FROM message_deliveries WHERE id = $1", deliveryID).Scan(&destinationType); err != nil {
 		testInstance.Fatalf("read delivery after 0027: %v", err)
 	}
-	if destinationType == "" {
-		testInstance.Fatal("delivery lost its destination_type")
+	if destinationType != "webhook" {
+		testInstance.Fatalf("delivery destination_type after 0027 = %q, want webhook (the value insertDeliverySQL inserts)", destinationType)
 	}
 }
 

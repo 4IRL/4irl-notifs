@@ -667,6 +667,7 @@ func TestLoadVAPIDKeys(testInstance *testing.T) {
 		key         string
 		keyErr      error
 		subject     string
+		subjectErr  error
 		wantEnabled bool
 		wantLevel   string
 		wantState   string
@@ -695,6 +696,10 @@ func TestLoadVAPIDKeys(testInstance *testing.T) {
 			wantLevel: "ERROR", wantState: "disabled", wantReason: "read_error",
 		},
 		{
+			name: "subject read error", key: testVAPIDKey, subject: testVAPIDSubject, subjectErr: readFailure,
+			wantLevel: "ERROR", wantState: "disabled", wantReason: "read_error",
+		},
+		{
 			name: "enabled", key: testVAPIDKey, subject: testVAPIDSubject, wantEnabled: true,
 			wantLevel: "INFO", wantState: "enabled",
 		},
@@ -706,7 +711,7 @@ func TestLoadVAPIDKeys(testInstance *testing.T) {
 				if name == vapidPrivateKeyEnv {
 					return testCase.key, testCase.keyErr
 				}
-				return testCase.subject, nil
+				return testCase.subject, testCase.subjectErr
 			}, slog.New(slog.NewTextHandler(&logOutput, nil)))
 			if (keys != nil) != testCase.wantEnabled {
 				subTest.Fatalf("keys != nil is %v, want %v", keys != nil, testCase.wantEnabled)

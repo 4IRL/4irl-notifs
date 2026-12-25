@@ -1823,7 +1823,9 @@ shared with other apps`. Every view masks the secrets as
 `{"endpoint":"https://<host>/****","p256dh":"****","auth":"****"}`. Web push is on only when the hub has its
 VAPID key and contact configured. When it is off, create is `422 personal destination type not available`,
 a lookup lists existing rows with `enabled: false`, and a `to.recipient` message naming one is
-`422 personal destination not available for recipient`.
+`422 personal destination not available for recipient`. A `PATCH` of an existing webpush destination while it is
+off is likewise `422 personal destination type not available`, while `DELETE` and opt-out still work. The
+`disabled_reason` of a gone personal destination now reads "Endpoint reported the destination is gone."
 
 **Public key** (the browser needs it to subscribe): `GET …/personal-destinations/webpush-key`, same auth as
 the other calls (`401` missing or invalid key, `403` app id not the key's app, `503` personal destinations not

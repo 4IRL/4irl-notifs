@@ -916,6 +916,7 @@ describe('DeliveryLog Release failed filter', () => {
 
     const table = await screen.findByRole('table', { name: strings.releaseFailuresTableLabel });
     expect(table.closest('.delivery-log__scroll')).not.toBeNull();
+    expect(table.closest('.admin-table__scroll')).not.toBeNull();
     expect(
       within(table)
         .getAllByRole('columnheader')

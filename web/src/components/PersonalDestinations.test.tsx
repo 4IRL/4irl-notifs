@@ -1240,7 +1240,15 @@ describe('PersonalDestinations with display names', () => {
 describe('PersonalDestinations Web Push rows', () => {
   const MASKED = 'https://fcm.googleapis.com/****';
   const UNMASKED = 'https://fcm.googleapis.com/fcm/send/secret-token';
-  const pushRow = (endpoint: string | undefined, id = 5, label = 'iPhone') =>
+  const pushRow = ({
+    endpoint,
+    id = 5,
+    label = 'iPhone',
+  }: {
+    endpoint: string | undefined;
+    id?: number;
+    label?: string;
+  }) =>
     buildRow({
       id,
       label,
@@ -1253,7 +1261,9 @@ describe('PersonalDestinations Web Push rows', () => {
     render(
       <PersonalDestinations
         client={buildClient({
-          listPersonalDestinations: vi.fn().mockResolvedValue(listOf([pushRow(MASKED)])),
+          listPersonalDestinations: vi
+            .fn()
+            .mockResolvedValue(listOf([pushRow({ endpoint: MASKED })])),
         })}
       />,
     );
@@ -1268,7 +1278,9 @@ describe('PersonalDestinations Web Push rows', () => {
     render(
       <PersonalDestinations
         client={buildClient({
-          listPersonalDestinations: vi.fn().mockResolvedValue(listOf([pushRow(MASKED)])),
+          listPersonalDestinations: vi
+            .fn()
+            .mockResolvedValue(listOf([pushRow({ endpoint: MASKED })])),
         })}
       />,
     );
@@ -1285,7 +1297,12 @@ describe('PersonalDestinations Web Push rows', () => {
         client={buildClient({
           listPersonalDestinations: vi
             .fn()
-            .mockResolvedValue(listOf([pushRow(UNMASKED), pushRow(undefined, 6, '')])),
+            .mockResolvedValue(
+              listOf([
+                pushRow({ endpoint: UNMASKED }),
+                pushRow({ endpoint: undefined, id: 6, label: '' }),
+              ]),
+            ),
         })}
       />,
     );
@@ -1301,9 +1318,9 @@ describe('PersonalDestinations Web Push rows', () => {
       .map((button) => button.getAttribute('aria-label') ?? '');
     expect(labels).toHaveLength(2);
     expect(labels.every((label) => label !== '')).toBe(true);
-    expect(labels[0]).toBe(strings.disablePersonal({ row: name(pushRow(UNMASKED)) }));
+    expect(labels[0]).toBe(strings.disablePersonal({ row: name(pushRow({ endpoint: UNMASKED })) }));
     expect(within(rowOf(6)).getAllByRole('button')[0].getAttribute('aria-label')).toBe(
-      strings.disablePersonal({ row: name(pushRow(undefined, 6, '')) }),
+      strings.disablePersonal({ row: name(pushRow({ endpoint: undefined, id: 6, label: '' })) }),
     );
     expect(rowOf(5).querySelector('td.personal__target .visually-hidden')?.textContent).toBe(
       strings.personalTargetEmptyHidden,
@@ -1311,7 +1328,7 @@ describe('PersonalDestinations Web Push rows', () => {
     expect(
       within(rowOf(6))
         .getAllByRole('button')
-        .every((b) => b.getAttribute('aria-label') !== ''),
+        .every((button) => button.getAttribute('aria-label') !== ''),
     ).toBe(true);
   });
 
@@ -1324,7 +1341,10 @@ describe('PersonalDestinations Web Push rows', () => {
           listPersonalDestinations: vi
             .fn()
             .mockResolvedValue(
-              listOf([pushRow(UNMASKED), buildRow({ id: 8, label: 'Bare', secrets: {} })]),
+              listOf([
+                pushRow({ endpoint: UNMASKED }),
+                buildRow({ id: 8, label: 'Bare', secrets: {} }),
+              ]),
             ),
         })}
       />,
