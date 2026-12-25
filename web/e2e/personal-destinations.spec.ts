@@ -423,3 +423,26 @@ test.describe('personal destinations', () => {
     });
   });
 });
+
+test.describe('a Web Push personal destination', () => {
+  for (const width of [1280, 390]) {
+    test(`shows the label and host-only target at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await mockProvisioning(page);
+      const mock = await mockDelivery(page, {
+        personalDestinations: [
+          personalDestinationWire({ id: 7, label: 'iPhone', type: 'webpush' }),
+        ],
+      });
+      await page.goto('/#people');
+      const section = page.getByRole('region', { name: 'Personal destinations' });
+      if (width < 480) {
+        await section.locator('button[aria-controls="personal-details-7"]').click();
+      }
+      await expect(section).toContainText('Web Push');
+      await expect(section).toContainText('https://web.push.apple.com/****');
+      await expectNoPageOverflow(page);
+      expect(mock.unmocked).toEqual([]);
+    });
+  }
+});

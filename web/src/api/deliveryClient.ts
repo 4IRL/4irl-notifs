@@ -8,6 +8,8 @@ import { trimHeartbeatLabel } from '../validation';
 import { ApiError } from './client';
 
 export type DestinationType = 'ntfy' | 'discord' | 'webhook';
+export type PersonalDestinationType = DestinationType | 'webpush';
+export type DeliveryDestinationType = DestinationType | 'webpush';
 
 export type DeliveryState = 'pending' | 'parked' | 'delivered' | 'dead';
 
@@ -88,7 +90,7 @@ export interface DeliverySummary {
   appId: string;
   channel: string;
   destination: string;
-  destinationType: DestinationType;
+  destinationType: DeliveryDestinationType;
   state: DeliveryState;
   deadReason: string | null;
   attemptCount: number;
@@ -660,7 +662,7 @@ export interface PersonalDestinationSummary {
   id: number;
   personHash: string;
   label: string;
-  type: DestinationType;
+  type: PersonalDestinationType;
   config: Record<string, string>;
   secrets: Record<string, string>;
   enabled: boolean;
@@ -814,7 +816,7 @@ interface DeliveryWire {
   app_id: string;
   channel: string;
   destination: string;
-  destination_type: DestinationType;
+  destination_type: DeliveryDestinationType;
   state: DeliveryState;
   dead_reason: string | null;
   attempt_count: number;
@@ -967,7 +969,7 @@ interface PersonalDestinationWire {
   id: number;
   person_hash: string;
   label: string;
-  type: DestinationType;
+  type: PersonalDestinationType;
   config?: Record<string, string> | null;
   secrets?: Record<string, string> | null;
   enabled: boolean;
