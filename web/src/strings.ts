@@ -2,6 +2,11 @@
 // user-facing string; every label, action, message, and heading lives here so
 // wording stays consistent and is changed in one place.
 
+import type {
+  DeliveryDestinationType,
+  DestinationType,
+  PersonalDestinationType,
+} from './api/deliveryClient';
 import type { AttentionKey } from './attentionKey';
 
 /** Parameters for the token-reveal lead line. */
@@ -47,6 +52,23 @@ interface FieldHintParams {
 interface ChannelWarningParams {
   channel: string;
 }
+
+const DESTINATION_TYPE_LABELS: Record<DestinationType, string> = {
+  ntfy: 'ntfy',
+  discord: 'Discord',
+  webhook: 'Webhook',
+};
+const PERSONAL_DESTINATION_TYPE_LABELS: Record<PersonalDestinationType, string> = {
+  ...DESTINATION_TYPE_LABELS,
+  webpush: 'Web Push',
+};
+// Explicit (not spread): the delivery log shows 'Ntfy' capitalised, unlike the registry's 'ntfy'.
+const DELIVERY_DESTINATION_TYPE_LABELS: Record<DeliveryDestinationType, string> = {
+  ntfy: 'Ntfy',
+  discord: 'Discord',
+  webhook: 'Webhook',
+  webpush: 'Web Push',
+};
 
 const broadcastAudience = 'ntfy · all app subscribers';
 const FILL_SUGGESTION_TITLE_SEPARATOR = ' · ';
@@ -579,7 +601,11 @@ export const strings = {
   columnDestLastChanged: 'Last changed',
   columnDestFilledBy: 'URL set by',
   columnDestActions: 'Actions',
-  destinationTypeLabels: { ntfy: 'ntfy', discord: 'Discord', webhook: 'Webhook' },
+  destinationTypeLabels: DESTINATION_TYPE_LABELS,
+  personalDestinationTypeLabels: PERSONAL_DESTINATION_TYPE_LABELS,
+  deliveryDestinationTypeLabels: DELIVERY_DESTINATION_TYPE_LABELS,
+  personalTargetEmpty: '—',
+  personalTargetEmptyHidden: 'not available',
   destinationTarget: ({ topic }: { topic: string }): string => `topic: ${topic}`,
   columnDestFingerprint: 'Fingerprint',
   columnDestSharedWith: 'Shared with',

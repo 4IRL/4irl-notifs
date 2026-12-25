@@ -779,7 +779,7 @@ test.describe('website probe checks at 390px', () => {
     expect(mock.unmocked).toEqual([]);
   });
 
-  test('a 403 row shows its whole hint wrapped, with no horizontal page overflow', async ({
+  test('a 403 row shows its whole hint on one line, the wrapper scrolls and the page does not', async ({
     page,
   }) => {
     const { mock, section } = await openHeartbeats({
@@ -827,19 +827,21 @@ test.describe('website probe checks at 390px', () => {
     for (const { name, text } of hints) {
       const hint = rowOf({ section, name }).locator('.heartbeats__sub--wrap');
       await expect(hint).toHaveText(text);
-      // Wrapped over several lines rather than cut off or pushed sideways.
-      expect(await maxRenderedLines({ root: hint })).toBeGreaterThan(1);
+      // One line, whole and uncut: the wrapper scrolls sideways to reach it, never the page.
+      expect(await maxRenderedLines({ root: hint })).toBe(1);
       const metrics = await hint.evaluate((element) => ({
         scrollWidth: element.scrollWidth,
         clientWidth: element.clientWidth,
-        scrollHeight: element.scrollHeight,
-        clientHeight: element.clientHeight,
         textOverflow: getComputedStyle(element).textOverflow,
       }));
       expect(metrics.textOverflow).not.toBe('ellipsis');
       expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.clientWidth + 1);
-      expect(metrics.scrollHeight).toBeLessThanOrEqual(metrics.clientHeight + 1);
     }
+    const wrapperSizes = await section.locator('.heartbeats__scroll').evaluate((element) => ({
+      scrollWidth: element.scrollWidth,
+      clientWidth: element.clientWidth,
+    }));
+    expect(wrapperSizes.scrollWidth).toBeGreaterThan(wrapperSizes.clientWidth);
     await expectNoPageOverflow(page);
     expect(mock.unmocked).toEqual([]);
   });
@@ -926,10 +928,10 @@ test.describe('website probe checks at 390px', () => {
     if (lineBox === null || nameBox === null) {
       throw new Error('the outside line and the check name must both be rendered');
     }
-    // The pill line sits below the name and inside the viewport.
+    // The pill line sits below the name; it never wraps, so it may run past the viewport edge
+    // inside the scrolling wrapper, and the page itself never scrolls sideways.
     expect(lineBox.y).toBeGreaterThanOrEqual(nameBox.y + nameBox.height - 1);
     expect(lineBox.x).toBeGreaterThanOrEqual(0);
-    expect(lineBox.x + lineBox.width).toBeLessThanOrEqual(MOBILE.width);
     await expectNoPageOverflow(page);
 
     // The add form's kind radios and probe fields are touch sized and inside the viewport.

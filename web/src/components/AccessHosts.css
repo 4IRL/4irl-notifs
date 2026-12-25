@@ -49,14 +49,18 @@
   color: var(--danger);
 }
 
-.admin-table td.access-hosts__host,
 .access-hosts__host {
-  white-space: normal;
   overflow-wrap: anywhere;
   font-family: var(--mono);
   color: var(--text-h);
   font-size: 0.875rem;
-  max-width: 32rem;
+}
+
+/* In the table a host never wraps: a long one widens the table and the wrapper scrolls. (The
+   card list below the table's breakpoint is not a table and keeps wrapping.) */
+.admin-table td.access-hosts__host {
+  white-space: nowrap;
+  overflow-wrap: normal;
   min-width: 16rem;
 }
 
@@ -75,7 +79,6 @@
 
 .access-hosts__list .access-hosts__host {
   min-width: 0;
-  max-width: none;
 }
 
 .access-hosts__list .access-hosts__remove {

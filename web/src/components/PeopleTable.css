@@ -44,8 +44,7 @@
   display: block;
   color: var(--text);
   font-size: 0.8125rem;
-  white-space: normal;
-  max-width: 20rem;
+  white-space: nowrap;
 }
 
 .people-table__button {

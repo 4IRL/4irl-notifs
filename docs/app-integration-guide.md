@@ -1806,10 +1806,38 @@ POST /v1/messages?wait=10
 ### Personal destinations (a person's own Discord or webhook endpoints)
 
 A person can receive an app's `to.recipient` messages at their **own** Discord or webhook endpoints,
-instead of or in addition to their ntfy topic, as the app chooses per message (`to.via`). The app builds a "my endpoints" settings page and calls the six endpoints
+instead of or in addition to their ntfy topic, as the app chooses per message (`to.via`). The app builds a "my endpoints" settings page and calls the endpoints
 below with its own `dak_` key; the service stores only the `person_hash` (the app asserts the email, it is
-hashed and never stored, logged or returned). Types are `discord` or `webhook` only (anything else is
-`400 type must be discord or webhook`); the person's ntfy topic is the separate `ntfy` leg, chosen with `to.via`.
+hashed and never stored, logged or returned). Types are `discord`, `webhook` or `webpush` (anything else is
+`400 type must be discord, webhook or webpush`); the person's ntfy topic is the separate `ntfy` leg, chosen with `to.via`.
+An older hub that predates `webpush` answers a `webpush` create with `400 type must be discord or webhook`; read
+that exact text as "web push disabled" (any other 400 is a bad request).
+
+**Web Push (`type: "webpush"`).** A browser or phone push subscription. `secrets` is exactly
+`{"endpoint","p256dh","auth"}` (all required, sealed); `config` is optional with at most `{"device": <1-32
+printable characters, no leading or trailing whitespace>}`. The `endpoint` must be an `https` URL on a push
+service the hub allows (FCM, Mozilla autopush, Apple, Windows WNS); anything else is `400 invalid
+secrets.endpoint`, and a bad key is `400 invalid secrets.p256dh` or `400 invalid secrets.auth`. A webpush
+destination belongs to one app: opting in from any other app is `409 personal destination type cannot be
+shared with other apps`. Every view masks the secrets as
+`{"endpoint":"https://<host>/****","p256dh":"****","auth":"****"}`. Web push is on only when the hub has its
+VAPID key and contact configured. When it is off, create is `422 personal destination type not available`,
+a lookup lists existing rows with `enabled: false`, and a `to.recipient` message naming one is
+`422 personal destination not available for recipient`. A `PATCH` of an existing webpush destination while it is
+off is likewise `422 personal destination type not available`, while `DELETE` and opt-out still work. The
+`disabled_reason` of a gone personal destination now reads "Endpoint reported the destination is gone."
+
+**Public key** (the browser needs it to subscribe): `GET …/personal-destinations/webpush-key`, same auth as
+the other calls (`401` missing or invalid key, `403` app id not the key's app, `503` personal destinations not
+configured), `no-store`. It answers `200` with one of two JSON documents (a trailing newline is permitted;
+parse the JSON and read `enabled`, never string-match):
+
+```
+{"enabled":true,"public_key":"<base64url, unpadded, 65-byte uncompressed P-256 point, 87 chars>"}
+{"enabled":false}
+```
+
+An older hub without this route answers `404` or `405`; treat both as disabled.
 
 **Calls** (all under `https://notifs-delivery.4irl.app/v1/apps/{app_id}/personal-destinations`, same
 Access headers and `Authorization: Bearer dak_...` as the rest of the app door; `{app_id}` must be the key's

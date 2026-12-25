@@ -41,8 +41,11 @@ export function ReleaseFailures({
           })}
         </p>
       )}
-      <div className="delivery-log__scroll">
-        <table className="delivery-log__table" aria-label={strings.releaseFailuresTableLabel}>
+      <div className="admin-table__scroll delivery-log__scroll">
+        <table
+          className="admin-table delivery-log__table"
+          aria-label={strings.releaseFailuresTableLabel}
+        >
           <thead>
             <tr>
               <th scope="col">{strings.columnLogAppChannel}</th>
@@ -68,7 +71,7 @@ export function ReleaseFailures({
                       <span className="delivery-log__sub delivery-log__mono">{failure.reason}</span>
                     </>
                   ) : (
-                    <span className="delivery-log__mono delivery-log__wrap">{failure.reason}</span>
+                    <span className="delivery-log__mono">{failure.reason}</span>
                   )}
                 </td>
                 <td className="delivery-log__mono">

@@ -103,6 +103,12 @@ function spaced(text: string): string {
   return text.replaceAll('_', ' ');
 }
 
+/** The delivery's type label; an unknown runtime type falls back to its raw string. */
+function deliveryTypeLabelOf(type: string): string {
+  const labels: Partial<Record<string, string>> = strings.deliveryDestinationTypeLabels;
+  return labels[type] ?? type;
+}
+
 function capitalised(text: string): string {
   const spacedText = spaced(text);
   return spacedText.charAt(0).toUpperCase() + spacedText.slice(1);
@@ -466,7 +472,7 @@ export function DeliveryLog({ client, deadFilterRequest }: DeliveryLogProps): JS
               <td className="delivery-log__mono">
                 <LocalTime timestamp={attempt.startedAt} format="timeOfDaySeconds" />
               </td>
-              <td className="delivery-log__mono delivery-log__wrap">
+              <td className="delivery-log__mono">
                 {attempt.error !== null && <div>{attempt.error}</div>}
                 {attempt.responseSnippet !== null && (
                   <pre className="delivery-log__snippet">{attempt.responseSnippet}</pre>
@@ -655,7 +661,7 @@ export function DeliveryLog({ client, deadFilterRequest }: DeliveryLogProps): JS
                             </span>
                             <span className="delivery-log__sub">
                               {strings.deliveryPersonalSub({
-                                type: capitalised(delivery.destinationType),
+                                type: deliveryTypeLabelOf(delivery.destinationType),
                                 hash: delivery.personHash,
                               })}
                             </span>

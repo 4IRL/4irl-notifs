@@ -1236,3 +1236,141 @@ describe('PersonalDestinations with display names', () => {
     expect(sub.querySelector('.app-label__name')).toBeNull();
   });
 });
+
+describe('PersonalDestinations Web Push rows', () => {
+  const MASKED = 'https://fcm.googleapis.com/****';
+  const UNMASKED = 'https://fcm.googleapis.com/fcm/send/secret-token';
+  const pushRow = ({
+    endpoint,
+    id = 5,
+    label = 'iPhone',
+  }: {
+    endpoint: string | undefined;
+    id?: number;
+    label?: string;
+  }) =>
+    buildRow({
+      id,
+      label,
+      type: 'webpush',
+      secrets: endpoint === undefined ? {} : { endpoint, p256dh: '****', auth: '****' },
+    });
+  const placeholder = `${strings.personalTargetEmpty}${strings.personalTargetEmptyHidden}`;
+
+  it('shows the label and masked host in the roomy layout', async () => {
+    render(
+      <PersonalDestinations
+        client={buildClient({
+          listPersonalDestinations: vi
+            .fn()
+            .mockResolvedValue(listOf([pushRow({ endpoint: MASKED })])),
+        })}
+      />,
+    );
+    await screen.findByText('iPhone');
+    expect(within(rowOf(5)).getByText('Web Push')).toBeVisible();
+    expect(within(rowOf(5)).getByText(MASKED)).toBeVisible();
+  });
+
+  it('shows the label and host in the compact layout only once expanded', async () => {
+    setCompactViewport(true);
+    const user = userEvent.setup();
+    render(
+      <PersonalDestinations
+        client={buildClient({
+          listPersonalDestinations: vi
+            .fn()
+            .mockResolvedValue(listOf([pushRow({ endpoint: MASKED })])),
+        })}
+      />,
+    );
+    await screen.findByText('iPhone');
+    expect(within(rowOf(5)).getByText(MASKED)).not.toBeVisible();
+    await user.click(expandOf(5));
+    expect(within(rowOf(5)).getByText(MASKED)).toBeVisible();
+    expect(within(rowOf(5)).getByText('Web Push')).toBeVisible();
+  });
+
+  it('never renders an unmasked endpoint, shows the placeholder and keeps the actions', async () => {
+    render(
+      <PersonalDestinations
+        client={buildClient({
+          listPersonalDestinations: vi
+            .fn()
+            .mockResolvedValue(
+              listOf([
+                pushRow({ endpoint: UNMASKED }),
+                pushRow({ endpoint: undefined, id: 6, label: '' }),
+              ]),
+            ),
+        })}
+      />,
+    );
+    await screen.findByText('iPhone');
+    expect(document.body.textContent).not.toContain('secret-token');
+    expect(document.body.textContent).not.toContain('/fcm/send');
+    for (const id of [5, 6]) {
+      const cell = rowOf(id).querySelector('td.personal__target');
+      expect(cell?.textContent).toBe(placeholder);
+    }
+    const labels = within(rowOf(5))
+      .getAllByRole('button')
+      .map((button) => button.getAttribute('aria-label') ?? '');
+    expect(labels).toHaveLength(2);
+    expect(labels.every((label) => label !== '')).toBe(true);
+    expect(labels[0]).toBe(strings.disablePersonal({ row: name(pushRow({ endpoint: UNMASKED })) }));
+    expect(within(rowOf(6)).getAllByRole('button')[0].getAttribute('aria-label')).toBe(
+      strings.disablePersonal({ row: name(pushRow({ endpoint: undefined, id: 6, label: '' })) }),
+    );
+    expect(rowOf(5).querySelector('td.personal__target .visually-hidden')?.textContent).toBe(
+      strings.personalTargetEmptyHidden,
+    );
+    expect(
+      within(rowOf(6))
+        .getAllByRole('button')
+        .every((button) => button.getAttribute('aria-label') !== ''),
+    ).toBe(true);
+  });
+
+  it('shows the placeholder in the compact details and for a discord row with no url', async () => {
+    setCompactViewport(true);
+    const user = userEvent.setup();
+    render(
+      <PersonalDestinations
+        client={buildClient({
+          listPersonalDestinations: vi
+            .fn()
+            .mockResolvedValue(
+              listOf([
+                pushRow({ endpoint: UNMASKED }),
+                buildRow({ id: 8, label: 'Bare', secrets: {} }),
+              ]),
+            ),
+        })}
+      />,
+    );
+    await screen.findByText('iPhone');
+    await user.click(expandOf(5));
+    await user.click(expandOf(8));
+    for (const id of [5, 8]) {
+      expect(rowOf(id).querySelector('dd.personal__target')?.textContent).toBe(placeholder);
+    }
+    expect(document.body.textContent).not.toContain('secret-token');
+  });
+
+  it('shows an unknown type as its raw string', async () => {
+    render(
+      <PersonalDestinations
+        client={buildClient({
+          listPersonalDestinations: vi
+            .fn()
+            .mockResolvedValue(
+              listOf([buildRow({ id: 9, label: 'Odd', type: 'carrier' as 'webpush' })]),
+            ),
+        })}
+      />,
+    );
+    await screen.findByText('Odd');
+    expect(within(rowOf(9)).getByText('carrier')).toBeVisible();
+  });
+});

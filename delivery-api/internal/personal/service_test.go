@@ -348,14 +348,14 @@ func TestCreateValidation(testInstance *testing.T) {
 				Person: PersonRef{Email: aliceEmail}, Label: "x", Type: registry.TypeNtfy,
 				Config: map[string]string{"topic": "t"},
 			},
-			message: "type must be discord or webhook",
+			message: "type must be discord, webhook or webpush",
 		},
 		{
 			name: "unknown type refused",
 			input: CreateInput{
 				Person: PersonRef{Email: aliceEmail}, Label: "x", Type: "sms",
 			},
-			message: "type must be discord or webhook",
+			message: "type must be discord, webhook or webpush",
 		},
 		{
 			name: "empty label",

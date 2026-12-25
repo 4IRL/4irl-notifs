@@ -91,26 +91,24 @@
   display: inline;
 }
 
-/* Compact layout: the check name wraps onto its own line under the app label. */
+/* Compact layout: the check name sits on its own line under the app label (never wraps). */
 .heartbeats__check .heartbeats__name--own-line {
   display: block;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
 }
 
 /* A labelled check: the label leads, "app / name" sits beneath it. */
 .heartbeats__label {
   display: block;
   color: var(--text-h);
-  white-space: normal;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
 }
 
 .heartbeats__ident {
   display: block;
   color: var(--text);
   font-size: 0.8125rem;
-  white-space: normal;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
 }
 
 .heartbeats__sub {
@@ -137,11 +135,9 @@
   margin-top: var(--space-1);
 }
 
-/* A sub-line that must wrap (the Access 403 hint) instead of widening the nowrap column. */
+/* The Access 403 hint: one line like every other cell; the wrapper scrolls to reach it. */
 .heartbeats__sub--wrap {
-  white-space: normal;
-  max-width: min(20rem, 40cqw);
-  overflow-wrap: anywhere;
+  white-space: nowrap;
 }
 
 .heartbeats__fail {

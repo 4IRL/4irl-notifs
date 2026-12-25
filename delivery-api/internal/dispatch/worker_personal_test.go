@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 
@@ -229,9 +230,13 @@ func TestWorkerDisablesOnlyThePersonalDestinationOnGone(t *testing.T) {
 	}
 	waitFor(t, "the personal disable", func() bool { return len(fake.disableCalls()) >= 1 })
 	harnessInstance.stop(t)
-	want := personalDisableCall{id: personalTestID, reason: "Endpoint returned 410 Gone."}
+	want := personalDisableCall{id: personalTestID, reason: "Endpoint reported the destination is gone."}
 	if calls := fake.disableCalls(); len(calls) != 1 || calls[0] != want {
 		t.Errorf("DisablePersonal calls = %+v, want [%+v]", calls, want)
+	}
+	// A 404 Gone takes the same path, so the stored reason must not claim a 410 status.
+	if strings.Contains(fake.disableCalls()[0].reason, "410") {
+		t.Errorf("stored reason %q names status 410", fake.disableCalls()[0].reason)
 	}
 	if calls := harnessInstance.resolver.disableCalls(); len(calls) != 0 {
 		t.Errorf("DisableDestination calls = %+v, want none for a personal delivery", calls)

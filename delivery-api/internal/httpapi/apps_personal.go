@@ -134,6 +134,28 @@ type deletePersonalResponseBody struct {
 	Deleted bool  `json:"deleted"`
 }
 
+// WebPushPublicKey reports the hub's VAPID public key (base64url, unpadded) and whether web push is on.
+type WebPushPublicKey interface {
+	PublicKey() (string, bool)
+}
+
+// webPushKeyResponseBody is the webpush-key body: {"enabled":true,"public_key":"..."} or {"enabled":false}.
+type webPushKeyResponseBody struct {
+	Enabled   bool   `json:"enabled"`
+	PublicKey string `json:"public_key,omitempty"`
+}
+
+// handleAppGetWebPushKey serves GET /v1/apps/{app_id}/personal-destinations/webpush-key (200 either way).
+func (server *Server) handleAppGetWebPushKey(responseWriter http.ResponseWriter, request *http.Request) {
+	body := webPushKeyResponseBody{}
+	if server.webPushKey != nil {
+		if publicKey, enabled := server.webPushKey.PublicKey(); enabled && publicKey != "" {
+			body = webPushKeyResponseBody{Enabled: true, PublicKey: publicKey}
+		}
+	}
+	writeJSON(responseWriter, http.StatusOK, body)
+}
+
 // handleAppCreatePersonal serves POST /v1/apps/{app_id}/personal-destinations (201).
 func (server *Server) handleAppCreatePersonal(responseWriter http.ResponseWriter, request *http.Request) {
 	appID, ok := server.authenticatedAppID(responseWriter, request)
@@ -289,6 +311,10 @@ func (server *Server) writePersonalError(responseWriter http.ResponseWriter, req
 		writeError(responseWriter, http.StatusConflict, personal.ErrDisabledByOperator.Error())
 	case errors.Is(err, personal.ErrLimitReached):
 		writeError(responseWriter, http.StatusConflict, personal.ErrLimitReached.Error())
+	case errors.Is(err, personal.ErrTypeUnavailable):
+		writeError(responseWriter, http.StatusUnprocessableEntity, personal.ErrTypeUnavailable.Error())
+	case errors.Is(err, personal.ErrSingleAppType):
+		writeError(responseWriter, http.StatusConflict, personal.ErrSingleAppType.Error())
 	case errors.Is(err, registry.ErrURLCheckUnavailable):
 		writeError(responseWriter, http.StatusServiceUnavailable, errMsgURLCheckUnavailable)
 	default:

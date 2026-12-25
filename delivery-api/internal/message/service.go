@@ -616,7 +616,8 @@ func (service *Service) routeTargets(
 		if !service.supportedTypes[destination.Type] {
 			return nil, ErrUnsupportedDestinationType
 		}
-		humanFacing := destination.Type == registry.TypeNtfy || destination.Type == registry.TypeDiscord
+		humanFacing := destination.Type == registry.TypeNtfy || destination.Type == registry.TypeDiscord ||
+			destination.Type == registry.TypeWebpush
 		if humanFacing && !envelope.Display.HasRenderableText() {
 			return nil, &ValidationError{Message: errMsgDisplayRequired}
 		}

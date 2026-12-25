@@ -344,6 +344,30 @@ describe('DeliveryLog', () => {
     expect(screen.getAllByText(strings.deliveryPersonalPill)).toHaveLength(1);
   });
 
+  it.each([
+    { type: 'webpush', label: 'Web Push' },
+    { type: 'ntfy', label: 'Ntfy' },
+    { type: 'carrier_pigeon', label: 'carrier_pigeon' },
+  ])('labels a personal $type delivery as $label', async ({ type, label }) => {
+    const client = buildClient({
+      listDeliveries: vi.fn().mockResolvedValue({
+        deliveries: [
+          buildDelivery({
+            id: 21,
+            destination: '@personal_12',
+            targetKind: 'personal',
+            personHash: '76gzqgp4byjl6dje',
+            destinationType: type as DeliverySummary['destinationType'],
+          }),
+        ],
+        parkedTtlDays: null,
+      }),
+    });
+    render(<DeliveryLog client={client} />);
+
+    expect(await screen.findByText(`${label} · 76gzqgp4byjl6dje`)).toBeInTheDocument();
+  });
+
   it('marks a broadcast delivery with a Broadcast pill, @broadcast and the sub line, no hash', async () => {
     const client = buildClient({
       listDeliveries: vi.fn().mockResolvedValue({
@@ -892,6 +916,7 @@ describe('DeliveryLog Release failed filter', () => {
 
     const table = await screen.findByRole('table', { name: strings.releaseFailuresTableLabel });
     expect(table.closest('.delivery-log__scroll')).not.toBeNull();
+    expect(table.closest('.admin-table__scroll')).not.toBeNull();
     expect(
       within(table)
         .getAllByRole('columnheader')

@@ -1560,8 +1560,8 @@ async function openChipHookAt1280({
 /**
  * Every way an admin table's Actions column does not fit its wrapper without sideways
  * scrolling: the wrapper scrolls, a button or an extra line (owner note, test result, row
- * error) sticks out of its cell's content box or the wrapper, an extra line is cut off, or the
- * column gets narrower when the extra lines are hidden (so they are what widens it). Judge it
+ * error) sticks out of its cell's content box or the wrapper, an extra line is cut off, or an
+ * extra line wraps (a long one widens the column and the wrapper scrolls). Judge it
  * with every row idle (no confirm open); an open confirm is judged on its own, by the
  * "open confirm" tests below.
  */
@@ -1613,8 +1613,7 @@ async function actionsFitViolations({
           if (box.width > 0 && (box.right > contentRight + 0.5 || box.left < contentLeft - 0.5)) {
             problems.push(`"${line.textContent}" sticks out of its cell`);
           }
-          // No extra line is ever cut off: the owner note is short enough to show in full,
-          // and a result or an error wraps.
+          // No extra line is ever cut off: each shows in full on one line.
           const cutOff =
             line.scrollWidth > line.clientWidth + 1 || line.scrollHeight > line.clientHeight + 1;
           if (cutOff) {
@@ -1622,27 +1621,22 @@ async function actionsFitViolations({
           }
         }
       }
-      // Hiding the extra lines must not narrow the column: the buttons alone set its width.
-      // The owner note is the one exception: it is a short line shown in full, so it may set
-      // the width (the wrapper still must not scroll, checked above).
-      const widths = () => cells.map((cell) => cell.getBoundingClientRect().width);
-      const withLines = widths();
-      const lines = [...scroller.querySelectorAll<HTMLElement>(selectors.lines)].filter(
-        (line) => !line.classList.contains('admin-table__note'),
-      );
-      const shown = lines.map((line) => line.style.display);
-      for (const line of lines) {
-        line.style.display = 'none';
-      }
-      const withoutLines = widths();
-      for (const [index, line] of lines.entries()) {
-        line.style.display = shown[index];
-      }
-      for (const [index, width] of withLines.entries()) {
-        if (width > withoutLines[index] + 0.5) {
-          problems.push(
-            `the extra lines widen the Actions column from ${withoutLines[index]}px to ${width}px`,
-          );
+      // No extra line wraps: each is one rendered line (a long one widens the column and the
+      // wrapper scrolls instead).
+      // Judged per text node: a line can hold several inline or flex children (a pill and its
+      // text) that sit at different heights without any of them wrapping.
+      for (const line of scroller.querySelectorAll(selectors.lines)) {
+        const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+        for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+          if ((node.textContent ?? '').trim() === '') {
+            continue;
+          }
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          const tops = new Set(Array.from(range.getClientRects(), (rect) => Math.round(rect.top)));
+          if (tops.size > 1) {
+            problems.push(`"${node.textContent}" wraps onto ${tops.size} lines`);
+          }
         }
       }
       return problems;
@@ -4743,7 +4737,7 @@ test.describe('admin UI task tabs', () => {
     expect(mock.unmocked).toEqual([]);
   });
 
-  test('destinations at 1280px: a short personal sharer reads on one line, the chip is not a circle and a 64-character name stays inside 20rem', async ({
+  test('destinations at 1280px: a short personal sharer reads on one line, the chip is not a circle and a 64-character name stays on one line past 20rem', async ({
     page,
   }) => {
     const longName = 'x'.repeat(64);
@@ -4776,12 +4770,20 @@ test.describe('admin UI task tabs', () => {
     expect(measured.nameHeight).toBeLessThan(measured.oneLineLimit);
     expect(measured.chipWidth).toBeGreaterThan(measured.chipHeight);
     expect(measured.radius).not.toBe('999px');
+    // The 64-character name never wraps: its chip is one line and the list grows past the old
+    // 20rem cap, so the wrapper (not the page) scrolls to reach it.
+    const longChip = row.locator('.destinations__shared-item', { hasText: longName });
+    expect(await maxRenderedLines({ root: longChip })).toBe(1);
     const listRem = await row.locator('ul.destinations__shared-list').evaluate((element) => {
       const rootFontSize = parseFloat(getComputedStyle(document.documentElement).fontSize);
       return element.getBoundingClientRect().width / rootFontSize;
     });
-    expect(listRem).toBeLessThanOrEqual(SHARED_LIST_MAX_REM + 0.05);
-    expect(listRem).toBeGreaterThanOrEqual(11 - 0.05);
+    expect(listRem).toBeGreaterThan(SHARED_LIST_MAX_REM);
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= document.documentElement.clientWidth,
+      ),
+    ).toBe(true);
     expect(mock.unmocked).toEqual([]);
   });
 
@@ -4925,7 +4927,7 @@ test.describe('admin UI task tabs', () => {
     expect(mock.unmocked).toEqual([]);
   });
 
-  test('destinations at 390px: Fingerprint follows Status, a long Shared-with list wraps inside 20rem and the page never scrolls sideways', async ({
+  test('destinations at 390px: Fingerprint follows Status, a long Shared-with list stays on one line past 20rem and the page never scrolls sideways', async ({
     page,
   }) => {
     const sharers = Array.from({ length: 8 }, (_unused, index) => ({
@@ -4979,8 +4981,9 @@ test.describe('admin UI task tabs', () => {
         lines: tops.size,
       };
     });
-    expect(measured.rem).toBeLessThanOrEqual(SHARED_LIST_MAX_REM + 0.05);
-    expect(measured.lines).toBeGreaterThan(1);
+    // Nothing wraps: all chips sit on one line, past the old 20rem cap; the wrapper scrolls.
+    expect(measured.rem).toBeGreaterThan(SHARED_LIST_MAX_REM);
+    expect(measured.lines).toBe(1);
     expect(await list.locator('li').count()).toBe(8);
     expect(mock.unmocked).toEqual([]);
   });
@@ -5443,16 +5446,16 @@ test.describe('admin UI task tabs', () => {
     await expect(confirmCancel).toBeVisible();
     expect(await pendingWrapper.evaluate((element) => element.scrollLeft)).toBe(0);
 
-    // A long server error stays inside the capped Actions cell: the cell keeps
-    // its 14rem width and Cancel send stays reachable without scrolling.
+    // A long server error sits on one line in its own row under the item (the wrapper
+    // scrolls to read it), so the pinned Actions cell keeps its width and Cancel send stays
+    // reachable without scrolling.
     await confirmCancel.click();
     const rowError = pending.getByRole('alert');
     await expect(rowError).toContainText('Could not cancel: delivery-service-unavailable-');
+    expect(await maxRenderedLines({ root: rowError })).toBe(1);
     const actionsCell = pending.locator('td.pending-sends__actions-cell').first();
     const cellBox = await actionsCell.boundingBox();
     expect(cellBox?.width ?? Infinity).toBeLessThanOrEqual(272);
-    const errorBox = await rowError.boundingBox();
-    expect((errorBox?.x ?? 0) + (errorBox?.width ?? 0)).toBeLessThanOrEqual(390);
     expect(await pendingWrapper.evaluate((element) => element.scrollLeft)).toBe(0);
     const retryBox = await trigger.boundingBox();
     expect((retryBox?.x ?? 0) + (retryBox?.width ?? 0)).toBeLessThanOrEqual(390);
@@ -5734,8 +5737,9 @@ test.describe('admin UI task tabs', () => {
         .toEqual([]);
     }
 
-    // A long test result (under the Destinations status) and a long error under Delete do not
-    // widen the cell.
+    // A long test result (under the Destinations status) and a long error under Delete never
+    // wrap: they widen the table, so the wrapper (never the page) scrolls sideways to read them,
+    // while every button stays inside its cell.
     await openTab({ page, name: 'Routing' });
     const testMenu = await openRowMenu({ page, row: 'hook1' });
     await testMenu.getByRole('menuitem', { name: 'Send test to hook1', exact: true }).click();
@@ -5746,11 +5750,12 @@ test.describe('admin UI task tabs', () => {
           actionsFitViolations({
             wrapper: tables[0].wrapper,
             extraLines: tables[0].lines,
-            allowSideways: tables[0].allowSideways,
+            allowSideways: true,
           }),
         { message: 'Destinations with a long test result' },
       )
       .toEqual([]);
+    await expectNoPageOverflow(page);
     for (const [index, table] of tables.entries()) {
       const target = ['hook1', 'route 1', 'urls4irl/nightly_backup'][index];
       await openTab({ page, name: table.name === 'Heartbeats' ? 'Heartbeats' : 'Routing' });
@@ -5781,11 +5786,12 @@ test.describe('admin UI task tabs', () => {
             actionsFitViolations({
               wrapper: table.wrapper,
               extraLines: table.lines,
-              allowSideways: table.allowSideways,
+              allowSideways: true,
             }),
           { message: `${table.name} with a long row error` },
         )
         .toEqual([]);
+      await expectNoPageOverflow(page);
     }
     expect(mock.unmocked).toEqual([]);
   });

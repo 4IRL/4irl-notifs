@@ -59,7 +59,7 @@
   padding: var(--space-2) var(--space-3);
   text-align: left;
   vertical-align: top;
-  white-space: normal;
+  white-space: nowrap;
   border-bottom: 1px solid var(--border);
 }
 
@@ -72,37 +72,26 @@
   text-transform: uppercase;
 }
 
-/* A sub-line that wraps (a dead reason) is capped so a long one never widens the nowrap table.
-   `width: max-content` gives it a definite size, so the column keeps it (a bare wrappable line
-   would be squeezed to its longest word by the Destination column's fill). */
+/* A sub-line (a dead reason) stays on one line; a long one widens the table and the wrapper
+   scrolls. */
 .delivery-log__reason {
-  width: max-content;
-  max-width: 14rem;
-  white-space: normal;
+  white-space: nowrap;
 }
 
 .delivery-log__mono {
   font-family: var(--mono);
   font-size: 0.8125rem;
-  overflow-wrap: anywhere;
 }
 
 .delivery-log__name {
   display: block;
   color: var(--text-h);
-  overflow-wrap: anywhere;
 }
 
 .delivery-log__sub {
   display: block;
   color: var(--text);
   font-size: 0.75rem;
-  overflow-wrap: anywhere;
-}
-
-.delivery-log__wrap {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
 }
 
 .delivery-log__pill {
@@ -176,8 +165,7 @@
   margin: 0;
   max-height: 8rem;
   overflow: auto;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+  white-space: pre;
   font-family: var(--mono);
   font-size: 0.8125rem;
 }
@@ -190,5 +178,4 @@
   padding: var(--space-2) var(--space-3);
   color: var(--danger);
   font-size: 0.8125rem;
-  overflow-wrap: anywhere;
 }

@@ -698,13 +698,23 @@ export interface PersonalDestinationWireSeed {
   id: number;
   personHash?: string;
   label?: string;
-  type?: 'discord' | 'webhook';
+  type?: 'discord' | 'webhook' | 'webpush';
   registeredByAppId?: string;
   registrarRemoved?: boolean;
   optedInAppIds?: string[];
   enabled?: boolean;
   disabledBy?: 'app' | 'operator' | 'system' | null;
   disabledReason?: string | null;
+}
+
+function personalSecretsWire(type: 'discord' | 'webhook' | 'webpush'): Json {
+  if (type === 'discord') {
+    return { webhook_url: 'https://discord.com/****' };
+  }
+  if (type === 'webpush') {
+    return { endpoint: 'https://web.push.apple.com/****', p256dh: '****', auth: '****' };
+  }
+  return { url: 'https://hooks.example.net/****', signing_secret: '****' };
 }
 
 /** The operator (admin) view of a personal destination, secrets masked like the server does. */
@@ -725,11 +735,8 @@ export function personalDestinationWire({
     person_hash: personHash,
     label,
     type,
-    config: {},
-    secrets:
-      type === 'discord'
-        ? { webhook_url: 'https://discord.com/****' }
-        : { url: 'https://hooks.example.net/****', signing_secret: '****' },
+    config: type === 'webpush' ? { device: 'iPhone' } : {},
+    secrets: personalSecretsWire(type),
     enabled,
     disabled_by: enabled ? null : (disabledBy ?? 'operator'),
     disabled_reason: enabled ? null : disabledReason,
@@ -820,6 +827,22 @@ export async function expectWrapped(target: Locator): Promise<void> {
       ),
     )
     .toBe(true);
+}
+
+/**
+ * The element's text sits on exactly one rendered line (retried). A Range over the contents
+ * reports one client rect per line box, which holds whatever `line-height` is.
+ */
+export async function expectOneLine(target: Locator): Promise<void> {
+  await expect
+    .poll(() =>
+      target.evaluate((element) => {
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        return range.getClientRects().length;
+      }),
+    )
+    .toBe(1);
 }
 
 /** Mocks the stack, opens the Heartbeats tab and waits until Add check is enabled. */

@@ -21,7 +21,17 @@ const (
 	TypeDiscord = "discord"
 	// TypeWebhook is a destination that posts a signed request to an HTTPS URL.
 	TypeWebhook = "webhook"
+	// TypeWebpush is a personal destination that delivers a Web Push message to
+	// one browser or phone subscription.
+	TypeWebpush = "webpush"
 )
+
+// PersonalOnly reports whether destinationType exists only as a personal
+// destination (never as an operator destination and never shared with other
+// apps). Only webpush is; every other or unknown type is false.
+func PersonalOnly(destinationType string) bool {
+	return destinationType == TypeWebpush
+}
 
 // Owner kinds: who manages a destination, route or heartbeat check. An
 // app-owned object carries the owning app id beside the kind.

@@ -454,11 +454,12 @@ describe('PendingSends', () => {
 
     await cancelRow({ user, key: 'key-a' });
 
-    const rowA = (await screen.findByRole('alert')).closest('tr') as HTMLElement;
+    // The error sits in its own full-width row directly under the item's row, so a long message
+    // never widens the pinned Actions cell.
+    const errorRow = (await screen.findByRole('alert')).closest('tr') as HTMLElement;
+    expect(errorRow).toHaveTextContent('Could not cancel: delivery service unavailable');
+    const rowA = errorRow.previousElementSibling as HTMLElement;
     expect(within(rowA).getByText('key-a')).toBeInTheDocument();
-    expect(within(rowA).getByRole('alert')).toHaveTextContent(
-      'Could not cancel: delivery service unavailable',
-    );
     const retryTrigger = within(rowA).getByRole('button', {
       name: strings.cancelSendNamed({ key: 'key-a' }),
     });

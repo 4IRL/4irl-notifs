@@ -89,7 +89,7 @@ const (
 
 // personalDisableReason is stored as a personal destination's disabled_reason
 // (disabled_by = 'system') after it reports itself gone.
-const personalDisableReason = "Endpoint returned 410 Gone."
+const personalDisableReason = "Endpoint reported the destination is gone."
 
 // disableReason is stored as the destination's disabled_reason after the
 // destination reports itself gone: a 410, or a sink-asserted Gone such as a

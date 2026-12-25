@@ -180,6 +180,31 @@ func TestSubmitRecipientViaPersonalStillRequiresRenderableDisplay(testInstance *
 	}
 }
 
+// TestSubmitRecipientToWebpushWithNoDisplayIsRefusedAtSubmit pins today's behaviour: a to.recipient send
+// that names a webpush destination but carries no renderable display is refused at submit with the
+// display-required validation error, before any personal lookup or insert, so it is never dead-lettered later.
+func TestSubmitRecipientToWebpushWithNoDisplayIsRefusedAtSubmit(testInstance *testing.T) {
+	supported := map[string]bool{registry.TypeNtfy: true, registry.TypeWebpush: true}
+	for _, via := range []RecipientVia{RecipientViaPersonal, RecipientViaBoth} {
+		testInstance.Run("via="+string(via), func(subTest *testing.T) {
+			fake := &fakePersonalTargets{targets: []personal.Target{{ID: 21, Type: registry.TypeWebpush}}}
+			fixture := newPersonalFixture(supported, fake)
+			envelope := routedRecipientEnvelope(via, 21)
+			envelope.Display = nil
+
+			_, _, submitErr := fixture.service.Submit(context.Background(), envelope)
+
+			var validationErr *ValidationError
+			if !errors.As(submitErr, &validationErr) || validationErr.Message != errMsgDisplayRequired {
+				subTest.Fatalf("error = %v, want a ValidationError %q", submitErr, errMsgDisplayRequired)
+			}
+			if len(fake.calls) != 0 || len(fixture.store.insertCalls) != 0 {
+				subTest.Fatalf("lookups/inserts = %d/%d, want none", len(fake.calls), len(fixture.store.insertCalls))
+			}
+		})
+	}
+}
+
 func TestSubmitRecipientNtfyLegStillRequiresAPublisher(testInstance *testing.T) {
 	for _, via := range []RecipientVia{RecipientViaNtfy, RecipientViaBoth} {
 		testInstance.Run("via="+string(via), func(subTest *testing.T) {

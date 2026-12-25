@@ -509,6 +509,8 @@ func TestSubmitHumanFacingDestinationsRequireARenderableDisplay(testInstance *te
 		},
 		{name: "ntfy with a body", destinationType: registry.TypeNtfy, display: &Display{Body: "B"}},
 		{name: "webhook without display", destinationType: registry.TypeWebhook, display: nil},
+		// Defensive: registry routes can never be webpush in production.
+		{name: "fabricated webpush without display", destinationType: registry.TypeWebpush, display: nil, wantRefused: true},
 	}
 	for _, testCase := range testCases {
 		testInstance.Run(testCase.name, func(subTest *testing.T) {
@@ -520,6 +522,7 @@ func TestSubmitHumanFacingDestinationsRequireARenderableDisplay(testInstance *te
 				}},
 				SupportedTypes: map[string]bool{
 					registry.TypeWebhook: true, registry.TypeNtfy: true, registry.TypeDiscord: true,
+					registry.TypeWebpush: true,
 				},
 			})
 			envelope := validEnvelope()

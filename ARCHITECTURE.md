@@ -463,9 +463,18 @@ End users can receive an app's `to.recipient` messages at their own Discord or w
 (`internal/personal/`, `httpapi/apps_personal.go`, `httpapi/admin_personal.go`). Full app-facing contract:
 `docs/app-integration-guide.md` "Personal destinations".
 
+- **`webpush` type:** secrets `{endpoint,p256dh,auth}` (sealed; the masked view keeps only the endpoint host),
+  optional `config.device`, single-app (opt-in by another app is 409), on only when the VAPID key and subject
+  are loaded (`DELIVERY_VAPID_PRIVATE_KEY`, a base64url P-256 scalar, and `DELIVERY_VAPID_SUBJECT`, a `mailto:` or
+  `https:` URI; both unset by default, `_FILE` forms supported) (otherwise create is 422, the lookup shows `enabled=false`, a `to.recipient` send is 422).
+  `GET /v1/apps/{app_id}/personal-destinations/webpush-key` (`appPersonalScoped`, `no-store`) returns
+  `{"enabled":true,"public_key":"…"}` or `{"enabled":false}` from `httpapi.ServerConfig.WebPushKey` (nil means
+  disabled; `main.go` `webPushPublicKeyFrom`). An old hub answers that GET 404 or 405 and a `webpush` create
+  `400 type must be discord or webhook`; apps read all of those as disabled.
+
 - **Data model** (migration `0013_personal_destinations.sql`): `personal_destinations` (keyed by `person_hash`
   only, never an email; `registered_by_app_id`, `registrar_removed_at`, `label`, `type` in
-  `discord`/`webhook`, `config`, `sealed_secrets`, `enabled` with `disabled_by` in `app`/`operator`/`system`)
+  `discord`/`webhook`, widened to `webpush` by migration 0027, `config`, `sealed_secrets`, `enabled` with `disabled_by` in `app`/`operator`/`system`)
   and `personal_destination_opt_ins` (`app_id`, `personal_destination_id`, cascade on destination delete; no FK on
   `app_id`). Separate tables, not a third `destinations.owner_kind`, so the registry's owner CHECKs, routes and
   operator lists are untouched. `message_deliveries.dead_reason` gains `opted_out`. Cap: 1000 per person per registering app (`personal.MaxPerPersonPerApp`; separate from the 50-id per-send bound).

@@ -173,12 +173,11 @@
   color: var(--text-h);
 }
 
-/* A long display name wraps inside the pending "Asks for" cell instead of widening the table. */
+/* A long display name stays on one line in the pending "Asks for" cell; the wrapper scrolls. */
 .app-identities__mono .app-label__name {
   display: inline-block;
-  max-width: 16rem;
   vertical-align: top;
-  white-space: normal;
+  white-space: nowrap;
   font-family: var(--sans);
   color: var(--text-h);
 }

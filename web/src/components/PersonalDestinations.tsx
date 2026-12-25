@@ -4,8 +4,8 @@ import type { JSX } from 'react';
 import { ApiError } from '../api/client';
 import type {
   DeliveryApiClient,
-  DestinationType,
   PersonalDestinationSummary,
+  PersonalDestinationType,
   PersonalDisabledBy,
 } from '../api/deliveryClient';
 import { useCompactTable } from '../hooks/useCompactTable';
@@ -16,6 +16,7 @@ import { strings } from '../strings';
 import { revealFocusedControl } from './adminTableFocus';
 import { AppLabel, useAppText } from './AppLabel';
 import { ConfirmButton } from './ConfirmButton';
+import { MASKED_HOST_PATTERN } from './destinationTarget';
 import { LocalTime } from './LocalTime';
 import { RefreshButton } from './RefreshButton';
 import { RowActionsMenu } from './RowActionsMenu';
@@ -56,9 +57,12 @@ const HEADING_KEY = 'personal-destinations-heading';
 const ROW_ATTRIBUTE = 'data-personal-id';
 
 // deliveryClient exports these only as string-literal types, so the runtime values are typed against them.
-const DISCORD_TYPE: DestinationType = 'discord';
+const DISCORD_TYPE: PersonalDestinationType = 'discord';
+const WEBHOOK_TYPE: PersonalDestinationType = 'webhook';
+const WEBPUSH_TYPE: PersonalDestinationType = 'webpush';
 const DISCORD_SECRET_KEY = 'webhook_url';
 const WEBHOOK_SECRET_KEY = 'url';
+const WEBPUSH_SECRET_KEY = 'endpoint';
 const DISABLED_BY_OPERATOR: PersonalDisabledBy = 'operator';
 const DISABLED_BY_SYSTEM: PersonalDisabledBy = 'system';
 const DISABLED_BY_APP: PersonalDisabledBy = 'app';
@@ -68,10 +72,40 @@ function rowNameOf(row: PersonalDestinationSummary): string {
   return strings.personalRowName({ label: row.label, id: row.id, hash: row.personHash });
 }
 
-/** The masked endpoint URL: a Discord webhook URL or a webhook URL. */
+/** The masked endpoint URL; '' for an unknown type or an unmasked Web Push endpoint (fail closed). */
 function targetOf(row: PersonalDestinationSummary): string {
-  const key = row.type === DISCORD_TYPE ? DISCORD_SECRET_KEY : WEBHOOK_SECRET_KEY;
-  return row.secrets[key] ?? '';
+  switch (row.type) {
+    case DISCORD_TYPE:
+      return row.secrets[DISCORD_SECRET_KEY] ?? '';
+    case WEBHOOK_TYPE:
+      return row.secrets[WEBHOOK_SECRET_KEY] ?? '';
+    case WEBPUSH_TYPE: {
+      const endpoint = row.secrets[WEBPUSH_SECRET_KEY] ?? '';
+      return MASKED_HOST_PATTERN.test(endpoint) ? endpoint : '';
+    }
+    default:
+      return '';
+  }
+}
+
+/** The type label; an unknown runtime type falls back to its raw string, never blank. */
+function typeLabelOf(row: PersonalDestinationSummary): string {
+  const labels: Partial<Record<string, string>> = strings.personalDestinationTypeLabels;
+  return labels[row.type] ?? row.type;
+}
+
+/** The target text, or the placeholder (a dash plus hidden text) when there is none. */
+function TargetText({ row }: { row: PersonalDestinationSummary }): JSX.Element {
+  const target = targetOf(row);
+  if (target !== '') {
+    return <>{target}</>;
+  }
+  return (
+    <>
+      <span aria-hidden="true">{strings.personalTargetEmpty}</span>
+      <span className="visually-hidden">{strings.personalTargetEmptyHidden}</span>
+    </>
+  );
 }
 
 /** The line under a Disabled pill: the stored reason, else a fallback by who disabled it. */
@@ -201,11 +235,13 @@ function CompactDetails({
       )}
       <div className="personal__field">
         <dt>{strings.columnPersonalTarget}</dt>
-        <dd className="personal__target">{targetOf(row)}</dd>
+        <dd className="personal__target">
+          <TargetText row={row} />
+        </dd>
       </div>
       <div className="personal__field">
         <dt>{strings.columnPersonalType}</dt>
-        <dd>{strings.destinationTypeLabels[row.type]}</dd>
+        <dd>{typeLabelOf(row)}</dd>
       </div>
       <div className="personal__field">
         {/* The badge carries its own hidden "Registered by: " prefix, so this label is for sight
@@ -687,7 +723,7 @@ export function PersonalDestinations({
                 const email = emailByPersonHash.get(row.personHash);
                 const rowError = rowErrors[String(id)];
                 const rowBusy = isBusy(`toggle:${id}`) || isBusy(`delete:${id}`);
-                const typeLabel = strings.destinationTypeLabels[row.type];
+                const typeLabel = typeLabelOf(row);
                 const open = expanded[String(id)] === true;
                 const detailsId = `personal-details-${id}`;
                 if (compact) {
@@ -748,7 +784,9 @@ export function PersonalDestinations({
                       {row.label} <IdPill id={id} />
                     </td>
                     <td>{typeLabel}</td>
-                    <td className="personal__target">{targetOf(row)}</td>
+                    <td className="personal__target">
+                      <TargetText row={row} />
+                    </td>
                     <td>
                       <RegisteredBy row={row} />
                     </td>

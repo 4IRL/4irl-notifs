@@ -31,6 +31,10 @@
   --admin-table-lead-inset: min(60%, 32rem);
   max-width: 100%;
   max-height: min(75vh, 48rem);
+  /* The containing block of the absolutely positioned `.visually-hidden` spans inside cells:
+     without it they resolve against the viewport, and a long unwrapped one in a cell scrolled
+     past the right edge widens the page. */
+  position: relative;
   overflow: auto;
   container-type: inline-size;
   /* Keyboard focus and scrollIntoView never leave a control under the pinned header ... */
@@ -123,26 +127,16 @@
 }
 
 /* Lines under the buttons in an Actions cell (the owner note, a send-test result, a row
-   error) never widen the column: the buttons set its width and these fit inside it. A block
-   with `width: 0` adds nothing to the cell's intrinsic width, and `min-width: 100%` then
-   stretches it to the width the buttons gave the cell. Text wraps inside that width by
-   default (a result or an error must be read in full); the owner note is a short single line
-   (see below). The long owner text lives in the confirm notice and the row menu. */
+   error) never wrap: each is one line shown in full, never cut with an ellipsis or clipped.
+   A long one widens the column (and so the table), and the wrapper scrolls horizontally to
+   reach the rest. */
 .admin-table td.admin-table__actions .admin-table__aux {
   box-sizing: border-box;
-  width: 0;
-  min-width: 100%;
-  white-space: normal;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
 }
 
-/* The owner note is short and always shown in full on one line: never cut with an ellipsis or
-   clipped. It sizes to its text, so it is the one line that may set the cell's width. */
 .admin-table td.admin-table__actions .admin-table__note {
-  width: auto;
-  min-width: 0;
   white-space: nowrap;
-  overflow-wrap: normal;
 }
 
 /* The one-time secret reveal row (Destinations): a full-width cell whose content is pinned
@@ -194,15 +188,14 @@
 }
 
 /* A secondary line under the identifying value of a lead cell (an app's display name, a person's
-   hash, a user's app chips and topic patterns). Its own block line; text may wrap here so a long
-   list never widens the nowrap table. */
+   hash, a user's app chips and topic patterns). Its own block line; it never wraps, a long
+   list widens the table and the wrapper scrolls. */
 .admin-table__sub {
   display: block;
   margin-top: 0.25rem;
   font-size: 0.8125rem;
   font-weight: normal;
-  white-space: normal;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
 }
 
 /* The narrow layout (the same breakpoint as `useCompactTable`, which swaps each row's inline

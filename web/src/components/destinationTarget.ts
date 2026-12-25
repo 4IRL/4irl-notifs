@@ -1,7 +1,7 @@
 import type { DestinationSummary, DestinationType } from '../api/deliveryClient';
 import { strings } from '../strings';
 
-const MASKED_HOST_PATTERN = /^https:\/\/([A-Za-z0-9.-]+(?::\d{1,5})?)\/\*{4}$/;
+export const MASKED_HOST_PATTERN = /^https:\/\/([A-Za-z0-9.-]+(?::\d{1,5})?)\/\*{4}$/;
 
 /** What a destination points at: its type, plus the host (webhook) or topic (ntfy). */
 export function targetLabelOf(destination: DestinationSummary): string {

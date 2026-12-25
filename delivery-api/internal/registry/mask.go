@@ -14,6 +14,7 @@ const (
 var maskKeepsHost = map[string]bool{
 	"webhook_url": true,
 	"url":         true,
+	"endpoint":    true,
 }
 
 // MaskSecrets returns a copy of secrets that is safe to return to a client.
