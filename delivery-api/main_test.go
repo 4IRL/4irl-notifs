@@ -28,8 +28,11 @@ import (
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/heartbeat"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/httpapi"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/message"
+	"github.com/4IRL/4irl-notifs/delivery-api/internal/personal"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/personsvc"
+	"github.com/4IRL/4irl-notifs/delivery-api/internal/registry"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/resetlimit"
+	"github.com/4IRL/4irl-notifs/delivery-api/internal/seal"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/webpush"
 )
 
@@ -759,6 +762,101 @@ func TestBuildHeartbeatWiresSupportedTypesIntoStoreAndService(testInstance *test
 	}
 	if service.Deliverable(heartbeat.DestinationRef{Type: "ntfy", Enabled: true}) {
 		testInstance.Error("service treats ntfy as deliverable although the sink is unconfigured")
+	}
+}
+
+// TestBuildHeartbeatWithWebPushWiredLeavesRegistryDeliverabilityUnchanged pins that wiring web push does
+// not change which registry destinations a heartbeat can alert through. Webpush itself reads as a supported
+// type here, but registry.PersonalOnly keeps it from ever being a registry destination, so it is harmless.
+func TestBuildHeartbeatWithWebPushWiredLeavesRegistryDeliverabilityUnchanged(testInstance *testing.T) {
+	keys, keysErr := webpush.NewVAPIDKeys(testVAPIDKey, testVAPIDSubject)
+	if keysErr != nil {
+		testInstance.Fatalf("NewVAPIDKeys: %v", keysErr)
+	}
+	_, supportedTypes := buildSinks(http.DefaultClient, "", keys, newTestLogger())
+	_, service := buildHeartbeat(nil, nil, supportedTypes, stubHeartbeatMessages{}, http.DefaultClient, nil, newTestLogger())
+
+	for _, destinationType := range []string{"webhook", "discord"} {
+		if !service.Deliverable(heartbeat.DestinationRef{Type: destinationType, Enabled: true}) {
+			testInstance.Errorf("service does not treat enabled %q as deliverable", destinationType)
+		}
+	}
+	if service.Deliverable(heartbeat.DestinationRef{Type: "ntfy", Enabled: true}) {
+		testInstance.Error("service treats ntfy as deliverable although the sink is unconfigured")
+	}
+	if !registry.PersonalOnly("webpush") {
+		testInstance.Error("webpush must stay personal-only so it can never be a registry destination")
+	}
+}
+
+// stubAppKeys resolves every presented app key to one app; the embedded nil interface panics on any
+// other call, which a personal-destinations request never makes.
+type stubAppKeys struct {
+	httpapi.AppIdentity
+	appID string
+}
+
+func (stub stubAppKeys) ResolveKey(context.Context, string) (appidentity.ResolvedKey, error) {
+	return appidentity.ResolvedKey{ID: 1, AppID: stub.appID, Hint: "dak_abcd"}, nil
+}
+
+// TestWebPushWiringWithKeysEnablesTheKeyEndpointAndCreate builds the chain runServe builds with VAPID keys
+// set (loadVAPIDKeys, buildSinks, personal.WithTypeSupport, httpapi WebPushKey) and checks the composed
+// result: the key endpoint reports enabled and a webpush create gets past the type gate.
+func TestWebPushWiringWithKeysEnablesTheKeyEndpointAndCreate(testInstance *testing.T) {
+	const appID = "urls4irl"
+	keys := loadVAPIDKeys(func(name string) (string, error) {
+		if name == vapidPrivateKeyEnv {
+			return testVAPIDKey, nil
+		}
+		return testVAPIDSubject, nil
+	}, newTestLogger())
+	_, supportedTypes := buildSinks(http.DefaultClient, "", keys, newTestLogger())
+
+	sealer, sealerErr := seal.New(bytes.Repeat([]byte{7}, 32))
+	if sealerErr != nil {
+		testInstance.Fatalf("seal.New: %v", sealerErr)
+	}
+	// A lazy pool nothing listens behind: a create that passes every gate fails at the store write.
+	deadPool, poolErr := pgxpool.New(context.Background(), "postgres://nobody@127.0.0.1:1/none?connect_timeout=1")
+	if poolErr != nil {
+		testInstance.Fatalf("pgxpool.New: %v", poolErr)
+	}
+	testInstance.Cleanup(deadPool.Close)
+	personalService := personal.NewService(personal.NewPGStore(deadPool, sealer), sealer, newTestLogger(),
+		personal.WithTypeSupport(supportedTypeSet(supportedTypes)))
+	handler := httpapi.NewServer(httpapi.ServerConfig{
+		Logger:               newTestLogger(),
+		AppIdentity:          stubAppKeys{appID: appID},
+		PersonalDestinations: personalService,
+		WebPushKey:           webPushPublicKeyFrom(keys),
+	}).Handler()
+	basePath := "/v1/apps/" + appID + "/personal-destinations"
+	const bearer = "Bearer dak_abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQ"
+
+	keyRequest := httptest.NewRequest(http.MethodGet, basePath+"/webpush-key", nil)
+	keyRequest.Header.Set("Authorization", bearer)
+	keyRecorder := httptest.NewRecorder()
+	handler.ServeHTTP(keyRecorder, keyRequest)
+	if keyRecorder.Code != http.StatusOK || !strings.Contains(keyRecorder.Body.String(), `"enabled":true`) {
+		testInstance.Fatalf("webpush-key = %d %q, want 200 with enabled:true", keyRecorder.Code, keyRecorder.Body.String())
+	}
+
+	createBody := `{"email":"alice@example.com","label":"iPhone","type":"webpush","config":{"device":"iPhone"},` +
+		`"secrets":{"endpoint":"https://fcm.googleapis.com/fcm/send/fixture-token-0001",` +
+		`"p256dh":"BFFcPW6545a5BNP-yn9U_c0MwemXvzddylFa0KbDtANfRTa-OlDzGPv5pUdZAqIhUCvvDVfgjFOyzApW8X2fk1Q",` +
+		`"auth":"AAECAwQFBgcICQoLDA0ODw"}}`
+	createRequest := httptest.NewRequest(http.MethodPost, basePath, strings.NewReader(createBody))
+	createRequest.Header.Set("Authorization", bearer)
+	createRequest.Header.Set("Content-Type", "application/json")
+	createRecorder := httptest.NewRecorder()
+	handler.ServeHTTP(createRecorder, createRequest)
+	if createRecorder.Code == http.StatusUnprocessableEntity || createRecorder.Code == http.StatusUnauthorized {
+		testInstance.Fatalf("webpush create = %d %q, want it past the type gate (the dead store fails it later)",
+			createRecorder.Code, createRecorder.Body.String())
+	}
+	if strings.Contains(createRecorder.Body.String(), "not available") {
+		testInstance.Fatalf("webpush create body = %q, must not report the type unavailable", createRecorder.Body.String())
 	}
 }
 

@@ -4,6 +4,12 @@
 -- message_deliveries.destination_type gains 'webpush' so a delivery to one can
 -- be recorded. Both CHECKs are inline column constraints with their default
 -- names. Expand-only: every existing row still satisfies the wider sets.
+--
+-- Rollback note: once a webpush personal destination or a webpush delivery
+-- exists, both CHECKs cannot be narrowed back (the narrower ADD CONSTRAINT would
+-- fail on those rows), so this migration is effectively one-way. An older binary
+-- that meets webpush rows treats them as unavailable. The statements are kept as
+-- one DROP/ADD per table, matching 0003.
 
 ALTER TABLE personal_destinations
   DROP CONSTRAINT personal_destinations_type_check,
