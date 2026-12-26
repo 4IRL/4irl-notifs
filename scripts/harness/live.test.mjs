@@ -148,7 +148,6 @@ async function deliverDiscord(block) {
     await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
   }
   assert.fail(`delivery not delivered within ${DELIVER_DEADLINE_MS} ms: ${last}`);
-  return recordPath;
 }
 
 describe('harness live', () => {
