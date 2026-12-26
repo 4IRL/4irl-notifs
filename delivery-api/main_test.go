@@ -83,6 +83,30 @@ func startServe(
 	return serveResult
 }
 
+// TestDockerfileTestsinkStagesPrecedeFinalStage pins that the harness sink
+// stages come before the last FROM and that the last FROM is the named
+// delivery-api stage, so a plain `docker build` never builds the sink.
+func TestDockerfileTestsinkStagesPrecedeFinalStage(testInstance *testing.T) {
+	content, err := os.ReadFile("Dockerfile")
+	if err != nil {
+		testInstance.Fatalf("read Dockerfile: %v", err)
+	}
+	fromLines := regexp.MustCompile(`(?mi)^FROM\s+\S+(?:\s+AS\s+(\S+))?\s*$`).FindAllStringSubmatch(string(content), -1)
+	if len(fromLines) < 2 {
+		testInstance.Fatalf("expected multiple FROM lines, got %d", len(fromLines))
+	}
+	stageNames := make([]string, 0, len(fromLines))
+	for _, match := range fromLines {
+		stageNames = append(stageNames, match[1])
+	}
+	if last := stageNames[len(stageNames)-1]; last != "delivery-api" {
+		testInstance.Fatalf("last FROM stage = %q, want delivery-api", last)
+	}
+	if !slices.Contains(stageNames[:len(stageNames)-1], "testsink") {
+		testInstance.Fatalf("testsink stage must appear before the last FROM; stages = %v", stageNames)
+	}
+}
+
 func TestRunRejectsUnknownCommand(testInstance *testing.T) {
 	err := run(context.Background(), newTestLogger(), []string{"bogus"})
 	if err == nil {
