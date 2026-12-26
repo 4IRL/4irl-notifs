@@ -2305,7 +2305,11 @@ function assertRemindersJob(workflow, makefile) {
   const tick = /^REMINDERS_TEST_TICK_SECONDS \?= (\d+)$/m.exec(makefile)?.[1];
   assert.ok(tick, 'the Makefile defines REMINDERS_TEST_TICK_SECONDS');
   const start = steps[stepIndex(steps, START_STEP)];
-  assert.equal(unquote(envOf(start, 'DELIVERY_REMINDERS_ENABLED')), '1', 'the start turns the loop on');
+  assert.equal(
+    unquote(envOf(start, 'DELIVERY_REMINDERS_ENABLED')),
+    '1',
+    'the start turns the loop on',
+  );
   assert.equal(unquote(envOf(start, 'DELIVERY_REMINDERS_TICK_SECONDS')), tick, 'start tick');
   const verify = steps[stepIndex(steps, REMINDERS_VERIFY_STEP)];
   assert.ok(
