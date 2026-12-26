@@ -4,7 +4,7 @@
 	web-test web-e2e web-build web-lint web-format dev-pages \
 	setup-web-dev setup-web-test setup-web-e2e setup-web-build setup-web-lint setup-web-format setup-web-pages-dev \
 	worker-test worker-build worker-deploy watchdog-test watchdog-build watchdog-deploy watchdog-tail scripts-test scripts-lint scripts-format worktree-ports worktree-new worktree-rm \
-	onboard onboard-lint onboard-integration-test credential-audit
+	onboard onboard-lint onboard-integration-test credential-audit harness-up harness-down
 
 .DEFAULT_GOAL := help
 
@@ -126,6 +126,16 @@ local-down: ## Tear down the local stack
 
 local-logs: ## Follow logs for the local stack
 	$(COMPOSE) logs -f
+
+## Local acceptance harness (HARNESS-ONLY: never deployed; see docker-compose.harness.yml)
+
+harness-up: ## Bring up a named test hub + fake sink, print the contract JSON: make harness-up PROJECT=<name> [HUB_PORT= HARNESS_NTFY_PORT= SINK_PORT= RECORDER_PORT= OUT=<path>]
+	@test -n "$(PROJECT)" || { echo "PROJECT is required (make harness-up PROJECT=<name>)" >&2; exit 2; }
+	@node scripts/harness.mjs up --project '$(PROJECT)' --hub-port '$(or $(HUB_PORT),0)' --ntfy-port '$(or $(HARNESS_NTFY_PORT),0)' --sink-port '$(or $(SINK_PORT),0)' --recorder-port '$(or $(RECORDER_PORT),0)' $(if $(OUT),--out '$(OUT)')
+
+harness-down: ## Remove a test hub's containers, volumes, images, network and scratch dir: make harness-down PROJECT=<name>
+	@test -n "$(PROJECT)" || { echo "PROJECT is required (make harness-down PROJECT=<name>)" >&2; exit 2; }
+	@node scripts/harness.mjs down --project '$(PROJECT)'
 
 ## Admin UI dev server
 
