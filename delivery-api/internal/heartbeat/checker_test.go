@@ -101,7 +101,7 @@ func startChecker(t *testing.T, ticker Ticker, interval time.Duration, freshness
 }
 
 func newTestFreshness(now time.Time) *Freshness {
-	return NewFreshness(func() time.Time { return now })
+	return NewFreshness(func() time.Time { return now }, CheckerStaleAfter)
 }
 
 func TestRunCheckerTicksImmediately(t *testing.T) {
@@ -264,6 +264,35 @@ func TestFreshnessBoundaryIsStrictlyMoreThanNinetySeconds(t *testing.T) {
 			}
 			if reported == nil || !reported.Equal(last) {
 				t.Errorf("last tick = %v, want %v", reported, last)
+			}
+		})
+	}
+}
+
+func TestFreshnessBoundaryHonoursCustomStaleAfter(t *testing.T) {
+	last := checkerClock
+	const staleAfter = 180 * time.Second
+	tests := []struct {
+		name       string
+		staleAfter time.Duration
+		elapsed    time.Duration
+		wantStale  bool
+	}{
+		{"just ticked", staleAfter, 0, false},
+		{"one second before the boundary", staleAfter, 179 * time.Second, false},
+		{"exactly on the boundary", staleAfter, 180 * time.Second, false},
+		{"one nanosecond past the boundary", staleAfter, 180*time.Second + time.Nanosecond, true},
+		{"zero falls back to ninety seconds, fresh at 90 s", 0, 90 * time.Second, false},
+		{"zero falls back to ninety seconds, stale past 90 s", 0, 90*time.Second + time.Nanosecond, true},
+		{"negative falls back to ninety seconds", -time.Second, 90*time.Second + time.Nanosecond, true},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			now := last.Add(testCase.elapsed)
+			freshness := NewFreshness(func() time.Time { return now }, testCase.staleAfter)
+			freshness.Record(last)
+			if _, stale := freshness.Status(); stale != testCase.wantStale {
+				t.Errorf("stale = %v, want %v", stale, testCase.wantStale)
 			}
 		})
 	}

@@ -383,6 +383,113 @@ jobs:
         if: always()
         run: docker compose --project-directory . -f docker-compose.yml down -v
 
+  # The reminders loop on and off sequence on its own runner and stack, in parallel with Integration. The stack starts
+  # with the loop on and a 2 s tick, then one recreate flips it off for the idle proof. No `needs:`; reports the new
+  # `Integration (reminders)` check (not yet a required context).
+  IntegrationReminders:
+    name: Integration (reminders)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Setup node
+        uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+        with:
+          node-version: '24'
+
+      - name: Setup Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: provisioning-api/go.mod
+          cache-dependency-path: |
+            provisioning-api/go.sum
+            delivery-api/go.sum
+
+      - name: Generate dev OIDC keys
+        run: make dev-oidc-keys
+
+      - name: Build stack images
+        run: docker compose --project-directory . -f docker-compose.yml build --progress=plain
+
+      - name: Start local stack
+        env:
+          DELIVERY_REMINDERS_ENABLED: "1"
+          # Keep in sync with REMINDERS_TEST_TICK_SECONDS in the Makefile.
+          DELIVERY_REMINDERS_TICK_SECONDS: "2"
+        run: docker compose --project-directory . -f docker-compose.yml up -d
+
+      - name: Wait for provisioning-api to be healthy
+        run: |
+          for _ in $(seq 1 60); do
+            STATUS="$(docker inspect -f '{{.State.Health.Status}}' "$(docker compose --project-directory . -f docker-compose.yml ps -q provisioning-api)" || echo "unknown")"
+            if [ "$STATUS" = "healthy" ]; then
+              echo "provisioning-api is healthy"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "provisioning-api did not become healthy in time"
+          exit 1
+
+      - name: Wait for delivery-api to be healthy
+        run: node scripts/wait-ready.mjs --url http://127.0.0.1:8300/readyz --timeout-s 120
+
+      - name: Verify delivery-migrate exited cleanly
+        run: |
+          EXIT_CODE="$(docker inspect -f '{{.State.ExitCode}}' "$(docker compose --project-directory . -f docker-compose.yml ps -aq delivery-migrate)")"
+          if [ "$EXIT_CODE" != "0" ]; then
+            echo "delivery-migrate exited with code $EXIT_CODE"
+            exit 1
+          fi
+          echo "delivery-migrate exited 0"
+
+      - name: Verify delivery-api has the reminders loop on
+        run: |
+          CONTAINER="$(docker compose --project-directory . -f docker-compose.yml ps -q delivery-api)"
+          docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$CONTAINER" | grep -qx 'DELIVERY_REMINDERS_ENABLED=1' || { echo "delivery-api reminders loop is not on"; exit 1; }
+          echo "delivery-api is ready with the reminders loop on"
+
+      # The runner fails unless the named test passes (a skip fails it). The make target cannot find this stack's
+      # containers (different compose project name), so hand it the database container.
+      - name: Run reminders loop flag-on test
+        env:
+          NOTIFS_DELIVERY_REMINDERS_TICK_SECONDS: "2"
+        run: |
+          NOTIFS_DELIVERY_DB_CONTAINER="$(docker compose --project-directory . -f docker-compose.yml ps -q delivery-postgres)"
+          export NOTIFS_DELIVERY_DB_CONTAINER
+          make delivery-integration-test-reminders-run
+
+      - name: Recreate delivery-api with the reminders loop off
+        env:
+          DELIVERY_REMINDERS_ENABLED: "0"
+          DELIVERY_REMINDERS_TICK_SECONDS: "2"
+        run: |
+          docker compose --project-directory . -f docker-compose.yml up -d --build delivery-api
+          node scripts/wait-ready.mjs --url http://127.0.0.1:8300/readyz --timeout-s 120
+          CONTAINER="$(docker compose --project-directory . -f docker-compose.yml ps -q delivery-api)"
+          docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$CONTAINER" | grep -qx 'DELIVERY_REMINDERS_ENABLED=0' || { echo "delivery-api reminders loop is not off"; exit 1; }
+          echo "delivery-api is ready with the reminders loop off"
+
+      - name: Run reminders loop flag-off test
+        env:
+          NOTIFS_DELIVERY_REMINDERS_TICK_SECONDS: "2"
+        run: |
+          NOTIFS_DELIVERY_DB_CONTAINER="$(docker compose --project-directory . -f docker-compose.yml ps -q delivery-postgres)"
+          export NOTIFS_DELIVERY_DB_CONTAINER
+          make delivery-integration-test-reminders-off-run
+
+      - name: Dump container state on failure
+        if: failure()
+        run: |
+          docker compose --project-directory . -f docker-compose.yml ps
+          docker compose --project-directory . -f docker-compose.yml logs
+
+      - name: Tear down local stack
+        if: always()
+        run: docker compose --project-directory . -f docker-compose.yml down -v
+
   # Reports the required `Integration` check once every stack shard passed
   # (the result rule is scripts/ci-gate.mjs). Sits before IntegrationDBGate, which stays the last job.
   IntegrationGate:

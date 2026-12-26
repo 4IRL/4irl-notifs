@@ -51,7 +51,7 @@ func newStateRig(testInstance *testing.T) stateRig {
 	for _, app := range []string{rig.appA, rig.appB} {
 		appKeyFor(testInstance, app) // binds first, so the cleanup below runs before the unbind
 		testInstance.Cleanup(func() {
-			for _, table := range []string{"reminder_items", "reminder_groups", "reminder_preferences", "reminder_snapshots", "reminder_catalogs"} {
+			for _, table := range []string{"reminder_items", "reminder_groups", "reminder_preferences", "reminder_snapshots", "reminder_catalogs", "reminder_fires", "reminder_digest_cursors"} {
 				psql(testInstance, fmt.Sprintf("DELETE FROM %s WHERE app_id = '%s'", table, app))
 			}
 		})

@@ -225,6 +225,10 @@ services:
       # Hold an app message that matches no route instead of refusing it. On by default; 0 or false turns
       # holding off (the held releaser always runs). LOCKSTEP: keep in sync with docker-compose.yml.
       - DELIVERY_HOLD_UNROUTED=${DELIVERY_HOLD_UNROUTED:-1}
+      # Starts the reminders loop (daily digests over ntfy) and adds a reminders entry to /readyz. Off by
+      # default, and production stays off until the rollout step. The default must equal the code default
+      # (engine.EnabledFromEnv). LOCKSTEP: keep in sync with docker-compose.yml.
+      - DELIVERY_REMINDERS_ENABLED=${DELIVERY_REMINDERS_ENABLED:-0}
       # Per-app cap on held messages; a new held message over it is a 429. The default must equal the code
       # default (message.DefaultMaxHeldPerApp). LOCKSTEP: keep in sync with docker-compose.yml.
       - DELIVERY_MAX_HELD_PER_APP=${DELIVERY_MAX_HELD_PER_APP:-1000}

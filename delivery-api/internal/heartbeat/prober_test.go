@@ -166,7 +166,7 @@ type proberFixture struct {
 func newProberFixture(client *http.Client, store *fakeProbeStore) *proberFixture {
 	clock := newProberClock()
 	fixture := &proberFixture{
-		store: store, clock: clock, freshness: NewFreshness(clock.Now),
+		store: store, clock: clock, freshness: NewFreshness(clock.Now, CheckerStaleAfter),
 		logs: &lockedBuffer{}, holdOff: &atomic.Int64{},
 	}
 	fixture.config = ProberConfig{
