@@ -3,9 +3,16 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
 	"errors"
 	"io"
 	"log/slog"
+	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -1344,6 +1351,144 @@ func TestRunServeFailsFastOnInvalidOIDCConfig(testInstance *testing.T) {
 			if dialErr == nil {
 				_ = connection.Close()
 				subTest.Fatalf("dial %s succeeded, want connection refused (run must not bind before the OIDC check)", address)
+			}
+		})
+	}
+}
+
+// setServeBaseEnv prepares the env every run-level test of the early startup checks needs, with
+// the test-sink variables unset so a case sets only what it exercises.
+func setServeBaseEnv(testInstance *testing.T) string {
+	testInstance.Helper()
+	setDatabaseEnv(testInstance)
+	testInstance.Setenv("DELIVERY_MASTER_KEY", strings.Repeat("ab", 32))
+	testInstance.Setenv("DELIVERY_MASTER_KEY_FILE", "")
+	testInstance.Setenv("DELIVERY_PENDING_IDENTITY_REQUEST_DAYS", "")
+	testInstance.Setenv("DELIVERY_OIDC_AUDIENCE", "")
+	testInstance.Setenv("DELIVERY_OIDC_JWKS_FILE", "")
+	testInstance.Setenv("DELIVERY_OIDC_DEV_MODE", "")
+	for _, name := range []string{"DELIVERY_TEST_SINKS", "DELIVERY_TEST_SINK_DISCORD_HOST", "DELIVERY_TEST_SINK_CA_FILE"} {
+		// Setenv registers the restore; Unsetenv makes the variable truly unset (unset != empty).
+		testInstance.Setenv(name, "")
+		if unsetErr := os.Unsetenv(name); unsetErr != nil {
+			testInstance.Fatalf("unset %s: %v", name, unsetErr)
+		}
+	}
+	address := reserveFreeAddress(testInstance)
+	testInstance.Setenv("LISTEN_ADDRESS", address)
+	return address
+}
+
+// writeThrowawayCAFile writes a generated self-signed certificate PEM into the test's temp dir.
+func writeThrowawayCAFile(testInstance *testing.T) string {
+	testInstance.Helper()
+	key, keyErr := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if keyErr != nil {
+		testInstance.Fatalf("generate key: %v", keyErr)
+	}
+	template := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		Subject:               pkix.Name{CommonName: "throwaway test ca"},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(time.Hour),
+		IsCA:                  true,
+		BasicConstraintsValid: true,
+		KeyUsage:              x509.KeyUsageCertSign,
+	}
+	der, certErr := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	if certErr != nil {
+		testInstance.Fatalf("create certificate: %v", certErr)
+	}
+	path := filepath.Join(testInstance.TempDir(), "ca.pem")
+	pemBytes := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+	if writeErr := os.WriteFile(path, pemBytes, 0o600); writeErr != nil {
+		testInstance.Fatalf("write ca file: %v", writeErr)
+	}
+	return path
+}
+
+// TestRunServeFailsFastOnInvalidTestSinks verifies serve refuses to start, before binding, on a
+// bad test-sink switch or companion, naming the variable and never echoing the value.
+func TestRunServeFailsFastOnInvalidTestSinks(testInstance *testing.T) {
+	testCases := []struct {
+		name        string
+		env         map[string]string
+		wantMessage string
+		secret      string
+	}{
+		{
+			name:        "unrecognised flag value",
+			env:         map[string]string{"DELIVERY_TEST_SINKS": "secret-looking-value"},
+			wantMessage: "invalid DELIVERY_TEST_SINKS",
+			secret:      "secret-looking-value",
+		},
+		{
+			name:        "flag set but empty",
+			env:         map[string]string{"DELIVERY_TEST_SINKS": ""},
+			wantMessage: "invalid DELIVERY_TEST_SINKS",
+		},
+		{
+			name:        "companion without the flag",
+			env:         map[string]string{"DELIVERY_TEST_SINK_DISCORD_HOST": "secret-sink:8443"},
+			wantMessage: "DELIVERY_TEST_SINK_DISCORD_HOST requires DELIVERY_TEST_SINKS=1",
+			secret:      "secret-sink",
+		},
+		{
+			name:        "flag without the ca file",
+			env:         map[string]string{"DELIVERY_TEST_SINKS": "1", "DELIVERY_TEST_SINK_DISCORD_HOST": "test-sink:8443"},
+			wantMessage: "DELIVERY_TEST_SINKS=1 requires DELIVERY_TEST_SINK_CA_FILE",
+		},
+	}
+	for _, testCase := range testCases {
+		testInstance.Run(testCase.name, func(subTest *testing.T) {
+			address := setServeBaseEnv(subTest)
+			for name, value := range testCase.env {
+				subTest.Setenv(name, value)
+			}
+
+			ctx, cancel := context.WithTimeout(context.Background(), resultTimeout)
+			defer cancel()
+			err := run(ctx, newTestLogger(), nil)
+
+			if err == nil {
+				subTest.Fatal("run returned nil, want an error")
+			}
+			if !strings.Contains(err.Error(), testCase.wantMessage) {
+				subTest.Fatalf("run error = %q, want it to contain %q", err, testCase.wantMessage)
+			}
+			if testCase.secret != "" && strings.Contains(err.Error(), testCase.secret) {
+				subTest.Fatalf("run error = %q, must not contain the value", err)
+			}
+			connection, dialErr := net.Dial("tcp", address)
+			if dialErr == nil {
+				_ = connection.Close()
+				subTest.Fatalf("dial %s succeeded, want connection refused (run must not bind before the test-sink check)", address)
+			}
+		})
+	}
+}
+
+// TestRunServeWarnsWhenTestSinksEnabled verifies the loud WARN line is logged when the flag is 1
+// and absent when the flag is unset.
+func TestRunServeWarnsWhenTestSinksEnabled(testInstance *testing.T) {
+	const warning = "TEST SINKS ENABLED"
+	for _, enabled := range []bool{true, false} {
+		testInstance.Run("enabled="+strconv.FormatBool(enabled), func(subTest *testing.T) {
+			setServeBaseEnv(subTest)
+			if enabled {
+				subTest.Setenv("DELIVERY_TEST_SINKS", "1")
+				subTest.Setenv("DELIVERY_TEST_SINK_DISCORD_HOST", "test-sink:8443")
+				subTest.Setenv("DELIVERY_TEST_SINK_CA_FILE", writeThrowawayCAFile(subTest))
+			}
+
+			ctx, cancel := context.WithTimeout(context.Background(), resultTimeout)
+			defer cancel()
+			var logOutput bytes.Buffer
+			// run goes on to fail later (no database is listening); only the log matters here.
+			_ = run(ctx, newTestLoggerTo(&logOutput), nil)
+
+			if got := strings.Contains(logOutput.String(), warning); got != enabled {
+				subTest.Fatalf("log contains %q = %t, want %t; log: %s", warning, got, enabled, logOutput.String())
 			}
 		})
 	}

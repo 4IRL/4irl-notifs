@@ -46,6 +46,7 @@ import (
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/seal"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/secretenv"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/sink"
+	"github.com/4IRL/4irl-notifs/delivery-api/internal/testsinks"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/transport"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/urlfingerprint"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/watchdogreport"
@@ -538,6 +539,15 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 	oidcConfig, oidcErr := appidentity.ConfigFromEnv(os.Getenv)
 	if oidcErr != nil {
 		return oidcErr
+	}
+	// Test-only SSRF relaxation: a bad value stops startup before any port binds.
+	testSinks, testSinksErr := testsinks.FromEnv(os.LookupEnv)
+	if testSinksErr != nil {
+		return testSinksErr
+	}
+	if testSinks.Enabled {
+		logger.Warn("TEST SINKS ENABLED: SSRF guards relaxed for private test sinks; never set in production",
+			"discord_host", testSinks.DiscordHost, "ca_file", testSinks.CAFile)
 	}
 	logger.Info("app identity configured",
 		"oidc_audience", oidcConfig.Audience, "oidc_dev_mode", oidcConfig.DevMode, "oidc_static_jwks", oidcConfig.JWKSFile != "",
