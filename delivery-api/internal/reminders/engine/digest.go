@@ -107,6 +107,38 @@ func (engine *Engine) evalDigest(ctx context.Context, run *appRun, cand candidat
 		return engine.failRow(ctx, run, cand, reminders.ReasonOverCap, counts)
 	}
 
+	payload, err := json.Marshal(digestPayload{Reminder: digestPayloadBody{
+		Kind: "digest", Type: cand.typ.ID, Group: cand.group.Key, Count: len(items),
+	}})
+	if err != nil {
+		return &stepError{step: "submit", err: err}
+	}
+	return engine.sendCandidate(ctx, run, cand, engine.baseEnvelope(run, cand, payload, title, body), &cursorAt, counts)
+}
+
+// baseEnvelope is the D10 envelope shared by every reminder kind: the reminders
+// channel, the period key as idempotency key, and an ntfy delivery to the person.
+func (engine *Engine) baseEnvelope(run *appRun, cand candidate, payload json.RawMessage, title, body string) message.Envelope {
+	display := &message.Display{Title: title, Body: body, Priority: "default"}
+	if cand.item != nil {
+		// A ping links to its item (E11); a digest or lookahead has no item.
+		display.URL = cand.item.URL
+	}
+	return message.Envelope{
+		AppID:          run.appID,
+		Channel:        Channel,
+		IdempotencyKey: cand.periodKey,
+		ToRecipient:    cand.personHash,
+		ToRecipientVia: message.RecipientViaNtfy,
+		Payload:        payload,
+		Display:        display,
+	}
+}
+
+// sendCandidate is the send tail shared by every kind: the Submit attempt bound
+// (D12), the claim, Submit, and the D15 error classes. cursorAt is the digest
+// cursor to advance on success; nil for kinds with no cursor.
+func (engine *Engine) sendCandidate(ctx context.Context, run *appRun, cand candidate, envelope message.Envelope, cursorAt *time.Time, counts *TickCounts) error {
 	if run.attempts >= MaxSubmitAttemptsPerAppTick || run.consecutive >= MaxConsecutiveSubmitFailures {
 		if !run.bounded {
 			run.bounded = true
@@ -121,21 +153,6 @@ func (engine *Engine) evalDigest(ctx context.Context, run *appRun, cand candidat
 	claimed, ok, err := engine.claim(ctx, run, cand)
 	if err != nil || !ok {
 		return err
-	}
-	payload, err := json.Marshal(digestPayload{Reminder: digestPayloadBody{
-		Kind: "digest", Type: cand.typ.ID, Group: cand.group.Key, Count: len(items),
-	}})
-	if err != nil {
-		return &stepError{step: "submit", err: err}
-	}
-	envelope := message.Envelope{
-		AppID:          run.appID,
-		Channel:        Channel,
-		IdempotencyKey: cand.periodKey,
-		ToRecipient:    cand.personHash,
-		ToRecipientVia: message.RecipientViaNtfy,
-		Payload:        payload,
-		Display:        &message.Display{Title: title, Body: body, Priority: "default"},
 	}
 
 	run.attempts++
@@ -154,7 +171,7 @@ func (engine *Engine) evalDigest(ctx context.Context, run *appRun, cand candidat
 		// The message went out, so it counts against the cap even if the ledger write is lost.
 		run.sends++
 		if err := engine.complete(ctx, claimed.Fire, reminders.FireCompletion{
-			Status: reminders.StatusSent, Outcome: reminders.OutcomeSent, CursorAt: &cursorAt,
+			Status: reminders.StatusSent, Outcome: reminders.OutcomeSent, CursorAt: cursorAt,
 		}); err != nil {
 			return err
 		}
@@ -168,7 +185,8 @@ func (engine *Engine) evalDigest(ctx context.Context, run *appRun, cand candidat
 	default:
 		run.consecutive++
 		engine.config.Logger.Error("reminders submit failed",
-			"step", "submit", "app", run.appID, "type", cand.typ.ID,
+			"step", "submit", "app", run.appID, "kind", cand.kind, "type", cand.typ.ID,
+			"item", cand.itemKey, "stage", cand.stage,
 			"attempts", claimed.Fire.Attempts+1, "error", submitErr.Error())
 		if err := engine.complete(ctx, claimed.Fire, reminders.FireCompletion{
 			Status: reminders.StatusFailed, Outcome: reminders.OutcomeFailed, Reason: reminders.ReasonSendFailed,
@@ -195,11 +213,12 @@ func (engine *Engine) claim(ctx context.Context, run *appRun, cand candidate) (r
 	return result, result.Won(), nil
 }
 
-// fireClaim is the ledger claim for a digest candidate.
+// fireClaim is the ledger claim for a candidate; ItemKey is empty for a digest.
 func (engine *Engine) fireClaim(run *appRun, cand candidate) reminders.FireClaim {
 	return reminders.FireClaim{
 		Key: reminders.FireKey{
 			AppID: run.appID, Target: cand.target(), TypeID: cand.typ.ID, GroupKey: cand.group.Key,
+			ItemKey: cand.itemKey,
 		},
 		PeriodKey:     cand.periodKey,
 		PeriodTuple:   cand.tuple,

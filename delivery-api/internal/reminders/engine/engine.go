@@ -148,8 +148,15 @@ func (engine *Engine) Tick(ctx context.Context) (TickCounts, error) {
 	return counts, nil
 }
 
-// candidate is one person digest on one due slot.
+// candidate is one person reminder (digest, lookahead or ping) on one due slot.
 type candidate struct {
+	// kind is the catalog kind of typ (digest, lookahead or ping).
+	kind string
+	// itemKey, stage and item are set for a ping candidate only; a digest has
+	// no item, so its ledger row carries a NULL item_key.
+	itemKey    string
+	stage      string
+	item       *reminders.StoredItem
 	slot       Slot
 	zone       string
 	personHash string
@@ -197,7 +204,7 @@ func (engine *Engine) tickApp(ctx context.Context, appID string, now time.Time, 
 	if err := engine.sweep(ctx, run, counts); err != nil {
 		return err
 	}
-	candidates := engine.digestCandidates(run)
+	candidates := engine.candidates(run)
 	orphans := engine.orphanCandidates(run)
 	keys := make([]string, 0, len(candidates)+len(orphans))
 	for _, cand := range candidates {
@@ -253,8 +260,33 @@ func capLimit(settings reminders.AppSettings, catalog reminders.Catalog) int {
 	return reminders.DefaultSendsPerTick
 }
 
-// digestCandidates lists every due digest slot for every group member, in the
-// D12 processing order. A candidate with no resolvable zone uses UTC (D9).
+// candidates builds the app's one ordered candidate list (E12). Only digests
+// are built so far; the lookahead and ping builders append here.
+func (engine *Engine) candidates(run *appRun) []candidate {
+	candidates := engine.digestCandidates(run)
+	sortCandidates(candidates)
+	return candidates
+}
+
+// sortCandidates orders candidates by (slot_at, target_kind, target_ref,
+// type_id, item_key, group_key) (E12). A digest's item_key is empty, so the
+// digest-only order is the D12 one.
+func sortCandidates(candidates []candidate) {
+	slices.SortStableFunc(candidates, func(leftCandidate, rightCandidate candidate) int {
+		leftTarget, rightTarget := leftCandidate.target(), rightCandidate.target()
+		return cmp.Or(
+			leftCandidate.slot.At.Compare(rightCandidate.slot.At),
+			cmp.Compare(leftTarget.Kind, rightTarget.Kind),
+			cmp.Compare(leftTarget.Ref, rightTarget.Ref),
+			cmp.Compare(leftCandidate.typ.ID, rightCandidate.typ.ID),
+			cmp.Compare(leftCandidate.itemKey, rightCandidate.itemKey),
+			cmp.Compare(leftCandidate.group.Key, rightCandidate.group.Key),
+		)
+	})
+}
+
+// digestCandidates lists every due digest slot for every group member (unsorted).
+// A candidate with no resolvable zone uses UTC (D9).
 func (engine *Engine) digestCandidates(run *appRun) []candidate {
 	var candidates []candidate
 	for _, typ := range run.catalog.Types {
@@ -273,7 +305,7 @@ func (engine *Engine) digestCandidates(run *appRun) []candidate {
 					if slot.State == SlotFuture {
 						continue
 					}
-					cand := candidate{slot: slot, zone: zoneName, personHash: member, group: group, typ: typ, pref: pref, noZone: !ok}
+					cand := candidate{kind: typ.Kind, slot: slot, zone: zoneName, personHash: member, group: group, typ: typ, pref: pref, noZone: !ok}
 					cand.tuple = DigestTuple(run.appID, cand.target(), group.Key, typ.ID, slot.LocalDate)
 					cand.periodKey = PeriodKey(cand.tuple)
 					candidates = append(candidates, cand)
@@ -281,13 +313,5 @@ func (engine *Engine) digestCandidates(run *appRun) []candidate {
 			}
 		}
 	}
-	slices.SortStableFunc(candidates, func(leftCandidate, rightCandidate candidate) int {
-		return cmp.Or(
-			leftCandidate.slot.At.Compare(rightCandidate.slot.At),
-			cmp.Compare(leftCandidate.personHash, rightCandidate.personHash),
-			cmp.Compare(leftCandidate.typ.ID, rightCandidate.typ.ID),
-			cmp.Compare(leftCandidate.group.Key, rightCandidate.group.Key),
-		)
-	})
 	return candidates
 }
