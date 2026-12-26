@@ -4,7 +4,7 @@
 	web-test web-e2e web-build web-lint web-format dev-pages \
 	setup-web-dev setup-web-test setup-web-e2e setup-web-build setup-web-lint setup-web-format setup-web-pages-dev \
 	worker-test worker-build worker-deploy watchdog-test watchdog-build watchdog-deploy watchdog-tail scripts-test scripts-lint scripts-format worktree-ports worktree-new worktree-rm \
-	onboard onboard-lint onboard-integration-test credential-audit harness-up harness-down
+	onboard onboard-lint onboard-integration-test credential-audit harness-up harness-down harness-test
 
 .DEFAULT_GOAL := help
 
@@ -132,6 +132,23 @@ local-logs: ## Follow logs for the local stack
 harness-up: ## Bring up a named test hub + fake sink, print the contract JSON: make harness-up PROJECT=<name> [HUB_PORT= HARNESS_NTFY_PORT= SINK_PORT= RECORDER_PORT= OUT=<path>]
 	@test -n "$(PROJECT)" || { echo "PROJECT is required (make harness-up PROJECT=<name>)" >&2; exit 2; }
 	@node scripts/harness.mjs up --project '$(PROJECT)' --hub-port '$(or $(HUB_PORT),0)' --ntfy-port '$(or $(HARNESS_NTFY_PORT),0)' --sink-port '$(or $(SINK_PORT),0)' --recorder-port '$(or $(RECORDER_PORT),0)' $(if $(OUT),--out '$(OUT)')
+
+harness-test: SHELL := /bin/bash
+harness-test: ## End-to-end: stand up a throwaway harness, run the Go e2e + live node tests against it, tear it down (needs docker; run via run-suite.sh; not part of make test/lint)
+	@set -o pipefail; \
+	PROJECT="hs-$$$$-$$RANDOM"; \
+	OUT="$(CURDIR)/.local/harness/$$PROJECT/out.json"; \
+	LOG="$(CURDIR)/.local/harness-test-$$PROJECT.log"; \
+	trap '$(MAKE) --no-print-directory harness-down PROJECT="$$PROJECT"; rm -f "$$LOG"' EXIT; \
+	$(MAKE) --no-print-directory harness-up PROJECT="$$PROJECT" OUT="$$OUT" || exit $$?; \
+	export NOTIFS_HARNESS_OUT="$$OUT"; \
+	RC=0; \
+	(cd delivery-api && go test -count=1 -p 1 -tags integration,harness -run '^TestHarness' -v ./integration/) 2>&1 | tee "$$LOG"; \
+	RC=$${PIPESTATUS[0]}; \
+	if [ "$$RC" -eq 0 ]; then for T in TestHarnessDiscordDelivered TestHarnessWebhookDelivered TestHarnessRegistryDiscordDelivered; do grep -q -e "--- PASS: $$T " "$$LOG" || { echo "harness-test: $$T did not pass (missing from the Go log)" >&2; RC=1; }; done; fi; \
+	if [ "$$RC" -eq 0 ]; then node scripts/check-no-silent-skips.mjs --log "$$LOG" --allowlist scripts/harness-skip-allowlist.txt || RC=$$?; fi; \
+	if [ "$$RC" -eq 0 ]; then node --test scripts/harness/live.test.mjs || RC=$$?; fi; \
+	exit "$$RC"
 
 harness-down: ## Remove a test hub's containers, volumes, images, network and scratch dir: make harness-down PROJECT=<name>
 	@test -n "$(PROJECT)" || { echo "PROJECT is required (make harness-down PROJECT=<name>)" >&2; exit 2; }
@@ -416,6 +433,7 @@ delivery-lint: golangci-pin-check ## Check delivery-api Go formatting and lint
 
 delivery-vet-integration: ## Vet delivery-api including integration-tagged files
 	cd delivery-api && go vet -tags integration ./...
+	cd delivery-api && go vet -tags integration,harness ./integration/...
 
 delivery-fmt: ## Apply delivery-api Go formatting
 	cd delivery-api && gofmt -w .

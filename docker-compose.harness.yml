@@ -50,10 +50,10 @@ services:
   ntfy:
     environment:
       # Hermetic: never forward upstream. Mechanics: `docker compose config` keeps the empty value
-      # (NTFY_UPSTREAM_BASE_URL: "") and ntfy starts cleanly with it, but neither its startup log nor
-      # /v1/config prints the effective upstream, so step 6's live.test.mjs asserts it on the running
-      # ntfy. If that assertion fails, mount an overlay-only server.yml copy without
-      # upstream-base-url over /etc/ntfy/server.yml instead (ntfy/server.yml stays unchanged).
+      # (NTFY_UPSTREAM_BASE_URL: "") and ntfy starts cleanly with it, and the empty variable does
+      # override server.yml's upstream-base-url: scripts/harness/live.test.mjs proves it on the running
+      # ntfy by publishing to a trace-level second instance and asserting no upstream poll request is
+      # sent (the same probe forwards one when the variable is unset).
       NTFY_UPSTREAM_BASE_URL: ""
       # NTFY_BASE_URL keeps the base compose value, whose host port differs from the harness's
       # published ntfy port. Harmless: nothing in the harness path depends on ntfy's self-advertised
