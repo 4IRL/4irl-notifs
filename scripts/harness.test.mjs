@@ -10,6 +10,7 @@ import {
   buildOutputBlock,
   composeArgs,
   composeEnv,
+  createRealRunner,
   down,
   hostPortSpec,
   parseArgs,
@@ -319,5 +320,106 @@ describe('driver with a stubbed runner', () => {
       fail: (call) => (isNetwork(call, 'rm') ? { rc: 1, stderr: 'permission denied' } : null),
     });
     assert.equal(down({ project: 'hs-test' }, { runner, root, stderr: sink() }).code, 1);
+  });
+
+  const failureBranches = [
+    {
+      name: 'unparseable docker compose port output',
+      phase: 'port',
+      fail: (call) => (isCompose(call, 'port') ? { rc: 0, stdout: 'not-a-port\n' } : null),
+    },
+    {
+      name: 'a failing docker compose port',
+      phase: 'port',
+      fail: (call) => (isCompose(call, 'port') ? { rc: 1, stderr: 'no such service' } : null),
+    },
+    {
+      name: 'a readyz failure',
+      phase: 'readyz',
+      fail: (call) =>
+        call.command === 'node' && call.args[0].includes('wait-ready')
+          ? { rc: 1, stderr: 'not ready' }
+          : null,
+    },
+    {
+      name: 'a cp failure',
+      phase: 'cp',
+      fail: (call) => (isCompose(call, 'cp') ? { rc: 1, stderr: 'no ca' } : null),
+    },
+  ];
+  for (const { name, phase, fail } of failureBranches) {
+    it(`${name}: names the ${phase} phase, writes no out.json, tears down`, async () => {
+      const runner = stubRunner({ fail });
+      const result = await up(options, { runner, root, stderr: sink(), mintKey: async () => DAK });
+      assert.equal(result.code, 1);
+      assert.equal(result.block, null);
+      assert.equal(result.phase, phase);
+      assert.ok(!fs.existsSync(path.join(root, '.local', 'harness', 'hs-test', 'out.json')));
+      assert.ok(runner.calls.some((call) => isCompose(call, 'down')));
+      assert.ok(runner.calls.some((call) => isNetwork(call, 'rm')));
+    });
+  }
+
+  it('a failed up keeps only failure.log in the scratch dir and down removes it all', async () => {
+    const scratch = path.join(root, '.local', 'harness', 'hs-test');
+    const runner = stubRunner({
+      fail: (call) => {
+        if (isCompose(call, 'cp')) {
+          fs.writeFileSync(path.join(scratch, 'ca.pem'), 'half-copied');
+          return { rc: 1, stderr: 'cp broke' };
+        }
+        return null;
+      },
+    });
+    const result = await up(options, { runner, root, stderr: sink(), mintKey: async () => DAK });
+    assert.equal(result.code, 1);
+    assert.deepEqual(fs.readdirSync(scratch), ['failure.log']);
+    assert.equal(
+      down({ project: 'hs-test' }, { runner: stubRunner(), root, stderr: sink() }).code,
+      0,
+    );
+    assert.ok(!fs.existsSync(scratch));
+  });
+});
+
+describe('parseArgs flag rejection', () => {
+  it('rejects an unknown flag and a flag with no value', () => {
+    assert.throws(
+      () => parseArgs(['up', '--project', 'ok', '--bogus', '1']),
+      /unknown flag --bogus/,
+    );
+    assert.throws(() => parseArgs(['up', '--project']), /--project needs a value/);
+    assert.throws(() => parseArgs(['up', '--project', 'ok', '--out']), /--out needs a value/);
+  });
+});
+
+describe('createRealRunner', () => {
+  it('returns rc 124 on timeout', () => {
+    const result = createRealRunner({ cwd: os.tmpdir() }).run(
+      process.execPath,
+      ['-e', 'setTimeout(() => {}, 10000)'],
+      { env: process.env, timeoutMs: 200 },
+    );
+    assert.equal(result.rc, 124);
+    assert.match(result.stderr, /timed out after 200 ms/);
+  });
+
+  it('returns rc 127 when the binary is missing', () => {
+    const result = createRealRunner({ cwd: os.tmpdir() }).run('harness-no-such-binary-xyz', [], {
+      env: process.env,
+      timeoutMs: 1000,
+    });
+    assert.equal(result.rc, 127);
+    assert.ok(result.stderr.length > 0);
+  });
+
+  it('passes through a normal exit', () => {
+    const result = createRealRunner({ cwd: os.tmpdir() }).run(
+      process.execPath,
+      ['-e', 'process.stdout.write("hi"); process.exit(3)'],
+      { env: process.env, timeoutMs: 5000 },
+    );
+    assert.equal(result.rc, 3);
+    assert.equal(result.stdout, 'hi');
   });
 });
