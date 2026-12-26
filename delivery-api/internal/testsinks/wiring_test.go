@@ -1,13 +1,7 @@
 package testsinks
 
 import (
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
-	"crypto/x509"
-	"crypto/x509/pkix"
 	"encoding/pem"
-	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -16,8 +10,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
+	"github.com/4IRL/4irl-notifs/delivery-api/internal/testutil"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/transport"
 )
 
@@ -27,33 +21,6 @@ func writeServerCA(testInstance *testing.T, server *httptest.Server) string {
 	path := filepath.Join(testInstance.TempDir(), "ca.pem")
 	block := &pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}
 	if err := os.WriteFile(path, pem.EncodeToMemory(block), 0o600); err != nil {
-		testInstance.Fatalf("write CA: %v", err)
-	}
-	return path
-}
-
-// writeUnrelatedCA writes a freshly generated self-signed CA that signed nothing, and returns its path.
-func writeUnrelatedCA(testInstance *testing.T) string {
-	testInstance.Helper()
-	key, keyErr := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if keyErr != nil {
-		testInstance.Fatalf("generate key: %v", keyErr)
-	}
-	template := &x509.Certificate{
-		SerialNumber:          big.NewInt(1),
-		Subject:               pkix.Name{CommonName: "unrelated test ca"},
-		NotBefore:             time.Now().Add(-time.Hour),
-		NotAfter:              time.Now().Add(time.Hour),
-		IsCA:                  true,
-		BasicConstraintsValid: true,
-		KeyUsage:              x509.KeyUsageCertSign,
-	}
-	der, certErr := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
-	if certErr != nil {
-		testInstance.Fatalf("create cert: %v", certErr)
-	}
-	path := filepath.Join(testInstance.TempDir(), "unrelated.pem")
-	if err := os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600); err != nil {
 		testInstance.Fatalf("write CA: %v", err)
 	}
 	return path
@@ -128,7 +95,7 @@ func TestWireOnTrustsOnlyTheTestCAAndRelaxesToPrivateNetworks(testInstance *test
 
 	// A server signed by a different CA is not trusted (hermetic: system roots are not used).
 	// httptest servers share one built-in certificate, so trust an unrelated CA instead.
-	unrelated, unrelatedErr := Settings{Enabled: true, DiscordHost: "test-sink:8443", CAFile: writeUnrelatedCA(testInstance)}.Wire()
+	unrelated, unrelatedErr := Settings{Enabled: true, DiscordHost: "test-sink:8443", CAFile: testutil.WriteSelfSignedCA(testInstance, "unrelated test ca")}.Wire()
 	if unrelatedErr != nil {
 		testInstance.Fatalf("Wire unrelated: %v", unrelatedErr)
 	}

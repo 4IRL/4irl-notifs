@@ -3,16 +3,9 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
-	"crypto/x509"
-	"crypto/x509/pkix"
-	"encoding/pem"
 	"errors"
 	"io"
 	"log/slog"
-	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -40,6 +33,7 @@ import (
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/registry"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/resetlimit"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/seal"
+	"github.com/4IRL/4irl-notifs/delivery-api/internal/testutil"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/webpush"
 )
 
@@ -1403,34 +1397,6 @@ func setServeBaseEnv(testInstance *testing.T) string {
 	return address
 }
 
-// writeThrowawayCAFile writes a generated self-signed certificate PEM into the test's temp dir.
-func writeThrowawayCAFile(testInstance *testing.T) string {
-	testInstance.Helper()
-	key, keyErr := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if keyErr != nil {
-		testInstance.Fatalf("generate key: %v", keyErr)
-	}
-	template := &x509.Certificate{
-		SerialNumber:          big.NewInt(1),
-		Subject:               pkix.Name{CommonName: "throwaway test ca"},
-		NotBefore:             time.Now().Add(-time.Hour),
-		NotAfter:              time.Now().Add(time.Hour),
-		IsCA:                  true,
-		BasicConstraintsValid: true,
-		KeyUsage:              x509.KeyUsageCertSign,
-	}
-	der, certErr := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
-	if certErr != nil {
-		testInstance.Fatalf("create certificate: %v", certErr)
-	}
-	path := filepath.Join(testInstance.TempDir(), "ca.pem")
-	pemBytes := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
-	if writeErr := os.WriteFile(path, pemBytes, 0o600); writeErr != nil {
-		testInstance.Fatalf("write ca file: %v", writeErr)
-	}
-	return path
-}
-
 // TestRunServeFailsFastOnInvalidTestSinks verifies serve refuses to start, before binding, on a
 // bad test-sink switch or companion, naming the variable and never echoing the value.
 func TestRunServeFailsFastOnInvalidTestSinks(testInstance *testing.T) {
@@ -1492,6 +1458,44 @@ func TestRunServeFailsFastOnInvalidTestSinks(testInstance *testing.T) {
 	}
 }
 
+// TestRunServeFailsFastOnUnusableTestSinkCA verifies serve refuses to start, before binding, when
+// the flag is 1 but the CA file is missing or holds no certificate.
+func TestRunServeFailsFastOnUnusableTestSinkCA(testInstance *testing.T) {
+	testCases := map[string]func(testInstance *testing.T) string{
+		"missing file": func(testInstance *testing.T) string {
+			return filepath.Join(testInstance.TempDir(), "absent.pem")
+		},
+		"empty file": func(testInstance *testing.T) string {
+			path := filepath.Join(testInstance.TempDir(), "empty.pem")
+			if writeErr := os.WriteFile(path, nil, 0o600); writeErr != nil {
+				testInstance.Fatalf("write empty ca file: %v", writeErr)
+			}
+			return path
+		},
+	}
+	for name, caPath := range testCases {
+		testInstance.Run(name, func(subTest *testing.T) {
+			address := setServeBaseEnv(subTest)
+			subTest.Setenv("DELIVERY_TEST_SINKS", "1")
+			subTest.Setenv("DELIVERY_TEST_SINK_DISCORD_HOST", "test-sink:8443")
+			subTest.Setenv("DELIVERY_TEST_SINK_CA_FILE", caPath(subTest))
+
+			ctx, cancel := context.WithTimeout(context.Background(), resultTimeout)
+			defer cancel()
+			err := run(ctx, newTestLogger(), nil)
+
+			if err == nil || !strings.Contains(err.Error(), "unreadable or holds no certificate") {
+				subTest.Fatalf("run error = %v, want it to contain %q", err, "unreadable or holds no certificate")
+			}
+			connection, dialErr := net.Dial("tcp", address)
+			if dialErr == nil {
+				_ = connection.Close()
+				subTest.Fatalf("dial %s succeeded, want connection refused (run must not bind before the test-sink wiring)", address)
+			}
+		})
+	}
+}
+
 // TestRunServeWarnsWhenTestSinksEnabled verifies the loud WARN line is logged when the flag is 1
 // and absent when the flag is unset.
 func TestRunServeWarnsWhenTestSinksEnabled(testInstance *testing.T) {
@@ -1502,7 +1506,7 @@ func TestRunServeWarnsWhenTestSinksEnabled(testInstance *testing.T) {
 			if enabled {
 				subTest.Setenv("DELIVERY_TEST_SINKS", "1")
 				subTest.Setenv("DELIVERY_TEST_SINK_DISCORD_HOST", "test-sink:8443")
-				subTest.Setenv("DELIVERY_TEST_SINK_CA_FILE", writeThrowawayCAFile(subTest))
+				subTest.Setenv("DELIVERY_TEST_SINK_CA_FILE", testutil.WriteSelfSignedCA(subTest, "throwaway test ca"))
 			}
 
 			ctx, cancel := context.WithTimeout(context.Background(), resultTimeout)
