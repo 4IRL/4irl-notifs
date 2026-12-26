@@ -273,10 +273,11 @@ func capLimit(settings reminders.AppSettings, catalog reminders.Catalog) int {
 	return reminders.DefaultSendsPerTick
 }
 
-// candidates builds the app's one ordered candidate list (E12). Digests and
-// pings are built so far; the lookahead builder appends here.
+// candidates builds the app's one ordered candidate list (E12): digests,
+// lookaheads and pings.
 func (engine *Engine) candidates(run *appRun) []candidate {
 	candidates := engine.digestCandidates(run)
+	candidates = append(candidates, engine.lookaheadCandidates(run)...)
 	candidates = append(candidates, engine.pingCandidates(run)...)
 	sortCandidates(candidates)
 	return candidates
@@ -288,6 +289,8 @@ func (engine *Engine) evalCandidate(ctx context.Context, run *appRun, cand candi
 	switch cand.kind {
 	case reminders.CatalogKindDigest:
 		return engine.evalDigest(ctx, run, cand, counts)
+	case reminders.CatalogKindLookahead:
+		return engine.evalLookahead(ctx, run, cand, counts)
 	case reminders.CatalogKindPing:
 		return engine.evalPing(ctx, run, cand, counts)
 	default:

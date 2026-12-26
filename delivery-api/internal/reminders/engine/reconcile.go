@@ -68,7 +68,20 @@ func (engine *Engine) rekey(ctx context.Context, run *appRun, counts *TickCounts
 		if state == SlotFuture {
 			continue
 		}
-		tuple := DigestTuple(run.appID, row.Key.Target, group.Key, typ.ID, localDate)
+		var tuple string
+		switch typ.Kind {
+		case reminders.CatalogKindDigest:
+			tuple = DigestTuple(run.appID, row.Key.Target, group.Key, typ.ID, localDate)
+		case reminders.CatalogKindLookahead:
+			// Only a local date on the person's weekday has a lookahead key; an
+			// invalid stored weekday never matches (E8).
+			if weekday, valid := lookaheadWeekday(pref); !valid || ISOWeekday(localDate) != weekday {
+				continue
+			}
+			tuple = LookaheadTuple(run.appID, row.Key.Target.Ref, group.Key, typ.ID, ISOWeek(localDate))
+		default:
+			continue
+		}
 		newKey := PeriodKey(tuple)
 		if newKey == row.PeriodKey {
 			continue
@@ -191,15 +204,12 @@ func (engine *Engine) orphanCandidates(run *appRun) []orphan {
 }
 
 // orphanReason is unknown_type for an item whose type the catalog lacks,
-// unknown_stage for an item of a digest type none of whose stages the type
-// lists, and "" otherwise.
+// unknown_stage for an item of any kind none of whose stages the type lists
+// (E13), and "" otherwise.
 func orphanReason(run *appRun, item reminders.StoredItem) reminders.Reason {
 	typ, found := run.typeFor(item.TypeID)
 	if !found {
 		return reminders.ReasonUnknownType
-	}
-	if typ.Kind != reminders.CatalogKindDigest {
-		return ""
 	}
 	for _, stage := range item.Stages {
 		for _, name := range typ.Stages {

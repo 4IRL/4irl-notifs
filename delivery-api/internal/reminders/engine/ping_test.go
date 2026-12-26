@@ -14,11 +14,21 @@ import (
 
 const hashEve = "eeeeeeeeeeeeeeee"
 
+// withoutLookahead drops the trailing "la" lookahead type from a catalog built
+// from pingCatalogDoc, so a ping test's ledger holds no lookahead rows.
+func withoutLookahead(doc string) string {
+	cut := strings.Index(doc, ",\n{\"id\":\"la\"")
+	return doc[:cut] + "]}"
+}
+
 // longPingCatalog is the fixture ping catalog with 30-day item expiry (so a
 // multi-week simulation never expires an item). p_bad expands to a blank body
 // for an item with no overdue stage; p_multi lists three stages (narrowed by
-// the end-of-series test).
-var longPingCatalog = strings.ReplaceAll(strings.Replace(pingCatalogDoc,
+// the end-of-series test). It has no lookahead type: longPingLookaheadCatalog
+// is the same with the "la" type, for the lookahead tests.
+var longPingCatalog = withoutLookahead(longPingLookaheadCatalog)
+
+var longPingLookaheadCatalog = strings.ReplaceAll(strings.Replace(pingCatalogDoc,
 	`{"id":"la"`,
 	`{"id":"p_bad","kind":"ping","stages":["due_soon","overdue"],"defaults":{"enabled":true,"cadence":{"every":"once"}},"templates":{"title":"{label}","body":"{overdue}"}},
 {"id":"p_multi","kind":"ping","stages":["due_soon","overdue","closed"],"defaults":{"enabled":true,"cadence":{"every":"daily"}},"templates":{"title":"{label}","body":"{label} in {group}"}},
@@ -26,10 +36,10 @@ var longPingCatalog = strings.ReplaceAll(strings.Replace(pingCatalogDoc,
 	`"kind":"ping",`, `"kind":"ping","expires_after_seconds":2592000,`)
 
 // digestPingCatalog adds one digest type, for tests that mix kinds.
-var digestPingCatalog = strings.Replace(longPingCatalog,
+var digestPingCatalog = withoutLookahead(strings.Replace(longPingLookaheadCatalog,
 	`{"id":"la"`,
 	`{"id":"dg","kind":"digest","stages":["overdue"],"digest_window":"state","defaults":{"enabled":true},"templates":{"title":"{count} in {group}","body":"{list}{more}"}},
-{"id":"la"`, 1)
+{"id":"la"`, 1))
 
 var (
 	onceCadence  = reminders.Cadence{Every: reminders.CatalogEveryOnce}
