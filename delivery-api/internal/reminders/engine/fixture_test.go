@@ -61,10 +61,10 @@ func (fix *fixture) repush(appID string, spec itemSpec) {
 }
 
 // fireByTuple reads the ledger row stored under a period tuple.
-func (fix *fixture) fireByTuple(appID, tuple string) (reminders.Fire, bool) {
+func (fix *fixture) fireByTuple(tuple string) (reminders.Fire, bool) {
 	fix.t.Helper()
 	key := PeriodKey(tuple)
-	rows, err := fix.store.FiresByPeriodKeys(context.Background(), appID, []string{key})
+	rows, err := fix.store.FiresByPeriodKeys(context.Background(), testApp, []string{key})
 	if err != nil {
 		fix.t.Fatalf("fires: %v", err)
 	}
@@ -73,9 +73,9 @@ func (fix *fixture) fireByTuple(appID, tuple string) (reminders.Fire, bool) {
 }
 
 // wantFireTuple fails unless the tuple's row exists with the status and reason.
-func (fix *fixture) wantFireTuple(appID, tuple string, status reminders.Status, reason reminders.Reason) reminders.Fire {
+func (fix *fixture) wantFireTuple(tuple string, status reminders.Status, reason reminders.Reason) reminders.Fire {
 	fix.t.Helper()
-	row, ok := fix.fireByTuple(appID, tuple)
+	row, ok := fix.fireByTuple(tuple)
 	if !ok {
 		fix.t.Fatalf("no row for tuple %q", tuple)
 	}

@@ -50,6 +50,10 @@ type Engine struct {
 	// agedCursors is the per-app resume bound of the aged-row sweep. Only the
 	// tick goroutine touches it.
 	agedCursors map[string]reminders.AgedCursor
+	// The E14 log-once sets: allocated in New, touched only by the tick goroutine.
+	pingZoneWait  map[zoneWaitKey]struct{}
+	weekdayWarned map[string]map[weekdayWarnKey]struct{} // keyed by app
+	cadenceWaited map[cadenceWaitKey]struct{}
 }
 
 // New validates config and fills the optional fields.
@@ -69,7 +73,13 @@ func New(config Config) (*Engine, error) {
 	if config.Logger == nil {
 		config.Logger = slog.Default()
 	}
-	return &Engine{config: config, agedCursors: map[string]reminders.AgedCursor{}}, nil
+	return &Engine{
+		config:        config,
+		agedCursors:   map[string]reminders.AgedCursor{},
+		pingZoneWait:  map[zoneWaitKey]struct{}{},
+		weekdayWarned: map[string]map[weekdayWarnKey]struct{}{},
+		cadenceWaited: map[cadenceWaitKey]struct{}{},
+	}, nil
 }
 
 // stepError names the phase of a per-app store failure.
@@ -121,6 +131,7 @@ func (engine *Engine) Tick(ctx context.Context) (TickCounts, error) {
 			delete(engine.agedCursors, appID)
 		}
 	}
+	engine.pruneLogOnceSets(listed, now)
 	for _, appID := range apps {
 		if ctx.Err() != nil {
 			return counts, ctx.Err()
@@ -154,11 +165,13 @@ type candidate struct {
 	kind string
 	// itemKey, stage and item are set for a ping candidate only; a digest has
 	// no item, so its ledger row carries a NULL item_key.
-	itemKey    string
-	stage      string
-	item       *reminders.StoredItem
-	slot       Slot
-	zone       string
+	itemKey string
+	stage   string
+	item    *reminders.StoredItem
+	slot    Slot
+	zone    string
+	// location is the resolved zone of a ping candidate (nil for a digest).
+	location   *time.Location
 	personHash string
 	group      reminders.Group
 	typ        reminders.CatalogType
@@ -222,7 +235,7 @@ func (engine *Engine) tickApp(ctx context.Context, appID string, now time.Time, 
 			return ctx.Err()
 		}
 		counts.Candidates++
-		if err := engine.tolerate(run, engine.evalDigest(ctx, run, cand, counts)); err != nil {
+		if err := engine.tolerate(run, engine.evalCandidate(ctx, run, cand, counts)); err != nil {
 			return err
 		}
 	}
@@ -260,12 +273,26 @@ func capLimit(settings reminders.AppSettings, catalog reminders.Catalog) int {
 	return reminders.DefaultSendsPerTick
 }
 
-// candidates builds the app's one ordered candidate list (E12). Only digests
-// are built so far; the lookahead and ping builders append here.
+// candidates builds the app's one ordered candidate list (E12). Digests and
+// pings are built so far; the lookahead builder appends here.
 func (engine *Engine) candidates(run *appRun) []candidate {
 	candidates := engine.digestCandidates(run)
+	candidates = append(candidates, engine.pingCandidates(run)...)
 	sortCandidates(candidates)
 	return candidates
+}
+
+// evalCandidate runs the evaluator for the candidate's kind. An unhandled kind
+// does nothing (fail closed).
+func (engine *Engine) evalCandidate(ctx context.Context, run *appRun, cand candidate, counts *TickCounts) error {
+	switch cand.kind {
+	case reminders.CatalogKindDigest:
+		return engine.evalDigest(ctx, run, cand, counts)
+	case reminders.CatalogKindPing:
+		return engine.evalPing(ctx, run, cand, counts)
+	default:
+		return nil
+	}
 }
 
 // sortCandidates orders candidates by (slot_at, target_kind, target_ref,

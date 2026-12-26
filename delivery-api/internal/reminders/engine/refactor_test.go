@@ -16,7 +16,7 @@ func TestDigestClaimHasNoItemKeyAndKeepsDigestTuple(t *testing.T) {
 
 	target := reminders.Target{Kind: reminders.TargetPerson, Ref: hashAlice}
 	tuple := DigestTuple(testApp, target, testGroup, "st", testNow.Format(localDateLayout))
-	row := fix.wantFireTuple(testApp, tuple, reminders.StatusSent, "")
+	row := fix.wantFireTuple(tuple, reminders.StatusSent, "")
 	if row.Key.ItemKey != "" || row.PeriodKey != PeriodKey(tuple) || row.PeriodTuple != tuple {
 		t.Fatalf("row = %+v", row)
 	}
