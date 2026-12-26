@@ -1589,6 +1589,27 @@ describe('the VAPID key and subject are deployed as optional secrets', () => {
         mutate(COMPOSE_DEV, `- ${name}=\${${name}:-}`, `- ${name}=x`),
       );
     }
+    // The validate step env must carry exactly the two secrets: a renamed key fails.
+    assertFails(
+      check,
+      mutate(
+        DEPLOY,
+        '          DELIVERY_VAPID_SUBJECT: ${{ secrets.DELIVERY_VAPID_SUBJECT }}',
+        '          DELIVERY_VAPID_SUBJECT_RENAMED: ${{ secrets.DELIVERY_VAPID_SUBJECT }}',
+      ),
+      BUILD_AND_DEPLOY,
+      COMPOSE_PROD,
+    );
+    assertFails(
+      check,
+      mutate(
+        DEPLOY,
+        '          DELIVERY_VAPID_SUBJECT: ${{ secrets.DELIVERY_VAPID_SUBJECT }}',
+        '          DELIVERY_VAPID_SUBJECT: ${{ secrets.DELIVERY_VAPID_SUBJECT }}\n          EXTRA_KEY: x',
+      ),
+      BUILD_AND_DEPLOY,
+      COMPOSE_PROD,
+    );
     assertFails(
       check,
       mutate(DEPLOY, `- name: ${VAPID_VALIDATE_NAME}`, '- name: Check VAPID'),
