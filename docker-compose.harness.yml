@@ -1,0 +1,77 @@
+# HARNESS-ONLY overlay; never deployed; see TestHarnessComposeIsNeverDeployed.
+#
+# Used only as `docker compose -f docker-compose.yml -f docker-compose.harness.yml ...`, never alone
+# and never with docker-compose.prod.yml. It adds a recording fake Discord/webhook sink, flips the
+# test-sink switch on delivery-api only, makes ntfy hermetic and publishes every port on 127.0.0.1.
+# A host port variable that is empty makes docker pick a free port (the `127.0.0.1::8080` form).
+# `!override` / `!reset` need docker compose 2.24 or newer.
+services:
+  test-sink:
+    build:
+      context: .
+      dockerfile: delivery-api/Dockerfile
+      target: testsink
+    user: "1000:1000"
+    restart: unless-stopped
+    volumes:
+      - harness-ca:/run/harness-ca
+    ports: !override
+      - "127.0.0.1:${HARNESS_SINK_PORT}:8443"
+      - "127.0.0.1:${HARNESS_RECORDER_PORT}:8080"
+    networks:
+      - default
+    # The testsink image stage has no HEALTHCHECK. Healthy also means ca.pem is written, which
+    # delivery-api needs at startup.
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://localhost:8080/healthz || exit 1"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+      start_period: 2s
+
+  delivery-api:
+    environment:
+      - DELIVERY_TEST_SINKS=1
+      - DELIVERY_TEST_SINK_DISCORD_HOST=test-sink:8443
+      - DELIVERY_TEST_SINK_CA_FILE=/run/harness-ca/ca.pem
+    volumes:
+      - harness-ca:/run/harness-ca:ro
+    depends_on:
+      test-sink:
+        condition: service_healthy
+    ports: !override
+      - "127.0.0.1:${HARNESS_HUB_PORT}:8080"
+    networks:
+      default: {}
+      hub:
+        aliases:
+          - delivery-api
+
+  ntfy:
+    environment:
+      # Hermetic: never forward upstream. Mechanics: `docker compose config` keeps the empty value
+      # (NTFY_UPSTREAM_BASE_URL: "") and ntfy starts cleanly with it, but neither its startup log nor
+      # /v1/config prints the effective upstream, so step 6's live.test.mjs asserts it on the running
+      # ntfy. If that assertion fails, mount an overlay-only server.yml copy without
+      # upstream-base-url over /etc/ntfy/server.yml instead (ntfy/server.yml stays unchanged).
+      NTFY_UPSTREAM_BASE_URL: ""
+      # NTFY_BASE_URL keeps the base compose value, whose host port differs from the harness's
+      # published ntfy port. Harmless: nothing in the harness path depends on ntfy's self-advertised
+      # base URL.
+    ports: !override
+      - "127.0.0.1:${HARNESS_NTFY_PORT}:80"
+
+  # Publish nothing, so side-by-side projects never collide on 8091 or 18300.
+  provisioning-api:
+    ports: !reset []
+
+  delivery-postgres:
+    ports: !reset []
+
+networks:
+  hub:
+    external: true
+    name: ${HARNESS_HUB_NETWORK}
+
+volumes:
+  harness-ca:

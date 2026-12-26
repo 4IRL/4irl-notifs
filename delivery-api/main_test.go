@@ -1536,6 +1536,154 @@ func TestProdComposeSetsNeitherOIDCDevVariable(testInstance *testing.T) {
 	}
 }
 
+// readRepoFile reads a file relative to the repository root (the parent of delivery-api).
+func readRepoFile(testInstance *testing.T, relativePath string) string {
+	testInstance.Helper()
+	contents, readErr := os.ReadFile(filepath.Join("..", relativePath))
+	if readErr != nil {
+		testInstance.Fatalf("read %s: %v", relativePath, readErr)
+	}
+	return string(contents)
+}
+
+// TestProdComposeNeverMentionsTestSinks keeps the test-sink switch, the sink service and the
+// harness out of every production deploy file.
+func TestProdComposeNeverMentionsTestSinks(testInstance *testing.T) {
+	for _, file := range []string{"docker-compose.prod.yml", ".github/workflows/prod-deploy.yml"} {
+		contents := readRepoFile(testInstance, file)
+		for _, forbidden := range []string{"DELIVERY_TEST_SINK", "test-sink", "harness"} {
+			if strings.Contains(contents, forbidden) {
+				testInstance.Errorf("%s mentions %q: the test sinks belong in docker-compose.harness.yml only", file, forbidden)
+			}
+		}
+	}
+}
+
+// TestLocalComposeDoesNotSetTestSinks keeps the base local stack on the production guards.
+func TestLocalComposeDoesNotSetTestSinks(testInstance *testing.T) {
+	if strings.Contains(readRepoFile(testInstance, "docker-compose.yml"), "DELIVERY_TEST_SINK") {
+		testInstance.Error("docker-compose.yml mentions DELIVERY_TEST_SINK: only the harness overlay may set it")
+	}
+}
+
+// TestHarnessComposeSetsTestSinksToOne pins the overlay to delivery-api turning the switch on with
+// exactly 1, and to no other service touching it.
+func TestHarnessComposeSetsTestSinksToOne(testInstance *testing.T) {
+	deliveryLines := composeServiceLines(testInstance, "docker-compose.harness.yml", "delivery-api")
+	have := map[string]bool{}
+	for _, line := range deliveryLines {
+		have[line] = true
+	}
+	for _, wantLine := range []string{
+		"- DELIVERY_TEST_SINKS=1",
+		"- DELIVERY_TEST_SINK_DISCORD_HOST=test-sink:8443",
+		"- DELIVERY_TEST_SINK_CA_FILE=/run/harness-ca/ca.pem",
+	} {
+		if !have[wantLine] {
+			testInstance.Errorf("docker-compose.harness.yml delivery-api has no line %q", wantLine)
+		}
+	}
+	// Whole-file count: every non-comment mention must sit inside the delivery-api block.
+	fileMentions := 0
+	for _, line := range strings.Split(readRepoFile(testInstance, "docker-compose.harness.yml"), "\n") {
+		if commentStart := strings.Index(line, "#"); commentStart >= 0 {
+			line = line[:commentStart]
+		}
+		fileMentions += strings.Count(line, "DELIVERY_TEST_SINK")
+	}
+	serviceMentions := 0
+	for _, line := range deliveryLines {
+		serviceMentions += strings.Count(line, "DELIVERY_TEST_SINK")
+	}
+	if fileMentions != serviceMentions || serviceMentions != 3 {
+		testInstance.Errorf("DELIVERY_TEST_SINK mentions: file %d, delivery-api %d, want 3 in delivery-api only", fileMentions, serviceMentions)
+	}
+}
+
+// TestHarnessComposeIsNeverDeployed fails when any workflow, ops file or the prod compose file
+// names the harness overlay. Strict: no allow list.
+func TestHarnessComposeIsNeverDeployed(testInstance *testing.T) {
+	const overlayName = "docker-compose.harness"
+	checked := 0
+	for _, root := range []string{".github/workflows", "ops"} {
+		walkErr := filepath.WalkDir(filepath.Join("..", root), func(path string, entry os.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
+			if entry.IsDir() {
+				return nil
+			}
+			contents, readErr := os.ReadFile(path)
+			if readErr != nil {
+				return readErr
+			}
+			checked++
+			if strings.Contains(string(contents), overlayName) {
+				testInstance.Errorf("%s names %s: the harness overlay must never be deployed", path, overlayName)
+			}
+			return nil
+		})
+		if walkErr != nil {
+			testInstance.Fatalf("walk %s: %v", root, walkErr)
+		}
+	}
+	if checked == 0 {
+		testInstance.Fatal("found no workflow or ops files to check")
+	}
+	if strings.Contains(readRepoFile(testInstance, "docker-compose.prod.yml"), overlayName) {
+		testInstance.Errorf("docker-compose.prod.yml names %s", overlayName)
+	}
+}
+
+// TestHarnessComposeOverrideIsHermetic pins ntfy to never forwarding upstream and every published
+// port of the overlay to loopback.
+func TestHarnessComposeOverrideIsHermetic(testInstance *testing.T) {
+	ntfyLines := composeServiceLines(testInstance, "docker-compose.harness.yml", "ntfy")
+	hasUpstreamClear := false
+	for _, line := range ntfyLines {
+		if line == `NTFY_UPSTREAM_BASE_URL: ""` {
+			hasUpstreamClear = true
+		}
+	}
+	if !hasUpstreamClear {
+		testInstance.Error(`harness ntfy block does not set NTFY_UPSTREAM_BASE_URL: ""`)
+	}
+	publishedPorts := 0
+	inPorts := false
+	for _, line := range strings.Split(readRepoFile(testInstance, "docker-compose.harness.yml"), "\n") {
+		if commentStart := strings.Index(line, " #"); commentStart >= 0 {
+			line = line[:commentStart]
+		}
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "ports:") {
+			inPorts = true
+			if trimmed != "ports: !override" && trimmed != "ports: !reset []" {
+				testInstance.Errorf("harness ports key %q must be `ports: !override` or `ports: !reset []`", trimmed)
+			}
+			continue
+		}
+		if !inPorts {
+			continue
+		}
+		if !strings.HasPrefix(trimmed, "- ") {
+			inPorts = false
+			continue
+		}
+		publishedPorts++
+		if !strings.HasPrefix(trimmed, `- "127.0.0.1:`) {
+			testInstance.Errorf("harness port %s is not bound to 127.0.0.1", trimmed)
+		}
+	}
+	if publishedPorts != 4 {
+		testInstance.Errorf("harness overlay publishes %d ports, want 4 (sink, recorder, hub, ntfy)", publishedPorts)
+	}
+	for _, service := range []string{"provisioning-api", "delivery-postgres"} {
+		if got := composePublishedPorts(composeServiceLines(testInstance, "docker-compose.harness.yml", service)); len(got) != 1 || got[0] != "!reset []" {
+			testInstance.Errorf("harness %s ports = %v, want [!reset []]", service, got)
+		}
+	}
+}
+
 // TestLocalComposeWiresTheDevOIDCKeySet pins the local stack to the throwaway JWKS that
 // scripts/dev-oidc-keys.mjs generates: the dev variables on delivery-api, and the file mounted
 // read-only where DELIVERY_OIDC_JWKS_FILE points.
