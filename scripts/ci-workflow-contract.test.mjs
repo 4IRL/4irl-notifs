@@ -52,6 +52,8 @@ const REQUIRED_CONTEXTS = [
 const REPORTED_NOT_REQUIRED = [
   'Integration Test / Integration (stack shard 1)',
   'Integration Test / Integration (stack shard 2)',
+  // The IntegrationReminders job (reminders loop on/off); not in the ruleset until the manual edit adds it.
+  'Integration Test / Integration (reminders)',
 ];
 
 function stripComments(text) {

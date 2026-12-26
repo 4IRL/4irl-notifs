@@ -45,7 +45,7 @@ func (harness *proberHarness) accessProber(testInstance *testing.T) *heartbeat.P
 		Concurrency:  heartbeat.DefaultProberConcurrency,
 		Now:          harness.clock.Now,
 		Logger:       slog.New(slog.DiscardHandler),
-		Freshness:    heartbeat.NewFreshness(harness.clock.Now),
+		Freshness:    heartbeat.NewFreshness(harness.clock.Now, heartbeat.CheckerStaleAfter),
 	})
 	if newErr != nil {
 		testInstance.Fatalf("NewProber: %v", newErr)

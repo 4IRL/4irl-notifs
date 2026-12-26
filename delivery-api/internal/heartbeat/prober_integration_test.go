@@ -132,7 +132,7 @@ func newProberHarness(testInstance *testing.T) *proberHarness {
 		Concurrency:  heartbeat.DefaultProberConcurrency,
 		Now:          stack.clock.Now,
 		Logger:       slog.New(slog.DiscardHandler),
-		Freshness:    heartbeat.NewFreshness(stack.clock.Now),
+		Freshness:    heartbeat.NewFreshness(stack.clock.Now, heartbeat.CheckerStaleAfter),
 	})
 	if newErr != nil {
 		testInstance.Fatalf("NewProber: %v", newErr)

@@ -31,7 +31,7 @@ func readyzWithTrackers(testInstance *testing.T, checkerAgo, proberAgo time.Dura
 	testInstance.Helper()
 	now := time.Date(2026, time.October, 19, 9, 0, 0, 0, time.UTC)
 	newTracker := func(ago time.Duration) *heartbeat.Freshness {
-		freshness := heartbeat.NewFreshness(func() time.Time { return now })
+		freshness := heartbeat.NewFreshness(func() time.Time { return now }, heartbeat.CheckerStaleAfter)
 		if ago >= 0 {
 			freshness.Record(now.Add(-ago))
 		}
@@ -134,7 +134,7 @@ func TestReadyzHeartbeatProberNilTrackerIsStale(testInstance *testing.T) {
 func readyzWithChecker(testInstance *testing.T, tickedAgo time.Duration, mismatch bool) (int, readyzBody) {
 	testInstance.Helper()
 	now := time.Date(2026, time.October, 19, 9, 0, 0, 0, time.UTC)
-	freshness := heartbeat.NewFreshness(func() time.Time { return now })
+	freshness := heartbeat.NewFreshness(func() time.Time { return now }, heartbeat.CheckerStaleAfter)
 	if tickedAgo >= 0 {
 		freshness.Record(now.Add(-tickedAgo))
 	}

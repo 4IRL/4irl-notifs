@@ -110,6 +110,12 @@ type ServerConfig struct {
 	// /readyz reports the prober as never ticked and stale (fail closed). Callers
 	// must leave this an untyped nil when no tracker exists.
 	HeartbeatProber CheckerFreshness
+	// RemindersLoop backs the optional reminders field of GET /readyz. When nil
+	// the field is omitted (the loop is off). Callers must leave this an untyped
+	// nil when the loop is not constructed: a typed nil pointer in the interface
+	// would count as set and then panic. A stale loop is reported but never
+	// changes the /readyz status or HTTP code.
+	RemindersLoop CheckerFreshness
 	// Held backs the held field of GET /readyz. Optional: when nil the block is
 	// omitted. Callers must leave this an untyped nil when no reporter exists,
 	// like HeartbeatChecker.
@@ -216,13 +222,15 @@ type ServerConfig struct {
 
 // Server wraps an *http.ServeMux exposing the delivery HTTP API.
 type Server struct {
-	logger      *slog.Logger
-	readiness   ReadinessChecker
-	checker     CheckerFreshness
-	prober      CheckerFreshness
-	registry    Registry
-	accessHosts AccessHosts
-	appRegistry AppRegistry
+	logger    *slog.Logger
+	readiness ReadinessChecker
+	checker   CheckerFreshness
+	prober    CheckerFreshness
+	// remindersLoop backs the reminders block of GET /readyz; nil omits it.
+	remindersLoop CheckerFreshness
+	registry      Registry
+	accessHosts   AccessHosts
+	appRegistry   AppRegistry
 	// appHeartbeats backs the app-scoped heartbeat check endpoints.
 	appHeartbeats AppHeartbeats
 	// appReminders backs the app-scoped reminder catalog endpoints.
@@ -277,6 +285,7 @@ type readinessResponseBody struct {
 	LastMigrationFailure  *migrationFailureBody `json:"last_migration_failure"`
 	HeartbeatChecker      heartbeatCheckerBody  `json:"heartbeat_checker"`
 	HeartbeatProber       heartbeatCheckerBody  `json:"heartbeat_prober"`
+	Reminders             *heartbeatCheckerBody `json:"reminders,omitempty"`
 	Held                  *heldBody             `json:"held,omitempty"`
 	PendingHealth         *pendingHealthBody    `json:"pending_health,omitempty"`
 }
@@ -317,6 +326,7 @@ func NewServer(config ServerConfig) *Server {
 		readiness:            config.Readiness,
 		checker:              config.HeartbeatChecker,
 		prober:               config.HeartbeatProber,
+		remindersLoop:        config.RemindersLoop,
 		registry:             config.Registry,
 		accessHosts:          config.AccessHosts,
 		appRegistry:          config.AppRegistry,
@@ -581,6 +591,10 @@ func (server *Server) handleReadyz(responseWriter http.ResponseWriter, request *
 		ExpectedSchemaVersion: readiness.ExpectedSchemaVersion,
 		HeartbeatChecker:      server.checkerStatus(),
 		HeartbeatProber:       server.proberStatus(),
+	}
+	if server.remindersLoop != nil {
+		lastTickAt, stale := server.remindersLoop.Status()
+		body.Reminders = &heartbeatCheckerBody{Stale: stale, LastTickAt: formatUTC(lastTickAt)}
 	}
 	server.fillReporterBlocks(request.Context(), &body)
 	if failure := readiness.LastMigrationFailure; failure != nil {
