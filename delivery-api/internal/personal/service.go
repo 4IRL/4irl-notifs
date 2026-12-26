@@ -114,6 +114,18 @@ type Service struct {
 	fingerprintKey *urlfingerprint.Key
 	// typeSupport is nil unless WithTypeSupport is set; only discord and webhook are then supported.
 	typeSupport TypeSupport
+	// discordHosts is the Discord webhook host allowlist; NewService defaults it to
+	// registry.ProductionDiscordHosts and a nil value is treated the same (fail closed).
+	discordHosts registry.DiscordHostPolicy
+}
+
+// WithDiscordHostPolicy sets the Discord webhook host policy; nil keeps the production allowlist.
+func WithDiscordHostPolicy(policy registry.DiscordHostPolicy) Option {
+	return func(service *Service) {
+		if policy != nil {
+			service.discordHosts = policy
+		}
+	}
 }
 
 // TypeSupport reports whether the hub can deliver to a destination type (its sink is wired).
@@ -159,7 +171,7 @@ func NewService(store Store, sealer *seal.Sealer, logger *slog.Logger, options .
 	if logger == nil {
 		logger = slog.Default()
 	}
-	service := &Service{store: store, sealer: sealer, logger: logger}
+	service := &Service{store: store, sealer: sealer, logger: logger, discordHosts: registry.ProductionDiscordHosts{}}
 	for _, option := range options {
 		option(service)
 	}
@@ -242,7 +254,7 @@ func (service *Service) Create(ctx context.Context, appID string, input CreateIn
 	}
 	config := cloneMap(input.Config)
 	secrets := cloneMap(input.Secrets)
-	if fieldsErr := validateFields(input.Type, config, secrets); fieldsErr != nil {
+	if fieldsErr := service.validateFields(input.Type, config, secrets); fieldsErr != nil {
 		return AppView{}, fieldsErr
 	}
 	// The DNS lookup can take seconds, so it runs before any write, never in a transaction.
@@ -661,7 +673,7 @@ func (service *Service) applyPatch(current Destination, patch Patch) (Destinatio
 	maps.Copy(config, patch.Config)
 	merged := cloneMap(secrets)
 	maps.Copy(merged, patch.Secrets)
-	if fieldsErr := validateFields(current.Type, config, merged); fieldsErr != nil {
+	if fieldsErr := service.validateFields(current.Type, config, merged); fieldsErr != nil {
 		return Destination{}, fieldsErr
 	}
 	current.Config = config
@@ -699,7 +711,7 @@ func (service *Service) checkPatchedURL(
 	config := cloneMap(current.Config)
 	maps.Copy(config, patch.Config)
 	maps.Copy(secrets, patch.Secrets)
-	if fieldsErr := validateFields(current.Type, config, secrets); fieldsErr != nil {
+	if fieldsErr := service.validateFields(current.Type, config, secrets); fieldsErr != nil {
 		return fieldsErr
 	}
 	return service.checkURL(ctx, appID, current.PersonHash, current.Type, secrets)
@@ -821,8 +833,8 @@ func asValidation(err error) error {
 }
 
 // validateFields applies the registry's config/secret rules for the type.
-func validateFields(destinationType string, config, secrets map[string]string) error {
-	return asValidation(registry.ValidateDestinationFields(destinationType, config, secrets))
+func (service *Service) validateFields(destinationType string, config, secrets map[string]string) error {
+	return asValidation(registry.ValidateDestinationFields(service.discordHosts, destinationType, config, secrets))
 }
 
 func validateAppID(appID string) error {

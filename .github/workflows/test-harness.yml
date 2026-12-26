@@ -1,0 +1,55 @@
+name: Harness Tests
+
+permissions:
+  contents: read
+
+on:
+  workflow_call:
+
+jobs:
+  # Runs `make harness-test` (scripts/harness.mjs up, the Go e2e tagged `integration && harness`, the live node tests,
+  # then down) on every PR. It lives in its own reusable workflow so test-integration.yml and its contract test
+  # (scripts/ci-integration-contract.test.mjs) stay untouched. The workflow only calls the make target and never names
+  # the harness compose overlay (TestHarnessComposeIsNeverDeployed stays strict). No .worktree.env is created, so the
+  # job is itself a fresh-checkout run. harness-test fails on any skipped e2e, side-by-side or output-block test.
+  # Reports the `Integration (harness sinks)` check, not required until the operator adds it to branch protection.
+  HarnessTest:
+    name: Integration (harness sinks)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Setup node
+        uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+        with:
+          node-version: '24'
+
+      - name: Setup Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: provisioning-api/go.mod
+          cache-dependency-path: |
+            provisioning-api/go.sum
+            delivery-api/go.sum
+
+      # scripts/ has no npm dependencies (the harness and its tests import only node built-ins and sibling scripts),
+      # so there is no node-deps step here.
+      - name: Run harness test
+        run: make harness-test
+
+      # Safety net when make's own trap did not run (a killed step): tear each leftover project down through the shared
+      # compose arg builder, then drop any hs-* network or volume it left behind.
+      - name: Sweep leftover harness projects
+        if: always()
+        run: |
+          for PROJECT in $(docker compose ls -a --format json | jq -r '.[].Name | select(startswith("hs-"))'); do
+            node scripts/harness.mjs down --project "$PROJECT" || true
+          done
+          for NETWORK in $(docker network ls --format '{{.Name}}' | grep '^hs-' || true); do
+            docker network rm "$NETWORK" || true
+          done
+          for VOLUME in $(docker volume ls -q | grep '^hs-' || true); do
+            docker volume rm "$VOLUME" || true
+          done

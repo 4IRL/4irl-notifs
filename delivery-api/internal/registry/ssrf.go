@@ -32,24 +32,42 @@ type HostResolver interface {
 }
 
 // URLChecker is the registration-time SSRF check for app-supplied destination URLs. It resolves the URL's
-// host itself and requires every resolved address to pass transport.IsPublicAddr. It never dials the URL, and
-// the dial-time guard in the transport package stays as the second line of defence.
+// host itself and requires every resolved address (and an IP-literal host) to pass its address policy, which
+// defaults to transport.PublicOnly. It never dials the URL, and the dial-time guard in the transport package
+// stays as the second line of defence.
 type URLChecker struct {
 	resolver HostResolver
 	timeout  time.Duration
 	logger   *slog.Logger
+	policy   transport.AddrPolicy
+}
+
+// URLCheckerOption customizes a URLChecker.
+type URLCheckerOption func(*URLChecker)
+
+// WithAddrPolicy sets the address policy; a nil policy keeps the public-only default.
+func WithAddrPolicy(policy transport.AddrPolicy) URLCheckerOption {
+	return func(checker *URLChecker) {
+		if policy != nil {
+			checker.policy = policy
+		}
+	}
 }
 
 // NewURLChecker returns a URLChecker. A nil resolver means net.DefaultResolver and a nil logger means
-// slog.Default().
-func NewURLChecker(resolver HostResolver, logger *slog.Logger) *URLChecker {
+// slog.Default(). The address policy defaults to transport.PublicOnly.
+func NewURLChecker(resolver HostResolver, logger *slog.Logger, options ...URLCheckerOption) *URLChecker {
 	if resolver == nil {
 		resolver = net.DefaultResolver
 	}
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &URLChecker{resolver: resolver, timeout: resolveTimeout, logger: logger}
+	checker := &URLChecker{resolver: resolver, timeout: resolveTimeout, logger: logger, policy: transport.PublicOnly{}}
+	for _, option := range options {
+		option(checker)
+	}
+	return checker
 }
 
 // CheckDestinationSecrets runs the registration-time check on the app-supplied URL in secrets for the given
@@ -111,7 +129,7 @@ func (checker *URLChecker) checkURL(ctx context.Context, field, rawURL string) e
 	// An IP literal needs no lookup: check it directly. A malformed literal falls through to the resolver,
 	// which fails closed.
 	if literal, err := netip.ParseAddr(host); err == nil {
-		if !transport.IsPublicAddr(literal) {
+		if !checker.policy.Allow(literal) {
 			return &ValidationError{Message: field + " must resolve to public addresses"}
 		}
 		return nil
@@ -137,7 +155,7 @@ func (checker *URLChecker) checkURL(ctx context.Context, field, rawURL string) e
 		return &ValidationError{Message: field + " host could not be resolved"}
 	}
 	for _, addr := range addrs {
-		if !transport.IsPublicAddr(addr) {
+		if !checker.policy.Allow(addr) {
 			checker.logger.Warn("registration-time URL host resolves to a non-public address",
 				slog.String("field", field),
 				slog.String("host", host),

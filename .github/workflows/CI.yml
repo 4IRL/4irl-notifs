@@ -24,6 +24,10 @@ jobs:
     name: Integration Test
     uses: ./.github/workflows/test-integration.yml
 
+  harness-test:
+    name: Harness Test
+    uses: ./.github/workflows/test-harness.yml
+
   build-image-test:
     name: Test Build Docker Container
     uses: ./.github/workflows/test-build-image.yml

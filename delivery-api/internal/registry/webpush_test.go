@@ -70,7 +70,7 @@ func TestOperatorTypeStillRefusesWebpush(testInstance *testing.T) {
 func TestValidateWebpushFieldsEndpointTable(testInstance *testing.T) {
 	for _, testCase := range webpushEndpointCases {
 		testInstance.Run(testCase.endpoint, func(testInstance *testing.T) {
-			err := ValidateDestinationFields(TypeWebpush, nil, webpushSecrets(testCase.endpoint))
+			err := ValidateDestinationFields(nil, TypeWebpush, nil, webpushSecrets(testCase.endpoint))
 			if testCase.accepted {
 				if err != nil {
 					testInstance.Fatalf("got %v, want accepted", err)
@@ -86,7 +86,7 @@ func TestValidateWebpushFieldsEndpointTable(testInstance *testing.T) {
 
 func TestValidateWebpushFieldsEndpointTooLong(testInstance *testing.T) {
 	endpoint := testWebpushEndpoint + strings.Repeat("a", maxURLLength)
-	err := ValidateDestinationFields(TypeWebpush, nil, webpushSecrets(endpoint))
+	err := ValidateDestinationFields(nil, TypeWebpush, nil, webpushSecrets(endpoint))
 	if got := validationMessage(testInstance, err); got != "invalid secrets.endpoint" {
 		testInstance.Fatalf("message = %q, want invalid secrets.endpoint", got)
 	}
@@ -119,7 +119,7 @@ func TestValidateWebpushFieldsSecrets(testInstance *testing.T) {
 	}
 	for _, testCase := range tests {
 		testInstance.Run(testCase.name, func(testInstance *testing.T) {
-			err := ValidateDestinationFields(TypeWebpush, nil, testCase.secrets)
+			err := ValidateDestinationFields(nil, TypeWebpush, nil, testCase.secrets)
 			if got := validationMessage(testInstance, err); got != testCase.want {
 				testInstance.Fatalf("message = %q, want %q", got, testCase.want)
 			}
@@ -146,7 +146,7 @@ func TestValidateWebpushFieldsConfigDevice(testInstance *testing.T) {
 	}
 	for _, testCase := range tests {
 		testInstance.Run(testCase.name, func(testInstance *testing.T) {
-			err := ValidateDestinationFields(TypeWebpush, testCase.config, webpushSecrets(testWebpushEndpoint))
+			err := ValidateDestinationFields(nil, TypeWebpush, testCase.config, webpushSecrets(testWebpushEndpoint))
 			if got := validationMessage(testInstance, err); got != testCase.want {
 				testInstance.Fatalf("message = %q, want %q", got, testCase.want)
 			}
@@ -156,13 +156,13 @@ func TestValidateWebpushFieldsConfigDevice(testInstance *testing.T) {
 
 func TestValidateWebpushMessagesNeverEchoValues(testInstance *testing.T) {
 	secrets := webpushSecrets("https://fcm.googleapis.com.evil.test/fcm/send/" + testWebpushToken)
-	err := ValidateDestinationFields(TypeWebpush, nil, secrets)
+	err := ValidateDestinationFields(nil, TypeWebpush, nil, secrets)
 	if err == nil || strings.Contains(err.Error(), testWebpushToken) || strings.Contains(err.Error(), "evil") {
 		testInstance.Fatalf("error %v quotes the endpoint", err)
 	}
 	secrets = webpushSecrets(testWebpushEndpoint)
 	secrets["p256dh"] = "secret-bad-p256dh"
-	err = ValidateDestinationFields(TypeWebpush, nil, secrets)
+	err = ValidateDestinationFields(nil, TypeWebpush, nil, secrets)
 	if err == nil || strings.Contains(err.Error(), "secret-bad-p256dh") {
 		testInstance.Fatalf("error %v quotes the p256dh", err)
 	}

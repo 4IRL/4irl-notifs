@@ -35,6 +35,32 @@ var deniedPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("fec0::/10"),       // deprecated site-local addresses
 }
 
+// AddrPolicy decides whether an address may be reached by an outbound sink or accepted at registration.
+type AddrPolicy interface {
+	Allow(addr netip.Addr) bool
+}
+
+// PublicOnly is the production policy: only public-internet addresses.
+type PublicOnly struct{}
+
+// Allow implements AddrPolicy with IsPublicAddr.
+func (PublicOnly) Allow(addr netip.Addr) bool {
+	return IsPublicAddr(addr)
+}
+
+// PublicOrPrivateNetwork is the test-sink policy: public addresses plus RFC 1918 / ULA private networks.
+// Loopback, link-local (including metadata 169.254.169.254), CGNAT, unspecified and multicast stay denied.
+type PublicOrPrivateNetwork struct{}
+
+// Allow implements AddrPolicy. It normalizes like IsPublicAddr so an IPv4-mapped form is judged as IPv4.
+func (PublicOrPrivateNetwork) Allow(addr netip.Addr) bool {
+	if !addr.IsValid() {
+		return false
+	}
+	addr = addr.Unmap().WithZone("")
+	return IsPublicAddr(addr) || addr.IsPrivate()
+}
+
 // IsPublicAddr reports whether addr is a routable public-internet address that outbound sinks may dial.
 // It fails closed: an invalid address is never public.
 func IsPublicAddr(addr netip.Addr) bool {

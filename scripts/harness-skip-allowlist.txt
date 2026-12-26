@@ -1,0 +1,1 @@
+# Skips allowed in `make harness-test`'s Go run: none. A harness test must fail, never skip.

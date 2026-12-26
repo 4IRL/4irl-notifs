@@ -47,6 +47,7 @@ import (
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/seal"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/secretenv"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/sink"
+	"github.com/4IRL/4irl-notifs/delivery-api/internal/testsinks"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/transport"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/urlfingerprint"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/watchdogreport"
@@ -548,6 +549,19 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 	if oidcErr != nil {
 		return oidcErr
 	}
+	// Test-only SSRF relaxation: a bad value stops startup before any port binds.
+	testSinks, testSinksErr := testsinks.FromEnv(os.LookupEnv)
+	if testSinksErr != nil {
+		return testSinksErr
+	}
+	if testSinks.Enabled {
+		logger.Warn("TEST SINKS ENABLED: SSRF guards relaxed for private test sinks; never set in production",
+			"discord_host", testSinks.DiscordHost, "ca_file", testSinks.CAFile)
+	}
+	wiring, wiringErr := testSinks.Wire()
+	if wiringErr != nil {
+		return wiringErr
+	}
 	logger.Info("app identity configured",
 		"oidc_audience", oidcConfig.Audience, "oidc_dev_mode", oidcConfig.DevMode, "oidc_static_jwks", oidcConfig.JWKSFile != "",
 		"pending_request_ttl", oidcConfig.PendingRequestTTL)
@@ -587,22 +601,25 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 	// because it is the registry's source for "shared with" (personal imports registry, not the reverse).
 	// The VAPID load, the guarded client and the sinks come first so the personal service, the message
 	// service and the heartbeat service all see the one supportedTypes answer.
-	guardedClient := transport.New(transport.Config{})
+	// Production passes the zero Config; DELIVERY_TEST_SINKS=1 swaps in the test wiring. The heartbeat prober
+	// shares this client, so its dial guard relaxes too under the flag.
+	guardedClient := transport.New(wiring.Transport)
 	webPushKeys := loadVAPIDKeys(secretenv.Resolve, logger)
 	sinks, supportedTypes := buildSinks(guardedClient, envOrDefault(ntfyURLEnv, ""), webPushKeys, logger)
 	personalService := personal.NewService(personal.NewPGStore(pool, sealer), sealer, logger,
-		personal.WithURLChecker(registry.NewURLChecker(nil, logger)),
+		personal.WithURLChecker(registry.NewURLChecker(nil, logger, registry.WithAddrPolicy(wiring.AddrPolicy))),
+		personal.WithDiscordHostPolicy(wiring.DiscordHosts),
 		personal.WithURLFingerprintKey(fingerprintKey),
 		personal.WithTypeSupport(supportedTypeSet(supportedTypes)))
 	registryService := registry.NewService(registry.NewPGStore(pool), sealer, logger,
-		registry.WithURLChecker(registry.NewURLChecker(nil, logger)),
+		registry.WithURLChecker(registry.NewURLChecker(nil, logger, registry.WithAddrPolicy(wiring.AddrPolicy))),
+		registry.WithDiscordHostPolicy(wiring.DiscordHosts),
 		registry.WithURLFingerprintKey(fingerprintKey),
 		registry.WithSharedURLSource(personalService),
 		registry.WithParkedReleased(lateWake(&wakeWorker)),
 		registry.WithAppLookup(knownApps{bindings: appIdentityService, registry: personRegistry}))
 
-	// One transport client per process: it owns the connection pool and the SSRF guard. Production passes
-	// the zero Config, so the address policy and TLS settings are the guarded defaults.
+	// One transport client per process (guardedClient above): it owns the connection pool and the SSRF guard.
 	messageStore := message.NewPGStore(pool)
 	provisionClient, provisionClientErr := buildProvisionClient(envOrDefault(provisioningURLEnv, ""), secretenv.Resolve, logger)
 	if provisionClientErr != nil {

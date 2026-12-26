@@ -58,7 +58,7 @@ func (service *Service) CreateAppDestination(
 			return DestinationView{}, err
 		}
 	}
-	prepared, prepareErr := prepareCreate(input)
+	prepared, prepareErr := service.prepareCreate(input)
 	if prepareErr != nil {
 		return DestinationView{}, prepareErr
 	}
@@ -313,7 +313,7 @@ func (service *Service) checkPatchedURL(
 	config := cloneMap(current.Config)
 	maps.Copy(config, patch.Config)
 	maps.Copy(secrets, patch.Secrets)
-	if err := ValidateDestinationFields(current.Type, config, secrets); err != nil {
+	if err := ValidateDestinationFields(service.discordHosts, current.Type, config, secrets); err != nil {
 		return err
 	}
 	return service.checkAppDestinationURL(ctx, appID, current.Name, current.Type, secrets)

@@ -1520,6 +1520,37 @@ account IDs stay in the Cloudflare dashboard and are never committed.
   [self-hosted applications](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/),
   [Access on workers.dev](https://developers.cloudflare.com/workers/configuration/routing/workers-dev/).
 
+## Local acceptance harness
+
+HARNESS-ONLY. Never production: production never sets `DELIVERY_TEST_SINKS`, and
+`docker-compose.harness.yml` is never deployed (`TestHarnessComposeIsNeverDeployed`).
+
+The harness lets a local delivery-api deliver Discord and webhook messages to a recording fake
+receiver, so another repo's acceptance tests can assert on what the hub sent. Three SSRF guards
+normally stop delivery-api from reaching a private receiver: the Discord host allowlist, the
+registration-time public-address check and the https-only public-address dial guard. The test-only
+flag `DELIVERY_TEST_SINKS=1` (unset = off, exactly `1` = on, any other set value refuses startup)
+relaxes them just enough for one private https sink. It needs `DELIVERY_TEST_SINK_DISCORD_HOST`
+(`host:port`) and `DELIVERY_TEST_SINK_CA_FILE` (a throwaway CA PEM); setting either without the flag
+refuses startup.
+
+- **Overlay:** `docker compose -f docker-compose.yml -f docker-compose.harness.yml` adds the
+  `test-sink` service (https `:8443` for Discord and webhook paths, plain-http recorder `:8080`),
+  flips the flag on delivery-api only, makes ntfy hermetic, publishes every port on 127.0.0.1 and
+  joins delivery-api to an external `<project>-hub` network. It needs docker compose 2.24 or newer.
+- **Driver:** `make harness-up PROJECT=<name> [HUB_PORT=...]` runs `scripts/harness.mjs up`: it
+  creates the `<project>-hub` network, builds, starts, reads the free ports back, waits for
+  `/readyz`, copies the CA out and mints an app key for `apps_dates`. A failure captures diagnostics
+  (also to `.local/harness/<project>/failure.log`) and tears down what this run created. A project
+  whose network already exists is refused and left untouched. `make harness-down PROJECT=<name>`
+  removes containers, volumes, local images, the network and the scratch dir, and is idempotent.
+- **Output block:** the last stdout line of `up` (also written, mode 0600, to `OUT` or
+  `.local/harness/<project>/out.json`) is the master plan's Cross-phase contract JSON: `project`,
+  `hub_url`, `hub_url_internal`, `hub_network`, `ntfy_url`, `sink_discord_base`, `sink_webhook_base`,
+  `recorder_url`, `ca_pem_path`, `app_id`, `dak_key`. It holds a live key; treat it as a secret.
+- **Contract tests:** `scripts/harness.test.mjs` pins the key order, compose args and phase order
+  with a stubbed runner (no docker).
+
 ## Debugging quick reference
 
 | Symptom                                               | Likely cause                                                                                                                                                                                         |

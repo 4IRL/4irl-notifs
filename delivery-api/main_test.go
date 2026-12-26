@@ -34,6 +34,7 @@ import (
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/reminders/engine"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/resetlimit"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/seal"
+	"github.com/4IRL/4irl-notifs/delivery-api/internal/testutil"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/webpush"
 )
 
@@ -75,6 +76,30 @@ func startServe(
 		serveResult <- serve(ctx, newTestLogger(), listener, handler, timeout)
 	}()
 	return serveResult
+}
+
+// TestDockerfileTestsinkStagesPrecedeFinalStage pins that the harness sink
+// stages come before the last FROM and that the last FROM is the named
+// delivery-api stage, so a plain `docker build` never builds the sink.
+func TestDockerfileTestsinkStagesPrecedeFinalStage(testInstance *testing.T) {
+	content, err := os.ReadFile("Dockerfile")
+	if err != nil {
+		testInstance.Fatalf("read Dockerfile: %v", err)
+	}
+	fromLines := regexp.MustCompile(`(?mi)^FROM\s+\S+(?:\s+AS\s+(\S+))?\s*$`).FindAllStringSubmatch(string(content), -1)
+	if len(fromLines) < 2 {
+		testInstance.Fatalf("expected multiple FROM lines, got %d", len(fromLines))
+	}
+	stageNames := make([]string, 0, len(fromLines))
+	for _, match := range fromLines {
+		stageNames = append(stageNames, match[1])
+	}
+	if last := stageNames[len(stageNames)-1]; last != "delivery-api" {
+		testInstance.Fatalf("last FROM stage = %q, want delivery-api", last)
+	}
+	if !slices.Contains(stageNames[:len(stageNames)-1], "testsink") {
+		testInstance.Fatalf("testsink stage must appear before the last FROM; stages = %v", stageNames)
+	}
 }
 
 func TestRunRejectsUnknownCommand(testInstance *testing.T) {
@@ -1353,6 +1378,154 @@ func TestRunServeFailsFastOnInvalidOIDCConfig(testInstance *testing.T) {
 	}
 }
 
+// setServeBaseEnv prepares the env every run-level test of the early startup checks needs, with
+// the test-sink variables unset so a case sets only what it exercises.
+func setServeBaseEnv(testInstance *testing.T) string {
+	testInstance.Helper()
+	setDatabaseEnv(testInstance)
+	testInstance.Setenv("DELIVERY_MASTER_KEY", strings.Repeat("ab", 32))
+	testInstance.Setenv("DELIVERY_MASTER_KEY_FILE", "")
+	testInstance.Setenv("DELIVERY_PENDING_IDENTITY_REQUEST_DAYS", "")
+	testInstance.Setenv("DELIVERY_OIDC_AUDIENCE", "")
+	testInstance.Setenv("DELIVERY_OIDC_JWKS_FILE", "")
+	testInstance.Setenv("DELIVERY_OIDC_DEV_MODE", "")
+	for _, name := range []string{"DELIVERY_TEST_SINKS", "DELIVERY_TEST_SINK_DISCORD_HOST", "DELIVERY_TEST_SINK_CA_FILE"} {
+		// Setenv registers the restore; Unsetenv makes the variable truly unset (unset != empty).
+		testInstance.Setenv(name, "")
+		if unsetErr := os.Unsetenv(name); unsetErr != nil {
+			testInstance.Fatalf("unset %s: %v", name, unsetErr)
+		}
+	}
+	address := reserveFreeAddress(testInstance)
+	testInstance.Setenv("LISTEN_ADDRESS", address)
+	return address
+}
+
+// TestRunServeFailsFastOnInvalidTestSinks verifies serve refuses to start, before binding, on a
+// bad test-sink switch or companion, naming the variable and never echoing the value.
+func TestRunServeFailsFastOnInvalidTestSinks(testInstance *testing.T) {
+	testCases := []struct {
+		name        string
+		env         map[string]string
+		wantMessage string
+		secret      string
+	}{
+		{
+			name:        "unrecognised flag value",
+			env:         map[string]string{"DELIVERY_TEST_SINKS": "secret-looking-value"},
+			wantMessage: "invalid DELIVERY_TEST_SINKS",
+			secret:      "secret-looking-value",
+		},
+		{
+			name:        "flag set but empty",
+			env:         map[string]string{"DELIVERY_TEST_SINKS": ""},
+			wantMessage: "invalid DELIVERY_TEST_SINKS",
+		},
+		{
+			name:        "companion without the flag",
+			env:         map[string]string{"DELIVERY_TEST_SINK_DISCORD_HOST": "secret-sink:8443"},
+			wantMessage: "DELIVERY_TEST_SINK_DISCORD_HOST requires DELIVERY_TEST_SINKS=1",
+			secret:      "secret-sink",
+		},
+		{
+			name:        "flag without the ca file",
+			env:         map[string]string{"DELIVERY_TEST_SINKS": "1", "DELIVERY_TEST_SINK_DISCORD_HOST": "test-sink:8443"},
+			wantMessage: "DELIVERY_TEST_SINKS=1 requires DELIVERY_TEST_SINK_CA_FILE",
+		},
+	}
+	for _, testCase := range testCases {
+		testInstance.Run(testCase.name, func(subTest *testing.T) {
+			address := setServeBaseEnv(subTest)
+			for name, value := range testCase.env {
+				subTest.Setenv(name, value)
+			}
+
+			ctx, cancel := context.WithTimeout(context.Background(), resultTimeout)
+			defer cancel()
+			err := run(ctx, newTestLogger(), nil)
+
+			if err == nil {
+				subTest.Fatal("run returned nil, want an error")
+			}
+			if !strings.Contains(err.Error(), testCase.wantMessage) {
+				subTest.Fatalf("run error = %q, want it to contain %q", err, testCase.wantMessage)
+			}
+			if testCase.secret != "" && strings.Contains(err.Error(), testCase.secret) {
+				subTest.Fatalf("run error = %q, must not contain the value", err)
+			}
+			connection, dialErr := net.Dial("tcp", address)
+			if dialErr == nil {
+				_ = connection.Close()
+				subTest.Fatalf("dial %s succeeded, want connection refused (run must not bind before the test-sink check)", address)
+			}
+		})
+	}
+}
+
+// TestRunServeFailsFastOnUnusableTestSinkCA verifies serve refuses to start, before binding, when
+// the flag is 1 but the CA file is missing or holds no certificate.
+func TestRunServeFailsFastOnUnusableTestSinkCA(testInstance *testing.T) {
+	testCases := map[string]func(testInstance *testing.T) string{
+		"missing file": func(testInstance *testing.T) string {
+			return filepath.Join(testInstance.TempDir(), "absent.pem")
+		},
+		"empty file": func(testInstance *testing.T) string {
+			path := filepath.Join(testInstance.TempDir(), "empty.pem")
+			if writeErr := os.WriteFile(path, nil, 0o600); writeErr != nil {
+				testInstance.Fatalf("write empty ca file: %v", writeErr)
+			}
+			return path
+		},
+	}
+	for name, caPath := range testCases {
+		testInstance.Run(name, func(subTest *testing.T) {
+			address := setServeBaseEnv(subTest)
+			subTest.Setenv("DELIVERY_TEST_SINKS", "1")
+			subTest.Setenv("DELIVERY_TEST_SINK_DISCORD_HOST", "test-sink:8443")
+			subTest.Setenv("DELIVERY_TEST_SINK_CA_FILE", caPath(subTest))
+
+			ctx, cancel := context.WithTimeout(context.Background(), resultTimeout)
+			defer cancel()
+			err := run(ctx, newTestLogger(), nil)
+
+			if err == nil || !strings.Contains(err.Error(), "unreadable or holds no certificate") {
+				subTest.Fatalf("run error = %v, want it to contain %q", err, "unreadable or holds no certificate")
+			}
+			connection, dialErr := net.Dial("tcp", address)
+			if dialErr == nil {
+				_ = connection.Close()
+				subTest.Fatalf("dial %s succeeded, want connection refused (run must not bind before the test-sink wiring)", address)
+			}
+		})
+	}
+}
+
+// TestRunServeWarnsWhenTestSinksEnabled verifies the loud WARN line is logged when the flag is 1
+// and absent when the flag is unset.
+func TestRunServeWarnsWhenTestSinksEnabled(testInstance *testing.T) {
+	const warning = "TEST SINKS ENABLED"
+	for _, enabled := range []bool{true, false} {
+		testInstance.Run("enabled="+strconv.FormatBool(enabled), func(subTest *testing.T) {
+			setServeBaseEnv(subTest)
+			if enabled {
+				subTest.Setenv("DELIVERY_TEST_SINKS", "1")
+				subTest.Setenv("DELIVERY_TEST_SINK_DISCORD_HOST", "test-sink:8443")
+				subTest.Setenv("DELIVERY_TEST_SINK_CA_FILE", testutil.WriteSelfSignedCA(subTest, "throwaway test ca"))
+			}
+
+			ctx, cancel := context.WithTimeout(context.Background(), resultTimeout)
+			defer cancel()
+			var logOutput bytes.Buffer
+			// run goes on to fail later (no database is listening); only the log matters here.
+			_ = run(ctx, newTestLoggerTo(&logOutput), nil)
+
+			if got := strings.Contains(logOutput.String(), warning); got != enabled {
+				subTest.Fatalf("log contains %q = %t, want %t; log: %s", warning, got, enabled, logOutput.String())
+			}
+		})
+	}
+}
+
 // TestProdComposeSetsNeitherOIDCDevVariable pins the production stack to GitHub's real signing
 // keys: the dev-only JWKS file and dev-mode variables must not appear in docker-compose.prod.yml
 // at all (not even in a comment), so no edit can quietly turn them on there.
@@ -1368,6 +1541,154 @@ func TestProdComposeSetsNeitherOIDCDevVariable(testInstance *testing.T) {
 	}
 	if strings.Contains(string(contents), "dev-oidc") {
 		testInstance.Error("docker-compose.prod.yml mounts or references dev-oidc material")
+	}
+}
+
+// readRepoFile reads a file relative to the repository root (the parent of delivery-api).
+func readRepoFile(testInstance *testing.T, relativePath string) string {
+	testInstance.Helper()
+	contents, readErr := os.ReadFile(filepath.Join("..", relativePath))
+	if readErr != nil {
+		testInstance.Fatalf("read %s: %v", relativePath, readErr)
+	}
+	return string(contents)
+}
+
+// TestProdComposeNeverMentionsTestSinks keeps the test-sink switch, the sink service and the
+// harness out of every production deploy file.
+func TestProdComposeNeverMentionsTestSinks(testInstance *testing.T) {
+	for _, file := range []string{"docker-compose.prod.yml", ".github/workflows/prod-deploy.yml"} {
+		contents := readRepoFile(testInstance, file)
+		for _, forbidden := range []string{"DELIVERY_TEST_SINK", "test-sink", "harness"} {
+			if strings.Contains(contents, forbidden) {
+				testInstance.Errorf("%s mentions %q: the test sinks belong in docker-compose.harness.yml only", file, forbidden)
+			}
+		}
+	}
+}
+
+// TestLocalComposeDoesNotSetTestSinks keeps the base local stack on the production guards.
+func TestLocalComposeDoesNotSetTestSinks(testInstance *testing.T) {
+	if strings.Contains(readRepoFile(testInstance, "docker-compose.yml"), "DELIVERY_TEST_SINK") {
+		testInstance.Error("docker-compose.yml mentions DELIVERY_TEST_SINK: only the harness overlay may set it")
+	}
+}
+
+// TestHarnessComposeSetsTestSinksToOne pins the overlay to delivery-api turning the switch on with
+// exactly 1, and to no other service touching it.
+func TestHarnessComposeSetsTestSinksToOne(testInstance *testing.T) {
+	deliveryLines := composeServiceLines(testInstance, "docker-compose.harness.yml", "delivery-api")
+	have := map[string]bool{}
+	for _, line := range deliveryLines {
+		have[line] = true
+	}
+	for _, wantLine := range []string{
+		"- DELIVERY_TEST_SINKS=1",
+		"- DELIVERY_TEST_SINK_DISCORD_HOST=test-sink:8443",
+		"- DELIVERY_TEST_SINK_CA_FILE=/run/harness-ca/ca.pem",
+	} {
+		if !have[wantLine] {
+			testInstance.Errorf("docker-compose.harness.yml delivery-api has no line %q", wantLine)
+		}
+	}
+	// Whole-file count: every non-comment mention must sit inside the delivery-api block.
+	fileMentions := 0
+	for _, line := range strings.Split(readRepoFile(testInstance, "docker-compose.harness.yml"), "\n") {
+		if commentStart := strings.Index(line, "#"); commentStart >= 0 {
+			line = line[:commentStart]
+		}
+		fileMentions += strings.Count(line, "DELIVERY_TEST_SINK")
+	}
+	serviceMentions := 0
+	for _, line := range deliveryLines {
+		serviceMentions += strings.Count(line, "DELIVERY_TEST_SINK")
+	}
+	if fileMentions != serviceMentions || serviceMentions != 3 {
+		testInstance.Errorf("DELIVERY_TEST_SINK mentions: file %d, delivery-api %d, want 3 in delivery-api only", fileMentions, serviceMentions)
+	}
+}
+
+// TestHarnessComposeIsNeverDeployed fails when any workflow, ops file or the prod compose file
+// names the harness overlay. Strict: no allow list.
+func TestHarnessComposeIsNeverDeployed(testInstance *testing.T) {
+	const overlayName = "docker-compose.harness"
+	checked := 0
+	for _, root := range []string{".github/workflows", "ops"} {
+		walkErr := filepath.WalkDir(filepath.Join("..", root), func(path string, entry os.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
+			if entry.IsDir() {
+				return nil
+			}
+			contents, readErr := os.ReadFile(path)
+			if readErr != nil {
+				return readErr
+			}
+			checked++
+			if strings.Contains(string(contents), overlayName) {
+				testInstance.Errorf("%s names %s: the harness overlay must never be deployed", path, overlayName)
+			}
+			return nil
+		})
+		if walkErr != nil {
+			testInstance.Fatalf("walk %s: %v", root, walkErr)
+		}
+	}
+	if checked == 0 {
+		testInstance.Fatal("found no workflow or ops files to check")
+	}
+	if strings.Contains(readRepoFile(testInstance, "docker-compose.prod.yml"), overlayName) {
+		testInstance.Errorf("docker-compose.prod.yml names %s", overlayName)
+	}
+}
+
+// TestHarnessComposeOverrideIsHermetic pins ntfy to never forwarding upstream and every published
+// port of the overlay to loopback.
+func TestHarnessComposeOverrideIsHermetic(testInstance *testing.T) {
+	ntfyLines := composeServiceLines(testInstance, "docker-compose.harness.yml", "ntfy")
+	hasUpstreamClear := false
+	for _, line := range ntfyLines {
+		if line == `NTFY_UPSTREAM_BASE_URL: ""` {
+			hasUpstreamClear = true
+		}
+	}
+	if !hasUpstreamClear {
+		testInstance.Error(`harness ntfy block does not set NTFY_UPSTREAM_BASE_URL: ""`)
+	}
+	publishedPorts := 0
+	inPorts := false
+	for _, line := range strings.Split(readRepoFile(testInstance, "docker-compose.harness.yml"), "\n") {
+		if commentStart := strings.Index(line, " #"); commentStart >= 0 {
+			line = line[:commentStart]
+		}
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "ports:") {
+			inPorts = true
+			if trimmed != "ports: !override" && trimmed != "ports: !reset []" {
+				testInstance.Errorf("harness ports key %q must be `ports: !override` or `ports: !reset []`", trimmed)
+			}
+			continue
+		}
+		if !inPorts {
+			continue
+		}
+		if !strings.HasPrefix(trimmed, "- ") {
+			inPorts = false
+			continue
+		}
+		publishedPorts++
+		if !strings.HasPrefix(trimmed, `- "127.0.0.1:`) {
+			testInstance.Errorf("harness port %s is not bound to 127.0.0.1", trimmed)
+		}
+	}
+	if publishedPorts != 4 {
+		testInstance.Errorf("harness overlay publishes %d ports, want 4 (sink, recorder, hub, ntfy)", publishedPorts)
+	}
+	for _, service := range []string{"provisioning-api", "delivery-postgres"} {
+		if got := composePublishedPorts(composeServiceLines(testInstance, "docker-compose.harness.yml", service)); len(got) != 1 || got[0] != "!reset []" {
+			testInstance.Errorf("harness %s ports = %v, want [!reset []]", service, got)
+		}
 	}
 }
 
