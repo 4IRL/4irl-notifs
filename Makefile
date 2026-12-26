@@ -131,7 +131,9 @@ local-logs: ## Follow logs for the local stack
 
 harness-up: ## Bring up a named test hub + fake sink, print the contract JSON: make harness-up PROJECT=<name> [HUB_PORT= HARNESS_NTFY_PORT= SINK_PORT= RECORDER_PORT= OUT=<path>]
 	@test -n "$(PROJECT)" || { echo "PROJECT is required (make harness-up PROJECT=<name>)" >&2; exit 2; }
-	@node scripts/harness.mjs up --project '$(PROJECT)' --hub-port '$(or $(HUB_PORT),0)' --ntfy-port '$(or $(HARNESS_NTFY_PORT),0)' --sink-port '$(or $(SINK_PORT),0)' --recorder-port '$(or $(RECORDER_PORT),0)' $(if $(OUT),--out '$(OUT)')
+	@# Values reach the shell through the environment (make exports command-line variables), never interpolated into the command text.
+	@printf '%s' "$$PROJECT" | grep -Eq '^[a-z0-9][a-z0-9_-]{0,40}$$' || { echo "invalid PROJECT (want ^[a-z0-9][a-z0-9_-]{0,40}$$)" >&2; exit 2; }; \
+	exec node scripts/harness.mjs up --project "$$PROJECT" --hub-port "$${HUB_PORT:-0}" --ntfy-port "$${HARNESS_NTFY_PORT:-0}" --sink-port "$${SINK_PORT:-0}" --recorder-port "$${RECORDER_PORT:-0}" $${OUT:+--out "$$OUT"}
 
 harness-test: SHELL := /bin/bash
 harness-test: ## End-to-end: stand up a throwaway harness, run the Go e2e + live node tests against it, tear it down (needs docker; run via run-suite.sh; not part of make test/lint)
@@ -152,7 +154,8 @@ harness-test: ## End-to-end: stand up a throwaway harness, run the Go e2e + live
 
 harness-down: ## Remove a test hub's containers, volumes, images, network and scratch dir: make harness-down PROJECT=<name>
 	@test -n "$(PROJECT)" || { echo "PROJECT is required (make harness-down PROJECT=<name>)" >&2; exit 2; }
-	@node scripts/harness.mjs down --project '$(PROJECT)'
+	@printf '%s' "$$PROJECT" | grep -Eq '^[a-z0-9][a-z0-9_-]{0,40}$$' || { echo "invalid PROJECT (want ^[a-z0-9][a-z0-9_-]{0,40}$$)" >&2; exit 2; }; \
+	exec node scripts/harness.mjs down --project "$$PROJECT"
 
 ## Admin UI dev server
 

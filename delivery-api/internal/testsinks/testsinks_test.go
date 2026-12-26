@@ -110,6 +110,31 @@ func TestFromEnv(testInstance *testing.T) {
 			env:     map[string]string{EnvVar: "1", DiscordHostEnvVar: "test-sink:8443/x", CAFileEnvVar: caFile},
 			wantErr: "invalid " + DiscordHostEnvVar,
 		},
+		{
+			label:   "userinfo",
+			env:     map[string]string{EnvVar: "1", DiscordHostEnvVar: "user@test-sink:8443", CAFileEnvVar: caFile},
+			wantErr: "invalid " + DiscordHostEnvVar,
+		},
+		{
+			label:   "query",
+			env:     map[string]string{EnvVar: "1", DiscordHostEnvVar: "test-sink:8443?x", CAFileEnvVar: caFile},
+			wantErr: "invalid " + DiscordHostEnvVar,
+		},
+		{
+			label:   "fragment",
+			env:     map[string]string{EnvVar: "1", DiscordHostEnvVar: "test-sink:8443#x", CAFileEnvVar: caFile},
+			wantErr: "invalid " + DiscordHostEnvVar,
+		},
+		{
+			label:   "empty host",
+			env:     map[string]string{EnvVar: "1", DiscordHostEnvVar: ":8443", CAFileEnvVar: caFile},
+			wantErr: "invalid " + DiscordHostEnvVar,
+		},
+		{
+			label:   "signed port",
+			env:     map[string]string{EnvVar: "1", DiscordHostEnvVar: "test-sink:+80", CAFileEnvVar: caFile},
+			wantErr: "invalid " + DiscordHostEnvVar,
+		},
 	}
 	for _, testCase := range testCases {
 		testInstance.Run(testCase.label, func(subTest *testing.T) {

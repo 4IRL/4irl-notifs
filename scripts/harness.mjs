@@ -353,13 +353,11 @@ export async function up(options, deps = {}) {
       timeoutMs: SHORT_TIMEOUT_MS,
     });
     if (network.rc !== 0) {
-      if (/already exists/i.test(network.stderr)) {
-        log(`network ${project}-hub exists; run make harness-down PROJECT=${project}`);
-      }
+      const exists = /already exists/i.test(network.stderr);
       // No teardown: the existing project may be live and is not this run's.
       throw new PhaseError(
         phase,
-        /already exists/i.test(network.stderr)
+        exists
           ? `network ${project}-hub exists; run make harness-down PROJECT=${project}`
           : `rc=${network.rc}: ${redact(network.stderr.trim())}`,
       );
