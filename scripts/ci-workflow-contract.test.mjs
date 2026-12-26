@@ -20,6 +20,7 @@ const CALLERS = {
   lint: 'Code Quality',
   test: 'Test',
   'integration-test': 'Integration Test',
+  'harness-test': 'Harness Test',
   'build-image-test': 'Test Build Docker Container',
 };
 
@@ -52,6 +53,8 @@ const REQUIRED_CONTEXTS = [
 const REPORTED_NOT_REQUIRED = [
   'Integration Test / Integration (stack shard 1)',
   'Integration Test / Integration (stack shard 2)',
+  // Reported by test-harness.yml; making it required is an operator action (branch protection).
+  'Harness Test / Integration (harness sinks)',
 ];
 
 function stripComments(text) {
