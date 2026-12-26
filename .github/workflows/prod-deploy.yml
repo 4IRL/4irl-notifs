@@ -49,6 +49,14 @@ on:
       # truncates its file to empty (compose needs the file to exist; empty means absent).
       DELIVERY_MASTER_KEY_PREVIOUS:
         required: false
+      # Optional, both or neither: the Web Push VAPID private key (unpadded base64url of the raw
+      # 32-byte P-256 scalar) and its contact (mailto: or https: URL), validated on the runner first.
+      # Unset writes empty files and web push stays disabled. A change needs
+      # `up -d --force-recreate --no-deps delivery-api`.
+      DELIVERY_VAPID_PRIVATE_KEY:
+        required: false
+      DELIVERY_VAPID_SUBJECT:
+        required: false
       # Required: exactly 64 lowercase hex (`openssl rand -hex 32`), validated on the runner first.
       # The one internal credential provisioning-api and delivery-api share. Both read it at startup
       # only and `up -d` does not recreate a service when just this file's contents change, so
@@ -208,6 +216,31 @@ jobs:
             exit 1
           fi
 
+      - name: Validate VAPID secrets
+        env:
+          DELIVERY_VAPID_PRIVATE_KEY: ${{ secrets.DELIVERY_VAPID_PRIVATE_KEY }}
+          DELIVERY_VAPID_SUBJECT: ${{ secrets.DELIVERY_VAPID_SUBJECT }}
+        run: |
+          if [[ -z "${DELIVERY_VAPID_PRIVATE_KEY}" && -z "${DELIVERY_VAPID_SUBJECT}" ]]; then
+            exit 0
+          fi
+          if [[ -z "${DELIVERY_VAPID_PRIVATE_KEY}" || -z "${DELIVERY_VAPID_SUBJECT}" ]]; then
+            echo "DELIVERY_VAPID_PRIVATE_KEY and DELIVERY_VAPID_SUBJECT must both be set or both be unset; nothing was copied or changed on the VPS"
+            exit 1
+          fi
+          if ! [[ "${DELIVERY_VAPID_PRIVATE_KEY}" =~ ^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]=?$ ]]; then
+            echo "DELIVERY_VAPID_PRIVATE_KEY secret must be the unpadded base64url of the raw 32-byte P-256 private scalar (43 characters); nothing was copied or changed on the VPS"
+            exit 1
+          fi
+          if [[ "${#DELIVERY_VAPID_SUBJECT}" -gt 256 ]]; then
+            echo "DELIVERY_VAPID_SUBJECT secret must be at most 256 bytes; nothing was copied or changed on the VPS"
+            exit 1
+          fi
+          if ! [[ "${DELIVERY_VAPID_SUBJECT}" =~ ^(mailto:[A-Za-z0-9._%+@-]+|https://[A-Za-z0-9.-]+(/[A-Za-z0-9._~/%-]*)?)$ ]]; then
+            echo "DELIVERY_VAPID_SUBJECT secret must be mailto:<address> or an https://<host>[/path] URL with no userinfo or special characters; nothing was copied or changed on the VPS"
+            exit 1
+          fi
+
       - name: Install SSH key
         run: |
           mkdir -p ~/.ssh
@@ -287,6 +320,8 @@ jobs:
           DELIVERY_DB_PASSWORD_VALUE="${{ secrets.DELIVERY_DB_PASSWORD }}";
           DELIVERY_MASTER_KEY_VALUE="${{ secrets.DELIVERY_MASTER_KEY }}";
           DELIVERY_MASTER_KEY_PREVIOUS_VALUE="${{ secrets.DELIVERY_MASTER_KEY_PREVIOUS }}";
+          DELIVERY_VAPID_PRIVATE_KEY_VALUE="${{ secrets.DELIVERY_VAPID_PRIVATE_KEY }}";
+          DELIVERY_VAPID_SUBJECT_VALUE="${{ secrets.DELIVERY_VAPID_SUBJECT }}";
           PROVISIONING_INTERNAL_CREDENTIAL_VALUE="${{ secrets.PROVISIONING_INTERNAL_CREDENTIAL }}";
           WATCHDOG_REPORT_TOKEN_VALUE="${{ secrets.WATCHDOG_REPORT_TOKEN }}";
           URL_FINGERPRINT_KEY_VALUE="${{ secrets.URL_FINGERPRINT_KEY }}";
@@ -317,6 +352,18 @@ jobs:
             : > ./secrets-persistent/DELIVERY_MASTER_KEY_PREVIOUS;
           fi;
           chmod 644 ./secrets-persistent/DELIVERY_MASTER_KEY_PREVIOUS;
+          if [ -n "${DELIVERY_VAPID_PRIVATE_KEY_VALUE}" ]; then
+            printf "%s" "${DELIVERY_VAPID_PRIVATE_KEY_VALUE}" > ./secrets-persistent/DELIVERY_VAPID_PRIVATE_KEY;
+          else
+            : > ./secrets-persistent/DELIVERY_VAPID_PRIVATE_KEY;
+          fi;
+          chmod 644 ./secrets-persistent/DELIVERY_VAPID_PRIVATE_KEY;
+          if [ -n "${DELIVERY_VAPID_SUBJECT_VALUE}" ]; then
+            printf "%s" "${DELIVERY_VAPID_SUBJECT_VALUE}" > ./secrets-persistent/DELIVERY_VAPID_SUBJECT;
+          else
+            : > ./secrets-persistent/DELIVERY_VAPID_SUBJECT;
+          fi;
+          chmod 644 ./secrets-persistent/DELIVERY_VAPID_SUBJECT;
           printf "%s" "${PROVISIONING_INTERNAL_CREDENTIAL_VALUE}" > ./secrets-persistent/PROVISIONING_INTERNAL_CREDENTIAL;
           chmod 644 ./secrets-persistent/PROVISIONING_INTERNAL_CREDENTIAL;
           [ -s ./secrets-persistent/PROVISIONING_INTERNAL_CREDENTIAL ] || { echo "PROVISIONING_INTERNAL_CREDENTIAL file is empty after write; aborting"; exit 1; };

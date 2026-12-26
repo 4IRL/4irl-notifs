@@ -51,6 +51,10 @@ jobs:
       # Optional old master key for a rotation window (empty = unset; the deploy then truncates the
       # previous-key file to empty).
       DELIVERY_MASTER_KEY_PREVIOUS: ${{ secrets.DELIVERY_MASTER_KEY_PREVIOUS }}
+      # Optional Web Push VAPID key and contact, both or neither (empty = web push disabled; the
+      # deploy writes empty files). Adding or removing them needs a delivery-api force-recreate.
+      DELIVERY_VAPID_PRIVATE_KEY: ${{ secrets.DELIVERY_VAPID_PRIVATE_KEY }}
+      DELIVERY_VAPID_SUBJECT: ${{ secrets.DELIVERY_VAPID_SUBJECT }}
       # Internal credential shared by provisioning-api and delivery-api (required; the deploy
       # aborts before touching the VPS if it is missing or not 64 lowercase hex).
       PROVISIONING_INTERNAL_CREDENTIAL: ${{ secrets.PROVISIONING_INTERNAL_CREDENTIAL }}

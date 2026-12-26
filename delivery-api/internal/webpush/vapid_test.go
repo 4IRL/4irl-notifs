@@ -37,6 +37,22 @@ func newTestVAPID(t *testing.T) (*StaticVAPIDKeys, []byte) {
 	return keys, scalar
 }
 
+// TestNewVAPIDKeysAcceptsTheDeployValidateFixtures pins that every fixture the deploy workflow's
+// real Validate VAPID script test accepts is accepted here too. Keep the list in step with
+// VAPID_KEY / VAPID_SUBJECT_* in scripts/prod-deploy-contract.test.mjs (a fixture added to one is
+// added to the other). The bash check is shape-only; an out-of-range scalar that passes it is
+// rejected here (reason=invalid_key) and is deliberately not tested.
+func TestNewVAPIDKeysAcceptsTheDeployValidateFixtures(t *testing.T) {
+	const key = "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA"
+	for _, fixtureKey := range []string{key, key + "="} {
+		for _, subject := range []string{"mailto:ops@example.com", "https://example.com/contact"} {
+			if _, err := NewVAPIDKeys(fixtureKey, subject); err != nil {
+				t.Errorf("NewVAPIDKeys(%q, %q): %v", fixtureKey, subject, err)
+			}
+		}
+	}
+}
+
 func TestNewVAPIDKeys(t *testing.T) {
 	scalar := testScalar(t)
 	unpadded := base64.RawURLEncoding.EncodeToString(scalar)
