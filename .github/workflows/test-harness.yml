@@ -39,27 +39,6 @@ jobs:
       - name: Run harness test
         run: make harness-test
 
-      # The project names are hs-*; the compose list needs no compose file or env. `|| true` keeps the dump going when
-      # nothing is left to list.
-      - name: Dump harness state on failure
-        if: failure()
-        run: |
-          # make's own EXIT trap has usually removed the projects already; harness.mjs keeps failure.log.
-          for FAILURE_LOG in .local/harness/hs-*/failure.log; do
-            [ -f "$FAILURE_LOG" ] || continue
-            echo "::group::$FAILURE_LOG"
-            cat "$FAILURE_LOG"
-            echo "::endgroup::"
-          done
-          docker compose ls -a || true
-          for PROJECT in $(docker compose ls -a --format json | jq -r '.[].Name | select(startswith("hs-"))'); do
-            for CONTAINER in $(docker ps -a -q --filter "label=com.docker.compose.project=$PROJECT"); do
-              echo "::group::logs $PROJECT $CONTAINER"
-              docker logs --tail 200 "$CONTAINER" || true
-              echo "::endgroup::"
-            done
-          done
-
       # Safety net when make's own trap did not run (a killed step): tear each leftover project down through the shared
       # compose arg builder, then drop any hs-* network or volume it left behind.
       - name: Sweep leftover harness projects
