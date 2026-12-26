@@ -46,12 +46,14 @@ type Config struct {
 	// AllowAddr decides whether a resolved connection target may be dialled
 	// (default IsPublicAddr). WARNING: setting it replaces the SSRF guard's
 	// address policy, so any address it accepts can be reached. Only tests (to
-	// reach httptest servers on loopback) may set it; production code must not.
+	// reach httptest servers on loopback) and testsinks under DELIVERY_TEST_SINKS=1
+	// may set it; production passes the zero Config.
 	AllowAddr func(netip.Addr) bool
 	// TLSConfig overrides the TLS settings (default: TLS 1.2 minimum with
 	// system roots). WARNING: setting it can weaken certificate verification
 	// and the TLS version floor. Only tests (to trust an httptest certificate)
-	// may set it; production code must not.
+	// and testsinks under DELIVERY_TEST_SINKS=1 may set it; production passes the
+	// zero Config.
 	TLSConfig *tls.Config
 }
 

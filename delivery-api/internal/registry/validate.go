@@ -74,12 +74,49 @@ var discordWebhookPathPattern = regexp.MustCompile(`^/api/webhooks/[0-9]+/[A-Za-
 // validation message.
 var reportedKeyUnsafe = regexp.MustCompile(`[^A-Za-z0-9_.-]`)
 
-// discordHosts is the set of hosts a Discord webhook URL may use.
-var discordHosts = map[string]bool{
+// productionDiscordHosts is the set of hosts a Discord webhook URL may use.
+var productionDiscordHosts = map[string]bool{
 	"discord.com":        true,
 	"discordapp.com":     true,
 	"ptb.discord.com":    true,
 	"canary.discord.com": true,
+}
+
+// DiscordHostPolicy decides whether a lowercased URL host (with port, if any) may carry a Discord webhook.
+type DiscordHostPolicy interface {
+	AllowDiscordHost(hostPort string) bool
+}
+
+// ProductionDiscordHosts is the production allowlist: Discord's own hosts only.
+type ProductionDiscordHosts struct{}
+
+// AllowDiscordHost implements DiscordHostPolicy.
+func (ProductionDiscordHosts) AllowDiscordHost(hostPort string) bool {
+	return productionDiscordHosts[strings.ToLower(hostPort)]
+}
+
+// discordHostsWithExtra is the production allowlist plus exactly one extra host:port.
+type discordHostsWithExtra struct {
+	extra string
+}
+
+// NewDiscordHostsWithExtra returns the production allowlist plus exactly the one lowercase host:port given.
+func NewDiscordHostsWithExtra(hostPort string) DiscordHostPolicy {
+	return discordHostsWithExtra{extra: strings.ToLower(hostPort)}
+}
+
+// AllowDiscordHost implements DiscordHostPolicy.
+func (policy discordHostsWithExtra) AllowDiscordHost(hostPort string) bool {
+	lowered := strings.ToLower(hostPort)
+	return (policy.extra != "" && lowered == policy.extra) || productionDiscordHosts[lowered]
+}
+
+// orProductionHosts maps a nil policy to the production allowlist (fail closed).
+func orProductionHosts(policy DiscordHostPolicy) DiscordHostPolicy {
+	if policy == nil {
+		return ProductionDiscordHosts{}
+	}
+	return policy
 }
 
 // ValidateDestinationName checks a destination name against the immutable
@@ -121,11 +158,11 @@ func canBePending(destinationType string) bool {
 // validateDestinationFieldsOrPending validates a create or a patch result. A URL-bearing type with no
 // secrets at all is a pending row: only its config is validated (and no config key is allowed, since every
 // webhook config key belongs to a secret that does not exist yet). Anything else gets the full validation.
-func validateDestinationFieldsOrPending(destinationType string, config, secrets map[string]string) error {
+func validateDestinationFieldsOrPending(policy DiscordHostPolicy, destinationType string, config, secrets map[string]string) error {
 	if canBePending(destinationType) && len(secrets) == 0 {
 		return rejectUnknownKeys("config", config)
 	}
-	return ValidateDestinationFields(destinationType, config, secrets)
+	return ValidateDestinationFields(policy, destinationType, config, secrets)
 }
 
 // ValidateAppPattern accepts "*" or an exact app_id. The reserved app id
@@ -170,13 +207,13 @@ func ValidateRouteDestinations(names []string) error {
 
 // ValidateDestinationFields validates the config and secrets of a destination
 // of the given type. Keys outside the type's allowed set are rejected by name;
-// an unknown type is rejected fail-closed.
-func ValidateDestinationFields(destinationType string, config, secrets map[string]string) error {
+// an unknown type is rejected fail-closed. A nil policy means ProductionDiscordHosts.
+func ValidateDestinationFields(policy DiscordHostPolicy, destinationType string, config, secrets map[string]string) error {
 	switch destinationType {
 	case TypeNtfy:
 		return validateNtfyFields(config, secrets)
 	case TypeDiscord:
-		return validateDiscordFields(config, secrets)
+		return validateDiscordFields(orProductionHosts(policy), config, secrets)
 	case TypeWebhook:
 		return validateWebhookFields(config, secrets)
 	case TypeWebpush:
@@ -206,7 +243,7 @@ func validateNtfyFields(config, secrets map[string]string) error {
 
 // validateDiscordFields requires an empty config and a Discord
 // secrets.webhook_url.
-func validateDiscordFields(config, secrets map[string]string) error {
+func validateDiscordFields(policy DiscordHostPolicy, config, secrets map[string]string) error {
 	if err := rejectUnknownKeys("config", config); err != nil {
 		return err
 	}
@@ -214,7 +251,7 @@ func validateDiscordFields(config, secrets map[string]string) error {
 		return err
 	}
 	parsed, ok := parseHTTPSURL(secrets["webhook_url"])
-	if !ok || !discordHosts[strings.ToLower(parsed.Host)] || !discordWebhookPathPattern.MatchString(parsed.EscapedPath()) {
+	if !ok || !policy.AllowDiscordHost(strings.ToLower(parsed.Host)) || !discordWebhookPathPattern.MatchString(parsed.EscapedPath()) {
 		return &ValidationError{Message: "invalid secrets.webhook_url"}
 	}
 	return nil

@@ -110,6 +110,18 @@ type Service struct {
 	sharedSource SharedURLSource
 	// apps is the known-app lookup AddSharedApp checks; nil means sharing fails closed.
 	apps AppLookup
+	// discordHosts is the Discord webhook host allowlist; NewService defaults it to ProductionDiscordHosts
+	// and a nil value is treated the same (fail closed).
+	discordHosts DiscordHostPolicy
+}
+
+// WithDiscordHostPolicy sets the Discord webhook host policy; nil keeps the production allowlist.
+func WithDiscordHostPolicy(policy DiscordHostPolicy) Option {
+	return func(service *Service) {
+		if policy != nil {
+			service.discordHosts = policy
+		}
+	}
 }
 
 // WithParkedReleased sets the callback run after a destination write commits and released at least one
@@ -131,7 +143,7 @@ func NewService(store Store, sealer *seal.Sealer, logger *slog.Logger, options .
 	if logger == nil {
 		logger = slog.Default()
 	}
-	service := &Service{store: store, sealer: sealer, logger: logger, now: time.Now}
+	service := &Service{store: store, sealer: sealer, logger: logger, now: time.Now, discordHosts: ProductionDiscordHosts{}}
 	for _, option := range options {
 		option(service)
 	}
@@ -149,7 +161,7 @@ func (service *Service) CreateDestination(
 	if err := ValidateDestinationType(input.Type); err != nil {
 		return AdminDestinationView{}, err
 	}
-	prepared, prepareErr := prepareCreate(input)
+	prepared, prepareErr := service.prepareCreate(input)
 	if prepareErr != nil {
 		return AdminDestinationView{}, prepareErr
 	}
@@ -179,7 +191,7 @@ type preparedCreate struct {
 
 // prepareCreate validates kind, config and secrets of a create request. A URL-bearing type with no secrets
 // is a pending create: only its config is validated.
-func prepareCreate(input DestinationInput) (preparedCreate, error) {
+func (service *Service) prepareCreate(input DestinationInput) (preparedCreate, error) {
 	kind := input.Kind
 	if kind == "" {
 		kind = KindHealth
@@ -189,7 +201,7 @@ func prepareCreate(input DestinationInput) (preparedCreate, error) {
 	}
 	config := cloneMap(input.Config)
 	secrets := cloneMap(input.Secrets)
-	if err := validateDestinationFieldsOrPending(input.Type, config, secrets); err != nil {
+	if err := validateDestinationFieldsOrPending(service.discordHosts, input.Type, config, secrets); err != nil {
 		return preparedCreate{}, err
 	}
 	pending := canBePending(input.Type) && len(secrets) == 0
@@ -354,7 +366,7 @@ func (service *Service) rotateSecret(
 	secrets["signing_secret"] = newSecret
 	expiresAt := service.now().UTC().Add(time.Duration(overlapHours) * time.Hour)
 	config["previous_secret_expires_at"] = expiresAt.Format(time.RFC3339)
-	if err := ValidateDestinationFields(current.Type, config, secrets); err != nil {
+	if err := ValidateDestinationFields(service.discordHosts, current.Type, config, secrets); err != nil {
 		return StoredDestination{}, "", err
 	}
 	sealed, sealErr := service.sealSecrets(current.Name, secrets)
@@ -754,7 +766,7 @@ func (service *Service) applyFieldsPatch(current *StoredDestination, patch Desti
 	config := cloneMap(current.Config)
 	maps.Copy(config, patch.Config)
 	maps.Copy(secrets, patch.Secrets)
-	if err := validateDestinationFieldsOrPending(current.Type, config, secrets); err != nil {
+	if err := validateDestinationFieldsOrPending(service.discordHosts, current.Type, config, secrets); err != nil {
 		return err
 	}
 	current.Config = config

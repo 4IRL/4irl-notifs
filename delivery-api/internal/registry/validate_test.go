@@ -194,7 +194,7 @@ func TestValidateDestinationFieldsNtfy(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			assertValidationMessage(t, ValidateDestinationFields(TypeNtfy, test.config, test.secrets), test.want)
+			assertValidationMessage(t, ValidateDestinationFields(nil, TypeNtfy, test.config, test.secrets), test.want)
 		})
 	}
 }
@@ -231,7 +231,7 @@ func TestValidateDestinationFieldsDiscord(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			assertValidationMessage(t, ValidateDestinationFields(TypeDiscord, test.config, test.secrets), test.want)
+			assertValidationMessage(t, ValidateDestinationFields(nil, TypeDiscord, test.config, test.secrets), test.want)
 		})
 	}
 }
@@ -285,7 +285,7 @@ func TestValidateDestinationFieldsWebhook(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			assertValidationMessage(t, ValidateDestinationFields(TypeWebhook, test.config, test.secrets), test.want)
+			assertValidationMessage(t, ValidateDestinationFields(nil, TypeWebhook, test.config, test.secrets), test.want)
 		})
 	}
 }
@@ -301,7 +301,7 @@ func TestValidateDestinationFieldsUnknownType(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			assertValidationMessage(t, ValidateDestinationFields(test.destinationType, nil, nil), "invalid type")
+			assertValidationMessage(t, ValidateDestinationFields(nil, test.destinationType, nil, nil), "invalid type")
 		})
 	}
 }

@@ -11,6 +11,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/4IRL/4irl-notifs/delivery-api/internal/transport"
 )
 
 // fakeResolver is a scripted HostResolver. Hosts in answers resolve to the listed addresses, hosts in failures
@@ -209,6 +211,34 @@ func TestURLCheckerLooksUpHostnameOnly(t *testing.T) {
 	assertValidationMessage(t, err, "")
 	if len(resolver.lookups) != 1 || resolver.lookups[0] != "hooks.example.com" {
 		t.Fatalf("lookups = %v, want [hooks.example.com]", resolver.lookups)
+	}
+}
+
+func TestURLCheckerAddrPolicy(t *testing.T) {
+	resolver := &fakeResolver{answers: map[string][]netip.Addr{
+		"sink.internal": mustAddrs(t, "172.20.0.5"),
+		"loop.internal": mustAddrs(t, "127.0.0.1"),
+	}}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	tests := []struct {
+		name    string
+		checker *URLChecker
+		url     string
+		want    string
+	}{
+		{"default rejects private resolution", NewURLChecker(resolver, logger), "https://sink.internal/h", "secrets.url must resolve to public addresses"},
+		{"default rejects private literal", NewURLChecker(resolver, logger), "https://172.20.0.5/", "secrets.url must resolve to public addresses"},
+		{"private policy accepts private resolution", NewURLChecker(resolver, logger, WithAddrPolicy(transport.PublicOrPrivateNetwork{})), "https://sink.internal/h", ""},
+		{"private policy accepts private literal", NewURLChecker(resolver, logger, WithAddrPolicy(transport.PublicOrPrivateNetwork{})), "https://172.20.0.5/", ""},
+		{"private policy rejects loopback resolution", NewURLChecker(resolver, logger, WithAddrPolicy(transport.PublicOrPrivateNetwork{})), "https://loop.internal/h", "secrets.url must resolve to public addresses"},
+		{"private policy rejects loopback literal", NewURLChecker(resolver, logger, WithAddrPolicy(transport.PublicOrPrivateNetwork{})), "https://127.0.0.1/", "secrets.url must resolve to public addresses"},
+		{"nil policy keeps the default", NewURLChecker(resolver, logger, WithAddrPolicy(nil)), "https://172.20.0.5/", "secrets.url must resolve to public addresses"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			err := test.checker.CheckDestinationSecrets(context.Background(), TypeWebhook, map[string]string{"url": test.url})
+			assertValidationMessage(t, err, test.want)
+		})
 	}
 }
 
