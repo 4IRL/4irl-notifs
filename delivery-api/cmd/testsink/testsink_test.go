@@ -164,15 +164,13 @@ func TestCAPemVerifiesLeaf(testInstance *testing.T) {
 	}
 }
 
-func TestSecondStartReusesCAAndClearsRecords(testInstance *testing.T) {
+func TestSecondStartReusesCA(testInstance *testing.T) {
 	dir := testInstance.TempDir()
 	first, err := loadOrCreateTLS(dir, time.Now())
 	if err != nil {
 		testInstance.Fatal(err)
 	}
 	firstPEM, _ := os.ReadFile(filepath.Join(dir, caCertFile))
-	firstRecorder := &recorder{}
-	firstRecorder.add("webhook", "/hook/x", nil, "b")
 
 	second, err := loadOrCreateTLS(dir, time.Now())
 	if err != nil {
@@ -186,9 +184,6 @@ func TestSecondStartReusesCAAndClearsRecords(testInstance *testing.T) {
 		testInstance.Fatal("restart did not reuse the persisted CA and leaf")
 	}
 	verifyLeaf(testInstance, secondPEM, second)
-	if got := len((&recorder{}).list("")); got != 0 {
-		testInstance.Fatalf("fresh recorder has %d records", got)
-	}
 }
 
 func TestInvalidPersistedMaterialRegenerates(testInstance *testing.T) {
