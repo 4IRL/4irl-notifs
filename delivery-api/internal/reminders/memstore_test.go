@@ -18,6 +18,15 @@ func (store *MemStore) groupTimes(appID, groupKey string) (time.Time, time.Time,
 	return stored.createdAt, stored.updatedAt, nil
 }
 
+// setAppSettings is the contract suite's hook for the settings write path,
+// which a later phase owns.
+func (store *MemStore) setAppSettings(appID string, settings AppSettings) {
+	store.mutex.Lock()
+	defer store.mutex.Unlock()
+	settings.SendCapOverride = copyPointer(settings.SendCapOverride)
+	store.settings[appID] = settings
+}
+
 // itemTimes reads an item's created_at/updated_at for the contract suite.
 func (store *MemStore) itemTimes(appID, itemKey string) (time.Time, time.Time, error) {
 	store.mutex.Lock()
@@ -154,6 +163,10 @@ func TestMemStoreContract(testInstance *testing.T) {
 			PreferenceUpdatedAt: store.preferenceUpdatedAt,
 			ItemTimes:           store.itemTimes,
 			RowSnapshotID:       store.rowSnapshotID,
+			SeedAppSettings: func(appID string, settings AppSettings) error {
+				store.setAppSettings(appID, settings)
+				return nil
+			},
 			SeedAppDestination: func(appID string) int64 {
 				next++
 				store.AddAppDestination(appID, next)

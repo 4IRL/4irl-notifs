@@ -19,7 +19,8 @@ const (
 	CheckerIntervalEnvVar = "DELIVERY_HEARTBEAT_CHECK_INTERVAL_SECONDS"
 	// CheckerStaleAfter is how long after its last successful tick the checker
 	// is reported stale: three missed intervals. The prober reuses it, where it
-	// is nine DefaultProberInterval scans.
+	// is nine DefaultProberInterval scans. It is also the fallback when
+	// NewFreshness gets a non-positive limit.
 	CheckerStaleAfter = 90 * time.Second
 )
 
@@ -27,17 +28,23 @@ const (
 // its own instance) last completed a pass successfully, so /readyz can report
 // whether it is still running. It is safe for concurrent use.
 type Freshness struct {
-	now      func() time.Time
-	lastTick atomic.Pointer[time.Time]
+	now        func() time.Time
+	staleAfter time.Duration
+	lastTick   atomic.Pointer[time.Time]
 }
 
 // NewFreshness returns a tracker that has never ticked. now is the clock Status
-// compares against; nil means time.Now.
-func NewFreshness(now func() time.Time) *Freshness {
+// compares against; nil means time.Now. staleAfter is how old the last tick may
+// be before Status reports stale; a non-positive value falls back to
+// CheckerStaleAfter.
+func NewFreshness(now func() time.Time, staleAfter time.Duration) *Freshness {
 	if now == nil {
 		now = time.Now
 	}
-	return &Freshness{now: now}
+	if staleAfter <= 0 {
+		staleAfter = CheckerStaleAfter
+	}
+	return &Freshness{now: now, staleAfter: staleAfter}
 }
 
 // Record stores the time of a successful tick.
@@ -47,13 +54,13 @@ func (freshness *Freshness) Record(at time.Time) {
 
 // Status returns the last successful tick time (nil when the checker has never
 // ticked) and whether the checker is stale: it never ticked, or its last tick
-// is strictly more than CheckerStaleAfter old.
+// is strictly more than the tracker's stale limit old.
 func (freshness *Freshness) Status() (*time.Time, bool) {
 	last := freshness.lastTick.Load()
 	if last == nil {
 		return nil, true
 	}
-	return last, freshness.now().Sub(*last) > CheckerStaleAfter
+	return last, freshness.now().Sub(*last) > freshness.staleAfter
 }
 
 // Ticker is one checker pass. *Service satisfies it.

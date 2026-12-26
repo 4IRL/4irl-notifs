@@ -2266,6 +2266,125 @@ function assertHoldRecreateShape(workflow) {
   );
 }
 
+const REMINDERS_JOB = 'IntegrationReminders';
+const REMINDERS_ON_STEP = 'Run reminders loop flag-on test';
+const REMINDERS_OFF_RECREATE_STEP = 'Recreate delivery-api with the reminders loop off';
+const REMINDERS_OFF_STEP = 'Run reminders loop flag-off test';
+const REMINDERS_VERIFY_STEP = 'Verify delivery-api has the reminders loop on';
+const REMINDERS_SEQUENCE = [
+  START_STEP,
+  PROVISIONING_WAIT_STEP,
+  HEALTH_WAIT_STEP,
+  'Verify delivery-migrate exited cleanly',
+  REMINDERS_VERIFY_STEP,
+  REMINDERS_ON_STEP,
+  REMINDERS_OFF_RECREATE_STEP,
+  REMINDERS_OFF_STEP,
+  DUMP_STEP,
+  TEARDOWN_STEP,
+];
+
+function assertRemindersJob(workflow, makefile) {
+  const text = jobText(workflow, REMINDERS_JOB);
+  assert.equal(
+    /^ {4}name: (.+)$/m.exec(text)?.[1].trim(),
+    'Integration (reminders)',
+    'the reminders job reports its own check name',
+  );
+  assert.match(text, /^ {4}timeout-minutes: 20$/m, 'the reminders job has a 20 minute timeout');
+  assertJobCleanupAndIndependence(workflow, REMINDERS_JOB);
+  const steps = stepsOf(workflow, REMINDERS_JOB);
+  const names = steps.map(nameOf);
+  let previous = -1;
+  for (const name of REMINDERS_SEQUENCE) {
+    const index = names.indexOf(name);
+    assert.ok(index !== -1, `${REMINDERS_JOB} has the step: ${name}`);
+    assert.ok(index > previous, `${REMINDERS_JOB}: ${name} is in sequence order`);
+    previous = index;
+  }
+  const tick = /^REMINDERS_TEST_TICK_SECONDS \?= (\d+)$/m.exec(makefile)?.[1];
+  assert.ok(tick, 'the Makefile defines REMINDERS_TEST_TICK_SECONDS');
+  const start = steps[stepIndex(steps, START_STEP)];
+  assert.equal(unquote(envOf(start, 'DELIVERY_REMINDERS_ENABLED')), '1', 'the start turns the loop on');
+  assert.equal(unquote(envOf(start, 'DELIVERY_REMINDERS_TICK_SECONDS')), tick, 'start tick');
+  const verify = steps[stepIndex(steps, REMINDERS_VERIFY_STEP)];
+  assert.ok(
+    verify.includes("grep -qx 'DELIVERY_REMINDERS_ENABLED=1'") && !verify.includes('|| true'),
+    'the verify step greps the flag line and never swallows a failed grep',
+  );
+  const recreate = steps[stepIndex(steps, REMINDERS_OFF_RECREATE_STEP)];
+  assert.equal(unquote(envOf(recreate, 'DELIVERY_REMINDERS_ENABLED')), '0', 'recreate flag off');
+  assert.ok(
+    recreate.includes('up -d --build delivery-api') &&
+      recreate.includes("grep -qx 'DELIVERY_REMINDERS_ENABLED=0'") &&
+      recreate.includes('node scripts/wait-ready.mjs'),
+    'the recreate rebuilds, waits and greps the flag line',
+  );
+  for (const [stepName, target] of [
+    [REMINDERS_ON_STEP, 'make delivery-integration-test-reminders-run'],
+    [REMINDERS_OFF_STEP, 'make delivery-integration-test-reminders-off-run'],
+  ]) {
+    const step = steps[stepIndex(steps, stepName)];
+    assert.ok(runLines(step).includes(target), `${stepName} runs ${target}`);
+    assert.equal(
+      unquote(envOf(step, 'NOTIFS_DELIVERY_REMINDERS_TICK_SECONDS')),
+      tick,
+      `${stepName} tick`,
+    );
+  }
+  assert.ok(
+    !stepsOf(workflow, 'Integration').map(nameOf).includes(REMINDERS_ON_STEP),
+    'Integration does not run the reminders on step',
+  );
+}
+
+describe('CI wiring of the reminders job', () => {
+  it('IntegrationReminders runs start, verify, flag-on, flag-off recreate and flag-off in order', () => {
+    assertRemindersJob(WORKFLOW, MAKEFILE);
+  });
+
+  it('control: a removed or swapped reminders step fails', () => {
+    assertFails(
+      assertRemindersJob,
+      mutateJobSlice(
+        WORKFLOW,
+        REMINDERS_JOB,
+        (slice) => cutStep(slice, REMINDERS_JOB, REMINDERS_OFF_STEP)[0],
+      ),
+      MAKEFILE,
+    );
+    assertFails(
+      assertRemindersJob,
+      mutateJobSlice(WORKFLOW, REMINDERS_JOB, (slice) =>
+        swapSteps(slice, REMINDERS_JOB, REMINDERS_ON_STEP, REMINDERS_OFF_STEP),
+      ),
+      MAKEFILE,
+    );
+  });
+
+  it('control: a changed flag, make target, tick or check name fails', () => {
+    const mutants = [
+      ['DELIVERY_REMINDERS_ENABLED: "1"', 'DELIVERY_REMINDERS_ENABLED: "0"'],
+      ['DELIVERY_REMINDERS_ENABLED: "0"', 'DELIVERY_REMINDERS_ENABLED: "1"'],
+      ['make delivery-integration-test-reminders-run', 'true'],
+      ['make delivery-integration-test-reminders-off-run', 'true'],
+      ['DELIVERY_REMINDERS_TICK_SECONDS: "2"', 'DELIVERY_REMINDERS_TICK_SECONDS: "9"'],
+      ['name: Integration (reminders)', 'name: Integration (rem)'],
+      [
+        "grep -qx 'DELIVERY_REMINDERS_ENABLED=1'",
+        "grep -qx 'DELIVERY_REMINDERS_ENABLED=1' || true #",
+      ],
+    ];
+    for (const [from, to] of mutants) {
+      assertFails(
+        assertRemindersJob,
+        mutateJobSlice(WORKFLOW, REMINDERS_JOB, (slice) => mutate(slice, from, to)),
+        MAKEFILE,
+      );
+    }
+  });
+});
+
 describe('CI wiring of the split stack start', () => {
   for (const jobName of Object.keys(JOB_CONTRACT)) {
     it(`${jobName}: build step, then up -d without --build`, () => {

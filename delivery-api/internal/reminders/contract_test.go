@@ -29,6 +29,9 @@ type Harness struct {
 	// RowSnapshotID reads a row's raw snapshot stamp; kind is "group", "item" or
 	// "preference". An empty id means unstamped; found is false for a missing row.
 	RowSnapshotID func(appID, kind, key string) (snapshotID string, found bool, err error)
+	// SeedAppSettings writes an app's settings row (a test hook: the write path
+	// belongs to a later phase).
+	SeedAppSettings func(appID string, settings AppSettings) error
 }
 
 const (
@@ -214,13 +217,21 @@ func RunStoreContract(testInstance *testing.T, newHarness func(*testing.T) Harne
 		{"caps_hard_item_ceiling", contractCapsHardItemCeiling},
 		{"caps_ceiling_kind_precedence", contractCapsCeilingKindPrecedence},
 		{"caps_hard_ceiling_never_evicts", contractCapsHardCeilingNeverEvicts},
+		{"list_catalog_apps", contractListCatalogApps},
+		{"app_settings", contractAppSettings},
+		{"load_app_state", contractLoadAppState},
+		{"fires_by_period_keys", contractFiresByPeriodKeys},
+		{"count_tick_sends", contractCountTickSends},
+		{"list_utc_keyed_fires", contractListUTCKeyedFires},
+		{"rekey_utc_fire", contractRekeyUTCFire},
+		{"list_aged_open_fires", contractListAgedOpenFires},
 	}
 	for _, tc := range cases {
 		testInstance.Run(tc.name, func(testInstance *testing.T) {
 			harness := newHarness(testInstance)
 			if harness.Store == nil || harness.SeedAppDestination == nil || harness.GroupTimes == nil ||
-				harness.PreferenceUpdatedAt == nil || harness.ItemTimes == nil || harness.RowSnapshotID == nil {
-				testInstance.Fatal("harness must set Store, SeedAppDestination, GroupTimes, PreferenceUpdatedAt, ItemTimes and RowSnapshotID")
+				harness.PreferenceUpdatedAt == nil || harness.ItemTimes == nil || harness.RowSnapshotID == nil || harness.SeedAppSettings == nil {
+				testInstance.Fatal("harness must set Store, SeedAppDestination, GroupTimes, PreferenceUpdatedAt, ItemTimes, RowSnapshotID and SeedAppSettings")
 			}
 			tc.run(testInstance, harness)
 		})

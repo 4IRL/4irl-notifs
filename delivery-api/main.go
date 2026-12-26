@@ -42,6 +42,7 @@ import (
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/readiness"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/registry"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/reminders"
+	"github.com/4IRL/4irl-notifs/delivery-api/internal/reminders/engine"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/resetlimit"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/seal"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/secretenv"
@@ -535,6 +536,14 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 	if holdErr != nil {
 		return holdErr
 	}
+	remindersEnabled, remindersEnabledErr := engine.EnabledFromEnv(os.Getenv)
+	if remindersEnabledErr != nil {
+		return remindersEnabledErr
+	}
+	remindersTick, remindersTickErr := engine.TickFromEnv(os.Getenv)
+	if remindersTickErr != nil {
+		return remindersTickErr
+	}
 	// Fail-closed OIDC config: a static dev JWKS file without DELIVERY_OIDC_DEV_MODE=1 stops startup.
 	oidcConfig, oidcErr := appidentity.ConfigFromEnv(os.Getenv)
 	if oidcErr != nil {
@@ -653,10 +662,18 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 		MaxScheduledTotal:  maxScheduledTotal,
 	}))
 	// The checker reads the message service as its alert sender, and its freshness tracker backs /readyz.
-	heartbeatFreshness := heartbeat.NewFreshness(time.Now)
+	heartbeatFreshness := heartbeat.NewFreshness(time.Now, heartbeat.CheckerStaleAfter)
 	heartbeatStore, heartbeatService := buildHeartbeat(pool, sealer, supportedTypes, messageService, guardedClient,
 		knownApps{bindings: appIdentityService, registry: personRegistry}, logger)
 	prober := newProberWiring(heartbeatStore, heartbeatService.HoldOffUntil, guardedClient, sealer, heartbeatStore, logger)
+	// One reminders store backs the app routes and, when enabled, the loop.
+	remindersStore := reminders.NewPGStore(pool)
+	remindersWired := newRemindersWiring(remindersEnabled, remindersTick, remindersStore, messageService, logger)
+	// RemindersLoop stays an untyped nil interface when the loop is off, so /readyz omits the entry.
+	var remindersLoop httpapi.CheckerFreshness
+	if remindersWired != nil {
+		remindersLoop = remindersWired.freshness
+	}
 	// See ServerConfig.Messages and ServerConfig.Publishers for why they are set only here.
 	handler := httpapi.NewServer(httpapi.ServerConfig{
 		Logger:               logger,
@@ -687,7 +704,8 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 		ParkedTTLDays:        dispatch.DefaultHeldTTLDays,
 		// AppReminders is always set: the pool is required to start, so the reminders routes are on in every
 		// environment (the dark 503 state exists for tests only).
-		AppReminders:        reminders.NewPGStore(pool),
+		AppReminders:        remindersStore,
+		RemindersLoop:       remindersLoop,
 		WatchdogReports:     watchdogreport.NewPGStore(pool),
 		WatchdogReportToken: resolveWatchdogReportToken(secretenv.Resolve, logger),
 	}).Handler()
@@ -698,7 +716,7 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 		return fmt.Errorf("listen on %s: %w", listenAddress, listenErr)
 	}
 
-	background := startBackground(ctx,
+	runners := []func(context.Context){
 		worker.Run,
 		func(backgroundCtx context.Context) {
 			dispatch.RunSweeper(backgroundCtx, hold.applyToSweeper(dispatch.SweeperConfig{
@@ -761,7 +779,11 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 				Logger:          logger,
 			})
 		},
-	)
+	}
+	if remindersWired != nil {
+		runners = append(runners, remindersWired.run)
+	}
+	background := startBackground(ctx, runners...)
 
 	logger.Info("delivery-api listening", "address", listener.Addr().String())
 	serveErr := serve(ctx, logger, listener, handler, shutdownTimeout)
@@ -777,6 +799,37 @@ type proberWiring struct {
 	freshness *heartbeat.Freshness
 	config    heartbeat.ProberConfig
 	run       func(context.Context)
+}
+
+// remindersWiring bundles the reminders loop's own freshness tracker (it backs the /readyz reminders entry)
+// with its background runner.
+type remindersWiring struct {
+	freshness *heartbeat.Freshness
+	run       func(context.Context)
+}
+
+// newRemindersWiring returns nil when the loop is off, so nothing is started and /readyz has no reminders
+// entry. When on it builds a fresh tracker with the engine's stale limit and a runner that ticks every tick.
+func newRemindersWiring(
+	enabled bool, tick time.Duration, store reminders.Store, messages engine.Messages, logger *slog.Logger,
+) *remindersWiring {
+	if !enabled {
+		return nil
+	}
+	freshness := heartbeat.NewFreshness(time.Now, engine.FreshnessLimit)
+	config := engine.Config{
+		Store:     store,
+		Messages:  messages,
+		Interval:  tick,
+		Logger:    logger,
+		Freshness: freshness,
+	}
+	return &remindersWiring{
+		freshness: freshness,
+		run: func(backgroundCtx context.Context) {
+			engine.Run(backgroundCtx, config)
+		},
+	}
 }
 
 // resetWiring ties one reset-attempt store to both of its consumers: the reset-password door limit and the
@@ -846,7 +899,7 @@ func newProberWiring(
 	accessHosts heartbeat.AccessHostLookup,
 	logger *slog.Logger,
 ) proberWiring {
-	freshness := heartbeat.NewFreshness(time.Now)
+	freshness := heartbeat.NewFreshness(time.Now, heartbeat.CheckerStaleAfter)
 	config := heartbeat.ProberConfig{
 		Store:        store,
 		HoldOffUntil: holdOffUntil,

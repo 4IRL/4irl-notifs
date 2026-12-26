@@ -31,6 +31,7 @@ import (
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/personal"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/personsvc"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/registry"
+	"github.com/4IRL/4irl-notifs/delivery-api/internal/reminders/engine"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/resetlimit"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/seal"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/testutil"
@@ -501,6 +502,9 @@ func TestRunServeFailsFastOnInvalidMaxScheduled(testInstance *testing.T) {
 		{name: "total above the maximum", envVar: "DELIVERY_MAX_SCHEDULED_TOTAL", value: "10000001"},
 		{name: "hold flag garbage", envVar: "DELIVERY_HOLD_UNROUTED", value: "secret-looking-value"},
 		{name: "hold flag yes", envVar: "DELIVERY_HOLD_UNROUTED", value: "yes"},
+		{name: "reminders flag garbage", envVar: "DELIVERY_REMINDERS_ENABLED", value: "secret-looking-value"},
+		{name: "reminders tick above the maximum", envVar: "DELIVERY_REMINDERS_TICK_SECONDS", value: "61"},
+		{name: "reminders tick not a number", envVar: "DELIVERY_REMINDERS_TICK_SECONDS", value: "secret-looking-value"},
 		{name: "held per app zero", envVar: "DELIVERY_MAX_HELD_PER_APP", value: "0"},
 		{name: "held per app not a number", envVar: "DELIVERY_MAX_HELD_PER_APP", value: "secret-looking-value"},
 		{name: "held per app above the maximum", envVar: "DELIVERY_MAX_HELD_PER_APP", value: "100001"},
@@ -2566,6 +2570,41 @@ func TestNewProberWiringUsesItsOwnFreshnessAndProductionDefaults(testInstance *t
 	}
 	if wiring.run == nil {
 		testInstance.Fatal("run is nil, want the RunProber background entry")
+	}
+}
+
+func TestNewRemindersWiringIsNilWhenOff(testInstance *testing.T) {
+	if wiring := newRemindersWiring(false, time.Second, nil, nil, newTestLogger()); wiring != nil {
+		testInstance.Fatal("wiring is not nil with the flag off, want no goroutine and no /readyz entry")
+	}
+}
+
+func TestNewRemindersWiringOnHasItsOwnFreshnessAndTheEngineLimit(testInstance *testing.T) {
+	wiring := newRemindersWiring(true, 2*time.Second, nil, nil, newTestLogger())
+	other := newRemindersWiring(true, 2*time.Second, nil, nil, newTestLogger())
+	if wiring == nil {
+		testInstance.Fatal("wiring is nil with the flag on")
+	}
+	if wiring.run == nil {
+		testInstance.Fatal("run is nil, want the engine.Run entry")
+	}
+	if wiring.freshness == nil || wiring.freshness == other.freshness {
+		testInstance.Fatal("want one fresh tracker per wiring")
+	}
+	// A tick recorded now is fresh; one older than the 180 s limit is stale.
+	if engine.FreshnessLimit != 180*time.Second {
+		testInstance.Fatalf("FreshnessLimit = %v, want 180s", engine.FreshnessLimit)
+	}
+	if _, stale := wiring.freshness.Status(); !stale {
+		testInstance.Error("a tracker with no tick must report stale")
+	}
+	wiring.freshness.Record(time.Now())
+	if _, stale := wiring.freshness.Status(); stale {
+		testInstance.Error("a tick just recorded must not be stale")
+	}
+	wiring.freshness.Record(time.Now().Add(-engine.FreshnessLimit - time.Second))
+	if _, stale := wiring.freshness.Status(); !stale {
+		testInstance.Error("a tick older than the limit must be stale")
 	}
 }
 

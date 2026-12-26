@@ -138,6 +138,12 @@ type ClaimResult struct {
 	Outcome ClaimOutcome
 }
 
+// Won says whether the caller now owns the period: a new row or a reclaim.
+// Any other outcome (held, closed, or one added later) is not a win.
+func (result ClaimResult) Won() bool {
+	return result.Outcome == ClaimNew || result.Outcome == ClaimReclaimed
+}
+
 // FireCompletion finishes a claimed fire.
 type FireCompletion struct {
 	ID int64

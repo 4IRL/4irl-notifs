@@ -25,7 +25,9 @@ package integration
 //     TestRecipientDeliveryOnExtraChannel, TestRecipientBothOnExtraChannel,
 //     TestRotatedPublisherStillDeliversToRecipients, TestRecipientDeliveryThroughNtfy and
 //     TestBroadcastReachesOnlyTheAppsSubscribers, TestBroadcastCapIs10PerHour,
-//     TestBroadcastScheduledLifecycle.
+//     TestBroadcastScheduledLifecycle;
+//   - the real clock and the global /readyz body (a due slot and a loop that must stay idle):
+//     TestRemindersLoopWhenEnabled and TestRemindersLoopIdleWhenDisabled.
 // Parallel tests that mint go through apiResponse, whose mintGate lets one mint through at a time.
 // scripts/integration-serial-guard-contract.test.mjs fails when a listed serial test gains a
 // Parallel call.

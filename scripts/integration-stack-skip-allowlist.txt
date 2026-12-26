@@ -7,3 +7,5 @@ TestHoldTotalCapIs429
 # The *WhenHoldOff tests need a delivery-api started with DELIVERY_HOLD_UNROUTED=0; the default stack holds.
 TestUnroutedSubmitIsRefusedWhenHoldOff
 TestAnotherAppsDestinationIsRefusedWhenHoldOff
+# TestRemindersLoopWhenEnabled needs a delivery-api started with DELIVERY_REMINDERS_ENABLED=1; the default stack runs with the loop off.
+TestRemindersLoopWhenEnabled

@@ -1,6 +1,6 @@
 .PHONY: help lint test backup-lint backup-test backup-test-live host-backup host-backup-status local-up local-down local-logs dev-oidc-keys dev-web dev-web-bg dev-web-stop notif-smoke-test \
 	go-test go-test-race go-integration-test go-lint go-fmt golangci-pin-check \
-	delivery-test delivery-integration-test delivery-integration-test-stack-run delivery-integration-test-stack-list delivery-integration-test-db delivery-integration-test-db-list delivery-integration-test-hold delivery-integration-test-hold-run delivery-integration-test-hold-off delivery-integration-test-hold-off-run delivery-lint delivery-vet-integration delivery-fmt workflows-lint \
+	delivery-test delivery-integration-test delivery-integration-test-stack-run delivery-integration-test-stack-list delivery-integration-test-db delivery-integration-test-db-list delivery-integration-test-hold delivery-integration-test-hold-run delivery-integration-test-hold-off delivery-integration-test-hold-off-run delivery-integration-test-reminders delivery-integration-test-reminders-run delivery-integration-test-reminders-off delivery-integration-test-reminders-off-run delivery-lint delivery-vet-integration delivery-fmt workflows-lint \
 	web-test web-e2e web-build web-lint web-format dev-pages \
 	setup-web-dev setup-web-test setup-web-e2e setup-web-build setup-web-lint setup-web-format setup-web-pages-dev \
 	worker-test worker-build worker-deploy watchdog-test watchdog-build watchdog-deploy watchdog-tail scripts-test scripts-lint scripts-format worktree-ports worktree-new worktree-rm \
@@ -226,7 +226,7 @@ delivery-test: ## Run delivery-api Go unit tests
 # DELIVERY_MAX_SCHEDULED_PER_APP for `make local-up` and this target) so the live 429 test
 # can fill a small cap; it skips when the cap is not small.
 delivery-integration-test: ## Run delivery-api integration tests (local stack must be up)
-	@C="$$($(COMPOSE) ps -q delivery-api)"; D="$$($(COMPOSE) ps -q delivery-postgres)"; cd delivery-api && NOTIFS_DELIVERY_CONTAINER="$$C" NOTIFS_DELIVERY_DB_CONTAINER="$$D" NOTIFS_DELIVERY_MAX_SCHEDULED="$${DELIVERY_MAX_SCHEDULED_PER_APP:-1000}" NOTIFS_DELIVERY_HOLD_UNROUTED="$${DELIVERY_HOLD_UNROUTED:-$(DELIVERY_HOLD_DEFAULT)}" NOTIFS_DELIVERY_MAX_HELD="$${DELIVERY_MAX_HELD_PER_APP:-1000}" NOTIFS_DELIVERY_URL=$(DELIVERY_URL) NOTIFS_NTFY_URL=$(NTFY_URL) NOTIFS_DELIVERY_TEST_DSN="postgres://delivery:delivery-local-dev@127.0.0.1:$(DELIVERY_DB_PORT_HOST)/delivery?sslmode=disable" go test -count=1 -p 1 -parallel $(DELIVERY_STACK_TEST_PARALLEL) -tags integration ./...
+	@C="$$($(COMPOSE) ps -q delivery-api)"; D="$$($(COMPOSE) ps -q delivery-postgres)"; cd delivery-api && NOTIFS_DELIVERY_CONTAINER="$$C" NOTIFS_DELIVERY_DB_CONTAINER="$$D" NOTIFS_DELIVERY_MAX_SCHEDULED="$${DELIVERY_MAX_SCHEDULED_PER_APP:-1000}" NOTIFS_DELIVERY_HOLD_UNROUTED="$${DELIVERY_HOLD_UNROUTED:-$(DELIVERY_HOLD_DEFAULT)}" NOTIFS_DELIVERY_MAX_HELD="$${DELIVERY_MAX_HELD_PER_APP:-1000}" NOTIFS_DELIVERY_REMINDERS_ENABLED="$${DELIVERY_REMINDERS_ENABLED:-$(DELIVERY_REMINDERS_DEFAULT)}" NOTIFS_DELIVERY_URL=$(DELIVERY_URL) NOTIFS_NTFY_URL=$(NTFY_URL) NOTIFS_DELIVERY_TEST_DSN="postgres://delivery:delivery-local-dev@127.0.0.1:$(DELIVERY_DB_PORT_HOST)/delivery?sslmode=disable" go test -count=1 -p 1 -parallel $(DELIVERY_STACK_TEST_PARALLEL) -tags integration ./...
 
 # The integration packages that cannot share a bare Postgres; CI runs them against the full stack and every
 # other integration package in the database-only job. Each needs the stack or the public schema:
@@ -373,6 +373,11 @@ HOLD_WAIT_HEALTHY = wait_healthy() { for _ in $$(seq 1 60); do STATUS="$$(docker
 # restore fragment recreates with it, and the plain test target forwards it. It must equal the code default
 # and both compose files' integer default (a unit test in delivery-api/internal/message enforces it).
 DELIVERY_HOLD_DEFAULT := 1
+# DELIVERY_REMINDERS_DEFAULT is the reminders flag value outside the reminders live targets (off; the restore
+# step of those targets recreates with it, and the plain test target forwards it). It must equal the
+# code default and both compose files' integer default (a unit test in delivery-api/internal/reminders/engine
+# enforces it).
+DELIVERY_REMINDERS_DEFAULT := 0
 # Shared by the hold and hold-off targets (they define wait_healthy and RESTORE_RC first): recreate
 # delivery-api with the default flag, wait healthy, assert that exact line in the container env.
 HOLD_RESTORE = restore() { echo "hold: restoring delivery-api with DELIVERY_HOLD_UNROUTED=$(DELIVERY_HOLD_DEFAULT)"; \
@@ -426,6 +431,70 @@ delivery-integration-test-hold: ## Recreate delivery-api flag-on, run the live h
 	DELIVERY_HOLD_UNROUTED=1 DELIVERY_MAX_HELD_PER_APP=$(HOLD_TEST_MAX_HELD) DELIVERY_MAX_HELD_TOTAL=$(HOLD_TEST_MAX_HELD_TOTAL) $(COMPOSE) up -d --build delivery-api || RC=$$?; \
 	if [ "$$RC" -eq 0 ]; then wait_healthy || RC=$$?; fi; \
 	if [ "$$RC" -eq 0 ]; then NOTIFS_DELIVERY_MAX_HELD=$(HOLD_TEST_MAX_HELD) NOTIFS_DELIVERY_MAX_HELD_TOTAL=$(HOLD_TEST_MAX_HELD_TOTAL) $(MAKE) delivery-integration-test-hold-run || RC=$$?; fi; \
+	trap - INT TERM; restore; \
+	if [ "$$RC" -ne 0 ]; then exit "$$RC"; fi; \
+	exit "$$RESTORE_RC"
+
+# Live reminders-loop tests (delivery-api/integration/reminders_loop_integration_test.go). The -run targets only
+# RUN the one named test against an already flag-on / flag-off stack and never touch the stack (CI recreates the
+# stack itself, then calls them); the named test must PASS, so a skip (the flag was not forwarded) fails the
+# target. The reminders targets recreate delivery-api with the flag and a 2 s loop tick, run the -run target, then
+# recreate it on DELIVERY_REMINDERS_DEFAULT with the default tick, exactly like the hold targets.
+REMINDERS_TEST_TICK_SECONDS ?= 2
+delivery-integration-test-reminders-run: ## Run the flag-on reminders loop test against an already flag-on stack (never touches the stack)
+	@OUT="$$(mktemp -d)" || exit 1; \
+	D="$${NOTIFS_DELIVERY_DB_CONTAINER:-$$($(COMPOSE) ps -q delivery-postgres)}"; \
+	GO_RC=0; \
+	(cd delivery-api && NOTIFS_DELIVERY_REMINDERS_ENABLED=1 NOTIFS_DELIVERY_REMINDERS_TICK_SECONDS="$${NOTIFS_DELIVERY_REMINDERS_TICK_SECONDS:-$(REMINDERS_TEST_TICK_SECONDS)}" NOTIFS_DELIVERY_DB_CONTAINER="$$D" NOTIFS_DELIVERY_URL=$(DELIVERY_URL) NOTIFS_NTFY_URL=$(NTFY_URL) go test -v -count=1 -p 1 -tags integration -run '^TestRemindersLoopWhenEnabled$$' ./integration/) > "$$OUT/go.txt" 2>&1 || GO_RC=$$?; \
+	cat "$$OUT/go.txt"; \
+	PASSED=0; grep -Eq '^[[:space:]]*--- PASS: TestRemindersLoopWhenEnabled' "$$OUT/go.txt" && PASSED=1; \
+	rm -rf "$$OUT"; \
+	if [ "$$GO_RC" -ne 0 ]; then echo "reminders: the flag-on test failed (exit $$GO_RC)" >&2; exit "$$GO_RC"; fi; \
+	if [ "$$PASSED" -ne 1 ]; then echo "reminders: TestRemindersLoopWhenEnabled must pass (a skip counts as failure): NOTIFS_DELIVERY_REMINDERS_ENABLED must be exactly 1 and the stack recreated with the flag" >&2; exit 1; fi
+
+delivery-integration-test-reminders-off-run: ## Run the flag-off reminders loop test (with its proof tick) against an already flag-off stack (never touches the stack)
+	@OUT="$$(mktemp -d)" || exit 1; \
+	D="$${NOTIFS_DELIVERY_DB_CONTAINER:-$$($(COMPOSE) ps -q delivery-postgres)}"; \
+	GO_RC=0; \
+	(cd delivery-api && NOTIFS_DELIVERY_REMINDERS_ENABLED=0 NOTIFS_DELIVERY_REMINDERS_TICK_SECONDS="$${NOTIFS_DELIVERY_REMINDERS_TICK_SECONDS:-$(REMINDERS_TEST_TICK_SECONDS)}" NOTIFS_DELIVERY_DB_CONTAINER="$$D" NOTIFS_DELIVERY_URL=$(DELIVERY_URL) NOTIFS_NTFY_URL=$(NTFY_URL) NOTIFS_DELIVERY_TEST_DSN="postgres://delivery:delivery-local-dev@127.0.0.1:$(DELIVERY_DB_PORT_HOST)/delivery?sslmode=disable" go test -v -count=1 -p 1 -tags integration -run '^TestRemindersLoopIdleWhenDisabled$$' ./integration/) > "$$OUT/go.txt" 2>&1 || GO_RC=$$?; \
+	cat "$$OUT/go.txt"; \
+	PASSED=0; grep -Eq '^[[:space:]]*--- PASS: TestRemindersLoopIdleWhenDisabled' "$$OUT/go.txt" && PASSED=1; \
+	rm -rf "$$OUT"; \
+	if [ "$$GO_RC" -ne 0 ]; then echo "reminders-off: the flag-off test failed (exit $$GO_RC)" >&2; exit "$$GO_RC"; fi; \
+	if [ "$$PASSED" -ne 1 ]; then echo "reminders-off: TestRemindersLoopIdleWhenDisabled must pass (a skip counts as failure)" >&2; exit 1; fi
+
+# Shared by both reminders targets (they define wait_healthy and RESTORE_RC first): recreate delivery-api with the
+# default flag and the default tick, wait healthy, assert that exact flag line in the container env.
+REMINDERS_RESTORE = restore() { echo "reminders: restoring delivery-api with DELIVERY_REMINDERS_ENABLED=$(DELIVERY_REMINDERS_DEFAULT)"; \
+	DELIVERY_REMINDERS_ENABLED=$(DELIVERY_REMINDERS_DEFAULT) DELIVERY_REMINDERS_TICK_SECONDS= $(COMPOSE) up -d --build delivery-api || RESTORE_RC=$$?; \
+	if [ "$$RESTORE_RC" -eq 0 ]; then wait_healthy || RESTORE_RC=$$?; fi; \
+	if [ "$$RESTORE_RC" -eq 0 ]; then docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$$($(COMPOSE) ps -q delivery-api)" | grep -qx 'DELIVERY_REMINDERS_ENABLED=$(DELIVERY_REMINDERS_DEFAULT)' || { echo "reminders: the restored delivery-api does not have DELIVERY_REMINDERS_ENABLED=$(DELIVERY_REMINDERS_DEFAULT)" >&2; RESTORE_RC=1; }; fi; \
+	if [ "$$RESTORE_RC" -ne 0 ]; then echo "reminders: RESTORE FAILED: delivery-api may not be back on the default reminders setting; run 'make local-up'" >&2; fi; }
+
+delivery-integration-test-reminders: ## Recreate delivery-api with the reminders loop on (2 s tick), run the flag-on live test, restore the default (local stack must be up)
+	@$(HOLD_WAIT_HEALTHY); \
+	RC=0; RESTORE_RC=0; \
+	$(REMINDERS_RESTORE); \
+	trap 'restore; exit 130' INT TERM; \
+	echo "reminders: recreating delivery-api with DELIVERY_REMINDERS_ENABLED=1 DELIVERY_REMINDERS_TICK_SECONDS=$(REMINDERS_TEST_TICK_SECONDS)"; \
+	DELIVERY_REMINDERS_ENABLED=1 DELIVERY_REMINDERS_TICK_SECONDS=$(REMINDERS_TEST_TICK_SECONDS) $(COMPOSE) up -d --build delivery-api || RC=$$?; \
+	if [ "$$RC" -eq 0 ]; then wait_healthy || RC=$$?; fi; \
+	if [ "$$RC" -eq 0 ]; then docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$$($(COMPOSE) ps -q delivery-api)" | grep -qx 'DELIVERY_REMINDERS_ENABLED=1' || { echo "reminders: delivery-api is not flag-on" >&2; RC=1; }; fi; \
+	if [ "$$RC" -eq 0 ]; then $(MAKE) delivery-integration-test-reminders-run || RC=$$?; fi; \
+	trap - INT TERM; restore; \
+	if [ "$$RC" -ne 0 ]; then exit "$$RC"; fi; \
+	exit "$$RESTORE_RC"
+
+delivery-integration-test-reminders-off: ## Recreate delivery-api with the reminders loop explicitly off, run the flag-off live test, restore the default (local stack must be up)
+	@$(HOLD_WAIT_HEALTHY); \
+	RC=0; RESTORE_RC=0; \
+	$(REMINDERS_RESTORE); \
+	trap 'restore; exit 130' INT TERM; \
+	echo "reminders-off: recreating delivery-api with DELIVERY_REMINDERS_ENABLED=0 DELIVERY_REMINDERS_TICK_SECONDS=$(REMINDERS_TEST_TICK_SECONDS)"; \
+	DELIVERY_REMINDERS_ENABLED=0 DELIVERY_REMINDERS_TICK_SECONDS=$(REMINDERS_TEST_TICK_SECONDS) $(COMPOSE) up -d --build delivery-api || RC=$$?; \
+	if [ "$$RC" -eq 0 ]; then wait_healthy || RC=$$?; fi; \
+	if [ "$$RC" -eq 0 ]; then docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$$($(COMPOSE) ps -q delivery-api)" | grep -qx 'DELIVERY_REMINDERS_ENABLED=0' || { echo "reminders-off: delivery-api is not flag-off" >&2; RC=1; }; fi; \
+	if [ "$$RC" -eq 0 ]; then $(MAKE) delivery-integration-test-reminders-off-run || RC=$$?; fi; \
 	trap - INT TERM; restore; \
 	if [ "$$RC" -ne 0 ]; then exit "$$RC"; fi; \
 	exit "$$RESTORE_RC"

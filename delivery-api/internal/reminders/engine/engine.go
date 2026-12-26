@@ -1,0 +1,293 @@
+package engine
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"slices"
+	"time"
+
+	"github.com/4IRL/4irl-notifs/delivery-api/internal/message"
+	"github.com/4IRL/4irl-notifs/delivery-api/internal/reminders"
+)
+
+// maxTopicAppIDLength is the longest app id whose ntfy recipient topic still
+// fits the 64-char topic limit (D10).
+const maxTopicAppIDLength = 37
+
+// Messages is the one message.Service method the engine uses.
+type Messages interface {
+	Submit(ctx context.Context, envelope message.Envelope) (message.StoredMessage, message.SubmitOutcome, error)
+}
+
+// FreshnessRecorder is told when a tick reaches its end.
+type FreshnessRecorder interface {
+	Record(at time.Time)
+}
+
+// Config wires an Engine. Interval is the loop tick (it scales send_failed
+// retry spacing); Now, Logger and Freshness are optional.
+type Config struct {
+	Store     reminders.Store
+	Messages  Messages
+	Interval  time.Duration
+	Now       func() time.Time
+	Logger    *slog.Logger
+	Freshness FreshnessRecorder
+}
+
+// TickCounts summarises one tick. BoundedApps counts apps that hit the D12
+// submit attempt bound.
+type TickCounts struct {
+	Apps, Candidates, Sent, Skipped, Failed, BoundedApps int
+}
+
+// Engine is the reminders loop's one-pass evaluator.
+type Engine struct {
+	config Config
+	// agedCursors is the per-app resume bound of the aged-row sweep. Only the
+	// tick goroutine touches it.
+	agedCursors map[string]reminders.AgedCursor
+}
+
+// New validates config and fills the optional fields.
+func New(config Config) (*Engine, error) {
+	if config.Store == nil {
+		return nil, errors.New("reminders engine: store is required")
+	}
+	if config.Messages == nil {
+		return nil, errors.New("reminders engine: messages is required")
+	}
+	if config.Interval <= 0 {
+		config.Interval = Tick
+	}
+	if config.Now == nil {
+		config.Now = time.Now
+	}
+	if config.Logger == nil {
+		config.Logger = slog.Default()
+	}
+	return &Engine{config: config, agedCursors: map[string]reminders.AgedCursor{}}, nil
+}
+
+// stepError names the phase of a per-app store failure.
+type stepError struct {
+	step string
+	err  error
+}
+
+func (failure *stepError) Error() string { return failure.step + ": " + failure.err.Error() }
+func (failure *stepError) Unwrap() error { return failure.err }
+
+// appRun is the per-app, per-tick working state.
+type appRun struct {
+	appID       string
+	catalog     reminders.Catalog
+	state       reminders.AppState
+	settings    reminders.AppSettings
+	capLimit    int
+	sends       int
+	fires       map[string]reminders.Fire
+	now         time.Time
+	attempts    int
+	consecutive int
+	bounded     bool
+	// rekeyed holds the period keys of rows rekeyed to a Due local slot this
+	// tick; their slot_at is still the UTC one until the candidate re-claims
+	// them, so the aged sweep must leave them alone.
+	rekeyed map[string]bool
+}
+
+// Tick runs one pass over every catalog app. A per-app store error is logged
+// and the next app proceeds; only a failed app listing is returned.
+func (engine *Engine) Tick(ctx context.Context) (TickCounts, error) {
+	logger := engine.config.Logger
+	now := engine.config.Now().UTC()
+	logger.Info("reminders tick start")
+	var counts TickCounts
+	apps, err := engine.config.Store.ListCatalogApps(ctx)
+	if err != nil {
+		logger.Error("reminders tick failed", "step", "list_apps", "error", err.Error())
+		return counts, fmt.Errorf("list catalog apps: %w", err)
+	}
+	listed := make(map[string]bool, len(apps))
+	for _, appID := range apps {
+		listed[appID] = true
+	}
+	for appID := range engine.agedCursors {
+		if !listed[appID] {
+			delete(engine.agedCursors, appID)
+		}
+	}
+	for _, appID := range apps {
+		if ctx.Err() != nil {
+			return counts, ctx.Err()
+		}
+		counts.Apps++
+		if err := engine.tickApp(ctx, appID, now, &counts); err != nil {
+			if ctx.Err() != nil {
+				return counts, ctx.Err()
+			}
+			var failure *stepError
+			step := "load"
+			if errors.As(err, &failure) {
+				step = failure.step
+			}
+			logger.Error("reminders app failed", "step", step, "app", appID, "error", err.Error())
+		}
+	}
+	if engine.config.Freshness != nil {
+		engine.config.Freshness.Record(engine.config.Now().UTC())
+	}
+	logger.Info("reminders tick end",
+		"apps", counts.Apps, "candidates", counts.Candidates, "sent", counts.Sent,
+		"skipped", counts.Skipped, "failed", counts.Failed, "bounded_apps", counts.BoundedApps,
+		"duration_ms", engine.config.Now().Sub(now).Milliseconds())
+	return counts, nil
+}
+
+// candidate is one person digest on one due slot.
+type candidate struct {
+	slot       Slot
+	zone       string
+	personHash string
+	group      reminders.Group
+	typ        reminders.CatalogType
+	pref       *reminders.Preference
+	periodKey  string
+	tuple      string
+	// noZone: no resolvable zone, so the slot and date use UTC (D9).
+	noZone bool
+	// utcKeyed marks the claim as a UTC-keyed missing_timezone row.
+	utcKeyed bool
+}
+
+func (cand candidate) target() reminders.Target {
+	return reminders.Target{Kind: reminders.TargetPerson, Ref: cand.personHash}
+}
+
+func (engine *Engine) tickApp(ctx context.Context, appID string, now time.Time, counts *TickCounts) error {
+	if len(appID) > maxTopicAppIDLength {
+		engine.config.Logger.Warn("reminders app id too long for ntfy topics", "step", "topic_length", "app", appID)
+	}
+	stored, err := engine.config.Store.GetCatalog(ctx, appID)
+	if err != nil {
+		return &stepError{step: "load", err: err}
+	}
+	state, err := engine.config.Store.LoadAppState(ctx, appID, now)
+	if err != nil {
+		return &stepError{step: "load", err: err}
+	}
+	settings, err := engine.config.Store.GetAppSettings(ctx, appID)
+	if err != nil {
+		return &stepError{step: "load", err: err}
+	}
+	run := &appRun{appID: appID, catalog: stored.Catalog, state: state, settings: settings, now: now}
+	run.capLimit = capLimit(settings, stored.Catalog)
+	// The cap count is read first, before the rekey and the aged sweep (D12).
+	run.sends, err = engine.config.Store.CountTickSends(ctx, appID, now)
+	if err != nil {
+		return &stepError{step: "load", err: err}
+	}
+	if err := engine.rekey(ctx, run, counts); err != nil {
+		return err
+	}
+	if err := engine.sweep(ctx, run, counts); err != nil {
+		return err
+	}
+	candidates := engine.digestCandidates(run)
+	orphans := engine.orphanCandidates(run)
+	keys := make([]string, 0, len(candidates)+len(orphans))
+	for _, cand := range candidates {
+		keys = append(keys, cand.periodKey)
+	}
+	for _, orphanItem := range orphans {
+		keys = append(keys, orphanItem.periodKey)
+	}
+	run.fires, err = engine.config.Store.FiresByPeriodKeys(ctx, appID, keys)
+	if err != nil {
+		return &stepError{step: "load", err: err}
+	}
+	for _, cand := range candidates {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		counts.Candidates++
+		if err := engine.tolerate(run, engine.evalDigest(ctx, run, cand, counts)); err != nil {
+			return err
+		}
+	}
+	for _, orphanItem := range orphans {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err := engine.tolerate(run, engine.evalOrphan(ctx, run, orphanItem, counts)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// tolerate turns a row another instance changed into a warning, so it never
+// blocks the rest of the app; any other error is returned.
+func (engine *Engine) tolerate(run *appRun, err error) error {
+	if err != nil && (errors.Is(err, reminders.ErrClaimLost) || errors.Is(err, reminders.ErrPeriodKeyConflict)) {
+		engine.config.Logger.Warn("reminders row changed under us",
+			"step", "complete", "app", run.appID, "error", err.Error())
+		return nil
+	}
+	return err
+}
+
+// capLimit is the per-tick send limit (D12): the settings override when set
+// (a negative one counts as 0), else the catalog cap.
+func capLimit(settings reminders.AppSettings, catalog reminders.Catalog) int {
+	if settings.SendCapOverride != nil {
+		return max(*settings.SendCapOverride, 0)
+	}
+	if catalog.Caps.SendsPerTick > 0 {
+		return catalog.Caps.SendsPerTick
+	}
+	return reminders.DefaultSendsPerTick
+}
+
+// digestCandidates lists every due digest slot for every group member, in the
+// D12 processing order. A candidate with no resolvable zone uses UTC (D9).
+func (engine *Engine) digestCandidates(run *appRun) []candidate {
+	var candidates []candidate
+	for _, typ := range run.catalog.Types {
+		if typ.Kind != reminders.CatalogKindDigest {
+			continue
+		}
+		for _, group := range run.state.Groups {
+			for _, member := range group.Members {
+				pref := run.preferenceFor(member)
+				location, zoneName, ok := ResolveZone(pref, group)
+				if !ok {
+					location, zoneName = time.UTC, ""
+				}
+				minute := SlotMinute(pref, run.catalog.SlotMinutes)
+				for _, slot := range DueSlots(run.now, location, minute) {
+					if slot.State == SlotFuture {
+						continue
+					}
+					cand := candidate{slot: slot, zone: zoneName, personHash: member, group: group, typ: typ, pref: pref, noZone: !ok}
+					cand.tuple = DigestTuple(run.appID, cand.target(), group.Key, typ.ID, slot.LocalDate)
+					cand.periodKey = PeriodKey(cand.tuple)
+					candidates = append(candidates, cand)
+				}
+			}
+		}
+	}
+	slices.SortStableFunc(candidates, func(leftCandidate, rightCandidate candidate) int {
+		return cmp.Or(
+			leftCandidate.slot.At.Compare(rightCandidate.slot.At),
+			cmp.Compare(leftCandidate.personHash, rightCandidate.personHash),
+			cmp.Compare(leftCandidate.typ.ID, rightCandidate.typ.ID),
+			cmp.Compare(leftCandidate.group.Key, rightCandidate.group.Key),
+		)
+	})
+	return candidates
+}

@@ -89,6 +89,8 @@ delivery-api runtime configuration (environment):
 | `DELIVERY_MAX_SCHEDULED_PER_APP` | `1000` | Most scheduled (`deliver_at`) messages one app may hold; a new scheduled submit over it is a `429` (integer 1-100000; an invalid value fails startup) |
 | `DELIVERY_MAX_SCHEDULED_TOTAL` | `100000` | Most scheduled messages all apps may hold together; a new scheduled submit over it is a `429` `scheduled message capacity reached`, distinct from the per-app `too many scheduled messages` (integer 1-10000000; an invalid value fails startup; the per-app cap is checked first) |
 | `DELIVERY_HOLD_UNROUTED` | `1` | Hold an app message that matches no route (`202`, status `unrouted`) instead of refusing it with `422`. On by default (unset or empty means on); `0`/`false` turns holding off (restores the `422`), `1`/`true` on; anything else fails startup |
+| `DELIVERY_REMINDERS_ENABLED` | `0` | Starts the reminders loop (a 60 s scan that sends each person's daily digest over ntfy at their chosen local time) and adds a `reminders: {last_tick_at, stale}` entry to `/readyz`. Off by default everywhere, production included; unset, empty, `0` or `false` is off, `1`/`true` on, anything else fails startup (the value is never echoed). See "Reminders loop: first enable" below |
+| `DELIVERY_REMINDERS_TICK_SECONDS` | unset | **Test stack only** (`docker-compose.yml`, never the prod compose): the loop tick in seconds (integer 1-60; empty means 60; an invalid value fails startup). The live reminders tests set `2` |
 | `DELIVERY_MAX_HELD_PER_APP` | `1000` | Most held messages one app may have; a new held message over it is a `429` (integer 1-100000; an invalid value fails startup) |
 | `DELIVERY_MAX_HELD_TOTAL` | `100000` | Most held messages all apps may have together; a new held message over it is a `429` (integer 1-10000000; an invalid value fails startup) |
 | `DELIVERY_HELD_TTL_DAYS` | `7` | Days an unreleased held message is kept before it expires, counted from `held_at` (integer 1-365; an invalid value fails startup) |
@@ -131,6 +133,30 @@ A third pass pins the flag-off refusals (`TestUnroutedSubmitIsRefusedWhenHoldOff
 (local stack must be up) recreates delivery-api with `DELIVERY_HOLD_UNROUTED=0`, runs them, and always restores the
 stack's default flag; `make delivery-integration-test-hold-off-run` runs them against an already flag-off stack
 (CI uses it). Both fail if either test skipped.
+
+### Reminders loop: first enable
+
+`DELIVERY_REMINDERS_ENABLED=1` starts the reminders loop beside the other background jobs and adds a
+`reminders: {last_tick_at, stale}` entry to `/readyz`; with the flag off (the default, in production too) there
+is no loop and no `reminders` key. Right after boot, before the first tick completes, the entry shows
+`last_tick_at: null` and `stale: true`. It is report-only: the watchdog does not act on this field, and it never
+changes the `/readyz` status. The full reminders docs come with the rollout step; what a user sees on first
+enable:
+
+- No digest is sent until the next local slot if today's slot passed more than 3 h ago. Digests carry no click URL.
+- A person who opts in, or an app that is un-paused or gains its first item, after the evaluation at the slot gets
+  no digest for that local date; the next slot applies (a `since_last` digest then lists the missed items, a
+  `state` digest lists the current ones).
+- A person in several groups receives one digest per group per local date, each delivered separately; templates
+  should include `{group}`.
+- For `since_last` types a person's first digest is always empty (the window starts at cursor creation), so
+  nothing is sent that day. Windows use the item's stage instant, not ingest time, so an item pushed with a stage
+  instant at or before the cursor is never listed (a `state` digest lists it).
+- A digest with more items than fit lists the oldest and `+N more`, and the next digest lists the rest. The cut is
+  tie-safe: when items tied on the cut's stage instant straddle it, the tied listed items appear again at the top
+  of the next digest (a repeated line); only when every listed item shares one stage instant are the tied dropped
+  items lost (the engine logs `step=digest_cursor_tie`).
+- List labels are cut to 100 runes with an `…`.
 
 Several checkouts can run side by side as git worktrees (`make worktree-new`), each with its own
 compose project and ports; see [`docs/worktrees.md`](docs/worktrees.md). In a worktree, start the
