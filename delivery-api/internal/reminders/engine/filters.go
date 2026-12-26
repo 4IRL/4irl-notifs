@@ -40,6 +40,38 @@ func PersonGate(pref *reminders.Preference, groupKey string, typ reminders.Catal
 	return ""
 }
 
+// EffectiveCadence is the ping cadence for one item (E9): the per-item
+// override, else the per-type override, else the catalog default, with
+// CadenceDays from the winning layer. A type with no default cadence (not a
+// ping) returns the zero Cadence and its overrides are ignored.
+func EffectiveCadence(typ reminders.CatalogType, pref *reminders.Preference, itemKey string) reminders.Cadence {
+	if typ.Defaults.Cadence == nil {
+		return reminders.Cadence{}
+	}
+	cadence := *typ.Defaults.Cadence
+	if pref == nil {
+		return cadence
+	}
+	override := func(every string, days *int) reminders.Cadence {
+		result := reminders.Cadence{Every: every}
+		if days != nil {
+			result.Days = *days
+		}
+		return result
+	}
+	for _, typeOverride := range pref.Types {
+		if typeOverride.TypeID == typ.ID && typeOverride.Cadence != "" {
+			cadence = override(typeOverride.Cadence, typeOverride.CadenceDays)
+		}
+	}
+	for _, itemOverride := range pref.Items {
+		if itemOverride.ItemKey == itemKey && itemOverride.Cadence != "" {
+			cadence = override(itemOverride.Cadence, itemOverride.CadenceDays)
+		}
+	}
+	return cadence
+}
+
 // ItemExclusion says why an item is left out of a person's digest (D4), or ""
 // to include it. Order: audience, actor, mute, per-item disabled.
 func ItemExclusion(item reminders.StoredItem, personHash string, pref *reminders.Preference) reminders.Reason {

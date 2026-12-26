@@ -41,4 +41,8 @@ const (
 	MaxBodyBytes = 4096
 	// MaxTitleBytes is the digest title byte bound.
 	MaxTitleBytes = 250
+	// DefaultWeekday is the lookahead weekday when none is stored (ISO Monday).
+	DefaultWeekday = 1
+	// StageTimeLayout formats a stage instant in a ping body.
+	StageTimeLayout = "Mon 2 Jan 15:04"
 )
