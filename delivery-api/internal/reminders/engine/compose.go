@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -18,6 +19,9 @@ var ErrMissingTemplate = errors.New("reminders: missing or unusable template")
 // maxMoreDigits is the width N is assumed to have when checking fixed text.
 const maxMoreDigits = 10
 
+// digestPlaceholders is the placeholder set of digest and lookahead templates.
+var digestPlaceholders = map[string]bool{"group": true, "count": true, "list": true, "more": true}
+
 type templatePart struct {
 	name    string // placeholder name; empty for literal text
 	literal string
@@ -25,7 +29,7 @@ type templatePart struct {
 
 // parseTemplate splits text into literal and placeholder parts. It returns
 // false for an unknown placeholder or a stray brace.
-func parseTemplate(text string) ([]templatePart, bool) {
+func parseTemplate(text string, allowed map[string]bool) ([]templatePart, bool) {
 	var parts []templatePart
 	for len(text) > 0 {
 		open := strings.IndexAny(text, "{}")
@@ -44,9 +48,7 @@ func parseTemplate(text string) ([]templatePart, bool) {
 			return nil, false
 		}
 		name := text[open+1 : open+closing]
-		switch name {
-		case "group", "count", "list", "more":
-		default:
+		if !allowed[name] {
 			return nil, false
 		}
 		parts = append(parts, templatePart{name: name})
@@ -112,8 +114,8 @@ func fitsBody(body string) bool {
 // has nothing to drop, so kept is len(items). Any unusable template gives
 // ErrMissingTemplate, never a truncated or blank message.
 func ComposeDigest(typ reminders.CatalogType, groupLabel string, items []reminders.StoredItem) (string, string, int, error) {
-	titleParts, titleOK := parseTemplate(typ.Templates.Title)
-	bodyParts, bodyOK := parseTemplate(typ.Templates.Body)
+	titleParts, titleOK := parseTemplate(typ.Templates.Title, digestPlaceholders)
+	bodyParts, bodyOK := parseTemplate(typ.Templates.Body, digestPlaceholders)
 	if !titleOK || !bodyOK || strings.TrimSpace(typ.Templates.Title) == "" || strings.TrimSpace(typ.Templates.Body) == "" {
 		return "", "", 0, ErrMissingTemplate
 	}
@@ -196,4 +198,77 @@ func ComposeDigest(typ reminders.CatalogType, groupLabel string, items []reminde
 		return "", "", 0, ErrMissingTemplate
 	}
 	return title, body, kept, nil
+}
+
+// itemLabel is the D14 label: normalised, falling back to the key, capped.
+func itemLabel(item reminders.StoredItem) string {
+	label := normalizeText(strings.ToValidUTF8(item.Label, ""))
+	if label == "" {
+		label = normalizeText(strings.ToValidUTF8(item.Key, ""))
+	}
+	if label == "" {
+		label = "item"
+	}
+	return capRunes(label, MaxLabelRunes)
+}
+
+// cutBody cuts a body to the rune and byte bounds on a rune boundary, with a
+// final ellipsis when cut.
+func cutBody(body string) string {
+	if fitsBody(body) {
+		return body
+	}
+	runes := []rune(body)
+	if len(runes) > MaxBodyRunes-1 {
+		runes = runes[:MaxBodyRunes-1]
+	}
+	cut := string(runes)
+	for len(cut)+len("…") > MaxBodyBytes {
+		runes = runes[:len(runes)-1]
+		cut = string(runes)
+	}
+	return cut + "…"
+}
+
+// ComposePing fills the type's templates for one item (E10). Stage
+// placeholders render the item's instant in loc as StageTimeLayout, or empty
+// when the item lacks that stage. Any unusable template gives
+// ErrMissingTemplate.
+func ComposePing(typ reminders.CatalogType, groupLabel string, item reminders.StoredItem, loc *time.Location) (string, string, error) {
+	allowed := map[string]bool{"group": true, "label": true}
+	for _, stage := range typ.Stages {
+		allowed[stage] = true
+	}
+	titleParts, titleOK := parseTemplate(typ.Templates.Title, allowed)
+	bodyParts, bodyOK := parseTemplate(typ.Templates.Body, allowed)
+	if !titleOK || !bodyOK || strings.TrimSpace(typ.Templates.Title) == "" || strings.TrimSpace(typ.Templates.Body) == "" {
+		return "", "", ErrMissingTemplate
+	}
+	if loc == nil {
+		loc = time.UTC
+	}
+	// Braces in user text become parentheses so no output holds a literal {name}.
+	braceless := strings.NewReplacer("{", "(", "}", ")")
+	values := map[string]string{}
+	for _, stage := range typ.Stages {
+		values[stage] = ""
+	}
+	for _, stage := range item.Stages {
+		if _, listed := values[stage.Name]; listed {
+			values[stage.Name] = stage.At.In(loc).Format(StageTimeLayout)
+		}
+	}
+	// group and label are set last so a stage of the same name cannot shadow them.
+	values["group"] = braceless.Replace(normalizeText(strings.ToValidUTF8(groupLabel, "")))
+	values["label"] = braceless.Replace(itemLabel(item))
+	title := normalizeText(expand(titleParts, values))
+	title = strings.TrimSpace(cutBytes(title, MaxTitleBytes))
+	body := cutBody(strings.TrimRightFunc(expand(bodyParts, values), unicode.IsSpace))
+	if title == "" || strings.TrimSpace(body) == "" {
+		return "", "", ErrMissingTemplate
+	}
+	if err := message.ValidateDisplay(&message.Display{Title: title, Body: body}); err != nil {
+		return "", "", ErrMissingTemplate
+	}
+	return title, body, nil
 }
