@@ -1,0 +1,163 @@
+package engine
+
+import (
+	"cmp"
+	"slices"
+	"time"
+
+	"github.com/4IRL/4irl-notifs/delivery-api/internal/reminders"
+)
+
+// OptedIn runs only the preference-row, master and group opt-out checks (D3).
+// It returns "" to pass. It needs no catalog type, so D17's orphan rows use it.
+func OptedIn(pref *reminders.Preference, groupKey string) reminders.Reason {
+	if pref == nil || !pref.Enabled {
+		return reminders.ReasonNotOptedIn
+	}
+	for _, group := range pref.Groups {
+		if group.GroupKey == groupKey && !group.OptedIn {
+			return reminders.ReasonNotOptedIn
+		}
+	}
+	return ""
+}
+
+// PersonGate is the full person-level gate (D3): OptedIn, then the per-type
+// switch (nil takes the catalog default). It returns "" to pass.
+func PersonGate(pref *reminders.Preference, groupKey string, typ reminders.CatalogType) reminders.Reason {
+	if reason := OptedIn(pref, groupKey); reason != "" {
+		return reason
+	}
+	enabled := typ.Defaults.Enabled
+	for _, override := range pref.Types {
+		if override.TypeID == typ.ID && override.Enabled != nil {
+			enabled = *override.Enabled
+		}
+	}
+	if !enabled {
+		return reminders.ReasonDisabled
+	}
+	return ""
+}
+
+// ItemExclusion says why an item is left out of a person's digest (D4), or ""
+// to include it. Order: audience, actor, mute, per-item disabled.
+func ItemExclusion(item reminders.StoredItem, personHash string, pref *reminders.Preference) reminders.Reason {
+	if len(item.Audience) > 0 {
+		listed := false
+		for _, member := range item.Audience {
+			if member == personHash {
+				listed = true
+				break
+			}
+		}
+		if !listed {
+			return reminders.ReasonNotAudience
+		}
+	}
+	if item.ActorPersonHash != "" && item.ActorPersonHash == personHash {
+		return reminders.ReasonActorExcluded
+	}
+	if pref == nil {
+		return ""
+	}
+	for _, override := range pref.Items {
+		if override.ItemKey != item.Key {
+			continue
+		}
+		if override.Muted {
+			return reminders.ReasonMuted
+		}
+		if override.Enabled != nil && !*override.Enabled {
+			return reminders.ReasonDisabled
+		}
+	}
+	return ""
+}
+
+// CurrentStage is the item's latest stage (by position) whose instant is at or
+// before now (D13). The bool is false when no stage has been entered.
+func CurrentStage(item reminders.StoredItem, now time.Time) (reminders.Stage, bool) {
+	var current reminders.Stage
+	found := false
+	for _, stage := range item.Stages {
+		if !stage.At.After(now) {
+			current = stage
+			found = true
+		}
+	}
+	return current, found
+}
+
+type stagedItem struct {
+	item  reminders.StoredItem
+	stage reminders.Stage
+}
+
+// DigestItems lists the items of one digest (D13): of the type, in the group,
+// unexpired, passing the item filters, whose current stage is one of the
+// type's stages and, for since_last (windowStart non-nil), entered in
+// (windowStart, now]. Sorted ascending by (current stage instant, item key).
+func DigestItems(state reminders.AppState, typ reminders.CatalogType, groupKey, personHash string, pref *reminders.Preference, windowStart *time.Time, now time.Time) []reminders.StoredItem {
+	listed := map[string]bool{}
+	for _, name := range typ.Stages {
+		listed[name] = true
+	}
+	var staged []stagedItem
+	for _, item := range state.Items {
+		if item.TypeID != typ.ID || item.GroupKey != groupKey || !item.ExpiresAt.After(now) {
+			continue
+		}
+		if ItemExclusion(item, personHash, pref) != "" {
+			continue
+		}
+		stage, ok := CurrentStage(item, now)
+		if !ok || !listed[stage.Name] {
+			continue
+		}
+		if windowStart != nil && !stage.At.After(*windowStart) {
+			continue
+		}
+		staged = append(staged, stagedItem{item: item, stage: stage})
+	}
+	slices.SortStableFunc(staged, func(left, right stagedItem) int {
+		return cmp.Or(
+			left.stage.At.Compare(right.stage.At),
+			cmp.Compare(left.item.Key, right.item.Key),
+		)
+	})
+	items := make([]reminders.StoredItem, len(staged))
+	for index, entry := range staged {
+		items[index] = entry.item
+	}
+	return items
+}
+
+// CursorAfterTruncation is the digest cursor after a body that listed the first
+// kept of items (as DigestItems returns them), per D13. It returns now when
+// nothing was dropped. The bool reports the all-tied WARN case, where the
+// tied dropped items are lost. Precondition 1 <= kept <= len(items); outside
+// it the result is now and the caller must treat it as ErrMissingTemplate.
+func CursorAfterTruncation(items []reminders.StoredItem, kept int, now time.Time) (time.Time, bool) {
+	if kept < 1 || kept >= len(items) {
+		return now, false
+	}
+	instant := func(item reminders.StoredItem) time.Time {
+		stage, _ := CurrentStage(item, now)
+		return stage.At
+	}
+	boundary := instant(items[kept-1])
+	if instant(items[kept]).After(boundary) {
+		return boundary, false
+	}
+	var below time.Time
+	for _, item := range items[:kept] {
+		if at := instant(item); at.Before(boundary) && at.After(below) {
+			below = at
+		}
+	}
+	if below.IsZero() {
+		return boundary, true
+	}
+	return below, false
+}
