@@ -6,17 +6,18 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // Store is the reminders storage contract. Every method that needs time takes
 // now. Both stores normalise every stored instant to UTC truncated to the
 // microsecond, and set created_at/updated_at from now (never a column default).
 //
-// Not yet present: settings, due-candidate, admin-read
-// and retention methods, and P5's UTC-keyed re-claim (the period_key rewrite)
-// are absent on purpose; the phase that needs each extends this interface,
-// PGStore and MemStore together with contract cases.
+// Not yet present: admin-read and retention methods are absent on purpose; the
+// phase that needs each extends this interface, PGStore and MemStore together
+// with contract cases.
 type Store interface {
 	// ApplyBatch applies one mixed batch for an app in a single all-or-nothing
 	// transaction, in this order: group upserts, item upserts, preference
@@ -164,6 +165,125 @@ type Store interface {
 	// serialise and never surface a unique violation. It never touches items,
 	// groups, preferences, fires or cursors.
 	PutCatalog(ctx context.Context, appID string, catalog Catalog, now time.Time) (StoredCatalog, error)
+
+	// ListCatalogApps returns the ids of the apps that have a catalog row,
+	// sorted ascending (never nil).
+	ListCatalogApps(ctx context.Context) ([]string, error)
+
+	// GetAppSettings returns the app's pause and send-cap settings. An app
+	// without a settings row gets AppSettings{} (not paused, no override).
+	GetAppSettings(ctx context.Context, appID string) (AppSettings, error)
+
+	// LoadAppState reads the app's groups, live items (expires_at > now) and
+	// preferences as one consistent view (one REPEATABLE READ read-only
+	// transaction in the Postgres store). Groups sort by key, items by key
+	// (stages in position order, audience sorted), and Preferences is keyed by
+	// person hash; every collection is non-nil. Another app's rows never appear.
+	LoadAppState(ctx context.Context, appID string, now time.Time) (AppState, error)
+
+	// FiresByPeriodKeys returns the app's ledger rows for the listed period keys,
+	// keyed by period key. Unlisted keys and other apps' rows never appear; an
+	// empty input returns an empty non-nil map without querying.
+	FiresByPeriodKeys(ctx context.Context, appID string, periodKeys []string) (map[string]Fire, error)
+
+	// ListUTCKeyedFires returns the app's failed, utc_keyed rows with
+	// slot_at >= since, ordered (slot_at, id).
+	ListUTCKeyedFires(ctx context.Context, appID string, since time.Time) ([]Fire, error)
+
+	// ListAgedOpenFires returns the app's failed rows, and claimed rows with
+	// claimed_at < claimedBefore, whose slot_at < slotBefore, strictly after the
+	// cursor in (slot_at, id) order (the zero cursor starts from the beginning),
+	// ordered (slot_at, id), at most limit rows.
+	ListAgedOpenFires(ctx context.Context, appID string, slotBefore, claimedBefore time.Time, after AgedCursor, limit int) ([]Fire, error)
+
+	// RekeyUTCFire runs in one transaction: it locks the row by ID and requires
+	// status failed, utc_keyed and period_key = OldPeriodKey, else RekeyGone. If
+	// (app, NewPeriodKey) already exists it deletes the UTC row (RekeyMerged);
+	// otherwise it rewrites period_key, period_tuple, zone and utc_keyed = false
+	// in place (RekeyRewritten). The unique (app_id, period_key) is never violated.
+	RekeyUTCFire(ctx context.Context, rekey FireRekey, now time.Time) (RekeyOutcome, error)
+
+	// CountTickSends counts the app's rows with claimed_at >= since whose status
+	// is claimed or sent (skipped and failed rows never count).
+	CountTickSends(ctx context.Context, appID string, since time.Time) (int, error)
+}
+
+// AgedCursor is the resume bound of the aged-row sweep. The zero value starts
+// from the beginning.
+type AgedCursor struct {
+	SlotAt time.Time
+	ID     int64
+}
+
+// FireRekey moves a failed UTC-keyed row to its correct local period key.
+type FireRekey struct {
+	ID             int64
+	OldPeriodKey   string
+	NewPeriodKey   string
+	NewPeriodTuple string
+	Zone           string
+}
+
+// RekeyOutcome says what RekeyUTCFire did.
+type RekeyOutcome int
+
+// The rekey outcomes. The zero value is deliberately none of them.
+const (
+	// RekeyRewritten: the row now carries the new key, tuple and zone.
+	RekeyRewritten RekeyOutcome = iota + 1
+	// RekeyMerged: a row with the new key already existed; the UTC row was deleted.
+	RekeyMerged
+	// RekeyGone: the row is no longer failed and utc_keyed, or is missing.
+	RekeyGone
+)
+
+// validateRekey is the shared pre-write check.
+func validateRekey(rekey FireRekey) error {
+	if rekey.ID <= 0 {
+		return invalid("id", "must be set")
+	}
+	if !periodKeyPattern.MatchString(rekey.OldPeriodKey) {
+		return invalid("old_period_key", "must match rem1:<64 hex>")
+	}
+	if !periodKeyPattern.MatchString(rekey.NewPeriodKey) {
+		return invalid("new_period_key", "must match rem1:<64 hex>")
+	}
+	if rekey.OldPeriodKey == rekey.NewPeriodKey {
+		return invalid("new_period_key", "must differ from the old key")
+	}
+	if len(rekey.NewPeriodTuple) < 1 || len(rekey.NewPeriodTuple) > maxTupleBytes {
+		return invalid("new_period_tuple", "must be 1-%d bytes", maxTupleBytes)
+	}
+	if !utf8.ValidString(rekey.NewPeriodTuple) || strings.ContainsRune(rekey.NewPeriodTuple, 0) {
+		return invalid("new_period_tuple", "must be valid UTF-8 without NUL")
+	}
+	return validateZone("zone", rekey.Zone)
+}
+
+// agedAfter reports whether a row sorts strictly after the cursor.
+func agedAfter(fire Fire, cursor AgedCursor) bool {
+	if cursor.SlotAt.IsZero() && cursor.ID == 0 {
+		return true
+	}
+	cursorSlot := normalizeTime(cursor.SlotAt)
+	if fire.SlotAt.After(cursorSlot) {
+		return true
+	}
+	return fire.SlotAt.Equal(cursorSlot) && fire.ID > cursor.ID
+}
+
+// AppSettings are an app's operator-set reminder controls. SendCapOverride is
+// nil when the app uses the default per-tick cap.
+type AppSettings struct {
+	Paused          bool
+	SendCapOverride *int
+}
+
+// AppState is everything the loop needs to evaluate one app in one tick.
+type AppState struct {
+	Groups      []Group
+	Items       []StoredItem
+	Preferences map[string]Preference
 }
 
 // ErrCatalogNotFound means the app has no stored catalog.

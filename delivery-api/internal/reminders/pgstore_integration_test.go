@@ -69,6 +69,13 @@ VALUES ($1, 'webhook', '\x00', 'app', $2) RETURNING id`, name, appID).Scan(&dest
 			}
 			return normalizeTime(updatedAt), err
 		},
+		SeedAppSettings: func(appID string, settings AppSettings) error {
+			_, err := pool.Exec(ctx,
+				`INSERT INTO reminder_app_settings (app_id, paused, send_cap_override) VALUES ($1, $2, $3)
+ON CONFLICT (app_id) DO UPDATE SET paused = EXCLUDED.paused, send_cap_override = EXCLUDED.send_cap_override`,
+				appID, settings.Paused, settings.SendCapOverride)
+			return err
+		},
 		RowSnapshotID: func(appID, kind, key string) (string, bool, error) {
 			queries := map[string]string{
 				"group":      `SELECT COALESCE(snapshot_id, '') FROM reminder_groups WHERE app_id = $1 AND group_key = $2`,
@@ -358,6 +365,46 @@ FROM generate_series(1, 5000) AS n`)
 				testInstance.Fatalf("plan for key %+v does not use reminder_fires_key_idx:\n%s", key, plan)
 			}
 		}
+	}
+}
+
+func TestPGStoreLoadAppItemsUsesAppScopedIndex(testInstance *testing.T) {
+	_, pool := newPGStoreAndPool(testInstance)
+	// Spread items over many apps so the planner has statistics that make an
+	// app_id-scoped index the cheap choice.
+	_, err := pool.Exec(contractCtx,
+		`INSERT INTO reminder_groups (app_id, group_key, label)
+SELECT 'app_' || a, 'group', 'Group' FROM generate_series(1, 50) AS a`)
+	mustNoError(testInstance, err, "seed groups")
+	_, err = pool.Exec(contractCtx,
+		`INSERT INTO reminder_items (app_id, item_key, group_key, type_id, label, expires_at)
+SELECT 'app_' || (n % 50 + 1), 'item_' || n, 'group', 'chore', 'Item', now() + make_interval(secs => n)
+FROM generate_series(1, 5000) AS n`)
+	mustNoError(testInstance, err, "seed items")
+	_, err = pool.Exec(contractCtx, `ANALYZE reminder_items`)
+	mustNoError(testInstance, err, "analyze")
+
+	tx, err := pool.Begin(contractCtx)
+	mustNoError(testInstance, err, "begin")
+	defer func() { _ = tx.Rollback(contractCtx) }()
+	_, err = tx.Exec(contractCtx, `SET LOCAL enable_seqscan = off`)
+	mustNoError(testInstance, err, "disable seqscan")
+	rows, err := tx.Query(contractCtx, `EXPLAIN `+loadAppItemsSQL, "app_1", time.Now())
+	mustNoError(testInstance, err, "explain")
+	defer rows.Close()
+	var plan strings.Builder
+	for rows.Next() {
+		var line string
+		mustNoError(testInstance, rows.Scan(&line), "scan plan")
+		plan.WriteString(line + "\n")
+	}
+	mustNoError(testInstance, rows.Err(), "plan rows")
+	text := plan.String()
+	if !strings.Contains(text, "reminder_items_pkey") && !strings.Contains(text, "reminder_items_group_idx") {
+		testInstance.Fatalf("item read does not use an app_id-scoped index:\n%s", text)
+	}
+	if strings.Contains(text, "reminder_items_expires_idx") || strings.Contains(text, "Seq Scan") {
+		testInstance.Fatalf("item read scans beyond the app:\n%s", text)
 	}
 }
 
