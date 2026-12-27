@@ -15,6 +15,7 @@ import (
 
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/message"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/pgtest"
+	"github.com/4IRL/4irl-notifs/delivery-api/internal/registry"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/reminders"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/reminders/remindertest"
 )
@@ -594,6 +595,39 @@ func TestPGPingReasonRowsRoundTrip(t *testing.T) {
 	fix.wantFireTuple(pingTupleOf(hashAlice, "p_once", "i1", onceCadence, ""), reminders.StatusSent, "")
 	if fix.messages.calls() != 1 {
 		t.Fatalf("calls = %d, want only alice sent", fix.messages.calls())
+	}
+}
+
+func TestPGGroupRowAndCursorRoundTrip(t *testing.T) {
+	fix, pool, _ := newPGFixture(t)
+	var destinationID int64
+	err := pool.QueryRow(context.Background(),
+		`INSERT INTO destinations (name, type, sealed_secrets, owner_kind, owner_app_id)
+VALUES ('app1_pg_group_chan', 'webhook', '\x00', 'app', $1) RETURNING id`, testApp).Scan(&destinationID)
+	if err != nil {
+		t.Fatalf("seed destination: %v", err)
+	}
+	fix.engine.config.Destinations = &fakeDestinations{byID: map[int64]registry.AppDestination{destinationID: activeDest("app1_pg_group_chan")}}
+	fix.batch(testApp, []reminders.Group{withDests(group(testGroup), gdest(destinationID, "sl"))},
+		[]itemSpec{{key: "i1", typeID: "sl", at: hourAgo()}}, nil)
+	before := testNow.Add(-3 * time.Hour)
+	if _, err := fix.store.EnsureDigestCursor(context.Background(), reminders.CursorKey{
+		AppID: testApp, Target: groupTarget(destinationID), GroupKey: testGroup, TypeID: "sl",
+	}, before); err != nil {
+		t.Fatal(err)
+	}
+
+	fix.tick()
+
+	row := fix.wantGroupFire(destinationID, testGroup, "sl", reminders.StatusSent, "")
+	if row.Key.Target.Kind != reminders.TargetGroupDestination || row.Key.Target.Ref != fmt.Sprint(destinationID) {
+		t.Fatalf("stored target = %+v", row.Key.Target)
+	}
+	if at, ok := fix.groupCursor(destinationID, testGroup, "sl"); !ok || !at.After(before) {
+		t.Fatalf("group cursor = %v %v, want advanced past %v", at, ok, before)
+	}
+	if got := fix.envelopesTo("app1_pg_group_chan"); len(got) != 1 {
+		t.Fatalf("group envelopes = %d, want 1", len(got))
 	}
 }
 

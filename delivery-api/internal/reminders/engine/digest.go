@@ -58,12 +58,20 @@ func (engine *Engine) evalDigest(ctx context.Context, run *appRun, cand candidat
 	if run.settings.Paused {
 		return engine.skipRow(ctx, run, cand, reminders.ReasonPaused, counts)
 	}
-	if reason := PersonGate(cand.pref, cand.group.Key, cand.typ); reason != "" {
-		return engine.skipRow(ctx, run, cand, reason, counts)
-	}
-	if cand.noZone {
-		cand.utcKeyed = true
-		return engine.failRow(ctx, run, cand, reminders.ReasonMissingTimezone, counts)
+	if cand.isGroup {
+		// A group post has no person gate and no Defaults.Enabled check: the
+		// destination's enabled_types is the switch (F1).
+		if handled, err := engine.groupPrecheck(ctx, run, cand, counts); handled || err != nil {
+			return err
+		}
+	} else {
+		if reason := PersonGate(cand.pref, cand.group.Key, cand.typ); reason != "" {
+			return engine.skipRow(ctx, run, cand, reason, counts)
+		}
+		if cand.noZone {
+			cand.utcKeyed = true
+			return engine.failRow(ctx, run, cand, reminders.ReasonMissingTimezone, counts)
+		}
 	}
 
 	var windowStart *time.Time
@@ -103,8 +111,10 @@ func (engine *Engine) evalDigest(ctx context.Context, run *appRun, cand candidat
 		}
 	}
 
-	if handled, err := engine.routingRefusal(ctx, run, cand, counts); handled || err != nil {
-		return err
+	if !cand.isGroup {
+		if handled, err := engine.routingRefusal(ctx, run, cand, counts); handled || err != nil {
+			return err
+		}
 	}
 	if run.sends >= run.capLimit {
 		return engine.failRow(ctx, run, cand, reminders.ReasonOverCap, counts)
@@ -122,19 +132,31 @@ func (engine *Engine) evalDigest(ctx context.Context, run *appRun, cand candidat
 // baseEnvelope is the D10 envelope shared by every reminder kind: the reminders
 // channel, the period key as idempotency key, and an ntfy delivery to the person.
 func (engine *Engine) baseEnvelope(run *appRun, cand candidate, payload json.RawMessage, title, body string) message.Envelope {
+	envelope := message.Envelope{
+		AppID:          run.appID,
+		Channel:        Channel,
+		IdempotencyKey: cand.periodKey,
+		Payload:        payload,
+		Display:        reminderDisplay(cand, title, body),
+	}
+	if cand.isGroup {
+		// A group post is a named send to the group's destination: no recipient
+		// fields, no pending allowance, no hold, no schedule.
+		envelope.ToDestination = cand.destination.Name
+		return envelope
+	}
+	envelope.ToRecipient = cand.personHash
+	return routedEnvelope(envelope, cand)
+}
+
+// reminderDisplay is the display block shared by person and group envelopes.
+func reminderDisplay(cand candidate, title, body string) *message.Display {
 	display := &message.Display{Title: title, Body: body, Priority: "default"}
 	if cand.item != nil {
 		// A ping links to its item (E11); a digest or lookahead has no item.
 		display.URL = cand.item.URL
 	}
-	return routedEnvelope(message.Envelope{
-		AppID:          run.appID,
-		Channel:        Channel,
-		IdempotencyKey: cand.periodKey,
-		ToRecipient:    cand.personHash,
-		Payload:        payload,
-		Display:        display,
-	}, cand)
+	return display
 }
 
 // sendCandidate is the send tail shared by every kind: the Submit attempt bound
@@ -157,7 +179,12 @@ func (engine *Engine) sendCandidate(ctx context.Context, run *appRun, cand candi
 		return err
 	}
 
-	routing, personalID := EffectiveRouting(cand.pref, cand.typ)
+	// A group post has no person routing: it is a named send, never a fallback.
+	var routing string
+	var personalID *int64
+	if !cand.isGroup {
+		routing, personalID = EffectiveRouting(cand.pref, cand.typ)
+	}
 	fellBack := false
 	if routing == reminders.CatalogRoutingBoth && personalID == nil {
 		// F4: no personal destination to try, so the ntfy-only send is the fallback.
@@ -203,6 +230,16 @@ func (engine *Engine) sendCandidate(ctx context.Context, run *appRun, cand candi
 	case routing == reminders.CatalogRoutingPersonal && errors.Is(submitErr, message.ErrPersonalDestinationUnavailable):
 		// F5: nothing is sent; the row is re-claimable and does not count as a failure.
 		engine.logDestinationUnavailable(run, cand, causePersonalUnavailable)
+		if err := engine.complete(ctx, claimed.Fire, reminders.FireCompletion{
+			Status: reminders.StatusFailed, Outcome: reminders.OutcomeFailed, Reason: reminders.ReasonDestinationUnavailable,
+		}); err != nil {
+			return err
+		}
+		counts.Failed++
+	case cand.isGroup && registryRefusalCause(submitErr) != "":
+		// F8 race: the destination changed after the pre-check. Nothing was sent;
+		// the row is re-claimable and is not a submit failure (no attempts, no breaker).
+		engine.logDestinationUnavailable(run, cand, registryRefusalCause(submitErr))
 		if err := engine.complete(ctx, claimed.Fire, reminders.FireCompletion{
 			Status: reminders.StatusFailed, Outcome: reminders.OutcomeFailed, Reason: reminders.ReasonDestinationUnavailable,
 		}); err != nil {

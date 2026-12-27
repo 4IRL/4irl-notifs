@@ -58,6 +58,7 @@ func (engine *Engine) pruneLogOnceSets(listed map[string]bool, now time.Time) {
 			delete(engine.destUnavailLogged, key)
 		}
 	}
+	engine.pruneGroupLogged(listed)
 	cutoff := now.UTC().AddDate(0, 0, -2).Format(localDateLayout)
 	for key := range engine.cadenceWaited {
 		if !listed[key.app] || key.date < cutoff {

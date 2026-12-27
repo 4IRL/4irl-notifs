@@ -68,6 +68,10 @@ type Engine struct {
 	// destUnavailLogged is the F12 dedup of the destination_unavailable log:
 	// (app, period key, cause) to the slot_at of the period.
 	destUnavailLogged map[destUnavailKey]time.Time
+	// groupLogged is the log-once set of group candidate builder warnings;
+	// destNilLogged is the once-per-process nil Destinations warning (F7).
+	groupLogged   map[groupLogKey]struct{}
+	destNilLogged bool
 }
 
 // New validates config and fills the optional fields.
@@ -94,6 +98,7 @@ func New(config Config) (*Engine, error) {
 		weekdayWarned:     map[string]map[weekdayWarnKey]struct{}{},
 		cadenceWaited:     map[cadenceWaitKey]struct{}{},
 		destUnavailLogged: map[destUnavailKey]time.Time{},
+		groupLogged:       map[groupLogKey]struct{}{},
 	}, nil
 }
 
@@ -123,6 +128,12 @@ type appRun struct {
 	// tick; their slot_at is still the UTC one until the candidate re-claims
 	// them, so the aged sweep must leave them alone.
 	rekeyed map[string]bool
+	// destinations is the app's group destinations by id, loaded once per tick (F7).
+	destinations map[int64]registry.AppDestination
+	// destsUnconfigured: Config.Destinations is nil, so group candidates fail closed.
+	destsUnconfigured bool
+	// destLookupFailed: the lookup errored, so the app has no group candidates this tick.
+	destLookupFailed bool
 }
 
 // Tick runs one pass over every catalog app. A per-app store error is logged
@@ -197,9 +208,19 @@ type candidate struct {
 	noZone bool
 	// utcKeyed marks the claim as a UTC-keyed missing_timezone row.
 	utcKeyed bool
+	// isGroup marks a group-destination candidate: the target is the destination,
+	// there is no person, and destination holds its registry view (destFound false
+	// when the lookup did not return it).
+	isGroup       bool
+	destinationID int64
+	destination   registry.AppDestination
+	destFound     bool
 }
 
 func (cand candidate) target() reminders.Target {
+	if cand.isGroup {
+		return groupTarget(cand.destinationID)
+	}
 	return reminders.Target{Kind: reminders.TargetPerson, Ref: cand.personHash}
 }
 
@@ -232,6 +253,7 @@ func (engine *Engine) tickApp(ctx context.Context, appID string, now time.Time, 
 	if err := engine.sweep(ctx, run, counts); err != nil {
 		return err
 	}
+	engine.loadDestinations(ctx, run)
 	candidates := engine.candidates(run)
 	orphans := engine.orphanCandidates(run)
 	keys := make([]string, 0, len(candidates)+len(orphans))
@@ -292,6 +314,7 @@ func capLimit(settings reminders.AppSettings, catalog reminders.Catalog) int {
 // lookaheads and pings.
 func (engine *Engine) candidates(run *appRun) []candidate {
 	candidates := engine.digestCandidates(run)
+	candidates = append(candidates, engine.groupDigestCandidates(run)...)
 	candidates = append(candidates, engine.lookaheadCandidates(run)...)
 	candidates = append(candidates, engine.pingCandidates(run)...)
 	sortCandidates(candidates)

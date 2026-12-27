@@ -90,5 +90,6 @@ func (engine *Engine) logDestinationUnavailable(run *appRun, cand candidate, cau
 	engine.config.Logger.Warn("reminders destination unavailable",
 		"step", "destination_unavailable", "app", run.appID, "type", cand.typ.ID,
 		"person", cand.personHash, "group", cand.group.Key, "item", cand.itemKey,
+		"target_kind", string(cand.target().Kind), "target", cand.target().Ref,
 		"slot_at", cand.slot.At.UTC().Format(time.RFC3339), "cause", cause)
 }
