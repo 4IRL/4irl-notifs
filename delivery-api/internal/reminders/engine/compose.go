@@ -22,6 +22,16 @@ const maxMoreDigits = 10
 // digestPlaceholders is the placeholder set of digest and lookahead templates.
 var digestPlaceholders = map[string]bool{"group": true, "count": true, "list": true, "more": true}
 
+// pingPlaceholders is the placeholder set of a ping type's templates: group,
+// label and each of the type's stage names.
+func pingPlaceholders(typ reminders.CatalogType) map[string]bool {
+	allowed := map[string]bool{"group": true, "label": true}
+	for _, stage := range typ.Stages {
+		allowed[stage] = true
+	}
+	return allowed
+}
+
 type templatePart struct {
 	name    string // placeholder name; empty for literal text
 	literal string
@@ -124,14 +134,7 @@ func ComposeDigest(typ reminders.CatalogType, groupLabel string, items []reminde
 	lines := make([]string, count)
 	labels := make([]string, count)
 	for index, item := range items {
-		label := normalizeText(strings.ToValidUTF8(item.Label, ""))
-		if label == "" {
-			label = normalizeText(strings.ToValidUTF8(item.Key, ""))
-		}
-		if label == "" {
-			label = "item"
-		}
-		labels[index] = capRunes(label, MaxLabelRunes)
+		labels[index] = itemLabel(item)
 		lines[index] = "- " + labels[index]
 	}
 	moreText := func(kept int) string {
@@ -235,10 +238,7 @@ func cutBody(body string) string {
 // when the item lacks that stage. Any unusable template gives
 // ErrMissingTemplate.
 func ComposePing(typ reminders.CatalogType, groupLabel string, item reminders.StoredItem, loc *time.Location) (string, string, error) {
-	allowed := map[string]bool{"group": true, "label": true}
-	for _, stage := range typ.Stages {
-		allowed[stage] = true
-	}
+	allowed := pingPlaceholders(typ)
 	titleParts, titleOK := parseTemplate(typ.Templates.Title, allowed)
 	bodyParts, bodyOK := parseTemplate(typ.Templates.Body, allowed)
 	if !titleOK || !bodyOK || strings.TrimSpace(typ.Templates.Title) == "" || strings.TrimSpace(typ.Templates.Body) == "" {
