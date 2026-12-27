@@ -273,7 +273,7 @@ func hourAgo() time.Time { return testNow.Add(-time.Hour) }
 func TestDigestSentOnceThenClosed(t *testing.T) {
 	fix := newFixture(t)
 	fix.batch(testApp, []reminders.Group{group(testGroup, hashAlice)},
-		[]itemSpec{{key: "i1", typeID: "st", at: hourAgo()}}, []reminders.Preference{optedIn(hashAlice)})
+		[]itemSpec{{key: "i1", typeID: "st", at: hourAgo(), url: "https://example.com/i1"}}, []reminders.Preference{optedIn(hashAlice)})
 
 	counts := fix.tick()
 	if counts.Sent != 1 || counts.Candidates < 1 {
