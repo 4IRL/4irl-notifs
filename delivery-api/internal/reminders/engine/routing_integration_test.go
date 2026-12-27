@@ -224,9 +224,7 @@ func (env *routingEnv) wantVias(want ...message.RecipientVia) {
 	}
 }
 
-const (
-	recipientDelivery = registry.RecipientDestinationName + "/" + registry.TypeNtfy
-)
+const recipientDelivery = registry.RecipientDestinationName + "/" + registry.TypeNtfy
 
 func personalDelivery(id int64, destinationType string) string {
 	return personal.PersonalDeliveryName(id) + "/" + destinationType

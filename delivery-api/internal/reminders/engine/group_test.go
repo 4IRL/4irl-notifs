@@ -284,12 +284,42 @@ func TestGroupSubmitRaceSentinels(t *testing.T) {
 	}
 }
 
+// A plain Submit error on a group ping or lookahead is an ordinary send failure
+// (one attempt), not a destination_unavailable row.
+func TestGroupPingAndLookaheadPlainSubmitErrorIsSendFailed(t *testing.T) {
+	cases := []struct {
+		name  string
+		now   time.Time
+		item  itemSpec
+		tuple string
+	}{
+		{"ping", utc(time.March, 10, 8, 0), itemSpec{key: "p1", typeID: "p_once", at: todayStage()}, groupPingTuple(1, "p1")},
+		{"lookahead", mondayNow(), itemSpec{key: "l1", typeID: "la", at: utc(time.March, 12, 9, 0)}, groupLookaheadTuple(1, ISOWeek("2026-03-09"))},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			fix := newGroupKindsFixture(t, map[int64]registry.AppDestination{1: activeDest("hh_chan")})
+			fix.setNow(testCase.now)
+			fix.batch(testApp, []reminders.Group{zonedGroup("UTC", gdest(1, testCase.item.typeID))}, []itemSpec{testCase.item}, nil)
+			fix.messages.script = func(int, message.Envelope) (message.SubmitOutcome, error) {
+				return message.SubmitOutcome{}, errors.New("boom")
+			}
+
+			fix.tick()
+
+			row := fix.wantFireTuple(testCase.tuple, reminders.StatusFailed, reminders.ReasonSendFailed)
+			if row.Attempts != 1 {
+				t.Fatalf("attempts = %d, want 1", row.Attempts)
+			}
+		})
+	}
+}
+
 func TestGroupRaceAndUnavailableRowsDoNotTripBreaker(t *testing.T) {
 	// Ids 1..raceGroups are active and refused by Submit (race rows); ids from
 	// 11 are pending and refused by the pre-check. Each set alone exceeds the breaker threshold.
 	const raceGroups = MaxConsecutiveSubmitFailures + 2
 	const precheckFirstID = 11
-	const flakyGroups = raceGroups
 	byID := map[int64]registry.AppDestination{9: activeDest("healthy_chan")}
 	var groups []reminders.Group
 	var items []itemSpec
@@ -332,7 +362,7 @@ func TestGroupRaceAndUnavailableRowsDoNotTripBreaker(t *testing.T) {
 		}
 	}
 	// Submit-race rows made a Submit (and count in run.attempts); pre-check rows made none.
-	wantSubmits := 1 + flakyGroups
+	wantSubmits := 1 + raceGroups
 	if fix.messages.calls() != wantSubmits {
 		t.Fatalf("submits = %d, want %d", fix.messages.calls(), wantSubmits)
 	}

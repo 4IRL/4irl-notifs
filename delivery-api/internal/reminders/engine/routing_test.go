@@ -20,7 +20,7 @@ func routedPref(hash, routing string, id *int64) reminders.Preference {
 	return withTypeOverride(optedIn(hash), reminders.PreferenceType{TypeID: "st", Routing: routing, PersonalDestinationID: id})
 }
 
-func idPtr(id int64) *int64 { return &id }
+func ptrID(id int64) *int64 { return &id }
 
 func ptrPref(pref reminders.Preference) *reminders.Preference { return &pref }
 
@@ -130,8 +130,8 @@ func TestEffectiveRouting(t *testing.T) {
 		{"nil pref default ntfy", nil, typeWith("ntfy"), "ntfy", false, 0},
 		{"empty default is ntfy", nil, typeWith(""), "ntfy", false, 0},
 		{"nil pref catalog both", nil, typeWith("both"), "both", false, 0},
-		{"override beats default", ptrPref(routedPref(hashAlice, "personal", idPtr(5))), typeWith("ntfy"), "personal", true, 5},
-		{"id only keeps default", ptrPref(routedPref(hashAlice, "", idPtr(5))), typeWith("both"), "both", true, 5},
+		{"override beats default", ptrPref(routedPref(hashAlice, "personal", ptrID(5))), typeWith("ntfy"), "personal", true, 5},
+		{"id only keeps default", ptrPref(routedPref(hashAlice, "", ptrID(5))), typeWith("both"), "both", true, 5},
 		{"other type ignored", ptrPref(withTypeOverride(optedIn(hashAlice), reminders.PreferenceType{TypeID: "x", Routing: "personal"})), typeWith("ntfy"), "ntfy", false, 0},
 	}
 	for _, testCase := range cases {
@@ -145,7 +145,7 @@ func TestEffectiveRouting(t *testing.T) {
 }
 
 func TestIdOnlyOverrideKeepsNtfyEnvelope(t *testing.T) {
-	fix := routedFixture(t, routedPref(hashAlice, "", idPtr(personalID)))
+	fix := routedFixture(t, routedPref(hashAlice, "", ptrID(personalID)))
 	fix.tick()
 	envelope := fix.envelopeFor(hashAlice)
 	if envelope.ToRecipientVia != message.RecipientViaNtfy || envelope.ToPersonalDestinationIDs != nil {
@@ -171,7 +171,7 @@ func TestIdOnlyOverrideCarriesIDUnderCatalogDefault(t *testing.T) {
 				`"defaults":{"enabled":true,"routing":"`+testCase.defaultRouting+`"}`, 1))
 			fix.batch(testApp, []reminders.Group{group(testGroup, hashAlice)},
 				[]itemSpec{{key: "i1", typeID: "st", at: hourAgo()}},
-				[]reminders.Preference{routedPref(hashAlice, "", idPtr(personalID))})
+				[]reminders.Preference{routedPref(hashAlice, "", ptrID(personalID))})
 			fix.tick()
 			envelope := fix.envelopeFor(hashAlice)
 			if envelope.ToRecipientVia != testCase.wantVia || !slices.Equal(envelope.ToPersonalDestinationIDs, []int64{personalID}) {
@@ -183,7 +183,7 @@ func TestIdOnlyOverrideCarriesIDUnderCatalogDefault(t *testing.T) {
 }
 
 func TestBothAvailableOneSubmit(t *testing.T) {
-	fix := routedFixture(t, routedPref(hashAlice, "both", idPtr(personalID)))
+	fix := routedFixture(t, routedPref(hashAlice, "both", ptrID(personalID)))
 	counts := fix.tick()
 	if got := viaList(fix); !slices.Equal(got, []message.RecipientVia{message.RecipientViaBoth}) {
 		t.Fatalf("vias = %v", got)
@@ -199,7 +199,7 @@ func TestBothAvailableOneSubmit(t *testing.T) {
 }
 
 func TestBothSentinelFallsBackToNtfy(t *testing.T) {
-	fix := routedFixture(t, routedPref(hashAlice, "both", idPtr(personalID)))
+	fix := routedFixture(t, routedPref(hashAlice, "both", ptrID(personalID)))
 	fix.messages.script = scriptSentinelUnlessNtfy
 	counts := fix.tick()
 	if got := viaList(fix); !slices.Equal(got, []message.RecipientVia{message.RecipientViaBoth, message.RecipientViaNtfy}) {
@@ -241,7 +241,7 @@ func TestBothNilIDSendsNtfyOnlyAsFallback(t *testing.T) {
 }
 
 func TestBothFirstCallOtherErrorDoesNotFallBack(t *testing.T) {
-	fix := routedFixture(t, routedPref(hashAlice, "both", idPtr(personalID)))
+	fix := routedFixture(t, routedPref(hashAlice, "both", ptrID(personalID)))
 	fix.messages.script = func(int, message.Envelope) (message.SubmitOutcome, error) {
 		return message.SubmitOutcome{}, errors.New("boom")
 	}
@@ -256,7 +256,7 @@ func TestBothFirstCallOtherErrorDoesNotFallBack(t *testing.T) {
 }
 
 func TestFallbackSecondCallErrorIsSendFailed(t *testing.T) {
-	fix := routedFixture(t, routedPref(hashAlice, "both", idPtr(personalID)))
+	fix := routedFixture(t, routedPref(hashAlice, "both", ptrID(personalID)))
 	fix.messages.script = func(_ int, envelope message.Envelope) (message.SubmitOutcome, error) {
 		if envelope.ToRecipientVia == message.RecipientViaNtfy {
 			return message.SubmitOutcome{}, errors.New("boom")
@@ -271,7 +271,7 @@ func TestFallbackSecondCallErrorIsSendFailed(t *testing.T) {
 }
 
 func TestFallbackSecondCallDuplicateIsSentFallback(t *testing.T) {
-	fix := routedFixture(t, routedPref(hashAlice, "both", idPtr(personalID)))
+	fix := routedFixture(t, routedPref(hashAlice, "both", ptrID(personalID)))
 	fix.messages.script = func(_ int, envelope message.Envelope) (message.SubmitOutcome, error) {
 		if envelope.ToRecipientVia == message.RecipientViaNtfy {
 			return message.SubmitOutcome{Duplicate: true}, nil
@@ -298,7 +298,7 @@ func TestCrashReclaimDuplicateCompletesSent(t *testing.T) {
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
-			fix := routedFixture(t, routedPref(hashAlice, "both", idPtr(personalID)))
+			fix := routedFixture(t, routedPref(hashAlice, "both", ptrID(personalID)))
 			slot := time.Date(2026, 3, 10, 8, 0, 0, 0, time.UTC)
 			seeded := fix.seedClaimed(hashAlice, dateMar10, slot, false, testNow.Add(-2*ReclaimTimeout))
 			fix.messages.script = func(_ int, envelope message.Envelope) (message.SubmitOutcome, error) {
@@ -327,7 +327,7 @@ func TestCrashReclaimDuplicateCompletesSent(t *testing.T) {
 // the next person is over_cap.
 func TestFallbackConsumesOneSendSlot(t *testing.T) {
 	fix := routedMembersFixture(t, []string{hashAlice, hashBob}, []reminders.Preference{
-		routedPref(hashAlice, "both", idPtr(personalID)), routedPref(hashBob, "both", idPtr(personalID)),
+		routedPref(hashAlice, "both", ptrID(personalID)), routedPref(hashBob, "both", ptrID(personalID)),
 	})
 	oneSend := 1
 	fix.store.SetAppSettings(testApp, reminders.AppSettings{SendCapOverride: &oneSend})
@@ -357,7 +357,7 @@ func TestFallbackCostsTwoAttempts(t *testing.T) {
 	members := manyMembers(MaxSubmitAttemptsPerAppTick / 2)
 	prefs := make([]reminders.Preference, 0, len(members)+1)
 	for _, member := range members {
-		prefs = append(prefs, routedPref(member, "both", idPtr(personalID)))
+		prefs = append(prefs, routedPref(member, "both", ptrID(personalID)))
 	}
 	prefs = append(prefs, optedIn(hashLast))
 	fix := routedMembersFixture(t, append(slices.Clone(members), hashLast), prefs)
@@ -385,7 +385,7 @@ func TestFallbackSuccessResetsFailureStreak(t *testing.T) {
 	prefs := make([]reminders.Preference, 0, len(members)+1)
 	for index, member := range members {
 		if index == 4 {
-			prefs = append(prefs, routedPref(member, "both", idPtr(personalID)))
+			prefs = append(prefs, routedPref(member, "both", ptrID(personalID)))
 			continue
 		}
 		failing[member] = true
@@ -410,7 +410,7 @@ func TestFallbackSuccessResetsFailureStreak(t *testing.T) {
 }
 
 func TestShutdownBetweenFallbackCallsCompletesNothing(t *testing.T) {
-	fix := routedFixture(t, routedPref(hashAlice, "both", idPtr(personalID)))
+	fix := routedFixture(t, routedPref(hashAlice, "both", ptrID(personalID)))
 	ctx, cancel := context.WithCancel(context.Background())
 	fix.messages.script = func(_ int, _ message.Envelope) (message.SubmitOutcome, error) {
 		cancel()
@@ -427,7 +427,7 @@ func TestShutdownBetweenFallbackCallsCompletesNothing(t *testing.T) {
 }
 
 func TestPersonalSentinelIsDestinationUnavailableThenRetries(t *testing.T) {
-	fix := routedFixture(t, routedPref(hashAlice, "personal", idPtr(personalID)))
+	fix := routedFixture(t, routedPref(hashAlice, "personal", ptrID(personalID)))
 	fix.messages.script = scriptSentinelUnlessNtfy
 	counts := fix.tick()
 	if got := viaList(fix); !slices.Equal(got, []message.RecipientVia{message.RecipientViaPersonal}) {
@@ -458,7 +458,7 @@ func TestPersonalSentinelIsDestinationUnavailableThenRetries(t *testing.T) {
 // The sentinel keeps coming back for two ticks: each tick still counts the
 // re-claimed row as failed, but the log line is emitted once (F12).
 func TestPersonalSentinelLogsOncePerPeriodAcrossTicks(t *testing.T) {
-	fix := routedFixture(t, routedPref(hashAlice, "personal", idPtr(personalID)))
+	fix := routedFixture(t, routedPref(hashAlice, "personal", ptrID(personalID)))
 	fix.messages.script = scriptSentinelUnlessNtfy
 	first := fix.tick()
 	fix.clock.Advance(time.Minute)
@@ -477,7 +477,7 @@ func TestPersonalSentinelLogsOncePerPeriodAcrossTicks(t *testing.T) {
 func TestDanglingPersonalIDFallsBackWhileSiblingDelivers(t *testing.T) {
 	const danglingID int64 = 999
 	fix := routedMembersFixture(t, []string{hashAlice, hashBob}, []reminders.Preference{
-		routedPref(hashAlice, "both", idPtr(danglingID)), routedPref(hashBob, "both", idPtr(personalID)),
+		routedPref(hashAlice, "both", ptrID(danglingID)), routedPref(hashBob, "both", ptrID(personalID)),
 	})
 	fix.messages.script = func(_ int, envelope message.Envelope) (message.SubmitOutcome, error) {
 		if slices.Contains(envelope.ToPersonalDestinationIDs, danglingID) {
@@ -503,7 +503,7 @@ func TestPersonalSentinelCountsTowardAttemptBound(t *testing.T) {
 	members := manyMembers(MaxSubmitAttemptsPerAppTick)
 	prefs := make([]reminders.Preference, 0, len(members)+1)
 	for _, member := range members {
-		prefs = append(prefs, routedPref(member, "personal", idPtr(personalID)))
+		prefs = append(prefs, routedPref(member, "personal", ptrID(personalID)))
 	}
 	prefs = append(prefs, optedIn(hashLast))
 	fix := routedMembersFixture(t, append(slices.Clone(members), hashLast), prefs)
@@ -524,7 +524,7 @@ func TestPersonalSentinelDoesNotAdvanceBreaker(t *testing.T) {
 	members := manyMembers(MaxConsecutiveSubmitFailures + 2)
 	prefs := make([]reminders.Preference, 0, len(members)+1)
 	for _, member := range members {
-		prefs = append(prefs, routedPref(member, "personal", idPtr(personalID)))
+		prefs = append(prefs, routedPref(member, "personal", ptrID(personalID)))
 	}
 	prefs = append(prefs, optedIn(hashLast))
 	fix := routedMembersFixture(t, append(slices.Clone(members), hashLast), prefs)
@@ -548,7 +548,7 @@ func TestPersonalSentinelLeavesFailureStreakIntact(t *testing.T) {
 	prefs := make([]reminders.Preference, 0, len(members))
 	for _, member := range members {
 		if member == sentinelPerson {
-			prefs = append(prefs, routedPref(member, "personal", idPtr(personalID)))
+			prefs = append(prefs, routedPref(member, "personal", ptrID(personalID)))
 			continue
 		}
 		prefs = append(prefs, optedIn(member))
@@ -571,7 +571,7 @@ func TestPersonalSentinelLeavesFailureStreakIntact(t *testing.T) {
 }
 
 func TestPersonalAvailableOneSubmit(t *testing.T) {
-	fix := routedFixture(t, routedPref(hashAlice, "personal", idPtr(personalID)))
+	fix := routedFixture(t, routedPref(hashAlice, "personal", ptrID(personalID)))
 	fix.tick()
 	if got := viaList(fix); !slices.Equal(got, []message.RecipientVia{message.RecipientViaPersonal}) {
 		t.Fatalf("vias = %v", got)
@@ -580,7 +580,7 @@ func TestPersonalAvailableOneSubmit(t *testing.T) {
 }
 
 func TestPersonalWindowClosesStale(t *testing.T) {
-	fix := routedFixture(t, routedPref(hashAlice, "personal", idPtr(personalID)))
+	fix := routedFixture(t, routedPref(hashAlice, "personal", ptrID(personalID)))
 	fix.messages.script = scriptSentinelUnlessNtfy
 	fix.tick()
 	fix.clock.Advance(CatchUpWindow + time.Hour)
@@ -787,7 +787,7 @@ func TestPingAndLookaheadUseRoutedEnvelope(t *testing.T) {
 	fix.putCatalog(testApp, pingCatalogDoc)
 	pref := withWeekday(optedIn(hashAlice), 2)
 	for _, typeID := range []string{"p_once", "la"} {
-		pref = withTypeOverride(pref, reminders.PreferenceType{TypeID: typeID, Routing: "both", PersonalDestinationID: idPtr(personalID)})
+		pref = withTypeOverride(pref, reminders.PreferenceType{TypeID: typeID, Routing: "both", PersonalDestinationID: ptrID(personalID)})
 	}
 	fix.batch(testApp, []reminders.Group{group(testGroup, hashAlice)},
 		[]itemSpec{
