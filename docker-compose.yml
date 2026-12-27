@@ -197,8 +197,8 @@ services:
       # sync with docker-compose.prod.yml and with provisioning-api's NTFY_PUBLISH_URL.
       - DELIVERY_NTFY_URL=http://ntfy:80
       # Optional Web Push VAPID key (base64url P-256 scalar) and contact (mailto: or https:). Web push is
-      # on only when both load; unset leaves it off. A _FILE form of each is supported. LOCKSTEP: keep in
-      # sync with docker-compose.prod.yml.
+      # on only when both load; unset leaves it off. A _FILE form of each is supported. LOCKSTEP: prod
+      # reads the same two settings from file secrets (docker-compose.prod.yml); keep the names in sync.
       - DELIVERY_VAPID_PRIVATE_KEY=${DELIVERY_VAPID_PRIVATE_KEY:-}
       - DELIVERY_VAPID_SUBJECT=${DELIVERY_VAPID_SUBJECT:-}
       # In-compose HTTP origin of provisioning-api. It gates every provisioning call (the app door and

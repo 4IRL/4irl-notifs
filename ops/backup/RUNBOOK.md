@@ -14,6 +14,8 @@ backup runs.
 - Not in: anything under `/home/4irl-notifs/secrets-persistent/`. In particular `DELIVERY_MASTER_KEY` and
   `DELIVERY_MASTER_KEY_PREVIOUS` are deliberately kept out of R2. The dump holds sealed secrets (destination
   credentials, app publisher tokens, probe Access credentials) that only open with that key.
+  `DELIVERY_VAPID_PRIVATE_KEY` is kept out of R2 too (Infisical only): restored `webpush` destinations only work with the
+  same key.
 - `URL_FINGERPRINT_KEY` (also under `secrets-persistent/`) is not backed up either, and a restore does not need it:
   it only keys the display fingerprints, so regenerate it freely (the deploy rewrites it from the GitHub secret).
 - **A restore needs the master key from Infisical** (the same value as the `DELIVERY_MASTER_KEY` GitHub secret). Without
@@ -146,7 +148,9 @@ The restore writes into a new directory outside every docker volume; you swap th
 
 1. **Have the secrets ready from Infisical:** `RESTIC_PASSWORD`, the R2 credentials and bucket endpoint, the Discord
    webhook, and `DELIVERY_MASTER_KEY` (plus `DELIVERY_MASTER_KEY_PREVIOUS` if a rotation was in flight when the
-   snapshot was taken: a mid-rotation backup holds rows sealed under both keys, so it needs both).
+   snapshot was taken: a mid-rotation backup holds rows sealed under both keys, so it needs both), plus
+   `DELIVERY_VAPID_PRIVATE_KEY` and `DELIVERY_VAPID_SUBJECT` if web push was enabled (restored webpush rows only work
+   with the same VAPID key).
 2. **Deploy the stack.** The deploy rewrites `secrets-persistent/` from GitHub secrets, so `DELIVERY_MASTER_KEY` must be
    present as the GitHub secret. If GitHub lost it, restore it from Infisical first. A different key here would orphan
    every sealed row.

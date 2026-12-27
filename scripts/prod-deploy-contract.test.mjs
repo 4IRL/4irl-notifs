@@ -1421,3 +1421,291 @@ describe('the URL fingerprint key is deployed from a GitHub secret', () => {
     });
   });
 });
+
+const VAPID_NAMES = ['DELIVERY_VAPID_PRIVATE_KEY', 'DELIVERY_VAPID_SUBJECT'];
+const VAPID_VALIDATE_NAME = 'Validate VAPID secrets';
+// Accepted fixtures: keep in step with TestNewVAPIDKeysAcceptsTheDeployValidateFixtures in
+// delivery-api/internal/webpush/vapid_test.go (a fixture added here is added there).
+const VAPID_KEY = 'AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA';
+const VAPID_SUBJECT_MAILTO = 'mailto:ops@example.com';
+const VAPID_SUBJECT_HTTPS = 'https://example.com/contact';
+
+function assertVapidDeployRules(deployText, buildText, composeText, devComposeText) {
+  const deploy = stripComments(deployText);
+  for (const name of VAPID_NAMES) {
+    assert.ok(
+      new RegExp(`^ {6}${name}:\\n {8}required: false`, 'm').test(deployText),
+      `${name} is an optional workflow_call secret`,
+    );
+    assert.ok(
+      buildText.includes(`${name}: \${{ secrets.${name} }}`),
+      `${name} is passed through by prod-build-and-deploy.yml`,
+    );
+    assert.ok(
+      deploy.includes(`${name}_VALUE="\${{ secrets.${name} }}";`),
+      `${name} is interpolated into the ssh script`,
+    );
+    assert.ok(
+      deploy.includes(`if [ -n "\${${name}_VALUE}" ]; then`) &&
+        deploy.includes(`printf "%s" "\${${name}_VALUE}" > ./secrets-persistent/${name};`),
+      `${name} is written when set`,
+    );
+    assert.ok(
+      deploy.includes(`: > ./secrets-persistent/${name};`),
+      `${name} file is truncated to empty when unset`,
+    );
+    assert.ok(
+      deploy.includes(`chmod 644 ./secrets-persistent/${name};`),
+      `${name} file gets the same mode as the other secrets`,
+    );
+    assert.ok(
+      !deploy.includes(`[ -s ./secrets-persistent/${name} ]`),
+      `${name} may be empty, so there is no non-empty abort`,
+    );
+    assert.ok(
+      composeText.includes(`- ${name}_FILE=/run/secrets/${name}`),
+      `prod compose reads ${name} as a file secret`,
+    );
+    assert.ok(
+      new RegExp(`^ {6}- ${name}$`, 'm').test(composeText),
+      `delivery-api lists ${name} in its secrets`,
+    );
+    assert.ok(
+      new RegExp(`^ {2}${name}:\\n {4}file: \\./secrets-persistent/${name}$`, 'm').test(
+        composeText,
+      ),
+      `the top-level secret reads ./secrets-persistent/${name}`,
+    );
+    assert.ok(
+      devComposeText.includes(`- ${name}=\${${name}:-}`),
+      `local compose keeps the plain ${name} passthrough`,
+    );
+  }
+  assert.ok(
+    !/^\s*- DELIVERY_VAPID_(PRIVATE_KEY|SUBJECT)=/m.test(composeText),
+    'prod compose has no plain VAPID env line',
+  );
+  const validate = deploy.indexOf(`- name: ${VAPID_VALIDATE_NAME}`);
+  assert.ok(validate >= 0, 'a runner-side validate step exists');
+  const sshPositions = ['- name: Install SSH key', 'ssh -T', 'scp']
+    .map((marker) => deploy.indexOf(marker))
+    .filter((position) => position >= 0);
+  assert.ok(validate < Math.min(...sshPositions), 'VAPID is validated before the first ssh step');
+  const step = stepByName(deployText, DEPLOY_JOB, VAPID_VALIDATE_NAME);
+  assert.deepEqual(
+    step.envKeys,
+    VAPID_NAMES,
+    'the validate step env carries exactly the two secrets',
+  );
+  assert.ok(step.run.includes('both be set or both be unset'), 'a half-set pair is rejected');
+  assert.ok(
+    step.run.includes('=~ ^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]=?$'),
+    'the key shape is checked',
+  );
+  assert.ok(step.run.includes('-gt 256'), 'the subject length is capped');
+  assert.ok(step.run.includes('=~ ^(mailto:'), 'the subject shape is checked');
+}
+
+describe('the VAPID key and subject are deployed as optional secrets', () => {
+  const COMPOSE_PROD = readRepo('docker-compose.prod.yml');
+  const COMPOSE_DEV = readRepo('docker-compose.yml');
+  const check = (deployText, buildText, composeText, devComposeText = COMPOSE_DEV) =>
+    assertVapidDeployRules(deployText, buildText, composeText, devComposeText);
+
+  it('is passed through, validated before ssh, written to persistent files and mounted', () => {
+    check(DEPLOY, BUILD_AND_DEPLOY, COMPOSE_PROD);
+  });
+
+  it('control: the rules fail when any link of the chain is removed', () => {
+    assertFails(check, DEPLOY, BUILD_AND_DEPLOY, COMPOSE_PROD, '');
+    for (const name of VAPID_NAMES) {
+      assertFails(
+        check,
+        mutate(DEPLOY, `${name}:\n        required: false`, `${name}:\n        required: true`),
+        BUILD_AND_DEPLOY,
+        COMPOSE_PROD,
+      );
+      assertFails(
+        check,
+        DEPLOY,
+        mutate(BUILD_AND_DEPLOY, `${name}: \${{ secrets.${name} }}`, ''),
+        COMPOSE_PROD,
+      );
+      assertFails(
+        check,
+        mutate(DEPLOY, `${name}_VALUE="\${{ secrets.${name} }}";`, `${name}_VALUE="";`),
+        BUILD_AND_DEPLOY,
+        COMPOSE_PROD,
+      );
+      assertFails(
+        check,
+        mutate(DEPLOY, `printf "%s" "\${${name}_VALUE}" > ./secrets-persistent/${name};`, 'true;'),
+        BUILD_AND_DEPLOY,
+        COMPOSE_PROD,
+      );
+      assertFails(
+        check,
+        mutate(DEPLOY, `: > ./secrets-persistent/${name};`, 'true;'),
+        BUILD_AND_DEPLOY,
+        COMPOSE_PROD,
+      );
+      assertFails(
+        check,
+        mutate(DEPLOY, `chmod 644 ./secrets-persistent/${name};`, 'true;'),
+        BUILD_AND_DEPLOY,
+        COMPOSE_PROD,
+      );
+      assertFails(
+        check,
+        `${DEPLOY}\n[ -s ./secrets-persistent/${name} ] || exit 1;\n`,
+        BUILD_AND_DEPLOY,
+        COMPOSE_PROD,
+      );
+      assertFails(
+        check,
+        DEPLOY,
+        BUILD_AND_DEPLOY,
+        mutate(COMPOSE_PROD, `      - ${name}_FILE=/run/secrets/${name}\n`, ''),
+      );
+      assertFails(check, DEPLOY, BUILD_AND_DEPLOY, mutate(COMPOSE_PROD, `      - ${name}\n`, ''));
+      assertFails(
+        check,
+        DEPLOY,
+        BUILD_AND_DEPLOY,
+        mutate(COMPOSE_PROD, `file: ./secrets-persistent/${name}`, 'file: ./x'),
+      );
+      // Negative control: restore the old plain passthrough into the prod compose text.
+      assertFails(
+        check,
+        DEPLOY,
+        BUILD_AND_DEPLOY,
+        `${COMPOSE_PROD}\n      - ${name}=\${${name}:-}\n`,
+      );
+      assertFails(
+        check,
+        DEPLOY,
+        BUILD_AND_DEPLOY,
+        COMPOSE_PROD,
+        mutate(COMPOSE_DEV, `- ${name}=\${${name}:-}`, `- ${name}=x`),
+      );
+    }
+    // The validate step env must carry exactly the two secrets: a renamed key fails.
+    assertFails(
+      check,
+      mutate(
+        DEPLOY,
+        '          DELIVERY_VAPID_SUBJECT: ${{ secrets.DELIVERY_VAPID_SUBJECT }}',
+        '          DELIVERY_VAPID_SUBJECT_RENAMED: ${{ secrets.DELIVERY_VAPID_SUBJECT }}',
+      ),
+      BUILD_AND_DEPLOY,
+      COMPOSE_PROD,
+    );
+    assertFails(
+      check,
+      mutate(
+        DEPLOY,
+        '          DELIVERY_VAPID_SUBJECT: ${{ secrets.DELIVERY_VAPID_SUBJECT }}',
+        '          DELIVERY_VAPID_SUBJECT: ${{ secrets.DELIVERY_VAPID_SUBJECT }}\n          EXTRA_KEY: x',
+      ),
+      BUILD_AND_DEPLOY,
+      COMPOSE_PROD,
+    );
+    assertFails(
+      check,
+      mutate(DEPLOY, `- name: ${VAPID_VALIDATE_NAME}`, '- name: Check VAPID'),
+      BUILD_AND_DEPLOY,
+      COMPOSE_PROD,
+    );
+    assertFails(
+      check,
+      mutate(DEPLOY, 'both be set or both be unset', 'be fine'),
+      BUILD_AND_DEPLOY,
+      COMPOSE_PROD,
+    );
+    assertFails(
+      check,
+      mutate(DEPLOY, '[AEIMQUYcgkosw048]', '[A-Za-z0-9_-]'),
+      BUILD_AND_DEPLOY,
+      COMPOSE_PROD,
+    );
+    assertFails(check, mutate(DEPLOY, '-gt 256', '-gt 99999'), BUILD_AND_DEPLOY, COMPOSE_PROD);
+    assertFails(check, mutate(DEPLOY, '=~ ^(mailto:', '=~ ^(.*'), BUILD_AND_DEPLOY, COMPOSE_PROD);
+    const validateStart = DEPLOY.indexOf(`      - name: ${VAPID_VALIDATE_NAME}`);
+    const sshStart = DEPLOY.indexOf('      - name: Install SSH key');
+    const block = DEPLOY.slice(validateStart, sshStart);
+    const reordered =
+      DEPLOY.slice(0, validateStart) +
+      DEPLOY.slice(sshStart).replace(
+        '      - name: Deploy Docker Compose Stack',
+        `${block}      - name: Deploy Docker Compose Stack`,
+      );
+    assertFails(check, reordered, BUILD_AND_DEPLOY, COMPOSE_PROD);
+  });
+
+  describe('the real Validate VAPID step script', () => {
+    const script = stepByName(DEPLOY, DEPLOY_JOB, VAPID_VALIDATE_NAME).run;
+    const BOTH = 'both be set or both be unset';
+    const KEY_MSG = 'unpadded base64url';
+    const LEN_MSG = 'at most 256 bytes';
+    const SUBJECT_MSG = 'mailto:<address> or an https';
+
+    const runValidate = (env) => {
+      const result = spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', script], {
+        env: { PATH: process.env.PATH, ...env },
+        encoding: 'utf8',
+      });
+      assert.equal(result.error, undefined, 'bash spawned');
+      return { status: result.status, output: `${result.stdout}${result.stderr}` };
+    };
+    const vars = (key, subject) => ({
+      DELIVERY_VAPID_PRIVATE_KEY: key,
+      DELIVERY_VAPID_SUBJECT: subject,
+    });
+
+    it('accepts both unset (empty strings and absent)', () => {
+      assert.equal(runValidate(vars('', '')).status, 0);
+      assert.equal(runValidate({}).status, 0);
+    });
+
+    it('accepts valid pairs', () => {
+      assert.equal(runValidate(vars(VAPID_KEY, VAPID_SUBJECT_MAILTO)).status, 0);
+      assert.equal(runValidate(vars(VAPID_KEY, VAPID_SUBJECT_HTTPS)).status, 0);
+      assert.equal(runValidate(vars(`${VAPID_KEY}=`, VAPID_SUBJECT_MAILTO)).status, 0);
+    });
+
+    const rejected = {
+      'only the key': [vars(VAPID_KEY, ''), BOTH],
+      'only the subject': [vars('', VAPID_SUBJECT_MAILTO), BOTH],
+      'a 42 char key': [vars(VAPID_KEY.slice(0, 42), VAPID_SUBJECT_MAILTO), KEY_MSG],
+      'a 44 char key': [vars(`${VAPID_KEY}A`, VAPID_SUBJECT_MAILTO), KEY_MSG],
+      'a key with +': [vars(`+${VAPID_KEY.slice(1)}`, VAPID_SUBJECT_MAILTO), KEY_MSG],
+      'a key with /': [vars(`/${VAPID_KEY.slice(1)}`, VAPID_SUBJECT_MAILTO), KEY_MSG],
+      'a key with a bad last char': [
+        vars(`${VAPID_KEY.slice(0, 42)}B`, VAPID_SUBJECT_MAILTO),
+        KEY_MSG,
+      ],
+      'a key with a trailing newline': [vars(`${VAPID_KEY}\n`, VAPID_SUBJECT_MAILTO), KEY_MSG],
+      'an http subject': [vars(VAPID_KEY, 'http://example.com'), SUBJECT_MSG],
+      'an https subject with userinfo': [vars(VAPID_KEY, 'https://user@example.com'), SUBJECT_MSG],
+      'an empty mailto': [vars(VAPID_KEY, 'mailto:'), SUBJECT_MSG],
+      'a subject with a space': [vars(VAPID_KEY, 'mailto:ops @example.com'), SUBJECT_MSG],
+      'a subject with a quote': [vars(VAPID_KEY, "mailto:o'ps@example.com"), SUBJECT_MSG],
+      'a subject with a dollar': [vars(VAPID_KEY, 'mailto:o$ps@example.com'), SUBJECT_MSG],
+      'a 257 byte subject': [vars(VAPID_KEY, `mailto:${'a'.repeat(250)}`), LEN_MSG],
+    };
+
+    for (const [label, [env, fragment]] of Object.entries(rejected)) {
+      it(`rejects ${label} without printing the value`, () => {
+        const { status, output } = runValidate(env);
+        assert.equal(status, 1, 'exits with the script failure code');
+        assert.ok(output.includes(fragment), `output names the rule: ${fragment}`);
+        assert.ok(output.includes('nothing was copied or changed on the VPS'));
+        for (const value of Object.values(env)) {
+          // The bare scheme "mailto:" is part of the rule message itself, so it cannot be a secret.
+          if (value !== '' && value !== 'mailto:')
+            assert.ok(!output.includes(value), 'the value is never printed');
+        }
+      });
+    }
+  });
+});

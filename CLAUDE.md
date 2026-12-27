@@ -115,7 +115,7 @@ Components:
   `/v1/apps/{app_id}` (see `ARCHITECTURE.md` "App identity"). That prefix is also the app provisioning
   door (`provision`, `deprovision`, `set-password`, `reset-password`, and `ntfy-publisher` self-mint of
   the sealed publisher token), relayed to provisioning-api; `GET /healthz/provisioning` reports its
-  health. End users' personal Discord and webhook destinations are registered by apps under
+  health. End users' personal Discord, webhook and Web Push (`webpush`, on only when the optional `DELIVERY_VAPID_PRIVATE_KEY` and `DELIVERY_VAPID_SUBJECT` secrets are set) destinations are registered by apps under
   `/v1/apps/{app_id}/personal-destinations` (person in the body, opted in per app) and moderated by the
   operator under `/v1/admin/personal-destinations`; a `to.recipient` message reaches only the ones it names (`to.via` +
   `to.personal_destination_ids`) as `@personal_<id>` deliveries (see `ARCHITECTURE.md` "Personal destinations"). It runs the delivery worker (webhook,

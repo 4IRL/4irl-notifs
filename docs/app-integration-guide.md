@@ -1827,6 +1827,11 @@ a lookup lists existing rows with `enabled: false`, and a `to.recipient` message
 off is likewise `422 personal destination type not available`, while `DELETE` and opt-out still work. The
 `disabled_reason` of a gone personal destination now reads "Endpoint reported the destination is gone."
 
+The hub's VAPID key is long-lived: every subscription is tied to its public key, and a hub key change strands
+every existing subscription (the hub does not rotate it). Offer a re-subscribe on an expired device. A send that the
+push service rejects with 401 or 403 is a failed delivery, not a gone destination: the destination stays enabled,
+so do not treat it as removed.
+
 **Public key** (the browser needs it to subscribe): `GET …/personal-destinations/webpush-key`, same auth as
 the other calls (`401` missing or invalid key, `403` app id not the key's app, `503` personal destinations not
 configured), `no-store`. It answers `200` with one of two JSON documents (a trailing newline is permitted;

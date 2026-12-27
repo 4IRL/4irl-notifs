@@ -475,6 +475,13 @@ End users can receive an app's `to.recipient` messages at their own Discord or w
   `{"enabled":true,"public_key":"…"}` or `{"enabled":false}` from `httpapi.ServerConfig.WebPushKey` (nil means
   disabled; `main.go` `webPushPublicKeyFrom`). An old hub answers that GET 404 or 405 and a `webpush` create
   `400 type must be discord or webhook`; apps read all of those as disabled.
+- **Web Push key custody:** every subscription is created against the hub's VAPID public key, so changing or
+  losing `DELIVERY_VAPID_PRIVATE_KEY` leaves every existing `webpush` destination failing. The key is effectively
+  non-rotatable (a rotation means every device re-subscribes). A mismatch surfaces as persistent 401/403
+  terminal failures that never disable the destination, so the operator sees failed deliveries, not gone
+  devices. Changing only `DELIVERY_VAPID_SUBJECT` does not strand subscriptions. Back the private key up offline
+  in Infisical; it is not in the nightly R2 backup (see "Backups"). The deploy secrets are described under
+  `DELIVERY_VAPID_PRIVATE_KEY` in the deploy secret list.
 
 - **Data model** (migration `0013_personal_destinations.sql`): `personal_destinations` (keyed by `person_hash`
   only, never an email; `registered_by_app_id`, `registrar_removed_at`, `label`, `type` in
@@ -1296,6 +1303,26 @@ graph TD
   deploy writes an empty `secrets-persistent/DELIVERY_MASTER_KEY_PREVIOUS` file (compose needs the file to
   exist) and delivery-api treats the empty value as absent. delivery-api reads it as
   `DELIVERY_MASTER_KEY_PREVIOUS_FILE` and can then open rows sealed under either key.
+- **`DELIVERY_VAPID_PRIVATE_KEY` and `DELIVERY_VAPID_SUBJECT` (optional repo secret pair)**: turn on the
+  `webpush` personal-destination type. Set both or neither: the `Validate VAPID secrets` deploy step aborts
+  before touching the VPS when only one is set or either is malformed, so add both before any deploy runs
+  (if one alone was set, re-run the deploy once the second is added). Both unset (the default) means the deploy
+  writes empty `secrets-persistent/DELIVERY_VAPID_PRIVATE_KEY` and `DELIVERY_VAPID_SUBJECT` files (compose needs
+  the files to exist), an empty file counts as unset, and web push stays disabled. Formats: the key is the
+  private P-256 scalar as unpadded base64url (43 characters; generate a P-256 key pair and encode the 32-byte
+  private scalar); the subject is at most 256 bytes with no whitespace, either `mailto:<address>` or an `https`
+  URL with a host and no userinfo. delivery-api reads them as `DELIVERY_VAPID_PRIVATE_KEY_FILE` and
+  `DELIVERY_VAPID_SUBJECT_FILE`, only at process start. Back the private key up offline in Infisical.
+
+  Turning web push on (or off) in order: (1) set or remove the two GitHub secrets; (2) run a prod deploy
+  (re-run the last deploy run or merge) so the deploy rewrites `secrets-persistent/`; (3) run
+  `docker compose -f docker-compose.prod.yml up -d --force-recreate --no-deps delivery-api` in
+  `/home/4irl-notifs` (force-recreate alone does not pick up new GitHub secrets, the deploy must have written the
+  files first); (4) check the container creation time with `docker inspect` or `docker compose ps` is later
+  than the deploy. Evidence it is on: the startup log line `webpush state=enabled`, and `GET
+  /v1/apps/{app_id}/personal-destinations/webpush-key` with that app's `dak_` key answers 200 with
+  `{"enabled":true,"public_key":...}`. When off the log reads `webpush state=disabled` with
+  `reason=unset|incomplete|read_error|invalid_key|invalid_subject`, and delivery-api still starts.
 
   **Master-key rotation runbook** (`rotate-keys` and `verify-keys` are delivery-api subcommands; run them
   on the VPS):
@@ -1389,7 +1416,8 @@ consistent online copy of ntfy's `auth.db`, then uploads both with restic to a d
 
 - **In the backup:** the delivery database and ntfy's subscriber accounts.
 - **Not in the backup, on purpose:** everything under `secrets-persistent/`, above all `DELIVERY_MASTER_KEY` and
-  `DELIVERY_MASTER_KEY_PREVIOUS`. The dump holds sealed secrets, so it is safe offsite but useless without the key; the
+  `DELIVERY_MASTER_KEY_PREVIOUS` and `DELIVERY_VAPID_PRIVATE_KEY` (Infisical-only custody: restored `webpush` rows only
+  work with the same VAPID key). The dump holds sealed secrets, so it is safe offsite but useless without the key; the
   key lives in Infisical and the GitHub secret, and a restore needs it. `backup.env` and the `ntfy-cache` volume are
   not backed up either. `backup.env` is itself in `secrets-persistent/`: the prod deploy renders it from the five
   `BACKUP_*` GitHub secrets (site-ops user, 0600), and the root backup job accepts it only when that user owns it.
@@ -1556,6 +1584,7 @@ refuses startup.
 | Symptom                                               | Likely cause                                                                                                                                                                                         |
 | ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Probe check down with reason `missed`, body "no probe result was recorded (the prober may be stalled)" | A watchdog-owned check (external, registered host, no own token) is never taken down by the tick, so this means a real prober stall: check `heartbeat probe scan failed` in `docker compose logs delivery-api`. Registering an access host resets any stale down on an owned check on the next tick and sends one takeover recovery alert if the DOWN was already delivered (an unsent DOWN is dropped with no recovery). A tick aborted by a deadlock between concurrent ticks is retried 30 s later. A failing `access_hosts` read makes `Tick` return early (logged by the Checker loop at Error as "heartbeat tick failed", wrapped `list access hosts`): alert flushing is paused for every check and the freshness record is skipped until the next successful tick. One in-flight probe result can re-down a just-reset check once; the next tick's settle resets it again, so a second down/recovery pair is possible. |
+| `webpush` deliveries failing 401/403                  | The hub's VAPID private key changed or was lost, so existing subscriptions no longer match it. These are terminal failures that never disable the destination. Restore the original key from Infisical (deploy, then force-recreate delivery-api); otherwise every device must re-subscribe. A changed subject alone does not cause this. |
 | Admin API `500 {"error":"proxy misconfigured"}`       | A Pages binding unset/misnamed, or `ACCESS_JWT_AUD` unset in prod (fail-closed).                                                                                                                     |
 | Admin API `502 {"error":"upstream auth failed"}`      | Proxy service token not on the backend's Service-Auth policy (or wrong policy action).                                                                                                               |
 | Admin API `502 {"error":"upstream unreachable"}`      | `DELIVERY_API_URL`/`PERSON_SERVICE_URL` wrong/down, or Tunnel route missing.                                                                                                                     |

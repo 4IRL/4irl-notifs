@@ -2300,6 +2300,58 @@ func TestLocalComposeLeavesThePreviousMasterKeyUnset(testInstance *testing.T) {
 	}
 }
 
+// TestProdComposeMountsTheVAPIDSecrets pins production: only delivery-api reads the optional Web
+// Push VAPID key and contact, through _FILE secrets mapped to the persistent directory, never a
+// plain value, and delivery-migrate carries neither.
+func TestProdComposeMountsTheVAPIDSecrets(testInstance *testing.T) {
+	contents, readErr := os.ReadFile(filepath.Join("..", "docker-compose.prod.yml"))
+	if readErr != nil {
+		testInstance.Fatalf("read docker-compose.prod.yml: %v", readErr)
+	}
+	deliveryLines := composeServiceLines(testInstance, "docker-compose.prod.yml", "delivery-api")
+	migrateLines := composeServiceLines(testInstance, "docker-compose.prod.yml", "delivery-migrate")
+
+	for _, name := range []string{"DELIVERY_VAPID_PRIVATE_KEY", "DELIVERY_VAPID_SUBJECT"} {
+		secretPath := "/run/secrets/" + name
+		gotValue, present := composeEnvValue(deliveryLines, name+"_FILE")
+		if !present || gotValue != secretPath {
+			testInstance.Errorf("docker-compose.prod.yml delivery-api: %s_FILE = %q (present=%v), want %q", name, gotValue, present, secretPath)
+		}
+		if !composeListsSecret(deliveryLines, name) {
+			testInstance.Errorf("docker-compose.prod.yml delivery-api does not list the %s secret", name)
+		}
+		if _, plainPresent := composeEnvValue(deliveryLines, name); plainPresent {
+			testInstance.Errorf("docker-compose.prod.yml delivery-api sets a plain %s value; use the _FILE secret", name)
+		}
+		for _, migrateLine := range migrateLines {
+			if strings.Contains(migrateLine, name) {
+				testInstance.Errorf("docker-compose.prod.yml delivery-migrate must not carry %s, found %q", name, migrateLine)
+			}
+		}
+		secretMapping := regexp.MustCompile(`(?m)^  ` + name + `:\n    file: \./secrets-persistent/` + name + `$`)
+		if !secretMapping.Match(contents) {
+			testInstance.Errorf("docker-compose.prod.yml does not map %s to ./secrets-persistent/%s", name, name)
+		}
+		plainValue := regexp.MustCompile(`(?m)(^|[\s"'-])` + name + `[ \t]*[=:][ \t]*[^\s/]`)
+		if plainValue.Match(contents) {
+			testInstance.Errorf("docker-compose.prod.yml sets a plain %s value; production reads only the _FILE secret", name)
+		}
+	}
+}
+
+// TestLocalComposeLeavesTheVAPIDSecretsUnset pins the local stack: both VAPID settings are
+// empty-by-default passthroughs, so web push is off locally unless the developer exports both.
+func TestLocalComposeLeavesTheVAPIDSecretsUnset(testInstance *testing.T) {
+	deliveryLines := composeServiceLines(testInstance, "docker-compose.yml", "delivery-api")
+	for _, name := range []string{"DELIVERY_VAPID_PRIVATE_KEY", "DELIVERY_VAPID_SUBJECT"} {
+		want := "${" + name + ":-}"
+		gotValue, present := composeEnvValue(deliveryLines, name)
+		if !present || gotValue != want {
+			testInstance.Errorf("docker-compose.yml delivery-api: %s = %q (present=%v), want %s", name, gotValue, present, want)
+		}
+	}
+}
+
 // TestBackgroundStopCancelsAndWaitsForEveryRunner verifies stop cancels the
 // context every runner shares and returns only after all of them have exited.
 func TestBackgroundStopCancelsAndWaitsForEveryRunner(testInstance *testing.T) {
