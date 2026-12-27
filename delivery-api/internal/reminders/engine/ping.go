@@ -128,7 +128,6 @@ func (engine *Engine) pingCandidates(run *appRun) []candidate {
 		if !found {
 			continue
 		}
-		pinged := item
 		for _, member := range group.Members {
 			pref := run.preferenceFor(member)
 			location, zoneName, resolved := ResolveZone(pref, group)
@@ -171,7 +170,7 @@ func (engine *Engine) pingCandidates(run *appRun) []candidate {
 					continue
 				}
 				cand := candidate{
-					kind: typ.Kind, itemKey: item.Key, stage: stage.Name, item: &pinged, slot: slot,
+					kind: typ.Kind, itemKey: item.Key, stage: stage.Name, item: &item, slot: slot,
 					zone: zoneName, location: location, personHash: member, group: group, typ: typ, pref: pref,
 				}
 				cand.tuple = PingTuple(run.appID, member, group.Key, typ.ID, item.Key, stage.Name, item.StageEpoch, cadence, bucket)
