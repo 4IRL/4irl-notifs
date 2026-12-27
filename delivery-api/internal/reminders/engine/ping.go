@@ -53,6 +53,11 @@ func (engine *Engine) pruneLogOnceSets(listed map[string]bool, now time.Time) {
 			delete(engine.weekdayWarned, appID)
 		}
 	}
+	for key, slotAt := range engine.destUnavailLogged {
+		if !listed[key.app] || slotAt.Before(now.Add(-CatchUpWindow)) {
+			delete(engine.destUnavailLogged, key)
+		}
+	}
 	cutoff := now.UTC().AddDate(0, 0, -2).Format(localDateLayout)
 	for key := range engine.cadenceWaited {
 		if !listed[key.app] || key.date < cutoff {
@@ -233,6 +238,9 @@ func (engine *Engine) evalPing(ctx context.Context, run *appRun, cand candidate,
 		engine.config.Logger.Warn("reminders ping template unusable",
 			"step", "compose", "app", run.appID, "type", cand.typ.ID, "item", cand.itemKey, "error", composeErr.Error())
 		return engine.failRow(ctx, run, cand, reminders.ReasonMissingTemplate, counts)
+	}
+	if handled, err := engine.routingRefusal(ctx, run, cand, counts); handled || err != nil {
+		return err
 	}
 	if run.sends >= run.capLimit {
 		return engine.failRow(ctx, run, cand, reminders.ReasonOverCap, counts)

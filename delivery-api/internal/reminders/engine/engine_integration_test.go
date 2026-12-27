@@ -217,6 +217,39 @@ func TestPGLostClaimNeverAdvancesCursor(t *testing.T) {
 	fix.wantFire(hashAlice, "sl", reminders.StatusClaimed, "")
 }
 
+// TestPGRoutingOutcomesRoundTrip completes a sent/sent_fallback row and a
+// failed/destination_unavailable row through the real store (CHECK constraints)
+// and re-claims the latter.
+func TestPGRoutingOutcomesRoundTrip(t *testing.T) {
+	fix, _, _ := newPGFixture(t)
+	id := int64(41)
+	fix.batch(testApp, []reminders.Group{group(testGroup, hashAlice, hashBob)},
+		[]itemSpec{{key: "i1", typeID: "st", at: hourAgo()}},
+		[]reminders.Preference{
+			withTypeOverride(optedIn(hashAlice), reminders.PreferenceType{TypeID: "st", Routing: "both", PersonalDestinationID: &id}),
+			withTypeOverride(optedIn(hashBob), reminders.PreferenceType{TypeID: "st", Routing: "personal", PersonalDestinationID: &id}),
+		})
+	fix.messages.script = func(_ int, envelope message.Envelope) (message.SubmitOutcome, error) {
+		if envelope.ToRecipientVia != message.RecipientViaNtfy {
+			return message.SubmitOutcome{}, message.ErrPersonalDestinationUnavailable
+		}
+		return message.SubmitOutcome{}, nil
+	}
+	fix.tick()
+	alice := fix.wantFire(hashAlice, "st", reminders.StatusSent, "")
+	if alice.Outcome != reminders.OutcomeSentFallback {
+		t.Fatalf("alice outcome = %s", alice.Outcome)
+	}
+	bob := fix.wantFire(hashBob, "st", reminders.StatusFailed, reminders.ReasonDestinationUnavailable)
+	fix.messages.script = nil
+	fix.clock.Advance(time.Minute)
+	fix.tick()
+	again := fix.wantFire(hashBob, "st", reminders.StatusSent, "")
+	if again.ID != bob.ID {
+		t.Fatalf("re-claim changed row %d -> %d", bob.ID, again.ID)
+	}
+}
+
 func TestPGSentCommitsCursorAndLedgerTogether(t *testing.T) {
 	fix, _, _ := newPGFixture(t)
 	fix.batch(testApp, []reminders.Group{group(testGroup, hashAlice)},

@@ -139,6 +139,9 @@ func (engine *Engine) evalLookahead(ctx context.Context, run *appRun, cand candi
 			"step", "compose", "app", run.appID, "type", cand.typ.ID, "error", composeErr.Error())
 		return engine.failRow(ctx, run, cand, reminders.ReasonMissingTemplate, counts)
 	}
+	if handled, err := engine.routingRefusal(ctx, run, cand, counts); handled || err != nil {
+		return err
+	}
 	if run.sends >= run.capLimit {
 		return engine.failRow(ctx, run, cand, reminders.ReasonOverCap, counts)
 	}

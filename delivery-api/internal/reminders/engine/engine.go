@@ -42,6 +42,8 @@ type Config struct {
 // submit attempt bound.
 type TickCounts struct {
 	Apps, Candidates, Sent, Skipped, Failed, BoundedApps int
+	// Fallbacks counts sends that fell back to ntfy only; each also counts in Sent.
+	Fallbacks int
 }
 
 // Engine is the reminders loop's one-pass evaluator.
@@ -54,6 +56,9 @@ type Engine struct {
 	pingZoneWait  map[zoneWaitKey]struct{}
 	weekdayWarned map[string]map[weekdayWarnKey]struct{} // keyed by app
 	cadenceWaited map[cadenceWaitKey]struct{}
+	// destUnavailLogged is the F12 dedup of the destination_unavailable log:
+	// (app, period key, cause) to the slot_at of the period.
+	destUnavailLogged map[destUnavailKey]time.Time
 }
 
 // New validates config and fills the optional fields.
@@ -74,11 +79,12 @@ func New(config Config) (*Engine, error) {
 		config.Logger = slog.Default()
 	}
 	return &Engine{
-		config:        config,
-		agedCursors:   map[string]reminders.AgedCursor{},
-		pingZoneWait:  map[zoneWaitKey]struct{}{},
-		weekdayWarned: map[string]map[weekdayWarnKey]struct{}{},
-		cadenceWaited: map[cadenceWaitKey]struct{}{},
+		config:            config,
+		agedCursors:       map[string]reminders.AgedCursor{},
+		pingZoneWait:      map[zoneWaitKey]struct{}{},
+		weekdayWarned:     map[string]map[weekdayWarnKey]struct{}{},
+		cadenceWaited:     map[cadenceWaitKey]struct{}{},
+		destUnavailLogged: map[destUnavailKey]time.Time{},
 	}, nil
 }
 
@@ -154,7 +160,7 @@ func (engine *Engine) Tick(ctx context.Context) (TickCounts, error) {
 	}
 	logger.Info("reminders tick end",
 		"apps", counts.Apps, "candidates", counts.Candidates, "sent", counts.Sent,
-		"skipped", counts.Skipped, "failed", counts.Failed, "bounded_apps", counts.BoundedApps,
+		"skipped", counts.Skipped, "failed", counts.Failed, "fallbacks", counts.Fallbacks, "bounded_apps", counts.BoundedApps,
 		"duration_ms", engine.config.Now().Sub(now).Milliseconds())
 	return counts, nil
 }

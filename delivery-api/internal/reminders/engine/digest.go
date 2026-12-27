@@ -103,6 +103,9 @@ func (engine *Engine) evalDigest(ctx context.Context, run *appRun, cand candidat
 		}
 	}
 
+	if handled, err := engine.routingRefusal(ctx, run, cand, counts); handled || err != nil {
+		return err
+	}
 	if run.sends >= run.capLimit {
 		return engine.failRow(ctx, run, cand, reminders.ReasonOverCap, counts)
 	}
@@ -124,15 +127,14 @@ func (engine *Engine) baseEnvelope(run *appRun, cand candidate, payload json.Raw
 		// A ping links to its item (E11); a digest or lookahead has no item.
 		display.URL = cand.item.URL
 	}
-	return message.Envelope{
+	return routedEnvelope(message.Envelope{
 		AppID:          run.appID,
 		Channel:        Channel,
 		IdempotencyKey: cand.periodKey,
 		ToRecipient:    cand.personHash,
-		ToRecipientVia: message.RecipientViaNtfy,
 		Payload:        payload,
 		Display:        display,
-	}
+	}, cand)
 }
 
 // sendCandidate is the send tail shared by every kind: the Submit attempt bound
@@ -155,13 +157,28 @@ func (engine *Engine) sendCandidate(ctx context.Context, run *appRun, cand candi
 		return err
 	}
 
+	routing, personalID := EffectiveRouting(cand.pref, cand.typ)
+	fellBack := false
+	if routing == reminders.CatalogRoutingBoth && personalID == nil {
+		// F4: no personal destination to try, so the ntfy-only send is the fallback.
+		fellBack = true
+		engine.logFallback(run, cand, "no personal destination id")
+	}
+
 	run.attempts++
-	submitCtx, cancel := context.WithTimeout(ctx, SubmitTimeout)
-	_, _, submitErr := engine.config.Messages.Submit(submitCtx, envelope)
-	cancel()
+	submitErr := engine.submit(ctx, envelope)
 	if ctx.Err() != nil {
 		// Shutdown: complete nothing; the claim ages out and is reclaimed.
 		return ctx.Err()
+	}
+	if routing == reminders.CatalogRoutingBoth && !fellBack && errors.Is(submitErr, message.ErrPersonalDestinationUnavailable) {
+		fellBack = true
+		engine.logFallback(run, cand, submitErr.Error())
+		run.attempts++
+		submitErr = engine.submit(ctx, ntfyOnly(envelope))
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 	}
 
 	var validation *message.ValidationError
@@ -170,12 +187,28 @@ func (engine *Engine) sendCandidate(ctx context.Context, run *appRun, cand candi
 		run.consecutive = 0
 		// The message went out, so it counts against the cap even if the ledger write is lost.
 		run.sends++
+		outcome := reminders.OutcomeSent
+		if fellBack {
+			outcome = reminders.OutcomeSentFallback
+		}
 		if err := engine.complete(ctx, claimed.Fire, reminders.FireCompletion{
-			Status: reminders.StatusSent, Outcome: reminders.OutcomeSent, CursorAt: cursorAt,
+			Status: reminders.StatusSent, Outcome: outcome, CursorAt: cursorAt,
 		}); err != nil {
 			return err
 		}
 		counts.Sent++
+		if fellBack {
+			counts.Fallbacks++
+		}
+	case routing == reminders.CatalogRoutingPersonal && errors.Is(submitErr, message.ErrPersonalDestinationUnavailable):
+		// F5: nothing is sent; the row is re-claimable and does not count as a failure.
+		engine.logDestinationUnavailable(run, cand, causePersonalUnavailable)
+		if err := engine.complete(ctx, claimed.Fire, reminders.FireCompletion{
+			Status: reminders.StatusFailed, Outcome: reminders.OutcomeFailed, Reason: reminders.ReasonDestinationUnavailable,
+		}); err != nil {
+			return err
+		}
+		counts.Failed++
 	case errors.As(submitErr, &validation) || errors.Is(submitErr, message.ErrUnsupportedDestinationType):
 		run.consecutive = 0
 		return engine.finishSkip(ctx, claimed.Fire, reminders.ReasonInvalidMessage, counts)
@@ -196,6 +229,20 @@ func (engine *Engine) sendCandidate(ctx context.Context, run *appRun, cand candi
 		counts.Failed++
 	}
 	return nil
+}
+
+// submit is one Submit under its own SubmitTimeout.
+func (engine *Engine) submit(ctx context.Context, envelope message.Envelope) error {
+	submitCtx, cancel := context.WithTimeout(ctx, SubmitTimeout)
+	defer cancel()
+	_, _, err := engine.config.Messages.Submit(submitCtx, envelope)
+	return err
+}
+
+func (engine *Engine) logFallback(run *appRun, cand candidate, firstError string) {
+	engine.config.Logger.Warn("reminders fell back to ntfy",
+		"step", "fallback", "app", run.appID, "type", cand.typ.ID,
+		"person", cand.personHash, "group", cand.group.Key, "error", firstError)
 }
 
 // claim takes the candidate's period. ok is false when another claim holds it

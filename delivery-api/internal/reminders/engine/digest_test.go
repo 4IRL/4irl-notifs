@@ -344,7 +344,7 @@ func TestSubmitErrorClasses(t *testing.T) {
 		{"no destination", message.ErrNoDestinationMatched, reminders.StatusSkipped, reminders.ReasonRecipientRefused, 0},
 		{"generic", errors.New("boom"), reminders.StatusFailed, reminders.ReasonSendFailed, 1},
 		{"no publisher", registry.ErrNoPublisher, reminders.StatusFailed, reminders.ReasonSendFailed, 1},
-		{"personal unavailable", message.ErrPersonalDestinationUnavailable, reminders.StatusFailed, reminders.ReasonSendFailed, 1},
+		{"personal unavailable on ntfy routing", message.ErrPersonalDestinationUnavailable, reminders.StatusFailed, reminders.ReasonSendFailed, 1},
 		{"wrapped validation", fmt.Errorf("wrap: %w", &message.ValidationError{Message: "invalid y"}), reminders.StatusSkipped, reminders.ReasonInvalidMessage, 0},
 	}
 	for _, testCase := range cases {
