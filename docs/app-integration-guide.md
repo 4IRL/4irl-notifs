@@ -1949,7 +1949,8 @@ names it. The app chooses per message with two sibling fields of `to.recipient`:
 - **Not echoed back.** The `202` message view does not repeat `via` or the ids.
 
 **Routing per notification type (app side).** The app, not delivery-api, stores each user's choice, and
-passes it on every send; delivery-api keeps no per-user routing preference. For example the app keeps
+passes it on every send; delivery-api keeps no per-user routing preference for messages the app sends itself (the
+reminders preference mirror keeps its own per-type routing, which only the reminders loop reads). For example the app keeps
 `{"new_url": {"via": "personal", "ids": [12]}, "account_alert": {"via": "both", "ids": [15]}}` per user and
 builds the envelope from that row:
 
