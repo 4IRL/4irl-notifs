@@ -12,8 +12,10 @@ import (
 )
 
 // destination_unavailable causes of a group destination (the `cause` log field).
-// The first four are the F8 pre-check, in its order; the race causes map a
-// registry sentinel returned by Submit.
+// groupDestinationCause (the F8 pre-check) emits lookup_unconfigured, missing,
+// personal_only, disabled, pending and unknown_state; registryRefusalCause maps
+// a registry sentinel returned by Submit to race_not_found plus the shared
+// causes (personal_only, disabled, pending).
 const (
 	causeLookupUnconfigured = "lookup_unconfigured"
 	causeMissing            = "missing"

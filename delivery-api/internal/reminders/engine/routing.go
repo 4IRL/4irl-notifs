@@ -87,9 +87,14 @@ func (engine *Engine) logDestinationUnavailable(run *appRun, cand candidate, cau
 		return
 	}
 	engine.destUnavailLogged[key] = cand.slot.At
-	engine.config.Logger.Warn("reminders destination unavailable",
+	attrs := []any{
 		"step", "destination_unavailable", "app", run.appID, "type", cand.typ.ID,
-		"person", cand.personHash, "group", cand.group.Key, "item", cand.itemKey,
+		"group", cand.group.Key, "item", cand.itemKey,
 		"target_kind", string(cand.target().Kind), "target", cand.target().Ref,
-		"slot_at", cand.slot.At.UTC().Format(time.RFC3339), "cause", cause)
+		"slot_at", cand.slot.At.UTC().Format(time.RFC3339), "cause", cause,
+	}
+	if cand.target().Kind == reminders.TargetPerson {
+		attrs = append(attrs, "person", cand.personHash)
+	}
+	engine.config.Logger.Warn("reminders destination unavailable", attrs...)
 }
