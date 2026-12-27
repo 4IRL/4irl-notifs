@@ -100,6 +100,7 @@ func (fake *fakeMessages) calls() int {
 type fixture struct {
 	t        *testing.T
 	store    *remindertest.Store
+	recorder *claimRecorder
 	messages *fakeMessages
 	clock    *fakeClock
 	logs     *lockedBuffer
@@ -118,8 +119,9 @@ func newFixture(t *testing.T) *fixture {
 // pass a PGStore).
 func newFixtureOn(t *testing.T, inner reminders.Store) *fixture {
 	t.Helper()
+	recorder := &claimRecorder{Store: inner, keys: map[string]map[string]bool{}}
 	fix := &fixture{
-		t: t, store: remindertest.NewStore(inner), messages: &fakeMessages{},
+		t: t, store: remindertest.NewStore(recorder), recorder: recorder, messages: &fakeMessages{},
 		clock: &fakeClock{now: testNow}, logs: &lockedBuffer{},
 	}
 	engine, err := New(Config{
@@ -136,7 +138,13 @@ func newFixtureOn(t *testing.T, inner reminders.Store) *fixture {
 
 func (fix *fixture) putApp(appID string) {
 	fix.t.Helper()
-	catalog, err := reminders.ParseCatalog([]byte(catalogDoc))
+	fix.putCatalog(appID, catalogDoc)
+}
+
+// putCatalog stores a catalog document for an app (catalogDoc or pingCatalogDoc).
+func (fix *fixture) putCatalog(appID, doc string) {
+	fix.t.Helper()
+	catalog, err := reminders.ParseCatalog([]byte(doc))
 	if err != nil {
 		fix.t.Fatalf("catalog: %v", err)
 	}
@@ -145,10 +153,14 @@ func (fix *fixture) putApp(appID string) {
 	}
 }
 
+// itemSpec describes one test item. at is the instant of a single "overdue"
+// stage; stages, when set, replaces it with named stages. url is optional.
 type itemSpec struct {
 	key, typeID, group, label, actor string
 	audience                         []string
 	at                               time.Time
+	url                              string
+	stages                           []reminders.Stage
 }
 
 func (fix *fixture) batch(appID string, groups []reminders.Group, items []itemSpec, prefs []reminders.Preference) {
@@ -163,10 +175,13 @@ func (fix *fixture) batch(appID string, groups []reminders.Group, items []itemSp
 		if label == "" {
 			label = spec.key
 		}
+		stages := spec.stages
+		if len(stages) == 0 {
+			stages = []reminders.Stage{{Name: "overdue", At: spec.at}}
+		}
 		batch.UpsertItems = append(batch.UpsertItems, reminders.Item{
-			Key: spec.key, GroupKey: group, TypeID: spec.typeID, Label: label,
-			ActorPersonHash: spec.actor, Audience: spec.audience,
-			Stages: []reminders.Stage{{Name: "overdue", At: spec.at}},
+			Key: spec.key, GroupKey: group, TypeID: spec.typeID, Label: label, URL: spec.url,
+			ActorPersonHash: spec.actor, Audience: spec.audience, Stages: stages,
 		})
 	}
 	if _, err := fix.store.ApplyBatch(context.Background(), appID, batch, testNow.Add(-72*time.Hour)); err != nil {
@@ -258,7 +273,7 @@ func hourAgo() time.Time { return testNow.Add(-time.Hour) }
 func TestDigestSentOnceThenClosed(t *testing.T) {
 	fix := newFixture(t)
 	fix.batch(testApp, []reminders.Group{group(testGroup, hashAlice)},
-		[]itemSpec{{key: "i1", typeID: "st", at: hourAgo()}}, []reminders.Preference{optedIn(hashAlice)})
+		[]itemSpec{{key: "i1", typeID: "st", at: hourAgo(), url: "https://example.com/i1"}}, []reminders.Preference{optedIn(hashAlice)})
 
 	counts := fix.tick()
 	if counts.Sent != 1 || counts.Candidates < 1 {

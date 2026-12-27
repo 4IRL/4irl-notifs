@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -443,5 +444,155 @@ func TestPGRekeyTokyoMerged(t *testing.T) {
 	}
 	if got, ok := found[seeded.PeriodKey]; ok && got.ID == seeded.ID {
 		t.Fatalf("UTC row %d was not deleted: %+v", seeded.ID, got)
+	}
+}
+
+// secondEngine is a second loop copy over the same pool and messages.
+func (fix *fixture) secondEngine(pool *pgxpool.Pool) *Engine {
+	fix.t.Helper()
+	second, err := New(Config{
+		Store: reminders.NewPGStore(pool), Messages: fix.messages, Now: fix.clock.Now,
+		Logger: slog.New(slog.NewTextHandler(fix.logs, nil)),
+	})
+	if err != nil {
+		fix.t.Fatal(err)
+	}
+	return second
+}
+
+func TestPGTwoEnginesOneEnvelopePerPingAndLookaheadWeek(t *testing.T) {
+	fix, pool, dedup := newPGFixture(t)
+	fix.putCatalog(testApp, longPingLookaheadCatalog)
+	fix.setNow(mondayNow())
+	hashes := members(12)
+	fix.batch(testApp, []reminders.Group{group(testGroup, hashes...)},
+		[]itemSpec{
+			{key: "i1", typeID: "p_once", at: utc(time.March, 9, 7, 0)},
+			{key: "i2", typeID: "la", at: utc(time.March, 12, 9, 0)},
+		}, optedInAll(hashes))
+	second := fix.secondEngine(pool)
+
+	for round := 0; round < 2; round++ {
+		start := make(chan struct{})
+		var running sync.WaitGroup
+		errs := make(chan error, 2)
+		for _, runner := range []*Engine{fix.engine, second} {
+			running.Add(1)
+			go func() {
+				defer running.Done()
+				<-start
+				if _, tickErr := runner.Tick(context.Background()); tickErr != nil {
+					errs <- tickErr
+				}
+			}()
+		}
+		close(start)
+		running.Wait()
+		close(errs)
+		for tickErr := range errs {
+			t.Fatalf("tick: %v", tickErr)
+		}
+		fix.clock.Advance(time.Minute)
+	}
+
+	want := 2 * len(hashes)
+	if fix.messages.calls() != want || dedup.unique() != want {
+		t.Fatalf("submits = %d, unique keys = %d, want %d of each", fix.messages.calls(), dedup.unique(), want)
+	}
+	week := ISOWeek("2026-03-09")
+	for _, hash := range hashes {
+		fix.wantFireTuple(pingTupleOf(hash, "p_once", "i1", onceCadence, ""), reminders.StatusSent, "")
+		fix.wantFireTuple(lookaheadTupleOf(hash, week), reminders.StatusSent, "")
+	}
+}
+
+func TestPGPingRepushBumpsEpochAndRearms(t *testing.T) {
+	fix, _, dedup := newPGFixture(t)
+	fix.putCatalog(testApp, longPingCatalog)
+	spec := itemSpec{key: "i1", typeID: "p_once", at: todayStage()}
+	fix.batch(testApp, []reminders.Group{group(testGroup, hashAlice)}, []itemSpec{spec},
+		[]reminders.Preference{optedIn(hashAlice)})
+	fix.tick()
+	fix.wantFireTuple(PingTuple(testApp, hashAlice, testGroup, "p_once", "i1", "overdue", 0, onceCadence, ""), reminders.StatusSent, "")
+
+	fix.repush(testApp, spec)
+	fix.clock.Advance(time.Minute)
+	fix.tick()
+	if fix.messages.calls() != 1 || dedup.unique() != 1 {
+		t.Fatalf("calls = %d unique = %d after an unchanged re-push, want 1 and 1", fix.messages.calls(), dedup.unique())
+	}
+
+	spec.at = todayStage().Add(30 * time.Minute)
+	fix.repush(testApp, spec)
+	fix.clock.Advance(time.Minute)
+	fix.tick()
+	if fix.messages.calls() != 2 || dedup.unique() != 2 {
+		t.Fatalf("calls = %d unique = %d after a changed instant, want 2 and 2", fix.messages.calls(), dedup.unique())
+	}
+	fix.wantFireTuple(PingTuple(testApp, hashAlice, testGroup, "p_once", "i1", "overdue", 1, onceCadence, ""), reminders.StatusSent, "")
+	fix.wantFireTuple(PingTuple(testApp, hashAlice, testGroup, "p_once", "i1", "overdue", 0, onceCadence, ""), reminders.StatusSent, "")
+}
+
+func TestPGPingReasonRowsRoundTrip(t *testing.T) {
+	fix, _, _ := newPGFixture(t)
+	fix.putCatalog(testApp, longPingCatalog)
+	people := []string{hashAlice, hashBob, hashCarol, hashDave, hashEve}
+	prefs := []reminders.Preference{
+		optedIn(hashAlice), optedIn(hashBob), optedIn(hashCarol),
+		withItemOverride(optedIn(hashDave), reminders.PreferenceItem{ItemKey: "i1", Muted: true}),
+		withItemOverride(optedIn(hashEve), reminders.PreferenceItem{ItemKey: "i1", Enabled: boolPtr(false)}),
+	}
+	fix.batch(testApp, []reminders.Group{group(testGroup, people...)},
+		[]itemSpec{{
+			key: "i1", typeID: "p_once", at: todayStage(), actor: hashCarol,
+			audience: []string{hashAlice, hashCarol, hashDave, hashEve},
+		}}, prefs)
+	fix.tick()
+	want := map[string]reminders.Reason{
+		hashBob: reminders.ReasonNotAudience, hashCarol: reminders.ReasonActorExcluded,
+		hashDave: reminders.ReasonMuted, hashEve: reminders.ReasonDisabled,
+	}
+	for person, reason := range want {
+		row := fix.wantFireTuple(pingTupleOf(person, "p_once", "i1", onceCadence, ""), reminders.StatusSkipped, reason)
+		if row.Key.ItemKey != "i1" || row.Key.GroupKey != testGroup {
+			t.Fatalf("%s row key = %+v, want item i1 and group %s", reason, row.Key, testGroup)
+		}
+	}
+	fix.wantFireTuple(pingTupleOf(hashAlice, "p_once", "i1", onceCadence, ""), reminders.StatusSent, "")
+	if fix.messages.calls() != 1 {
+		t.Fatalf("calls = %d, want only alice sent", fix.messages.calls())
+	}
+}
+
+func TestPGLongIDTuplesFitTheCheck(t *testing.T) {
+	fix, _, _ := newPGFixture(t)
+	long := func(letter string) string { return strings.Repeat(letter, 128) }
+	// The person is a fixed-width hash; group, type, item and stage are free ids.
+	person, groupKey, typeID, itemKey, stage := hashAlice, long("g"), long("t"), long("i"), long("s")
+	slot := utc(time.March, 10, 8, 0)
+	tuples := map[string]string{
+		"ping":      PingTuple(testApp, person, groupKey, typeID, itemKey, stage, 2147483647, reminders.Cadence{Every: reminders.CatalogEveryNDays, Days: 366}, "2026-03-10"),
+		"lookahead": LookaheadTuple(testApp, person, groupKey, typeID, "2026-W11"),
+	}
+	for name, tuple := range tuples {
+		if len(tuple) > 2048 {
+			t.Fatalf("%s tuple is %d bytes, over the 2048 CHECK", name, len(tuple))
+		}
+		key := ""
+		if name == "ping" {
+			key = itemKey
+		}
+		result, err := fix.store.ClaimFire(context.Background(), reminders.FireClaim{
+			Key:       reminders.FireKey{AppID: testApp, Target: personRef(person), TypeID: typeID, GroupKey: groupKey, ItemKey: key},
+			PeriodKey: PeriodKey(tuple), PeriodTuple: tuple, SlotAt: slot, Zone: "UTC",
+			ReclaimBefore: slot,
+		}, slot)
+		if err != nil || !result.Won() {
+			t.Fatalf("%s claim (%d-byte tuple): won=%v err=%v", name, len(tuple), result.Won(), err)
+		}
+		rows, err := fix.store.FiresByPeriodKeys(context.Background(), testApp, []string{PeriodKey(tuple)})
+		if err != nil || rows[PeriodKey(tuple)].PeriodTuple != tuple || len(tuple) < 300 {
+			t.Fatalf("%s read back: err=%v stored tuple matches=%v len=%d", name, err, rows[PeriodKey(tuple)].PeriodTuple == tuple, len(tuple))
+		}
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"strconv"
 
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/reminders"
 )
@@ -36,6 +37,21 @@ func PeriodKey(tuple string) string {
 // and no zone, so two slot minutes on the same date give the same key.
 func DigestTuple(appID string, target reminders.Target, groupKey, typeID, localDate string) string {
 	return PeriodTuple("digest", appID, string(target.Kind), target.Ref, groupKey, typeID, localDate)
+}
+
+// PingTuple is the ping dedup tuple (E3). It holds no slot and no zone. The
+// cadence token keeps a changed override from landing on another cadence's bucket.
+func PingTuple(appID, personHash, groupKey, typeID, itemKey, stage string, stageEpoch int, cadence reminders.Cadence, bucket string) string {
+	token := cadence.Every
+	if cadence.Every == reminders.CatalogEveryNDays {
+		token += ":" + strconv.Itoa(cadence.Days)
+	}
+	return PeriodTuple("ping", appID, "person", personHash, groupKey, typeID, itemKey, stage, strconv.Itoa(stageEpoch), token, bucket)
+}
+
+// LookaheadTuple is the weekly lookahead dedup tuple (E4); isoWeek is "YYYY-Www".
+func LookaheadTuple(appID, personHash, groupKey, typeID, isoWeek string) string {
+	return PeriodTuple("lookahead", appID, "person", personHash, groupKey, typeID, isoWeek)
 }
 
 // OrphanTuple is the tuple for an item whose type or stage the catalog lacks (D17).
