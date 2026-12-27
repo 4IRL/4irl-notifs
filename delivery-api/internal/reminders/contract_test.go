@@ -222,6 +222,7 @@ func RunStoreContract(testInstance *testing.T, newHarness func(*testing.T) Harne
 		{"load_app_state", contractLoadAppState},
 		{"fires_by_period_keys", contractFiresByPeriodKeys},
 		{"count_tick_sends", contractCountTickSends},
+		{"count_sent_fallbacks", contractCountSentFallbacks},
 		{"list_utc_keyed_fires", contractListUTCKeyedFires},
 		{"rekey_utc_fire", contractRekeyUTCFire},
 		{"list_aged_open_fires", contractListAgedOpenFires},

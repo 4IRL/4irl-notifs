@@ -523,6 +523,41 @@ End users can receive an app's `to.recipient` messages at their own Discord or w
 - **Key rotation:** `personal_destinations.sealed_secrets` is registered in `keyrotation.Registry()` (AAD keyed by
   the row id).
 
+### Reminders routing
+
+The reminders engine (`internal/reminders/engine/`, behind `DELIVERY_REMINDERS_ENABLED`) builds every digest, ping
+and lookahead as one `message.Envelope` and sends it through `message.Service.Submit` (see "Personal destinations"
+for the `to.via` contract). Routing is per person and type, read from the preferences mirror.
+
+- **Effective routing** (`engine.EffectiveRouting`): the per-type override `routing` when set, else the catalog
+  type's `defaults.routing`, else `ntfy`. `personal` and `both` carry the override's `personal_destination_id`
+  (a soft reference with no foreign key, so it may be nil or dangling); `both` with a nil id is a plain ntfy
+  envelope. An unrecognised value fails closed.
+- **`both` fallback:** the first Submit is `both` with the personal id; on `ErrPersonalDestinationUnavailable` the
+  engine retries once as `ntfy` (ids cleared, same idempotency key) and records outcome `sent_fallback`. A refused
+  first call stores nothing, so exactly one message exists. A reclaimed claim whose first call returns `Duplicate`
+  completes `sent`, not `sent_fallback` (Submit looks the key up before resolving targets), so the count can
+  undercount after a crash. `both` with no personal id skips the first call and goes straight to ntfy, recorded
+  as `sent_fallback`. `reminders.Store.CountSentFallbacks` counts a person's `sent_fallback` rows (person
+  targets, by `claimed_at`) over `reminders.FallbackWindow` (7 days).
+- **`destination_unavailable`:** `personal` with a nil or unavailable id sends nothing (no ntfy leg) and writes a
+  `failed` row with reason `destination_unavailable` (a nil id is decided before any Submit; an unavailable id
+  after the refused Submit, which still uses the per-app-tick Submit bound). That reason is re-claimable: the row
+  is re-evaluated on every later tick of the catch-up window, its `attempts` column does not grow, it does not
+  count toward the failure breaker, and it is not retry spaced. The log line is deduplicated per (app, period
+  key, cause); the counts are not.
+- **Group posts:** a group destination (app-owned registry row, stored by id in `reminder_group_destinations`) gets
+  every catalog type in its `enabled_types` at the destination's own slot in the group zone, as a named send
+  (`to.destination`, no recipient fields). Only items with an empty audience are listed (a group has no audience of
+  its own). The engine looks destinations up by id once per app per tick through the `engine.Destinations`
+  interface (`registry.Service.AppDestinationsByID`); a missing, `webpush` (`registry.PersonalOnly` is true),
+  disabled, pending or unknown-state destination writes `failed`/`destination_unavailable` before any Submit, and
+  the same registry refusals returned by a racing Submit map to the same row. A nil lookup fails closed. A lookup
+  error writes no group rows for that app this tick (person candidates proceed; the groups retry next tick).
+  A group with no resolvable zone writes no row. Ledger rows use `target_kind = 'group_destination'`.
+- **Isolation:** one broken destination only affects its own rows; person candidates and other destinations in the
+  same tick proceed. The real-service cases are in `reminders/engine/routing_integration_test.go`.
+
 ### App identity
 
 An app proves which app it is with a delivery key it gets from its own GitHub Actions deploy, independent

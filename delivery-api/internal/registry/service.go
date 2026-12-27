@@ -628,6 +628,42 @@ func (service *Service) Resolve(
 	return resolved, nil
 }
 
+// AppDestination is the by-id view of one app-owned destination the reminders engine needs: its name (what
+// Submit takes), its type and its state (StateActive, StatePending or StateDisabled).
+type AppDestination struct {
+	Name, Type, State string
+}
+
+// AppDestinationsByID returns the destinations among ids that appID owns, keyed by id. A destination owned by
+// another app or by the operator is absent, as is an id with no row. State follows the admin view's rule:
+// disabled wins over pending. Empty ids returns an empty map without a store call.
+func (service *Service) AppDestinationsByID(
+	ctx context.Context, appID string, ids []int64,
+) (map[int64]AppDestination, error) {
+	destinations := make(map[int64]AppDestination, len(ids))
+	if len(ids) == 0 {
+		return destinations, nil
+	}
+	stored, storeErr := service.store.GetDestinationsByID(ctx, ids)
+	if storeErr != nil {
+		return nil, storeErr
+	}
+	for _, destination := range stored {
+		if destination.OwnerKind != OwnerApp || destination.OwnerAppID == nil || *destination.OwnerAppID != appID {
+			continue
+		}
+		state := StateActive
+		switch {
+		case !destination.Enabled:
+			state = StateDisabled
+		case destination.Pending():
+			state = StatePending
+		}
+		destinations[destination.ID] = AppDestination{Name: destination.Name, Type: destination.Type, State: state}
+	}
+	return destinations, nil
+}
+
 // ownerAppIDForLog renders an owner app id for a log line: the id, or empty
 // when there is none.
 func ownerAppIDForLog(ownerAppID *string) string {

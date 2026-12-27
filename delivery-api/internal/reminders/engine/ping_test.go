@@ -69,7 +69,7 @@ func utc(month time.Month, day, hour, minute int) time.Time {
 func todayStage() time.Time { return utc(time.March, 10, 7, 0) }
 
 func pingTupleOf(person, typeID, itemKey string, cadence reminders.Cadence, bucket string) string {
-	return PingTuple(testApp, person, testGroup, typeID, itemKey, "overdue", 0, cadence, bucket)
+	return PingTuple(testApp, personTarget(person), testGroup, typeID, itemKey, "overdue", 0, cadence, bucket)
 }
 
 func (fix *fixture) pingEnvelopes() []message.Envelope {
@@ -204,7 +204,7 @@ func TestPingRepushEpoch(t *testing.T) {
 	if fix.messages.calls() != 2 {
 		t.Fatalf("calls = %d after a changed instant, want 2", fix.messages.calls())
 	}
-	fix.wantFireTuple(PingTuple(testApp, hashAlice, testGroup, "p_once", "i1", "overdue", 1, onceCadence, ""), reminders.StatusSent, "")
+	fix.wantFireTuple(PingTuple(testApp, personTarget(hashAlice), testGroup, "p_once", "i1", "overdue", 1, onceCadence, ""), reminders.StatusSent, "")
 }
 
 func TestPingStaleAtFirstSight(t *testing.T) {
@@ -558,7 +558,7 @@ func TestPingEndOfSeriesAndUnlistedStages(t *testing.T) {
 	}
 	for _, key := range []string{"done", "waiting"} {
 		for _, bucket := range []string{"2026-03-09", "2026-03-10"} {
-			if _, found := fix.fireByTuple(PingTuple(testApp, hashAlice, testGroup, "p_multi", key, "overdue", 0, dailyCadence, bucket)); found {
+			if _, found := fix.fireByTuple(PingTuple(testApp, personTarget(hashAlice), testGroup, "p_multi", key, "overdue", 0, dailyCadence, bucket)); found {
 				t.Fatalf("%s has a row", key)
 			}
 		}
@@ -607,7 +607,7 @@ func TestPingFailurePaths(t *testing.T) {
 			[]itemSpec{{key: "i1", typeID: "p_bad", stages: stagesAt("due_soon", todayStage())}},
 			[]reminders.Preference{optedIn(hashAlice)})
 		counts := fix.tick()
-		row := fix.wantFireTuple(PingTuple(testApp, hashAlice, testGroup, "p_bad", "i1", "due_soon", 0, onceCadence, ""), reminders.StatusFailed, reminders.ReasonMissingTemplate)
+		row := fix.wantFireTuple(PingTuple(testApp, personTarget(hashAlice), testGroup, "p_bad", "i1", "due_soon", 0, onceCadence, ""), reminders.StatusFailed, reminders.ReasonMissingTemplate)
 		if counts.Failed != 1 || fix.messages.calls() != 0 || row.Key.ItemKey != "i1" || row.Key.GroupKey != testGroup {
 			t.Fatalf("counts = %+v calls = %d row = %+v", counts, fix.messages.calls(), row)
 		}

@@ -85,6 +85,21 @@ func (store *MemStore) CountTickSends(_ context.Context, appID string, since tim
 	return count, nil
 }
 
+// CountSentFallbacks implements Store.
+func (store *MemStore) CountSentFallbacks(_ context.Context, appID string, since time.Time) (map[string]int, error) {
+	since = normalizeTime(since)
+	store.mutex.Lock()
+	defer store.mutex.Unlock()
+	counts := map[string]int{}
+	for _, fire := range store.fires {
+		if fire.Key.AppID == appID && fire.Key.Target.Kind == TargetPerson &&
+			fire.Outcome == OutcomeSentFallback && !fire.ClaimedAt.Before(since) {
+			counts[fire.Key.Target.Ref]++
+		}
+	}
+	return counts, nil
+}
+
 // RekeyUTCFire implements Store.
 func (store *MemStore) RekeyUTCFire(_ context.Context, rekey FireRekey, _ time.Time) (RekeyOutcome, error) {
 	if err := validateRekey(rekey); err != nil {

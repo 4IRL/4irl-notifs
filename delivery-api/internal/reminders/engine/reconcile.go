@@ -78,7 +78,7 @@ func (engine *Engine) rekey(ctx context.Context, run *appRun, counts *TickCounts
 			if weekday, valid := lookaheadWeekday(pref); !valid || ISOWeekday(localDate) != weekday {
 				continue
 			}
-			tuple = LookaheadTuple(run.appID, row.Key.Target.Ref, group.Key, typ.ID, ISOWeek(localDate))
+			tuple = LookaheadTuple(run.appID, row.Key.Target, group.Key, typ.ID, ISOWeek(localDate))
 		default:
 			continue
 		}

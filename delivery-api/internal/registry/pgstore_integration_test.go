@@ -235,6 +235,55 @@ func TestGetDestinationsByIDReturnsOnlyRequested(testInstance *testing.T) {
 	}
 }
 
+func TestAppDestinationsByIDAgainstPostgres(testInstance *testing.T) {
+	ctx, store, _ := newTestStore(testInstance)
+	service := registry.NewService(store, nil, nil)
+	appA, appB := "app_a", "app_b"
+
+	insert := func(name string, owner *string, enabled, pending bool) registry.StoredDestination {
+		testInstance.Helper()
+		destination := sampleDestination(name)
+		destination.Enabled = enabled
+		if !enabled {
+			disabledBy := registry.ActorSystem
+			destination.DisabledBy = &disabledBy
+		}
+		if pending {
+			destination.SealedSecrets = nil
+			destination.Type = registry.TypeWebhook
+			destination.Kind = registry.KindBusiness
+		}
+		if owner != nil {
+			destination.OwnerKind = registry.OwnerApp
+			destination.OwnerAppID = owner
+		}
+		inserted, err := store.InsertDestination(ctx, destination)
+		if err != nil {
+			testInstance.Fatalf("insert %s: %v", name, err)
+		}
+		return inserted
+	}
+	active := insert("app_a_active", &appA, true, false)
+	pending := insert("app_a_pending", &appA, true, true)
+	disabled := insert("app_a_disabled", &appA, false, false)
+	other := insert("app_b_active", &appB, true, false)
+	operator := insert("operator_active", nil, true, false)
+
+	got, err := service.AppDestinationsByID(ctx, appA,
+		[]int64{active.ID, pending.ID, disabled.ID, other.ID, operator.ID, absentID})
+	if err != nil {
+		testInstance.Fatalf("AppDestinationsByID: %v", err)
+	}
+	want := map[int64]registry.AppDestination{
+		active.ID:   {Name: "app_a_active", Type: registry.TypeNtfy, State: registry.StateActive},
+		pending.ID:  {Name: "app_a_pending", Type: registry.TypeWebhook, State: registry.StatePending},
+		disabled.ID: {Name: "app_a_disabled", Type: registry.TypeNtfy, State: registry.StateDisabled},
+	}
+	if !reflect.DeepEqual(got, want) {
+		testInstance.Fatalf("got %v, want %v", got, want)
+	}
+}
+
 func TestUpdateDestinationPersistsMutationAndBumpsUpdatedAt(testInstance *testing.T) {
 	ctx, store, _ := newTestStore(testInstance)
 

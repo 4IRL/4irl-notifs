@@ -15,6 +15,7 @@ import (
 
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/message"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/pgtest"
+	"github.com/4IRL/4irl-notifs/delivery-api/internal/registry"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/reminders"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/reminders/remindertest"
 )
@@ -215,6 +216,39 @@ func TestPGLostClaimNeverAdvancesCursor(t *testing.T) {
 		t.Fatalf("cursor = %v err = %v, want unchanged %v", cursor.LastDigestAt, err, before)
 	}
 	fix.wantFire(hashAlice, "sl", reminders.StatusClaimed, "")
+}
+
+// TestPGRoutingOutcomesRoundTrip completes a sent/sent_fallback row and a
+// failed/destination_unavailable row through the real store (CHECK constraints)
+// and re-claims the latter.
+func TestPGRoutingOutcomesRoundTrip(t *testing.T) {
+	fix, _, _ := newPGFixture(t)
+	id := int64(41)
+	fix.batch(testApp, []reminders.Group{group(testGroup, hashAlice, hashBob)},
+		[]itemSpec{{key: "i1", typeID: "st", at: hourAgo()}},
+		[]reminders.Preference{
+			withTypeOverride(optedIn(hashAlice), reminders.PreferenceType{TypeID: "st", Routing: "both", PersonalDestinationID: &id}),
+			withTypeOverride(optedIn(hashBob), reminders.PreferenceType{TypeID: "st", Routing: "personal", PersonalDestinationID: &id}),
+		})
+	fix.messages.script = func(_ int, envelope message.Envelope) (message.SubmitOutcome, error) {
+		if envelope.ToRecipientVia != message.RecipientViaNtfy {
+			return message.SubmitOutcome{}, message.ErrPersonalDestinationUnavailable
+		}
+		return message.SubmitOutcome{}, nil
+	}
+	fix.tick()
+	alice := fix.wantFire(hashAlice, "st", reminders.StatusSent, "")
+	if alice.Outcome != reminders.OutcomeSentFallback {
+		t.Fatalf("alice outcome = %s", alice.Outcome)
+	}
+	bob := fix.wantFire(hashBob, "st", reminders.StatusFailed, reminders.ReasonDestinationUnavailable)
+	fix.messages.script = nil
+	fix.clock.Advance(time.Minute)
+	fix.tick()
+	again := fix.wantFire(hashBob, "st", reminders.StatusSent, "")
+	if again.ID != bob.ID {
+		t.Fatalf("re-claim changed row %d -> %d", bob.ID, again.ID)
+	}
 }
 
 func TestPGSentCommitsCursorAndLedgerTogether(t *testing.T) {
@@ -513,7 +547,7 @@ func TestPGPingRepushBumpsEpochAndRearms(t *testing.T) {
 	fix.batch(testApp, []reminders.Group{group(testGroup, hashAlice)}, []itemSpec{spec},
 		[]reminders.Preference{optedIn(hashAlice)})
 	fix.tick()
-	fix.wantFireTuple(PingTuple(testApp, hashAlice, testGroup, "p_once", "i1", "overdue", 0, onceCadence, ""), reminders.StatusSent, "")
+	fix.wantFireTuple(PingTuple(testApp, personTarget(hashAlice), testGroup, "p_once", "i1", "overdue", 0, onceCadence, ""), reminders.StatusSent, "")
 
 	fix.repush(testApp, spec)
 	fix.clock.Advance(time.Minute)
@@ -529,8 +563,8 @@ func TestPGPingRepushBumpsEpochAndRearms(t *testing.T) {
 	if fix.messages.calls() != 2 || dedup.unique() != 2 {
 		t.Fatalf("calls = %d unique = %d after a changed instant, want 2 and 2", fix.messages.calls(), dedup.unique())
 	}
-	fix.wantFireTuple(PingTuple(testApp, hashAlice, testGroup, "p_once", "i1", "overdue", 1, onceCadence, ""), reminders.StatusSent, "")
-	fix.wantFireTuple(PingTuple(testApp, hashAlice, testGroup, "p_once", "i1", "overdue", 0, onceCadence, ""), reminders.StatusSent, "")
+	fix.wantFireTuple(PingTuple(testApp, personTarget(hashAlice), testGroup, "p_once", "i1", "overdue", 1, onceCadence, ""), reminders.StatusSent, "")
+	fix.wantFireTuple(PingTuple(testApp, personTarget(hashAlice), testGroup, "p_once", "i1", "overdue", 0, onceCadence, ""), reminders.StatusSent, "")
 }
 
 func TestPGPingReasonRowsRoundTrip(t *testing.T) {
@@ -564,6 +598,39 @@ func TestPGPingReasonRowsRoundTrip(t *testing.T) {
 	}
 }
 
+func TestPGGroupRowAndCursorRoundTrip(t *testing.T) {
+	fix, pool, _ := newPGFixture(t)
+	var destinationID int64
+	err := pool.QueryRow(context.Background(),
+		`INSERT INTO destinations (name, type, sealed_secrets, owner_kind, owner_app_id)
+VALUES ('app1_pg_group_chan', 'webhook', '\x00', 'app', $1) RETURNING id`, testApp).Scan(&destinationID)
+	if err != nil {
+		t.Fatalf("seed destination: %v", err)
+	}
+	fix.engine.config.Destinations = &fakeDestinations{byID: map[int64]registry.AppDestination{destinationID: activeDest("app1_pg_group_chan")}}
+	fix.batch(testApp, []reminders.Group{withDests(group(testGroup), gdest(destinationID, "sl"))},
+		[]itemSpec{{key: "i1", typeID: "sl", at: hourAgo()}}, nil)
+	before := testNow.Add(-3 * time.Hour)
+	if _, err := fix.store.EnsureDigestCursor(context.Background(), reminders.CursorKey{
+		AppID: testApp, Target: groupTarget(destinationID), GroupKey: testGroup, TypeID: "sl",
+	}, before); err != nil {
+		t.Fatal(err)
+	}
+
+	fix.tick()
+
+	row := fix.wantGroupFire(destinationID, testGroup, "sl", reminders.StatusSent, "")
+	if row.Key.Target.Kind != reminders.TargetGroupDestination || row.Key.Target.Ref != fmt.Sprint(destinationID) {
+		t.Fatalf("stored target = %+v", row.Key.Target)
+	}
+	if at, ok := fix.groupCursor(destinationID, testGroup, "sl"); !ok || !at.After(before) {
+		t.Fatalf("group cursor = %v %v, want advanced past %v", at, ok, before)
+	}
+	if got := fix.envelopesTo("app1_pg_group_chan"); len(got) != 1 {
+		t.Fatalf("group envelopes = %d, want 1", len(got))
+	}
+}
+
 func TestPGLongIDTuplesFitTheCheck(t *testing.T) {
 	fix, _, _ := newPGFixture(t)
 	long := func(letter string) string { return strings.Repeat(letter, 128) }
@@ -571,8 +638,8 @@ func TestPGLongIDTuplesFitTheCheck(t *testing.T) {
 	person, groupKey, typeID, itemKey, stage := hashAlice, long("g"), long("t"), long("i"), long("s")
 	slot := utc(time.March, 10, 8, 0)
 	tuples := map[string]string{
-		"ping":      PingTuple(testApp, person, groupKey, typeID, itemKey, stage, 2147483647, reminders.Cadence{Every: reminders.CatalogEveryNDays, Days: 366}, "2026-03-10"),
-		"lookahead": LookaheadTuple(testApp, person, groupKey, typeID, "2026-W11"),
+		"ping":      PingTuple(testApp, personTarget(person), groupKey, typeID, itemKey, stage, 2147483647, reminders.Cadence{Every: reminders.CatalogEveryNDays, Days: 366}, "2026-03-10"),
+		"lookahead": LookaheadTuple(testApp, personTarget(person), groupKey, typeID, "2026-W11"),
 	}
 	for name, tuple := range tuples {
 		if len(tuple) > 2048 {

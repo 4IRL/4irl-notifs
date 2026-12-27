@@ -668,7 +668,7 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 	prober := newProberWiring(heartbeatStore, heartbeatService.HoldOffUntil, guardedClient, sealer, heartbeatStore, logger)
 	// One reminders store backs the app routes and, when enabled, the loop.
 	remindersStore := reminders.NewPGStore(pool)
-	remindersWired := newRemindersWiring(remindersEnabled, remindersTick, remindersStore, messageService, logger)
+	remindersWired := newRemindersWiring(remindersEnabled, remindersTick, remindersStore, messageService, registryService, logger)
 	// RemindersLoop stays an untyped nil interface when the loop is off, so /readyz omits the entry.
 	var remindersLoop httpapi.CheckerFreshness
 	if remindersWired != nil {
@@ -805,27 +805,31 @@ type proberWiring struct {
 // with its background runner.
 type remindersWiring struct {
 	freshness *heartbeat.Freshness
+	config    engine.Config
 	run       func(context.Context)
 }
 
 // newRemindersWiring returns nil when the loop is off, so nothing is started and /readyz has no reminders
 // entry. When on it builds a fresh tracker with the engine's stale limit and a runner that ticks every tick.
 func newRemindersWiring(
-	enabled bool, tick time.Duration, store reminders.Store, messages engine.Messages, logger *slog.Logger,
+	enabled bool, tick time.Duration, store reminders.Store, messages engine.Messages,
+	destinations engine.Destinations, logger *slog.Logger,
 ) *remindersWiring {
 	if !enabled {
 		return nil
 	}
 	freshness := heartbeat.NewFreshness(time.Now, engine.FreshnessLimit)
 	config := engine.Config{
-		Store:     store,
-		Messages:  messages,
-		Interval:  tick,
-		Logger:    logger,
-		Freshness: freshness,
+		Store:        store,
+		Messages:     messages,
+		Destinations: destinations,
+		Interval:     tick,
+		Logger:       logger,
+		Freshness:    freshness,
 	}
 	return &remindersWiring{
 		freshness: freshness,
+		config:    config,
 		run: func(backgroundCtx context.Context) {
 			engine.Run(backgroundCtx, config)
 		},

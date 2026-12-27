@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/message"
+	"github.com/4IRL/4irl-notifs/delivery-api/internal/registry"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/reminders"
 )
 
@@ -22,6 +23,12 @@ type Messages interface {
 	Submit(ctx context.Context, envelope message.Envelope) (message.StoredMessage, message.SubmitOutcome, error)
 }
 
+// Destinations is the by-id view of an app's registry destinations. Config.Destinations may be nil; group
+// candidates then fail closed (F7).
+type Destinations interface {
+	AppDestinationsByID(ctx context.Context, appID string, ids []int64) (map[int64]registry.AppDestination, error)
+}
+
 // FreshnessRecorder is told when a tick reaches its end.
 type FreshnessRecorder interface {
 	Record(at time.Time)
@@ -30,18 +37,22 @@ type FreshnessRecorder interface {
 // Config wires an Engine. Interval is the loop tick (it scales send_failed
 // retry spacing); Now, Logger and Freshness are optional.
 type Config struct {
-	Store     reminders.Store
-	Messages  Messages
-	Interval  time.Duration
-	Now       func() time.Time
-	Logger    *slog.Logger
-	Freshness FreshnessRecorder
+	Store    reminders.Store
+	Messages Messages
+	// Destinations is optional (nil allowed): group destination lookup.
+	Destinations Destinations
+	Interval     time.Duration
+	Now          func() time.Time
+	Logger       *slog.Logger
+	Freshness    FreshnessRecorder
 }
 
 // TickCounts summarises one tick. BoundedApps counts apps that hit the D12
 // submit attempt bound.
 type TickCounts struct {
 	Apps, Candidates, Sent, Skipped, Failed, BoundedApps int
+	// Fallbacks counts sends that fell back to ntfy only; each also counts in Sent.
+	Fallbacks int
 }
 
 // Engine is the reminders loop's one-pass evaluator.
@@ -54,6 +65,13 @@ type Engine struct {
 	pingZoneWait  map[zoneWaitKey]struct{}
 	weekdayWarned map[string]map[weekdayWarnKey]struct{} // keyed by app
 	cadenceWaited map[cadenceWaitKey]struct{}
+	// destUnavailLogged is the F12 dedup of the destination_unavailable log:
+	// (app, period key, cause) to the slot_at of the period.
+	destUnavailLogged map[destUnavailKey]time.Time
+	// groupLogged is the log-once set of group candidate builder warnings;
+	// destNilLogged is the once-per-process nil Destinations warning (F7).
+	groupLogged   map[groupLogKey]struct{}
+	destNilLogged bool
 }
 
 // New validates config and fills the optional fields.
@@ -74,11 +92,13 @@ func New(config Config) (*Engine, error) {
 		config.Logger = slog.Default()
 	}
 	return &Engine{
-		config:        config,
-		agedCursors:   map[string]reminders.AgedCursor{},
-		pingZoneWait:  map[zoneWaitKey]struct{}{},
-		weekdayWarned: map[string]map[weekdayWarnKey]struct{}{},
-		cadenceWaited: map[cadenceWaitKey]struct{}{},
+		config:            config,
+		agedCursors:       map[string]reminders.AgedCursor{},
+		pingZoneWait:      map[zoneWaitKey]struct{}{},
+		weekdayWarned:     map[string]map[weekdayWarnKey]struct{}{},
+		cadenceWaited:     map[cadenceWaitKey]struct{}{},
+		destUnavailLogged: map[destUnavailKey]time.Time{},
+		groupLogged:       map[groupLogKey]struct{}{},
 	}, nil
 }
 
@@ -108,6 +128,12 @@ type appRun struct {
 	// tick; their slot_at is still the UTC one until the candidate re-claims
 	// them, so the aged sweep must leave them alone.
 	rekeyed map[string]bool
+	// destinations is the app's group destinations by id, loaded once per tick (F7).
+	destinations map[int64]registry.AppDestination
+	// destsUnconfigured: Config.Destinations is nil, so group candidates fail closed.
+	destsUnconfigured bool
+	// destLookupFailed: the lookup errored, so the app has no group candidates this tick.
+	destLookupFailed bool
 }
 
 // Tick runs one pass over every catalog app. A per-app store error is logged
@@ -154,7 +180,7 @@ func (engine *Engine) Tick(ctx context.Context) (TickCounts, error) {
 	}
 	logger.Info("reminders tick end",
 		"apps", counts.Apps, "candidates", counts.Candidates, "sent", counts.Sent,
-		"skipped", counts.Skipped, "failed", counts.Failed, "bounded_apps", counts.BoundedApps,
+		"skipped", counts.Skipped, "failed", counts.Failed, "fallbacks", counts.Fallbacks, "bounded_apps", counts.BoundedApps,
 		"duration_ms", engine.config.Now().Sub(now).Milliseconds())
 	return counts, nil
 }
@@ -170,8 +196,11 @@ type candidate struct {
 	item    *reminders.StoredItem
 	slot    Slot
 	zone    string
-	// location is the resolved zone of a ping candidate (nil for a digest).
-	location   *time.Location
+	// location is the resolved zone of a lookahead or ping candidate (nil for a digest).
+	location *time.Location
+	// slotMinute is the candidate's own slot minute (the person's preference or the
+	// group destination's, already rounded) for a lookahead or ping candidate.
+	slotMinute int
 	personHash string
 	group      reminders.Group
 	typ        reminders.CatalogType
@@ -182,10 +211,20 @@ type candidate struct {
 	noZone bool
 	// utcKeyed marks the claim as a UTC-keyed missing_timezone row.
 	utcKeyed bool
+	// isGroup marks a group-destination candidate: the target is the destination,
+	// there is no person, and destination holds its registry view (destFound false
+	// when the lookup did not return it).
+	isGroup       bool
+	destinationID int64
+	destination   registry.AppDestination
+	destFound     bool
 }
 
 func (cand candidate) target() reminders.Target {
-	return reminders.Target{Kind: reminders.TargetPerson, Ref: cand.personHash}
+	if cand.isGroup {
+		return groupTarget(cand.destinationID)
+	}
+	return personTarget(cand.personHash)
 }
 
 func (engine *Engine) tickApp(ctx context.Context, appID string, now time.Time, counts *TickCounts) error {
@@ -217,6 +256,7 @@ func (engine *Engine) tickApp(ctx context.Context, appID string, now time.Time, 
 	if err := engine.sweep(ctx, run, counts); err != nil {
 		return err
 	}
+	engine.loadDestinations(ctx, run)
 	candidates := engine.candidates(run)
 	orphans := engine.orphanCandidates(run)
 	keys := make([]string, 0, len(candidates)+len(orphans))
@@ -277,8 +317,11 @@ func capLimit(settings reminders.AppSettings, catalog reminders.Catalog) int {
 // lookaheads and pings.
 func (engine *Engine) candidates(run *appRun) []candidate {
 	candidates := engine.digestCandidates(run)
+	candidates = append(candidates, engine.groupDigestCandidates(run)...)
 	candidates = append(candidates, engine.lookaheadCandidates(run)...)
+	candidates = append(candidates, engine.groupLookaheadCandidates(run)...)
 	candidates = append(candidates, engine.pingCandidates(run)...)
+	candidates = append(candidates, engine.groupPingCandidates(run)...)
 	sortCandidates(candidates)
 	return candidates
 }
