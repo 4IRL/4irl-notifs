@@ -2626,16 +2626,28 @@ func TestNewProberWiringUsesItsOwnFreshnessAndProductionDefaults(testInstance *t
 }
 
 func TestNewRemindersWiringIsNilWhenOff(testInstance *testing.T) {
-	if wiring := newRemindersWiring(false, time.Second, nil, nil, newTestLogger()); wiring != nil {
+	if wiring := newRemindersWiring(false, time.Second, nil, nil, nil, newTestLogger()); wiring != nil {
 		testInstance.Fatal("wiring is not nil with the flag off, want no goroutine and no /readyz entry")
 	}
 }
 
+type fakeReminderDestinations struct{}
+
+func (fakeReminderDestinations) AppDestinationsByID(
+	context.Context, string, []int64,
+) (map[int64]registry.AppDestination, error) {
+	return nil, nil
+}
+
 func TestNewRemindersWiringOnHasItsOwnFreshnessAndTheEngineLimit(testInstance *testing.T) {
-	wiring := newRemindersWiring(true, 2*time.Second, nil, nil, newTestLogger())
-	other := newRemindersWiring(true, 2*time.Second, nil, nil, newTestLogger())
+	destinations := &fakeReminderDestinations{}
+	wiring := newRemindersWiring(true, 2*time.Second, nil, nil, destinations, newTestLogger())
+	other := newRemindersWiring(true, 2*time.Second, nil, nil, nil, newTestLogger())
 	if wiring == nil {
 		testInstance.Fatal("wiring is nil with the flag on")
+	}
+	if wiring.config.Destinations != engine.Destinations(destinations) {
+		testInstance.Error("config.Destinations is not the Destinations passed in")
 	}
 	if wiring.run == nil {
 		testInstance.Fatal("run is nil, want the engine.Run entry")

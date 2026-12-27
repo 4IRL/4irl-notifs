@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/message"
+	"github.com/4IRL/4irl-notifs/delivery-api/internal/registry"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/reminders"
 )
 
@@ -22,6 +23,12 @@ type Messages interface {
 	Submit(ctx context.Context, envelope message.Envelope) (message.StoredMessage, message.SubmitOutcome, error)
 }
 
+// Destinations is the by-id view of an app's registry destinations. Config.Destinations may be nil; group
+// candidates then fail closed (F7).
+type Destinations interface {
+	AppDestinationsByID(ctx context.Context, appID string, ids []int64) (map[int64]registry.AppDestination, error)
+}
+
 // FreshnessRecorder is told when a tick reaches its end.
 type FreshnessRecorder interface {
 	Record(at time.Time)
@@ -30,12 +37,14 @@ type FreshnessRecorder interface {
 // Config wires an Engine. Interval is the loop tick (it scales send_failed
 // retry spacing); Now, Logger and Freshness are optional.
 type Config struct {
-	Store     reminders.Store
-	Messages  Messages
-	Interval  time.Duration
-	Now       func() time.Time
-	Logger    *slog.Logger
-	Freshness FreshnessRecorder
+	Store    reminders.Store
+	Messages Messages
+	// Destinations is optional (nil allowed): group destination lookup.
+	Destinations Destinations
+	Interval     time.Duration
+	Now          func() time.Time
+	Logger       *slog.Logger
+	Freshness    FreshnessRecorder
 }
 
 // TickCounts summarises one tick. BoundedApps counts apps that hit the D12
