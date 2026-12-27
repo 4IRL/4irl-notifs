@@ -544,7 +544,8 @@ for the `to.via` contract). Routing is per person and type, read from the prefer
   `failed` row with reason `destination_unavailable` (a nil id is decided before any Submit; an unavailable id
   after the refused Submit, which still uses the per-app-tick Submit bound). That reason is re-claimable: the row
   is re-evaluated on every later tick of the catch-up window, its `attempts` column does not grow, it does not
-  count toward the failure breaker, and it is not retry spaced. The log line is deduplicated per (app, period key, cause); the counts are not.
+  count toward the failure breaker, and it is not retry spaced. The log line is deduplicated per (app, period
+  key, cause); the counts are not.
 - **Group posts:** a group destination (app-owned registry row, stored by id in `reminder_group_destinations`) gets
   every catalog type in its `enabled_types` at the destination's own slot in the group zone, as a named send
   (`to.destination`, no recipient fields). Only items with an empty audience are listed (a group has no audience of
