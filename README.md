@@ -89,7 +89,7 @@ delivery-api runtime configuration (environment):
 | `DELIVERY_MAX_SCHEDULED_PER_APP` | `1000` | Most scheduled (`deliver_at`) messages one app may hold; a new scheduled submit over it is a `429` (integer 1-100000; an invalid value fails startup) |
 | `DELIVERY_MAX_SCHEDULED_TOTAL` | `100000` | Most scheduled messages all apps may hold together; a new scheduled submit over it is a `429` `scheduled message capacity reached`, distinct from the per-app `too many scheduled messages` (integer 1-10000000; an invalid value fails startup; the per-app cap is checked first) |
 | `DELIVERY_HOLD_UNROUTED` | `1` | Hold an app message that matches no route (`202`, status `unrouted`) instead of refusing it with `422`. On by default (unset or empty means on); `0`/`false` turns holding off (restores the `422`), `1`/`true` on; anything else fails startup |
-| `DELIVERY_REMINDERS_ENABLED` | `0` | Starts the reminders loop (a 60 s scan that sends each person's daily digest over ntfy at their chosen local time) and adds a `reminders: {last_tick_at, stale}` entry to `/readyz`. Off by default everywhere, production included; unset, empty, `0` or `false` is off, `1`/`true` on, anything else fails startup (the value is never echoed). See "Reminders loop: first enable" below |
+| `DELIVERY_REMINDERS_ENABLED` | `0` | Starts the reminders loop (a 60 s scan that sends each person's daily digests, item pings and weekly lookaheads over ntfy at their chosen local time) and adds a `reminders: {last_tick_at, stale}` entry to `/readyz`. Off by default everywhere, production included; unset, empty, `0` or `false` is off, `1`/`true` on, anything else fails startup (the value is never echoed). See "Reminders loop: first enable" below |
 | `DELIVERY_REMINDERS_TICK_SECONDS` | unset | **Test stack only** (`docker-compose.yml`, never the prod compose): the loop tick in seconds (integer 1-60; empty means 60; an invalid value fails startup). The live reminders tests set `2` |
 | `DELIVERY_MAX_HELD_PER_APP` | `1000` | Most held messages one app may have; a new held message over it is a `429` (integer 1-100000; an invalid value fails startup) |
 | `DELIVERY_MAX_HELD_TOTAL` | `100000` | Most held messages all apps may have together; a new held message over it is a `429` (integer 1-10000000; an invalid value fails startup) |
@@ -140,7 +140,7 @@ is no loop and no `reminders` key. Right after boot, before the first tick compl
 changes the `/readyz` status. The full reminders docs come with the rollout step; what a user sees on first
 enable:
 
-- No digest is sent until the next local slot if today's slot passed more than 3 h ago. Digests carry no click URL.
+- No digest is sent until the next local slot if today's slot passed more than 3 h ago. Digests and lookaheads carry no click URL; a ping links to its item's URL.
 - A person who opts in, or an app that is un-paused or gains its first item, after the evaluation at the slot gets
   no digest for that local date; the next slot applies (a `since_last` digest then lists the missed items, a
   `state` digest lists the current ones).
