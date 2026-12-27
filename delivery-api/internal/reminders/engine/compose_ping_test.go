@@ -26,14 +26,12 @@ func TestComposePingRendersLabelGroupAndStageInZone(t *testing.T) {
 	due := time.Date(2026, 1, 1, 23, 30, 0, 0, time.UTC)
 	typ := pingType("{label} in {group}", "Due {due}; overdue [{overdue}]")
 	title, body, err := ComposePing(typ, "Home", pingItem("Rent", reminders.Stage{Name: "due", At: due}), zone)
-	if err == nil {
-		minus, minusBody, minusErr := ComposePing(typ, "Home", pingItem("Rent", reminders.Stage{Name: "due", At: due}), time.FixedZone("minus8", -8*3600))
-		if minusErr != nil || minus != "Rent in Home" || minusBody != "Due Thu 1 Jan 15:30; overdue []" {
-			t.Fatalf("negative zone: %q %q %v", minus, minusBody, minusErr)
-		}
-	}
 	if err != nil {
 		t.Fatal(err)
+	}
+	minus, minusBody, minusErr := ComposePing(typ, "Home", pingItem("Rent", reminders.Stage{Name: "due", At: due}), time.FixedZone("minus8", -8*3600))
+	if minusErr != nil || minus != "Rent in Home" || minusBody != "Due Thu 1 Jan 15:30; overdue []" {
+		t.Fatalf("negative zone: %q %q %v", minus, minusBody, minusErr)
 	}
 	if title != "Rent in Home" || body != "Due Fri 2 Jan 12:30; overdue []" {
 		t.Fatalf("title %q body %q", title, body)
