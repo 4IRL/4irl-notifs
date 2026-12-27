@@ -32,10 +32,13 @@ type (
 		person string
 		value  int
 	}
+	// cadenceWaitKey carries the target kind and ref (a person hash or a decimal
+	// destination id), so two destinations on one group each log.
 	cadenceWaitKey struct {
-		app, person, item, typeID, stage string
-		epoch                            int
-		date                             string
+		app, targetRef, group, item, typeID, stage string
+		targetKind                                 reminders.TargetKind
+		epoch                                      int
+		date                                       string
 	}
 )
 
@@ -115,6 +118,26 @@ func nextPingFireDate(cadence reminders.Cadence, anchor, date string, expiresAt 
 	return next, true
 }
 
+// pingSlots lists the non-future slots a ping is evaluated on: every due slot of
+// the catch-up window, plus the anchor date's slot when it fell outside it.
+func pingSlots(now time.Time, location *time.Location, minute int, anchor string) []Slot {
+	dates := map[string]bool{}
+	var slots []Slot
+	for _, slot := range DueSlots(now, location, minute) {
+		if slot.State != SlotFuture {
+			dates[slot.LocalDate] = true
+			slots = append(slots, slot)
+		}
+	}
+	if !dates[anchor] {
+		at := SlotInstant(anchor, minute, location)
+		if state := slotState(now, at); state != SlotFuture {
+			slots = append(slots, Slot{LocalDate: anchor, At: at, State: state})
+		}
+	}
+	return slots
+}
+
 // pingCandidates lists every ping slot to evaluate now (E1, E2): per ping-type,
 // unexpired item whose current stage the type lists, per member of the item's
 // group that has a resolvable zone. It also logs cadence_wait days (E5).
@@ -171,15 +194,15 @@ func (engine *Engine) pingCandidates(run *appRun) []candidate {
 				fire, bucket := PingFireDate(cadence, anchor, slot.LocalDate)
 				if !fire {
 					if slot.State == SlotDue {
-						engine.logCadenceWait(run, item, member, stage, cadence, anchor, slot.LocalDate, minute, location)
+						engine.logCadenceWait(run, item, personTarget(member), group.Key, stage, cadence, anchor, slot.LocalDate, minute, location)
 					}
 					continue
 				}
 				cand := candidate{
 					kind: typ.Kind, itemKey: item.Key, stage: stage.Name, item: &item, slot: slot,
-					zone: zoneName, location: location, personHash: member, group: group, typ: typ, pref: pref,
+					zone: zoneName, location: location, slotMinute: minute, personHash: member, group: group, typ: typ, pref: pref,
 				}
-				cand.tuple = PingTuple(run.appID, member, group.Key, typ.ID, item.Key, stage.Name, item.StageEpoch, cadence, bucket)
+				cand.tuple = PingTuple(run.appID, cand.target(), group.Key, typ.ID, item.Key, stage.Name, item.StageEpoch, cadence, bucket)
 				cand.periodKey = PeriodKey(cand.tuple)
 				if seen[cand.periodKey] {
 					continue
@@ -192,24 +215,32 @@ func (engine *Engine) pingCandidates(run *appRun) []candidate {
 	return candidates
 }
 
-// logCadenceWait logs a quiet day (E5) once per (app, person, item, type, stage,
-// epoch, local date) per process, only while a later fire date exists.
-func (engine *Engine) logCadenceWait(run *appRun, item reminders.StoredItem, member string, stage reminders.Stage, cadence reminders.Cadence, anchor, date string, minute int, location *time.Location) {
+// logCadenceWait logs a quiet day (E5) once per (app, target kind, target ref,
+// group, item, type, stage, epoch, local date) per process, only while a later
+// fire date exists. A group target logs its destination id, not a person.
+func (engine *Engine) logCadenceWait(run *appRun, item reminders.StoredItem, target reminders.Target, groupKey string, stage reminders.Stage, cadence reminders.Cadence, anchor, date string, minute int, location *time.Location) {
 	next, ok := nextPingFireDate(cadence, anchor, date, item.ExpiresAt, minute, location)
 	if !ok {
 		return
 	}
 	key := cadenceWaitKey{
-		app: run.appID, person: member, item: item.Key, typeID: item.TypeID,
-		stage: stage.Name, epoch: item.StageEpoch, date: date,
+		app: run.appID, targetKind: target.Kind, targetRef: target.Ref, group: groupKey, item: item.Key,
+		typeID: item.TypeID, stage: stage.Name, epoch: item.StageEpoch, date: date,
 	}
 	if _, logged := engine.cadenceWaited[key]; logged {
 		return
 	}
 	engine.cadenceWaited[key] = struct{}{}
-	engine.config.Logger.Info("reminders cadence wait",
+	attrs := []any{
 		"step", "cadence_wait", "app", run.appID, "type", item.TypeID, "item", item.Key,
-		"person", member, "stage", stage.Name, "date", date, "next_fire_date", next)
+		"group", groupKey, "stage", stage.Name, "date", date, "next_fire_date", next,
+	}
+	if target.Kind == reminders.TargetPerson {
+		attrs = append(attrs, "person", target.Ref)
+	} else {
+		attrs = append(attrs, "target_kind", string(target.Kind), "target", target.Ref)
+	}
+	engine.config.Logger.Info("reminders cadence wait", attrs...)
 }
 
 // evalPing runs the E6 order for one ping candidate (zone and cadence were
@@ -228,11 +259,19 @@ func (engine *Engine) evalPing(ctx context.Context, run *appRun, cand candidate,
 	if run.settings.Paused {
 		return engine.skipRow(ctx, run, cand, reminders.ReasonPaused, counts)
 	}
-	if reason := PersonGate(cand.pref, cand.group.Key, cand.typ); reason != "" {
-		return engine.skipRow(ctx, run, cand, reason, counts)
-	}
-	if reason := ItemExclusion(*cand.item, cand.personHash, cand.pref); reason != "" {
-		return engine.skipRow(ctx, run, cand, reason, counts)
+	if cand.isGroup {
+		// A group post has no person gate and no Defaults.Enabled check (F1); the
+		// builder already kept only empty-audience items (F11).
+		if handled, err := engine.groupPrecheck(ctx, run, cand, counts); handled || err != nil {
+			return err
+		}
+	} else {
+		if reason := PersonGate(cand.pref, cand.group.Key, cand.typ); reason != "" {
+			return engine.skipRow(ctx, run, cand, reason, counts)
+		}
+		if reason := ItemExclusion(*cand.item, cand.personHash, cand.pref); reason != "" {
+			return engine.skipRow(ctx, run, cand, reason, counts)
+		}
 	}
 	title, body, composeErr := ComposePing(cand.typ, cand.group.Label, *cand.item, cand.location)
 	if composeErr != nil {
@@ -240,8 +279,10 @@ func (engine *Engine) evalPing(ctx context.Context, run *appRun, cand candidate,
 			"step", "compose", "app", run.appID, "type", cand.typ.ID, "item", cand.itemKey, "error", composeErr.Error())
 		return engine.failRow(ctx, run, cand, reminders.ReasonMissingTemplate, counts)
 	}
-	if handled, err := engine.routingRefusal(ctx, run, cand, counts); handled || err != nil {
-		return err
+	if !cand.isGroup {
+		if handled, err := engine.routingRefusal(ctx, run, cand, counts); handled || err != nil {
+			return err
+		}
 	}
 	if run.sends >= run.capLimit {
 		return engine.failRow(ctx, run, cand, reminders.ReasonOverCap, counts)

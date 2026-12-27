@@ -43,7 +43,7 @@ func newLookaheadFixtureWith(t *testing.T, typeFields string) *fixture {
 }
 
 func lookaheadTupleOf(person, week string) string {
-	return LookaheadTuple(testApp, person, testGroup, "la", week)
+	return LookaheadTuple(testApp, personTarget(person), testGroup, "la", week)
 }
 
 func (fix *fixture) bodyOf(hash string) string {
@@ -179,7 +179,7 @@ func TestLookaheadPerGroupKeysAndOptOut(t *testing.T) {
 	fix.tick()
 	week := ISOWeek("2026-03-09")
 	sent := fix.wantFireTuple(lookaheadTupleOf(hashAlice, week), reminders.StatusSent, "")
-	other := fix.wantFireTuple(LookaheadTuple(testApp, hashAlice, "g2", "la", week), reminders.StatusSkipped, reminders.ReasonNotOptedIn)
+	other := fix.wantFireTuple(LookaheadTuple(testApp, personTarget(hashAlice), "g2", "la", week), reminders.StatusSkipped, reminders.ReasonNotOptedIn)
 	if sent.Key.GroupKey != testGroup || other.Key.GroupKey != "g2" || sent.PeriodKey == other.PeriodKey || fix.messages.calls() != 1 {
 		t.Fatalf("sent = %+v other = %+v calls = %d", sent.Key, other.Key, fix.messages.calls())
 	}

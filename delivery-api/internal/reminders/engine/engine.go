@@ -196,8 +196,11 @@ type candidate struct {
 	item    *reminders.StoredItem
 	slot    Slot
 	zone    string
-	// location is the resolved zone of a ping candidate (nil for a digest).
-	location   *time.Location
+	// location is the resolved zone of a lookahead or ping candidate (nil for a digest).
+	location *time.Location
+	// slotMinute is the candidate's own slot minute (the person's preference or the
+	// group destination's, already rounded) for a lookahead or ping candidate.
+	slotMinute int
 	personHash string
 	group      reminders.Group
 	typ        reminders.CatalogType
@@ -221,7 +224,7 @@ func (cand candidate) target() reminders.Target {
 	if cand.isGroup {
 		return groupTarget(cand.destinationID)
 	}
-	return reminders.Target{Kind: reminders.TargetPerson, Ref: cand.personHash}
+	return personTarget(cand.personHash)
 }
 
 func (engine *Engine) tickApp(ctx context.Context, appID string, now time.Time, counts *TickCounts) error {
@@ -316,7 +319,9 @@ func (engine *Engine) candidates(run *appRun) []candidate {
 	candidates := engine.digestCandidates(run)
 	candidates = append(candidates, engine.groupDigestCandidates(run)...)
 	candidates = append(candidates, engine.lookaheadCandidates(run)...)
+	candidates = append(candidates, engine.groupLookaheadCandidates(run)...)
 	candidates = append(candidates, engine.pingCandidates(run)...)
+	candidates = append(candidates, engine.groupPingCandidates(run)...)
 	sortCandidates(candidates)
 	return candidates
 }

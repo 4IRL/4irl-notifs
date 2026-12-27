@@ -269,17 +269,18 @@ func TestPingAndLookaheadKeys(t *testing.T) {
 	every2 := reminders.Cadence{Every: "every_n_days", Days: 2}
 	every3 := reminders.Cadence{Every: "every_n_days", Days: 3}
 	daily := reminders.Cadence{Every: "daily"}
-	base := PingTuple("app x", "pé✓", "g 1", "t", "i 1", "overdue", 1, daily, "2026-03-10")
+	who := personTarget("pé✓")
+	base := PingTuple("app x", who, "g 1", "t", "i 1", "overdue", 1, daily, "2026-03-10")
 	tuples := []string{
 		base,
-		PingTuple("app x", "pé✓", "g 1", "t", "i 1", "overdue", 2, daily, "2026-03-10"),
-		PingTuple("app x", "pé✓", "g 1", "t", "i 1", "due", 1, daily, "2026-03-10"),
-		PingTuple("app x", "pé✓", "g 1", "t", "i 1", "overdue", 1, reminders.Cadence{Every: "weekly"}, "2026-03-10"),
-		PingTuple("app x", "pé✓", "g 1", "t", "i 1", "overdue", 1, daily, "2026-03-11"),
-		PingTuple("app x", "pé✓", "g 1", "t", "i 1", "overdue", 1, every2, "1"),
-		PingTuple("app x", "pé✓", "g 1", "t", "i 1", "overdue", 1, every3, "1"),
-		LookaheadTuple("app x", "pé✓", "g 1", "t", "2026-W11"),
-		LookaheadTuple("app x", "pé✓", "g 1", "t", "2026-W12"),
+		PingTuple("app x", who, "g 1", "t", "i 1", "overdue", 2, daily, "2026-03-10"),
+		PingTuple("app x", who, "g 1", "t", "i 1", "due", 1, daily, "2026-03-10"),
+		PingTuple("app x", who, "g 1", "t", "i 1", "overdue", 1, reminders.Cadence{Every: "weekly"}, "2026-03-10"),
+		PingTuple("app x", who, "g 1", "t", "i 1", "overdue", 1, daily, "2026-03-11"),
+		PingTuple("app x", who, "g 1", "t", "i 1", "overdue", 1, every2, "1"),
+		PingTuple("app x", who, "g 1", "t", "i 1", "overdue", 1, every3, "1"),
+		LookaheadTuple("app x", who, "g 1", "t", "2026-W11"),
+		LookaheadTuple("app x", who, "g 1", "t", "2026-W12"),
 	}
 	seen := map[string]bool{}
 	for _, tuple := range tuples {
@@ -296,7 +297,8 @@ func TestPingAndLookaheadKeys(t *testing.T) {
 		seen[key] = true
 	}
 	want := `["ping","a","person","h","g","t","i","overdue","3","every_n_days:2","1"]`
-	if got := PingTuple("a", "h", "g", "t", "i", "overdue", 3, every2, "1"); got != want {
+	person := personTarget("h")
+	if got := PingTuple("a", person, "g", "t", "i", "overdue", 3, every2, "1"); got != want {
 		t.Errorf("ping tuple %s", got)
 	}
 	for _, tc := range []struct {
@@ -308,12 +310,58 @@ func TestPingAndLookaheadKeys(t *testing.T) {
 		{daily, "2026-03-10", `["ping","a","person","h","g","t","i","overdue","3","daily","2026-03-10"]`},
 		{reminders.Cadence{Every: "weekly"}, "2026-W11", `["ping","a","person","h","g","t","i","overdue","3","weekly","2026-W11"]`},
 	} {
-		if got := PingTuple("a", "h", "g", "t", "i", "overdue", 3, tc.cadence, tc.bucket); got != tc.want {
+		if got := PingTuple("a", person, "g", "t", "i", "overdue", 3, tc.cadence, tc.bucket); got != tc.want {
 			t.Errorf("ping tuple %s, want %s", got, tc.want)
 		}
 	}
 	wantLookahead := `["lookahead","a","person","h","g","t","2026-W11"]`
-	if got := LookaheadTuple("a", "h", "g", "t", "2026-W11"); got != wantLookahead {
+	if got := LookaheadTuple("a", person, "g", "t", "2026-W11"); got != wantLookahead {
 		t.Errorf("lookahead tuple %s", got)
+	}
+}
+
+// Person ping and lookahead keys are byte-identical to the ones shipped before
+// the signatures took a Target: the tuples and rem1: hashes are literals
+// captured from the old PingTuple/LookaheadTuple (a changed key would orphan
+// every live person ledger row).
+func TestPersonPingAndLookaheadKeysAreGolden(t *testing.T) {
+	person := personTarget("h")
+	daily := reminders.Cadence{Every: "daily"}
+	every2 := reminders.Cadence{Every: "every_n_days", Days: 2}
+	cases := []struct {
+		name, tuple, key string
+	}{
+		{"ping daily", PingTuple("a", person, "g", "t", "i", "overdue", 3, daily, "2026-03-10"),
+			"rem1:e00d64779ae6e4b25fe9befa5094b9dbb9c3d45c0d00bcac2d517eccac52e716"},
+		{"ping every 2 days", PingTuple("a", person, "g", "t", "i", "overdue", 3, every2, "1"),
+			"rem1:4579940c1981e3c5cf38fca0aa6dbe9a4206134cd78ff43c5243485df53d10a5"},
+		{"lookahead", LookaheadTuple("a", person, "g", "t", "2026-W11"),
+			"rem1:7178ff5472feaa282979c24cb68e0fbad7d65806cdaf522d3ac80db076d9e02f"},
+	}
+	for _, testCase := range cases {
+		if got := PeriodKey(testCase.tuple); got != testCase.key {
+			t.Errorf("%s: key %s (tuple %s), want %s", testCase.name, got, testCase.tuple, testCase.key)
+		}
+	}
+}
+
+// A group-destination target and a person target with equal ref text never share
+// a key, for digest, lookahead and ping.
+func TestGroupAndPersonTargetsWithEqualRefDiffer(t *testing.T) {
+	person := personTarget("7")
+	destination := groupTarget(7)
+	daily := reminders.Cadence{Every: "daily"}
+	pairs := []struct {
+		name        string
+		person, dst string
+	}{
+		{"digest", DigestTuple("a", person, "g", "t", "2026-03-10"), DigestTuple("a", destination, "g", "t", "2026-03-10")},
+		{"lookahead", LookaheadTuple("a", person, "g", "t", "2026-W11"), LookaheadTuple("a", destination, "g", "t", "2026-W11")},
+		{"ping", PingTuple("a", person, "g", "t", "i", "overdue", 0, daily, "2026-03-10"), PingTuple("a", destination, "g", "t", "i", "overdue", 0, daily, "2026-03-10")},
+	}
+	for _, pair := range pairs {
+		if pair.person == pair.dst || PeriodKey(pair.person) == PeriodKey(pair.dst) {
+			t.Errorf("%s: person and group tuples collide: %s", pair.name, pair.person)
+		}
 	}
 }

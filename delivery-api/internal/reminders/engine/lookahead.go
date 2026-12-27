@@ -49,10 +49,10 @@ func (engine *Engine) lookaheadCandidates(run *appRun) []candidate {
 						continue
 					}
 					cand := candidate{
-						kind: typ.Kind, slot: slot, zone: zoneName, location: location, personHash: member,
+						kind: typ.Kind, slot: slot, zone: zoneName, location: location, slotMinute: minute, personHash: member,
 						group: group, typ: typ, pref: pref, noZone: !resolved,
 					}
-					cand.tuple = LookaheadTuple(run.appID, member, group.Key, typ.ID, ISOWeek(slot.LocalDate))
+					cand.tuple = LookaheadTuple(run.appID, cand.target(), group.Key, typ.ID, ISOWeek(slot.LocalDate))
 					cand.periodKey = PeriodKey(cand.tuple)
 					candidates = append(candidates, cand)
 				}
@@ -119,16 +119,24 @@ func (engine *Engine) evalLookahead(ctx context.Context, run *appRun, cand candi
 	if run.settings.Paused {
 		return engine.skipRow(ctx, run, cand, reminders.ReasonPaused, counts)
 	}
-	if reason := PersonGate(cand.pref, cand.group.Key, cand.typ); reason != "" {
-		return engine.skipRow(ctx, run, cand, reason, counts)
-	}
-	if cand.noZone {
-		cand.utcKeyed = true
-		return engine.failRow(ctx, run, cand, reminders.ReasonMissingTimezone, counts)
+	if cand.isGroup {
+		// A group post has no person gate and no Defaults.Enabled check (F1).
+		if handled, err := engine.groupPrecheck(ctx, run, cand, counts); handled || err != nil {
+			return err
+		}
+	} else {
+		if reason := PersonGate(cand.pref, cand.group.Key, cand.typ); reason != "" {
+			return engine.skipRow(ctx, run, cand, reason, counts)
+		}
+		if cand.noZone {
+			cand.utcKeyed = true
+			return engine.failRow(ctx, run, cand, reminders.ReasonMissingTimezone, counts)
+		}
 	}
 
-	minute := SlotMinute(cand.pref, run.catalog.SlotMinutes)
-	start, end := LookaheadWindow(cand.slot.At, cand.slot.LocalDate, cand.typ.LookaheadDays, minute, cand.location)
+	// The candidate's own slot minute (the person's, or the group destination's),
+	// never SlotMinute(cand.pref, ...): a group has a nil pref, which reads 08:00.
+	start, end := LookaheadWindow(cand.slot.At, cand.slot.LocalDate, cand.typ.LookaheadDays, cand.slotMinute, cand.location)
 	items := LookaheadItems(run.state, cand.typ, cand.group.Key, cand.personHash, cand.pref, start, end, run.now)
 	if len(items) == 0 {
 		return engine.skipRow(ctx, run, cand, reminders.ReasonEmpty, counts)
@@ -139,8 +147,10 @@ func (engine *Engine) evalLookahead(ctx context.Context, run *appRun, cand candi
 			"step", "compose", "app", run.appID, "type", cand.typ.ID, "error", composeErr.Error())
 		return engine.failRow(ctx, run, cand, reminders.ReasonMissingTemplate, counts)
 	}
-	if handled, err := engine.routingRefusal(ctx, run, cand, counts); handled || err != nil {
-		return err
+	if !cand.isGroup {
+		if handled, err := engine.routingRefusal(ctx, run, cand, counts); handled || err != nil {
+			return err
+		}
 	}
 	if run.sends >= run.capLimit {
 		return engine.failRow(ctx, run, cand, reminders.ReasonOverCap, counts)

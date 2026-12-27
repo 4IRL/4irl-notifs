@@ -547,7 +547,7 @@ func TestPGPingRepushBumpsEpochAndRearms(t *testing.T) {
 	fix.batch(testApp, []reminders.Group{group(testGroup, hashAlice)}, []itemSpec{spec},
 		[]reminders.Preference{optedIn(hashAlice)})
 	fix.tick()
-	fix.wantFireTuple(PingTuple(testApp, hashAlice, testGroup, "p_once", "i1", "overdue", 0, onceCadence, ""), reminders.StatusSent, "")
+	fix.wantFireTuple(PingTuple(testApp, personTarget(hashAlice), testGroup, "p_once", "i1", "overdue", 0, onceCadence, ""), reminders.StatusSent, "")
 
 	fix.repush(testApp, spec)
 	fix.clock.Advance(time.Minute)
@@ -563,8 +563,8 @@ func TestPGPingRepushBumpsEpochAndRearms(t *testing.T) {
 	if fix.messages.calls() != 2 || dedup.unique() != 2 {
 		t.Fatalf("calls = %d unique = %d after a changed instant, want 2 and 2", fix.messages.calls(), dedup.unique())
 	}
-	fix.wantFireTuple(PingTuple(testApp, hashAlice, testGroup, "p_once", "i1", "overdue", 1, onceCadence, ""), reminders.StatusSent, "")
-	fix.wantFireTuple(PingTuple(testApp, hashAlice, testGroup, "p_once", "i1", "overdue", 0, onceCadence, ""), reminders.StatusSent, "")
+	fix.wantFireTuple(PingTuple(testApp, personTarget(hashAlice), testGroup, "p_once", "i1", "overdue", 1, onceCadence, ""), reminders.StatusSent, "")
+	fix.wantFireTuple(PingTuple(testApp, personTarget(hashAlice), testGroup, "p_once", "i1", "overdue", 0, onceCadence, ""), reminders.StatusSent, "")
 }
 
 func TestPGPingReasonRowsRoundTrip(t *testing.T) {
@@ -638,8 +638,8 @@ func TestPGLongIDTuplesFitTheCheck(t *testing.T) {
 	person, groupKey, typeID, itemKey, stage := hashAlice, long("g"), long("t"), long("i"), long("s")
 	slot := utc(time.March, 10, 8, 0)
 	tuples := map[string]string{
-		"ping":      PingTuple(testApp, person, groupKey, typeID, itemKey, stage, 2147483647, reminders.Cadence{Every: reminders.CatalogEveryNDays, Days: 366}, "2026-03-10"),
-		"lookahead": LookaheadTuple(testApp, person, groupKey, typeID, "2026-W11"),
+		"ping":      PingTuple(testApp, personTarget(person), groupKey, typeID, itemKey, stage, 2147483647, reminders.Cadence{Every: reminders.CatalogEveryNDays, Days: 366}, "2026-03-10"),
+		"lookahead": LookaheadTuple(testApp, personTarget(person), groupKey, typeID, "2026-W11"),
 	}
 	for name, tuple := range tuples {
 		if len(tuple) > 2048 {
