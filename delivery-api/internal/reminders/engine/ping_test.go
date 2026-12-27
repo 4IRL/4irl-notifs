@@ -681,3 +681,44 @@ func TestPingAcrossDST(t *testing.T) {
 		_ = run(t, "p_weekly", utc(time.March, 1, 0, 0), 480, ticks, 3)
 	})
 }
+
+func TestNextPingFireDate(t *testing.T) {
+	const anchor = "2026-03-01"
+	const slotMinute = 480
+	expires := utc(time.March, 31, 0, 0)
+	daily := reminders.Cadence{Every: reminders.CatalogEveryDaily}
+	everyThree := reminders.Cadence{Every: reminders.CatalogEveryNDays, Days: 3}
+	weekly := reminders.Cadence{Every: reminders.CatalogEveryWeekly}
+	cases := []struct {
+		name    string
+		cadence reminders.Cadence
+		date    string
+		expires time.Time
+		want    string
+		wantOK  bool
+	}{
+		{"daily on anchor", daily, "2026-03-01", expires, "2026-03-02", true},
+		{"daily mid-cycle", daily, "2026-03-10", expires, "2026-03-11", true},
+		{"every 3 days on a fire date", everyThree, "2026-03-04", expires, "2026-03-07", true},
+		{"every 3 days between fire dates", everyThree, "2026-03-02", expires, "2026-03-04", true},
+		{"every 3 days one before fire date", everyThree, "2026-03-03", expires, "2026-03-04", true},
+		{"weekly on anchor", weekly, "2026-03-01", expires, "2026-03-08", true},
+		{"weekly mid-cycle", weekly, "2026-03-03", expires, "2026-03-08", true},
+		{"weekly on a fire date", weekly, "2026-03-08", expires, "2026-03-15", true},
+		{"next slot just before expiry", daily, "2026-03-29", utc(time.March, 30, 8, 1), "2026-03-30", true},
+		{"next slot equals expiry", daily, "2026-03-29", utc(time.March, 30, 8, 0), "", false},
+		{"next slot after expiry", daily, "2026-03-30", expires, "", false},
+		{"every_n_days with days below 1", reminders.Cadence{Every: reminders.CatalogEveryNDays}, "2026-03-02", expires, "", false},
+		{"once", reminders.Cadence{Every: reminders.CatalogEveryOnce}, "2026-03-02", expires, "", false},
+		{"unknown cadence", reminders.Cadence{Every: "monthly"}, "2026-03-02", expires, "", false},
+		{"date before anchor", daily, "2026-02-28", expires, "", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := nextPingFireDate(tc.cadence, anchor, tc.date, tc.expires, slotMinute, time.UTC)
+			if got != tc.want || ok != tc.wantOK {
+				t.Fatalf("got (%q, %v), want (%q, %v)", got, ok, tc.want, tc.wantOK)
+			}
+		})
+	}
+}
