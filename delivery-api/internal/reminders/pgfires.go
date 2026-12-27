@@ -96,6 +96,32 @@ func (store *PGStore) CountTickSends(ctx context.Context, appID string, since ti
 	return count, nil
 }
 
+// CountSentFallbacks implements Store.
+func (store *PGStore) CountSentFallbacks(ctx context.Context, appID string, since time.Time) (map[string]int, error) {
+	rows, err := store.pool.Query(ctx,
+		`SELECT target_ref, count(*) FROM reminder_fires
+		 WHERE app_id = $1 AND target_kind = 'person' AND outcome = 'sent_fallback' AND claimed_at >= $2
+		 GROUP BY target_ref`,
+		appID, normalizeTime(since))
+	if err != nil {
+		return nil, pgutil.WrapDBError("count reminder sent fallbacks", err)
+	}
+	defer rows.Close()
+	counts := map[string]int{}
+	for rows.Next() {
+		var personHash string
+		var count int
+		if err := rows.Scan(&personHash, &count); err != nil {
+			return nil, pgutil.WrapDBError("scan reminder sent fallbacks", err)
+		}
+		counts[personHash] = count
+	}
+	if err := rows.Err(); err != nil {
+		return nil, pgutil.WrapDBError("read reminder sent fallbacks", err)
+	}
+	return counts, nil
+}
+
 // RekeyUTCFire implements Store.
 func (store *PGStore) RekeyUTCFire(ctx context.Context, rekey FireRekey, _ time.Time) (RekeyOutcome, error) {
 	if err := validateRekey(rekey); err != nil {

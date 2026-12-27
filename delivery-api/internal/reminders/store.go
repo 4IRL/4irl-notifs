@@ -206,7 +206,16 @@ type Store interface {
 	// CountTickSends counts the app's rows with claimed_at >= since whose status
 	// is claimed or sent (skipped and failed rows never count).
 	CountTickSends(ctx context.Context, appID string, since time.Time) (int, error)
+
+	// CountSentFallbacks returns, per person hash, the app's person-target rows
+	// with outcome sent_fallback and claimed_at >= since. Persons with none are
+	// absent; group-destination rows and other apps' rows never count.
+	CountSentFallbacks(ctx context.Context, appID string, since time.Time) (map[string]int, error)
 }
+
+// FallbackWindow is the look-back the admin reads use for the per-person
+// sent_fallback count.
+const FallbackWindow = 7 * 24 * time.Hour
 
 // AgedCursor is the resume bound of the aged-row sweep. The zero value starts
 // from the beginning.

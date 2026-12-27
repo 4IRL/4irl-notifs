@@ -12,6 +12,17 @@ import (
 func seedFire(testInstance *testing.T, harness Harness, key FireKey, periodIndex int, slotAt, claimedAt time.Time,
 	utcKeyed bool, status Status) Fire {
 	testInstance.Helper()
+	return seedFireOutcome(testInstance, harness, key, periodIndex, slotAt, claimedAt, utcKeyed, status, "")
+}
+
+// seedFireOutcome is seedFire with an explicit completion outcome for a sent
+// row (empty keeps the default OutcomeSent; OutcomeSentFallback seeds a fallback).
+func seedFireOutcome(testInstance *testing.T, harness Harness, key FireKey, periodIndex int, slotAt, claimedAt time.Time,
+	utcKeyed bool, status Status, sentOutcome Outcome) Fire {
+	testInstance.Helper()
+	if sentOutcome == "" {
+		sentOutcome = OutcomeSent
+	}
 	claim := claimFor(key, periodIndex)
 	claim.SlotAt = slotAt
 	claim.UTCKeyed = utcKeyed
@@ -27,7 +38,7 @@ func seedFire(testInstance *testing.T, harness Harness, key FireKey, periodIndex
 	case StatusClaimed:
 		return fire
 	case StatusSent:
-		fire, err = harness.Store.CompleteFire(contractCtx, completion(fire, StatusSent, OutcomeSent, ""), claimedAt)
+		fire, err = harness.Store.CompleteFire(contractCtx, completion(fire, StatusSent, sentOutcome, ""), claimedAt)
 	case StatusFailed:
 		fire, err = harness.Store.CompleteFire(contractCtx, completion(fire, StatusFailed, OutcomeFailed, ReasonSendFailed), claimedAt)
 	case StatusSkipped:
@@ -103,6 +114,40 @@ func contractCountTickSends(testInstance *testing.T, harness Harness) {
 	none, err := harness.Store.CountTickSends(contractCtx, "app_nobody", since)
 	mustNoError(testInstance, err, "count tick sends (none)")
 	mustEqualInt(testInstance, none, 0, "count for unknown app")
+}
+
+func contractCountSentFallbacks(testInstance *testing.T, harness Harness) {
+	since := contractNow
+	seedPersonRow := func(app string, ref string, item string, index int, claimedAt time.Time, outcome Outcome) {
+		key := personKey(app, "g", item)
+		key.Target = Target{Kind: TargetPerson, Ref: ref}
+		seedFireOutcome(testInstance, harness, key, index, contractNow, claimedAt, false, StatusSent, outcome)
+	}
+	personX, personY := testHash(1), testHash(2)
+	// Counted for X: at since and after.
+	seedPersonRow(contractApp, personX, "a", 1, since, OutcomeSentFallback)
+	seedPersonRow(contractApp, personX, "b", 2, since.Add(time.Hour), OutcomeSentFallback)
+	// Not counted: one microsecond before since, plain sent, another app.
+	seedPersonRow(contractApp, personX, "c", 3, since.Add(-time.Microsecond), OutcomeSentFallback)
+	seedPersonRow(contractApp, personY, "d", 4, since.Add(time.Hour), OutcomeSent)
+	seedPersonRow(contractOtherApp, personY, "e", 5, since.Add(time.Hour), OutcomeSentFallback)
+	// Not counted: a group-destination row.
+	groupKey := personKey(contractApp, "g", "f")
+	groupKey.Target = Target{Kind: TargetGroupDestination, Ref: "12"}
+	seedFireOutcome(testInstance, harness, groupKey, 6, contractNow, since.Add(time.Hour), false, StatusSent, OutcomeSentFallback)
+
+	counts, err := harness.Store.CountSentFallbacks(contractCtx, contractApp, since)
+	mustNoError(testInstance, err, "count sent fallbacks")
+	if len(counts) != 1 {
+		testInstance.Fatalf("counts = %v, want only person X", counts)
+	}
+	mustEqualInt(testInstance, counts[personX], 2, "person X")
+	if _, present := counts[personY]; present {
+		testInstance.Fatalf("person Y present in %v, want absent", counts)
+	}
+	none, err := harness.Store.CountSentFallbacks(contractCtx, "app_nobody", since)
+	mustNoError(testInstance, err, "count sent fallbacks (none)")
+	mustEqualInt(testInstance, len(none), 0, "unknown app")
 }
 
 func contractListUTCKeyedFires(testInstance *testing.T, harness Harness) {
