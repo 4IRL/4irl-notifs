@@ -31,6 +31,7 @@ import (
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/personal"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/personsvc"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/registry"
+	"github.com/4IRL/4irl-notifs/delivery-api/internal/reminders"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/reminders/engine"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/resetlimit"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/seal"
@@ -433,6 +434,27 @@ func TestHoldSettingsReachTheServiceAndSweeperConfigs(testInstance *testing.T) {
 	}
 	if want := time.Duration(dispatch.DefaultHeldTTLDays) * 24 * time.Hour; defaults.applyToSweeper(dispatch.SweeperConfig{}).HeldTTL != want {
 		testInstance.Errorf("default HeldTTL is not %v", want)
+	}
+}
+
+// TestReminderPurgeReachesTheSweeperConfig verifies the sweeper config carries the
+// reminders store and a ledger retention floored at 35 days (30 days of message
+// retention gives 35; 60 days stays 60).
+func TestReminderPurgeReachesTheSweeperConfig(testInstance *testing.T) {
+	store := reminders.NewMemStore()
+	const day = 24 * time.Hour
+	for _, testCase := range []struct{ retention, want time.Duration }{
+		{retention: 30 * day, want: 35 * day},
+		{retention: 60 * day, want: 60 * day},
+	} {
+		config := withReminderPurge(dispatch.SweeperConfig{Retention: testCase.retention}, store)
+		if config.Reminders != dispatch.ReminderPurger(store) {
+			testInstance.Errorf("Reminders = %v, want the reminders store", config.Reminders)
+		}
+		if config.ReminderFireRetention != testCase.want {
+			testInstance.Errorf("retention %v: ReminderFireRetention = %v, want %v",
+				testCase.retention, config.ReminderFireRetention, testCase.want)
+		}
 	}
 }
 

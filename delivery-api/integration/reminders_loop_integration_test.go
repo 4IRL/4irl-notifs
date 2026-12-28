@@ -90,6 +90,14 @@ func fetchRemindersReadyz(testInstance *testing.T) remindersReadyz {
 // only stage is already past. Cleanup removes everything the app owns, ledger and cursors included.
 func seedDueDigest(testInstance *testing.T, appID string) {
 	testInstance.Helper()
+	seedDigestCatalog(testInstance, appID)
+	pushDueDigest(testInstance, appID)
+}
+
+// seedDigestCatalog binds appID, registers its cleanup and PUTs its digest catalog, without pushing any state, so a
+// test can change the app's settings before the digest is due.
+func seedDigestCatalog(testInstance *testing.T, appID string) {
+	testInstance.Helper()
 	rig := stateRig{testInstance: testInstance}
 	appKeyFor(testInstance, appID) // binds first, so the cleanup below runs before the unbind
 	testInstance.Cleanup(func() {
@@ -111,7 +119,12 @@ func seedDueDigest(testInstance *testing.T, appID string) {
 	}
 	status, body := rig.call(appID, appID, http.MethodPut, catalogPathSuffix, catalog)
 	requireStatus(testInstance, "PUT digest catalog for "+appID, status, http.StatusOK, body)
+}
 
+// pushDueDigest pushes the group, opted-in person and past-due item that make appID's digest due (see seedDueDigest).
+func pushDueDigest(testInstance *testing.T, appID string) {
+	testInstance.Helper()
+	rig := stateRig{testInstance: testInstance}
 	now := time.Now().UTC()
 	slotMinute := (now.Hour()*60 + now.Minute()) / remindersSlotMinutes * remindersSlotMinutes
 	batch := stateBatch(

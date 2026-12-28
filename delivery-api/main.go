@@ -492,6 +492,15 @@ func (settings holdSettings) applyToSweeper(config dispatch.SweeperConfig) dispa
 	return config
 }
 
+// withReminderPurge adds the reminders phases to the sweeper config: the purger
+// and a ledger retention of the message retention, floored at 35 days. The
+// purges run whatever DELIVERY_REMINDERS_ENABLED says (it gates only the loop).
+func withReminderPurge(config dispatch.SweeperConfig, purger dispatch.ReminderPurger) dispatch.SweeperConfig {
+	config.Reminders = purger
+	config.ReminderFireRetention = reminders.FireRetention(config.Retention)
+	return config
+}
+
 // runServe loads the (mandatory) database config, master key and retention
 // window first, so a missing or invalid value fails before any port is bound,
 // then serves HTTP and runs the delivery worker and retention sweeper, scheduled-message releaser and heartbeat checker until ctx
@@ -704,10 +713,14 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 		ParkedTTLDays:        dispatch.DefaultHeldTTLDays,
 		// AppReminders is always set: the pool is required to start, so the reminders routes are on in every
 		// environment (the dark 503 state exists for tests only).
-		AppReminders:        remindersStore,
-		RemindersLoop:       remindersLoop,
-		WatchdogReports:     watchdogreport.NewPGStore(pool),
-		WatchdogReportToken: resolveWatchdogReportToken(secretenv.Resolve, logger),
+		AppReminders:  remindersStore,
+		RemindersLoop: remindersLoop,
+		// The operator reminders routes: the store, the hub's known-apps union and the destination registry.
+		AdminReminders:       remindersStore,
+		ReminderAppLookup:    knownApps{bindings: appIdentityService, registry: personRegistry},
+		ReminderDestinations: registryService,
+		WatchdogReports:      watchdogreport.NewPGStore(pool),
+		WatchdogReportToken:  resolveWatchdogReportToken(secretenv.Resolve, logger),
 	}).Handler()
 
 	listenAddress := envOrDefault("LISTEN_ADDRESS", defaultListenAddress)
@@ -719,12 +732,12 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 	runners := []func(context.Context){
 		worker.Run,
 		func(backgroundCtx context.Context) {
-			dispatch.RunSweeper(backgroundCtx, hold.applyToSweeper(dispatch.SweeperConfig{
+			dispatch.RunSweeper(backgroundCtx, withReminderPurge(hold.applyToSweeper(dispatch.SweeperConfig{
 				Expirer:   messageStore,
 				Retention: retention,
 				Interval:  dispatch.DefaultSweepInterval,
 				Logger:    logger,
-			}))
+			}), remindersStore))
 		},
 		func(backgroundCtx context.Context) {
 			dispatch.RunReleaser(backgroundCtx, dispatch.ReleaserConfig{
