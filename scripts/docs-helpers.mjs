@@ -7,6 +7,16 @@ export function jsonTagsOf(goSource) {
   );
 }
 
+// The text from a heading to the next heading of the same or higher level.
+export function sectionOf(docText, heading) {
+  const start = docText.indexOf(`${heading}\n`);
+  if (start === -1) return null;
+  const level = heading.match(/^#+/)[0].length;
+  const rest = docText.slice(start + heading.length + 1);
+  const nextHeading = rest.match(new RegExp(`^#{1,${level}} `, 'm'));
+  return nextHeading ? rest.slice(0, nextHeading.index) : rest;
+}
+
 // Heuristic: catches a 32-hex-character id and a *.cloudflareaccess.com hostname.
 export function realIdentifiersIn(text) {
   const found = [];

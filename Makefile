@@ -1,4 +1,4 @@
-.PHONY: help lint test backup-lint backup-test backup-test-live host-backup host-backup-status local-up local-down local-logs dev-oidc-keys dev-web dev-web-bg dev-web-stop notif-smoke-test \
+.PHONY: help lint test backup-lint backup-test backup-test-live host-backup host-backup-status local-up local-down local-logs dev-oidc-keys dev-web dev-web-bg dev-web-stop notif-smoke-test docs-replay \
 	go-test go-test-race go-integration-test go-lint go-fmt golangci-pin-check \
 	delivery-test delivery-integration-test delivery-integration-test-stack-run delivery-integration-test-stack-list delivery-integration-test-db delivery-integration-test-db-list delivery-integration-test-hold delivery-integration-test-hold-run delivery-integration-test-hold-off delivery-integration-test-hold-off-run delivery-integration-test-reminders delivery-integration-test-reminders-run delivery-integration-test-reminders-off delivery-integration-test-reminders-off-run delivery-lint delivery-vet-integration delivery-fmt workflows-lint \
 	web-test web-e2e web-build web-lint web-format dev-pages \
@@ -182,6 +182,9 @@ dev-web-stop: ## Stop the detached admin UI dev server started by dev-web-bg
 
 notif-smoke-test: ## Provision a test subscriber, deliver a to.recipient message and confirm subscriber delivery, all through delivery-api, then clean up
 	@NOTIFS_DELIVERY_URL=$(DELIVERY_URL) NOTIFS_NTFY_URL=$(NTFY_URL) node scripts/notif-smoke-test.mjs
+
+docs-replay: ## Replay the guide's reminders examples against the local stack (make local-up first; the default flag-off stack is enough)
+	@NOTIFS_DELIVERY_URL=$(DELIVERY_URL) node scripts/docs-replay.mjs
 
 ## Go (provisioning-api)
 
