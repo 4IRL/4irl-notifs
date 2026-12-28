@@ -145,6 +145,16 @@ type ServerConfig struct {
 	// nil, both routes answer 503 (fail closed). Callers must leave this an untyped nil when no
 	// store exists: a typed-nil pointer stored here is not == nil and would be called.
 	AppReminders AppReminders
+	// AdminReminders backs the /v1/admin/reminders/apps routes. When nil (or when ReminderAppLookup or
+	// ReminderDestinations is nil) every one of those routes answers 503 (fail closed). Callers must leave
+	// this an untyped nil when no store exists: a typed-nil pointer stored here is not == nil and would be called.
+	AdminReminders AdminReminders
+	// ReminderAppLookup answers whether an admin reminders {app_id} is known (the hub's known-apps union). When
+	// nil the admin reminders routes answer 503. Callers must leave this an untyped nil when no lookup exists.
+	ReminderAppLookup ReminderAppLookup
+	// ReminderDestinations resolves group destinations for the admin reminders groups route. When nil the
+	// admin reminders routes answer 503. Callers must leave this an untyped nil when no service exists.
+	ReminderDestinations ReminderDestinationLookup
 	// PersonalDestinations backs the app-scoped /v1/apps/{app_id}/personal-destinations endpoints. When
 	// nil, every one of those routes answers 503 (fail closed). Callers must leave this an untyped nil
 	// when no service exists: a typed-nil pointer stored here is a non-nil interface and would bypass
@@ -235,6 +245,10 @@ type Server struct {
 	appHeartbeats AppHeartbeats
 	// appReminders backs the app-scoped reminder catalog endpoints.
 	appReminders AppReminders
+	// adminReminders, reminderAppLookup and reminderDestinations back the admin reminders routes.
+	adminReminders       AdminReminders
+	reminderAppLookup    ReminderAppLookup
+	reminderDestinations ReminderDestinationLookup
 	// personalDestinations backs the app-scoped personal destination endpoints.
 	personalDestinations PersonalDestinations
 	// webPushKey backs the webpush-key endpoint; nil means disabled.
@@ -332,6 +346,9 @@ func NewServer(config ServerConfig) *Server {
 		appRegistry:          config.AppRegistry,
 		appHeartbeats:        config.AppHeartbeats,
 		appReminders:         config.AppReminders,
+		adminReminders:       config.AdminReminders,
+		reminderAppLookup:    config.ReminderAppLookup,
+		reminderDestinations: config.ReminderDestinations,
 		personalDestinations: config.PersonalDestinations,
 		webPushKey:           config.WebPushKey,
 		appProvisioning:      config.AppProvisioning,
@@ -468,6 +485,12 @@ func (server *Server) routes() {
 		server.requireHeartbeats(server.requireAppKey(assertedAppIDFromPath, server.handlePingCheck)))
 	server.mux.HandleFunc("POST /v1/heartbeats/{app_id}/{name}/fail",
 		server.requireHeartbeats(server.requireAppKey(assertedAppIDFromPath, server.handleFailCheck)))
+	server.mux.HandleFunc("GET /v1/admin/reminders/apps/{app_id}", server.requireAdminReminders(server.handleAdminGetRemindersSummary))
+	server.mux.HandleFunc("PATCH /v1/admin/reminders/apps/{app_id}/settings", server.requireAdminReminders(server.handleAdminPatchRemindersSettings))
+	server.mux.HandleFunc("GET /v1/admin/reminders/apps/{app_id}/groups", server.requireAdminReminders(server.handleAdminListRemindersGroups))
+	server.mux.HandleFunc("GET /v1/admin/reminders/apps/{app_id}/items", server.requireAdminReminders(server.handleAdminListRemindersItems))
+	server.mux.HandleFunc("GET /v1/admin/reminders/apps/{app_id}/preferences", server.requireAdminReminders(server.handleAdminListRemindersPreferences))
+	server.mux.HandleFunc("GET /v1/admin/reminders/apps/{app_id}/fires", server.requireAdminReminders(server.handleAdminListRemindersFires))
 	server.mux.HandleFunc("GET /v1/admin/heartbeats", server.requireHeartbeats(server.handleListChecks))
 	server.mux.HandleFunc("POST /v1/admin/heartbeats", server.requireHeartbeats(server.handleCreateCheck))
 	server.mux.HandleFunc("GET /v1/admin/heartbeats/{id}", server.requireHeartbeats(server.handleGetCheck))
@@ -592,8 +615,7 @@ func (server *Server) handleReadyz(responseWriter http.ResponseWriter, request *
 		HeartbeatChecker:      server.checkerStatus(),
 		HeartbeatProber:       server.proberStatus(),
 	}
-	if server.remindersLoop != nil {
-		lastTickAt, stale := server.remindersLoop.Status()
+	if enabled, lastTickAt, stale := server.remindersLoopStatus(); enabled {
 		body.Reminders = &heartbeatCheckerBody{Stale: stale, LastTickAt: formatUTC(lastTickAt)}
 	}
 	server.fillReporterBlocks(request.Context(), &body)
