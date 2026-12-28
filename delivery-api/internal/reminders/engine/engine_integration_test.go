@@ -663,3 +663,108 @@ func TestPGLongIDTuplesFitTheCheck(t *testing.T) {
 		}
 	}
 }
+
+// useRealSettings points the fixture's engine at the real Postgres settings table (the remindertest wrapper keeps its
+// own settings map, which a write through the store would not reach) and returns that store for settings writes.
+func (fix *fixture) useRealSettings(pool *pgxpool.Pool) reminders.Store {
+	fix.t.Helper()
+	fix.engine = fix.secondEngine(pool)
+	return reminders.NewPGStore(pool)
+}
+
+func TestPGOperatorPauseHonouredByNextTickAndResumeDoesNotCatchUp(t *testing.T) {
+	const otherApp = "app2"
+	fix, pool, _ := newPGFixture(t)
+	store := fix.useRealSettings(pool)
+	fix.putCatalog(testApp, digestPingCatalog)
+	fix.putApp(otherApp)
+	fix.batch(testApp, []reminders.Group{group(testGroup, hashAlice)},
+		[]itemSpec{
+			{key: "i1", typeID: "dg", at: hourAgo()},
+			{key: "i2", typeID: "p_once", at: todayStage()},
+		}, []reminders.Preference{optedIn(hashAlice)})
+	fix.batch(otherApp, []reminders.Group{group(testGroup, hashAlice)},
+		[]itemSpec{{key: "i1", typeID: "st", at: hourAgo()}}, []reminders.Preference{optedIn(hashAlice)})
+
+	paused := true
+	if _, err := store.UpdateAppSettings(context.Background(), testApp, reminders.AppSettingsPatch{Paused: &paused}, testNow); err != nil {
+		t.Fatalf("pause: %v", err)
+	}
+	fix.tick()
+	if fix.messages.calls() != 1 {
+		t.Fatalf("calls = %d, want only the other app's digest", fix.messages.calls())
+	}
+	fix.wantFireTuple(pingTupleOf(hashAlice, "p_once", "i2", onceCadence, ""), reminders.StatusSkipped, reminders.ReasonPaused)
+	if row, ok := fix.fire(testApp, hashAlice, "dg", testNow); !ok || row.Status != reminders.StatusSkipped || row.Reason != reminders.ReasonPaused {
+		t.Fatalf("paused digest row = %+v ok = %v, want skipped/paused", row, ok)
+	}
+	if row, ok := fix.fire(otherApp, hashAlice, "st", testNow); !ok || row.Status != reminders.StatusSent {
+		t.Fatalf("other app row = %+v ok = %v, want sent", row, ok)
+	}
+
+	paused = false
+	if _, err := store.UpdateAppSettings(context.Background(), testApp, reminders.AppSettingsPatch{Paused: &paused}, testNow); err != nil {
+		t.Fatalf("resume: %v", err)
+	}
+	fix.clock.Advance(time.Minute)
+	fix.tick()
+	if fix.messages.calls() != 1 {
+		t.Fatalf("calls = %d after resume, want 1: a resume must not catch up the paused slots", fix.messages.calls())
+	}
+	fix.wantFireTuple(pingTupleOf(hashAlice, "p_once", "i2", onceCadence, ""), reminders.StatusSkipped, reminders.ReasonPaused)
+	if row, _ := fix.fire(testApp, hashAlice, "dg", testNow); row.Status != reminders.StatusSkipped || row.Reason != reminders.ReasonPaused {
+		t.Fatalf("digest row after resume = %s/%s, want skipped/paused", row.Status, row.Reason)
+	}
+}
+
+func TestPGOperatorCapOverrideBeatsCatalogAndClearingRestoresIt(t *testing.T) {
+	fix, pool, _ := newPGFixture(t)
+	store := fix.useRealSettings(pool)
+	fix.putCatalog(testApp, strings.Replace(catalogDoc, `"slot_minutes":15,`, `"slot_minutes":15,"caps":{"sends_per_tick":5},`, 1))
+	people := []string{hashAlice, hashBob, hashCarol}
+	fix.batch(testApp, []reminders.Group{group(testGroup, people...)},
+		[]itemSpec{{key: "i1", typeID: "st", at: hourAgo()}}, optedInAll(people))
+
+	capTwo := 2
+	if _, err := store.UpdateAppSettings(context.Background(), testApp,
+		reminders.AppSettingsPatch{SetCapOverride: true, CapOverride: &capTwo}, testNow); err != nil {
+		t.Fatalf("override: %v", err)
+	}
+	counts := fix.tick()
+	if counts.Sent != 2 || fix.messages.calls() != 2 {
+		t.Fatalf("counts = %+v calls = %d, want 2 sent under the override", counts, fix.messages.calls())
+	}
+	sent, overCap := 0, 0
+	for _, hash := range people {
+		row, ok := fix.fire(testApp, hash, "st", testNow)
+		if !ok {
+			t.Fatalf("no row for %s", hash)
+		}
+		switch {
+		case row.Status == reminders.StatusSent:
+			sent++
+		case row.Status == reminders.StatusFailed && row.Reason == reminders.ReasonOverCap:
+			overCap++
+		default:
+			t.Fatalf("row %s = %s/%s", hash, row.Status, row.Reason)
+		}
+	}
+	if sent != 2 || overCap != 1 {
+		t.Fatalf("sent = %d over_cap = %d, want 2 and 1", sent, overCap)
+	}
+
+	if _, err := store.UpdateAppSettings(context.Background(), testApp,
+		reminders.AppSettingsPatch{SetCapOverride: true}, testNow); err != nil {
+		t.Fatalf("clear override: %v", err)
+	}
+	fix.clock.Advance(59 * time.Second)
+	fix.tick()
+	if fix.messages.calls() != 3 {
+		t.Fatalf("calls = %d after clearing, want 3 (the catalog cap of 5 sends the third)", fix.messages.calls())
+	}
+	for _, hash := range people {
+		if row, _ := fix.fire(testApp, hash, "st", testNow); row.Status != reminders.StatusSent {
+			t.Fatalf("row %s = %s/%s after clearing, want sent", hash, row.Status, row.Reason)
+		}
+	}
+}
