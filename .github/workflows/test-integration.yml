@@ -208,6 +208,13 @@ jobs:
           export NOTIFS_INTERNAL_CREDENTIAL="$CRED"
           make onboard-integration-test
 
+      # Replays every documented reminders example against this stack so the guide fails CI when it drifts
+      # from the shipped endpoints. Its cleanup deprovision reaches provisioning-api only through
+      # delivery-api (which sends the internal credential), so the audit below stays clean.
+      - name: Run docs example replay
+        if: matrix.shard == 1
+        run: make docs-replay
+
       # Enforcement is live in this job, so a credential-less harness fails twice: as a 401 in its own
       # test and here as an audit hit (the audit also fails if the log is empty).
       - name: Audit provisioning-api for missing internal credentials

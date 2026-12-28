@@ -224,7 +224,7 @@ the VPS; person-service + admin UI are Cloudflare-native.
   `null` when the app has none; `PUT` takes the bare catalog object (512 KiB cap, `413` over it), replaces the
   whole document and answers the stored canonical form (`400` with `code` `invalid_catalog` on any rule
   failure). Dark `503 {"error":"reminders unavailable"}` when the field is unwired; `main.go` wires it
-  unconditionally whenever the Postgres store exists, so there is no env flag. Only the reminder state routes read the catalog (for validation and caps); the scheduler does not yet.
+  unconditionally whenever the Postgres store exists, so there is no env flag. The reminder state routes read the catalog for validation and caps, and the reminders loop reads it for templates, defaults, `sends_per_tick`, `digest_window` and `lookahead_days`.
 - Reminder state routes, all app key only behind the same dark 503 (`appRemindersScoped`): `POST /v1/apps/{app_id}/reminders/state`
   (one all-or-nothing batch of group, item and preference upserts and deletes, 256 KiB cap, `200 {"applied": …}`),
   `GET /v1/apps/{app_id}/reminders/groups/{group_key}`, `GET /v1/apps/{app_id}/reminders/items/{item_key}` (adds
@@ -236,6 +236,11 @@ the VPS; person-service + admin UI are Cloudflare-native.
   invalid_reminder_state`, `404 not_found` / `snapshot_not_found`, `409 no_catalog` / `snapshot_committed` /
   `snapshot_inconsistent`, `410 snapshot_expired`, `413`, `429 over_cap` / `too_many_snapshots`. An app rename is
   refused while the app has any stored reminder state. The app-facing contract is in `docs/app-integration-guide.md`.
+- Operator reminders routes (behind `requireAdminReminders`; dark `503 reminders unavailable` when unwired, `404 unknown_app` for an app the hub does not know):
+  `GET /v1/admin/reminders/apps/{app_id}` (summary: settings, loop health, state counts, fallbacks),
+  `PATCH /v1/admin/reminders/apps/{app_id}/settings` (pause and the per-tick send cap override, applied from the next loop tick),
+  and the cursor-paged lists `GET /v1/admin/reminders/apps/{app_id}/groups`, `.../items`, `.../preferences` and `.../fires`.
+  See the guide's "Operator controls" section.
 - `/v1/admin/apps/{app_id}/ntfy-publisher` (`POST`, `GET`, `DELETE`) — the per-app ntfy publisher token
   that `to.recipient` delivery publishes with. `POST` mints one through provisioning-api
   (`DELIVERY_PROVISIONING_URL`, sending the internal credential `DELIVERY_PROVISIONING_CREDENTIAL`;
@@ -1195,50 +1200,44 @@ answers `503 {"error":"reset limit unavailable"}` and attempts no reset. The ope
   with a local D1; local and CI only, prod keeps the real Worker) so integration tests can prove a
   generated password signs in to ntfy and set-password's stamp-first path works locally.
 
-### Scheduling & time-based notifications are app-owned — notifs stays a dumb pipe
+### Scheduling & reminders: the hub owns time-based reminders
 
-> **Superseded in part:** delivery-api now provides delivery retries, backoff and a delivery log for
-> envelopes submitted to `/v1/messages`, and a one-shot **deferred send**: an app may set `deliver_at` to
-> have delivery-api hold an already-composed message and release it into the queue when due (cancel or
-> replace until then; see `docs/app-integration-guide.md`). Targets are validated at submit and
-> re-checked at release: a destination disabled or deleted before `deliver_at` ends as a dead delivery
-> (`destination_disabled` / `destination_deleted`), visible in the Delivery log. The rest of the
-> scheduling decision below still stands: no cron, recurring schedules or decision logic here (the app
-> owns staleness and what to send), and 4irl-notifs still never learns an app's domain.
-> (The scheduling-is-app-owned section is rewritten in reminders-engine master Step 9; the reminder catalog
-> routes above are the first piece of that change.)
+**Decision:** time-based reminders (daily digests, item pings, weekly lookaheads) are scheduled by the hub.
+An app declares a **catalog** (`PUT /v1/apps/{app_id}/reminders/catalog`: slot size, caps, reminder types with
+stages, defaults and message templates) and pushes **state** (groups, items with stage instants, person
+preferences) through `POST /v1/apps/{app_id}/reminders/state`; the hub's reminders loop decides when a slot is
+due and sends the message. The app-facing contract (examples, error codes, resync, operator controls) is the
+"Reminders (time-based notifications the hub sends for you)" chapter of `docs/app-integration-guide.md`;
+routing per person is in "Reminders routing" above, so neither is repeated here.
 
-**Decision:** 4irl-notifs does **not** schedule notifications and holds **no** cron, timer, or
-schedule registry. Each consuming app **implements its own scheduler and its own decision logic**,
-and sends through `POST /v1/messages` (optionally with `deliver_at`) when it decides to. Two kinds of trigger, both
-app-side:
+**The kept invariant, reframed:** 4irl-notifs **never learns an app's domain**. What the hub holds is opaque
+keys, labels, stage instants and person hashes under an app-declared catalog. It does not know what a chore, a
+UTub or a due date means; the catalog's templates and stage rules say when and how to word a message, and the
+app decides what its keys stand for. An app that pushes no state gets nothing sent.
 
-- **Immediate / event-driven** — an app event happens (a chore completed, a member joined a UTub);
-  the app sends right then. No clock involved.
-- **Time-based / scheduled** — "is anything due / overdue / worth a daily digest?" is the passage of
-  time, which no event fires for. The app runs its **own** periodic sweep (its own cron), decides
-  who to notify, dedups, and sends. The clock, the domain logic, and the dedup/high-watermark
-  cursor all live **in the app**, never here.
+**What stays app-owned:**
 
-**Why 4irl-notifs stays out of it:** every current 4IRL consumer can already schedule itself —
-`chores4irl`/chore-reaper runs a `scheduled()` sweep on its own Cloudflare Worker (native Cron
-Triggers, in the same Worker as its API); `urls4irl` is an always-on Flask app that crons itself
-trivially. A centralized scheduler here would serve only a hypothetical app that needs scheduled
-sends **yet cannot run any cron of its own** — currently an empty set. Building it now is
-speculative (YAGNI), and it would drag notifs into the delivery/decision path it is deliberately out
-of. The invariant to protect: **4irl-notifs never learns an app's domain** (chores, URLs, due dates,
-UTubs) — it provisions identities/tokens and pipes bytes to ntfy; *what* to send and *when* is
-always the app's job.
+- **Immediate / event-driven sends** (a chore completed, a member joined): the app calls `POST /v1/messages`
+  right then. No clock involved.
+- **`deliver_at` scheduled messages:** the app composes the whole message and the hub only holds and releases
+  it (`RunReleaser`; cancel or replace until due). Targets are validated at submit and re-checked at release: a
+  destination disabled or deleted before `deliver_at` ends as a dead delivery (`destination_disabled` /
+  `destination_deleted`), visible in the Delivery log.
+- Any sweep with decision logic the catalog cannot express stays in the app's own cron. There is still no
+  general cron, recurring-schedule registry or callback to an app in the hub.
 
-**If a can't-cron app ever onboards** (the escape hatch, documented so it isn't re-derived — **not**
-built until there's a real consumer): add a schedule registry (a new `person-service` D1 table) + a
-single coarse cron tick (`[triggers].crons` + a `scheduled()` handler on the person-service Worker)
-that **fans in identical schedules** (one row-set per `(cron, tz)`, not per user) and makes one
-**signed, batched outbound callback** per fire-bucket to the app's registered URL. Even then the app
-still owns the decision and the publish — notifs would supply only the clock, never the domain
-logic. Quantize any such schedules to a fixed grid (e.g. 5-minute buckets) so distinct fire moments
-stay bounded and one cron trigger covers unbounded schedules (Workers free tier caps triggers at 3
-per Worker — a non-issue only because the tick is a clock, not the registry).
+**The loop among the runners:** the reminders loop (`internal/reminders/engine`) runs in-process in
+delivery-api beside the delivery worker, the scheduled and held releasers, the heartbeat checker and prober and
+the retention sweeper. Each tick (60 s; `DELIVERY_REMINDERS_TICK_SECONDS` shortens it on the test stack only)
+it reads each app's catalog and state, finds the due slots, claims each fire in the fire ledger
+(`reminder_fires`; a claim another runner already holds is lost and skipped, so a slot fires once; a failed row or a claim older than 5 minutes can be re-taken), builds one
+envelope per person and sends it through `message.Service.Submit`. It reads the catalog for templates,
+defaults, `sends_per_tick`, `digest_window` and `lookahead_days`. Its health is the `reminders: {last_tick_at,
+stale}` entry in `/readyz` (report-only: it never changes the status). `DELIVERY_REMINDERS_ENABLED` switches
+the loop (and that `/readyz` entry) on: it is `1` in `docker-compose.prod.yml` and `0` in the local compose
+file. The state and catalog routes and the operator `/v1/admin/reminders/apps/{app_id}...` routes are wired
+whenever the Postgres store exists (no env flag), so a flag-off hub still stores state and the operator can still pause an app or cap its sends; nothing
+is sent until the loop runs.
 
 ---
 

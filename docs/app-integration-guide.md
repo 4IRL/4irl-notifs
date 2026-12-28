@@ -14,7 +14,8 @@ clients in Python and shell.
 If you are a program or an LLM agent calling delivery-api, jump to **Agent quick reference**: every
 endpoint with its request, response and status codes, and a copy-paste onboarding recipe. To provision
 users for push notifications, also read the **Mental model** and **Provisioning your users through the
-door** sections.
+door** sections. To have the hub send time-based reminders (due dates, daily digests) for you, read
+**Reminders (time-based notifications the hub sends for you)**.
 
 ---
 
@@ -868,6 +869,14 @@ Every row except the exchange and `/readyz` also returns the key errors above (`
 | `POST /v1/apps/{app_id}/reset-password`                      | `{"email"}`                   | `200 {user_id, app_id, password}` (`Cache-Control: no-store`) | as provision, plus 404 `user does not exist` (`code` `person_not_in_app` marks the person as definitively gone; without it the 404 is ambiguous), 429 with `Retry-After`, 503 `reset limit unavailable` |
 | `POST /v1/apps/{app_id}/set-password`                        | `{"email","password"}` (legacy, not for new apps) | `200 {user_id, app_id, updated}`  | as provision, plus 404 `user does not exist` (`code` `person_not_in_app` when definitively gone; without it ambiguous) |
 | `POST /v1/apps/{app_id}/ntfy-publisher`                      | `{}` or `{"rotate":true}` (body required) | `200 {"publisher":{"app_id","publisher_user_id","topic_pattern","created_at","updated_at"}}` (never the token) | 400, 401, 403, 404 `app has no approved binding`, 409 `publisher mint already in progress`, 429 `publisher mint rate limit exceeded`, 502, 503 |
+| `GET /v1/apps/{app_id}/reminders/catalog`                    | none                          | `200 {"catalog": {…} or null}`                           | 401, 403, 503 `reminders unavailable`                                           |
+| `PUT /v1/apps/{app_id}/reminders/catalog`                    | the bare catalog object (up to 512 KiB) | `200 {"catalog": {…}}` (canonical form)        | 400 `invalid_catalog`, 413, 401, 403, 503 `reminders unavailable`               |
+| `POST /v1/apps/{app_id}/reminders/state`                     | batch `{"snapshot_id"?,"groups","items","preferences"}` (up to 256 KiB) | `200 {"applied":{"groups","items","preferences"}}` | 400 `invalid_reminder_state` (also an unknown destination), 404 `snapshot_not_found`, 409 `no_catalog` / `snapshot_committed`, 410 `snapshot_expired`, 413, 429 `over_cap`, 401, 403, 503 |
+| `GET /v1/apps/{app_id}/reminders/groups/{group_key}`         | none                          | `200 {"group":{…}}`                                      | 404 `not_found`, 400, 401, 403, 503                                             |
+| `GET /v1/apps/{app_id}/reminders/items/{item_key}`           | none                          | `200 {"item":{…}}` (adds `stage_epoch`, `expires_at`)    | 404 `not_found`, 400, 401, 403, 503                                             |
+| `GET /v1/apps/{app_id}/reminders/preferences/{person_hash}`  | none                          | `200 {"preference":{…}}`                                 | 404 `not_found`, 400, 401, 403, 503                                             |
+| `POST /v1/apps/{app_id}/reminders/snapshots`                 | `{}` or empty                 | `201 {"snapshot_id","expires_at"}`                       | 429 `too_many_snapshots`, 409 `no_catalog`, 400, 413, 401, 403, 503             |
+| `POST /v1/apps/{app_id}/reminders/snapshots/{snapshot_id}/commit` | `{}` or empty            | `200 {"snapshot_id","deleted":{"groups","items","preferences"}}` | 400, 404 `snapshot_not_found`, 409 `snapshot_committed` / `snapshot_inconsistent`, 410 `snapshot_expired`, 401, 403, 503 |
 | `GET /readyz`                                                | none                          | `200` readiness body (below)                             | `503 {"status":"unavailable"}` (database unreachable) or `503` with `"status":"schema_mismatch"` |
 
 **App-managed destinations (app key).** An app manages its own destinations under
@@ -970,80 +979,9 @@ from these routes carries a `label`. Pings and watchdog targets stay keyed on `a
 - A `409 check already exists` means the pair (your app id, `name`) is taken by any check, yours or an operator
   check registered under your app id; a `GET` of an id you do not own stays `404`.
 
-**Reminder catalog (app key).** An app stores its reminder catalog (slot size, caps, reminder types with their
-stages, defaults and message templates) with `GET /v1/apps/{app_id}/reminders/catalog` (`200 {"catalog": …}`,
-`null` when none is stored) and `PUT /v1/apps/{app_id}/reminders/catalog` (the bare catalog object, up to 512 KiB;
-`200` with the stored canonical catalog, `400` with `code` `invalid_catalog` for a rule failure, `413` over the
-cap), with the same key rules (`401`, `403`, `503 reminders unavailable`). The reminder state routes read the catalog (for validation and caps), and so does the hub's reminders loop (digest, ping and lookahead kinds; behind `DELIVERY_REMINDERS_ENABLED`, on in production). The
-reminders chapter of this guide lands in a later step (reminders-engine master Step 9).
-
-**Reminder state (app key).** An app mirrors its reminder groups, items and people's preferences to the hub; all
-routes need the app key (`401`, `403`, `503 reminders unavailable`) and the app's stored catalog (`409` code
-`no_catalog` without one).
-
-- `POST /v1/apps/{app_id}/reminders/state` (body up to 256 KiB, `413` over it) applies one batch all-or-nothing:
-  `{"snapshot_id"?, "groups": {"upsert": [...], "delete": [...]}, "items": {...}, "preferences": {...}}`; every
-  key and array is optional and unknown keys are `400`. Answer: `200 {"applied": {"groups": {"upserted": N,
-  "deleted": N}, "items": {...}, "preferences": {...}}}`. Deleting a missing key is not an error; items removed
-  only by a group's cascade are not counted.
-- A group is `key`, `label`, optional `time_zone`, `members` (person hashes) and `destinations`
-  (`destination_id` your app owns, `slot_minute`, `enabled_types`). An item is `key`, `group_key`, `type_id`,
-  `label`, optional `url` and `actor_person_hash`, `audience` (empty = every member) and `stages`
-  (`{name, at}`, 1-16, `at` RFC3339). Never send `expires_at` or `stage_epoch` (unknown key, `400`): the hub sets
-  `expires_at` to the latest stage instant plus the type's `expires_after_seconds`. A preference is `person_hash`,
-  `enabled` (omitted or `null` means `true`), optional `time_zone`, `slot_minute` and `weekday`, and child arrays
-  `groups`, `types` and `items` that replace the stored children wholesale. A present `0` for
-  `personal_destination_id` or `cadence_days` is `400`.
-- A group destination's `slot_minute` is required (omitted or `null` is `400`; an explicit `0` is valid). A batch `snapshot_id` must be 32 lowercase hex
-  characters (`400` otherwise). Bodies must be JSON objects (`null` is `400`).
-- Within a batch a key may not appear twice or in both `upsert` and `delete`. Apply order is group upserts, item
-  upserts, preference upserts, item deletes, group deletes (cascading members, destinations and items),
-  preference deletes; an item may name a group created earlier in the same batch.
-- Reads: `GET /v1/apps/{app_id}/reminders/groups/{group_key}` (`{"group": …}`),
-  `GET /v1/apps/{app_id}/reminders/items/{item_key}` (`{"item": …}` with `stage_epoch` and `expires_at`) and
-  `GET /v1/apps/{app_id}/reminders/preferences/{person_hash}` (`{"preference": …}`); a missing row is `404` code
-  `not_found`. Keys in the URL must be percent-encoded (a `/` is sent as `%2F`). The keys `.` and `..` can be
-  written but not read. An empty key segment is a router `404`; a key over 128 bytes, with a control character
-  (`%00`) or with invalid UTF-8 (`%FF`) is `400`.
-- Errors found while validating path ids or decoding the body (malformed JSON, unknown key, wrong JSON type,
-  unparsable RFC3339 `at`, malformed `{snapshot_id}` or GET key) are raised before the store is consulted, so they
-  are `400` even for an app with no catalog or a dead snapshot. Messages are fixed text and never echo your input.
-  Every other refusal, in order: no catalog `409`, malformed `snapshot_id` `400`, snapshot state `404` / `409` /
-  `410`, body rules `400`, caps `429`.
-- Caps: the catalog's `caps.items` (items not yet expired), `caps.groups` and `caps.persons` (distinct person
-  hashes over group members and preferences), plus a hard ceiling of `2 x caps.items` stored item rows regardless
-  of expiry. All are `429` code `over_cap` (messages `items cap exceeded`, `items hard ceiling exceeded`,
-  `groups cap exceeded`, `persons cap exceeded`) with no `Retry-After`; only growth past a cap is refused, so an
-  update at the cap succeeds and a lowered cap never evicts.
-- Full resync: `POST /v1/apps/{app_id}/reminders/snapshots` (empty body or `{}`) answers `201 {"snapshot_id",
-  "expires_at"}` (valid for one hour, fixed). Send chunks as ordinary state batches carrying that `snapshot_id`
-  (no `delete` allowed, send a group before its items; an item must belong to a group stamped with the same
-  snapshot), then `POST /v1/apps/{app_id}/reminders/snapshots/{snapshot_id}/commit` (empty body or `{}`), which
-  deletes every group, item and preference of the app not stamped with the snapshot and answers `200
-  {"snapshot_id", "deleted": {"groups", "items", "preferences"}}`. Rows inserted outside the open snapshot by a
-  non-snapshot batch are deleted at commit unless re-sent in the snapshot. Committing a snapshot with no chunks
-  deletes the app's whole mirror. Snapshot chunks count only their own stamped rows against the caps (stored rows
-  can briefly reach about twice the cap); the hard ceiling for a chunk ignores unstamped already-expired rows, but
-  the resync's own stamped rows, live or expired, all count, so an app at its live cap should not re-send
-  already-expired items. Run one resync at a time. An app that crashes mid-resync should reuse its persisted
-  snapshot id (chunks to an open snapshot are idempotent) rather than open a new one. There is no abort route.
-- Snapshot refusals: unknown id `404` `snapshot_not_found`; committed `409` `snapshot_committed` (a repeat commit
-  or chunk keeps answering `409`, even past the expiry, until the app's next open purges the row, after which the
-  id is `404`); uncommitted and expired `410` `snapshot_expired` on every attempt until that next open; a commit
-  that would cascade-delete an item stamped with the snapshot (a stamped item in a group the snapshot did not
-  stamp) is `409` `snapshot_inconsistent`, deletes nothing and leaves the snapshot open, so re-send the group and
-  commit again. A fifth open while four unexpired uncommitted snapshots exist is `429` `too_many_snapshots` (no
-  `Retry-After`; it clears when the oldest expires, at most an hour after it was opened).
-- An app rename is refused while the app has any stored reminder state.
-
-*Manifest onboarding.* With `--target app`, a top-level `reminders` section in the manifest is linted offline
-with the same rules, planned against the stored catalog, uploaded on `apply` and compared on `verify`
-(`reminders: pass`, or `fail` when the catalog is missing or differs). The section is app-target only (the
-operator target, platform manifests and `environments.<env>.reminders` reject it). A manifest without
-`reminders` never touches a stored catalog, with or without `--prune`: the only removal path is deprovisioning
-the app. A hub that predates the catalog routes answers `404`, and `plan`/`apply` stop during the read-only
-listing, before any write, naming the missing endpoint; a `503 reminders unavailable` is reported as the hub
-having its catalog routes switched off.
+**Reminders (app key).** The catalog, state, read and resync routes (rows above) and the manifest `reminders`
+section are documented, with replayable examples, in the chapter "Reminders (time-based notifications the hub
+sends for you)" later in this guide. All of them need the app key (`401`, `403`, `503 reminders unavailable`).
 
 Message object (illustrative values; `status` is `pending`, `delivered`, `dead`, `partial`, `scheduled`,
 `cancelled`, `unrouted` or `release_failed`; a delivery `state` is `pending`, `delivered`, `dead`, `scheduled` or `cancelled`):
@@ -1119,6 +1057,12 @@ The HTTP status stays `200` even when `heartbeat_checker.stale` or `heartbeat_pr
 | `GET /v1/admin/app-identity/bindings`                | none                                                                                          | `200 {"bindings":[{app_id, github_repository, …, "registrar":{id, prefix}\|null, "acknowledged_at": string\|null, "keys":[{id, key_hint, state, …}]}]}`; `state` is `active`, `superseded` or `revoked` |  |
 | `POST /v1/admin/app-identity/keys/{id}/revoke`       | none                                                                                          | `200 {"key":{…}}` (idempotent)                   | 400 `invalid key id`, 404 `key does not exist`                               |
 | `DELETE /v1/admin/app-identity/bindings/{app_id}`    | none                                                                                          | `200 {"app_id","deleted":bool}` (idempotent; every key stops, owned objects stay) | 400 `invalid app_id`                      |
+| `GET /v1/admin/reminders/apps/{app_id}`              | none                                                                                          | `200 {"app_id","catalog_exists","settings","loop","counts","fallbacks"}` | 404 `unknown_app`, 503 |
+| `PATCH /v1/admin/reminders/apps/{app_id}/settings`   | `{"paused"?:bool,"cap_override"?:1..1000\|null}`                                              | `200 {"settings":{"paused","cap_override","effective_cap","cap_source","cap_bounds"}}` | 422 `cap_out_of_range` / `no_catalog` (a non-null `cap_override` with no catalog; `cap_bounds` is `null` then), 400, 404 `unknown_app`, 503 |
+| `GET /v1/admin/reminders/apps/{app_id}/groups`       | none (`limit`, `cursor`)                                                                      | `200 {"groups":[…],"next_cursor"}`               | 404 `unknown_app`, 400, 503                                                  |
+| `GET /v1/admin/reminders/apps/{app_id}/items`        | none (`limit`, `cursor`)                                                                      | `200 {"items":[…],"next_cursor"}`                | 404 `unknown_app`, 400, 503                                                  |
+| `GET /v1/admin/reminders/apps/{app_id}/preferences`  | none (`limit`, `cursor`)                                                                      | `200 {"preferences":[…],"next_cursor"}`          | 404 `unknown_app`, 400, 503                                                  |
+| `GET /v1/admin/reminders/apps/{app_id}/fires`        | none (`limit`, `cursor`, `reason`, `person`)                                                            | `200 {"fires":[…],"next_cursor"}`                | 422 `unknown_reason`, 404 `unknown_app`, 400, 503                            |
 
 Approve precedence: `POST /v1/admin/app-identity/requests/{id}/approve` answers `404 request does not
 exist`, `409 request is not pending`, `409 request is a registrar request` and the reserved-id `409`
@@ -2584,9 +2528,775 @@ Notes:
 - ntfy is **not** behind Cloudflare Access — its own token auth is the boundary. Never send the
   `CF-Access-Client-*` headers here; use the `Bearer` token.
 
+## Reminders (time-based notifications the hub sends for you)
+
+Use this chapter when your app has things that become due (chores, bills, events) and you want people
+reminded at a sensible local time without writing a scheduler. You tell the hub what kinds of reminders
+exist (the catalog) and keep a mirror of your current state (groups, items, people's preferences) in sync.
+The hub does the rest.
+
+**How to read the examples.** Every request and response below is replayed against a real local hub by
+`make docs-replay`, so the shapes are exact, but response bodies show shape rather than your exact values.
+`{{in:Nh}}` (now plus N hours), `{{capture:x}}` (a value an earlier example returned) and `<...>` tokens
+(`<int>`, `<timestamp>`, `<capture:x>` and so on) are placeholders that the replay fills in or matches by
+shape; replace them with real values in your code. The examples run in order against one fresh app, so
+reordering them breaks the replay. `{app_id}` is your app's id, requests with `auth=app` (the default for
+app routes) send your `dak_` key, and the admin examples need operator access (they are the operator's
+read-only view of what the hub holds). The webhook `url` and `signing_secret` in the destination example are
+stand-ins: replace them with your own webhook URL and a secret you generate.
+
+### The model
+
+- Your app declares **reminder types** in a **catalog** (kind, stages, defaults, message templates) and
+  pushes **state**: **groups** (a household, a team; with members and destinations), **items** (a chore with
+  future stage times) and **preferences** (each person's opt-ins, mutes and zone).
+- The hub composes messages from your templates, records every decision in a fire ledger so nothing sends
+  twice, and sends them through the message pipeline on the channel `reminders`. Routes are not consulted.
+  A **person message** reaches the person by ntfy, their personal destination or both, per their routing.
+  A **group post** goes to a group destination you listed (a named send), at that destination's slot.
+- Kinds: `ping` (one message per item stage, links to the item `url`), `digest` (one summary per person
+  per slot) and `lookahead` (a summary of what falls due in the next `lookahead_days`). Digests and
+  lookaheads carry no click URL.
+- The loop that sends is switched on by the operator (`DELIVERY_REMINDERS_ENABLED`; on in production). The
+  routes below work either way, so you can wire your sync before the loop is on for your app.
+
+### Catalog
+
+`PUT /v1/apps/{app_id}/reminders/catalog` takes the bare catalog object (up to 512 KiB) and answers with the
+stored canonical form, with every default filled in. A repeated `PUT` replaces the document. `GET` returns
+`{"catalog": null}` until one is stored.
+
+- `version` is `1`; `slot_minutes` is one of 5, 10, 15, 30, 60.
+- `caps` (all optional): `items` 1-20000 (default 2000), `groups` 1-2000 (200), `persons` 1-5000 (500),
+  `sends_per_tick` 1-1000 (100).
+- `types` has 1-50 entries. Each has an `id`, a `kind`, 1-16 `stages` (names), `templates` (`title` 1-120
+  runes, `body` 1-1500 runes) and optional `defaults` (`enabled`, `routing` `ntfy`, `personal` or `both`,
+  `cadence`), `expires_after_seconds` (3600-31536000, default 604800), `digest_window` (digests only:
+  `state` summarizes what is due now, `since_last` what changed since the person's last digest) and
+  `lookahead_days` (lookaheads only, 1-28).
+- A type `id` and each stage name match `[a-z0-9][a-z0-9_]{0,62}`; stage names are unique within a type and
+  may not be `label`, `group`, `count`, `list` or `more`. `digest_window` is required on a digest and
+  `lookahead_days` on a lookahead; `defaults.cadence` is allowed on pings only (default `once`).
+- `cadence` is `{"every": "once" | "daily" | "weekly" | "every_n_days", "days": 1-366}`; `days` goes only
+  with `every_n_days`.
+- Placeholders: a ping title and body may use `{group}`, `{label}` and each of the type's stage names (for
+  example `{due}`, replaced by the stage time in the person's zone); a digest or lookahead may use
+  `{group}`, `{count}`, `{list}` and `{more}`. Any other placeholder, or a stray brace, is `invalid_catalog`.
+- A rule failure is `400` with `code` `invalid_catalog` and an `error` that starts with the offending field
+  (`slot_minutes: not an allowed value`); over 512 KiB is `413`. A failed `PUT` leaves the stored catalog
+  untouched.
+
+```http docs-replay:catalog_before_put
+GET /v1/apps/{app_id}/reminders/catalog
+```
+
+```json docs-replay:catalog_before_put status=200
+{"catalog": null}
+```
+
+Without a key the same route answers `401` (every app route does):
+
+```http docs-replay:catalog_no_key auth=none
+GET /v1/apps/{app_id}/reminders/catalog
+```
+
+```json docs-replay:catalog_no_key status=401
+{"error": "app key required"}
+```
+
+State routes need a stored catalog first:
+
+```http docs-replay:state_no_catalog
+POST /v1/apps/{app_id}/reminders/state
+
+{}
+```
+
+```json docs-replay:state_no_catalog status=409
+{"error": "no catalog", "code": "no_catalog"}
+```
+
+A small catalog with one type of each kind:
+
+```http docs-replay:catalog_put
+PUT /v1/apps/{app_id}/reminders/catalog
+
+{
+  "version": 1,
+  "slot_minutes": 15,
+  "types": [
+    {
+      "id": "chore_due",
+      "kind": "ping",
+      "stages": ["due_soon", "due"],
+      "templates": {"title": "{label} is due", "body": "Due {due} in {group}"}
+    },
+    {
+      "id": "chore_overdue",
+      "kind": "digest",
+      "stages": ["overdue"],
+      "digest_window": "state",
+      "templates": {"title": "{count} overdue in {group}", "body": "{list}{more}"}
+    },
+    {
+      "id": "week_ahead",
+      "kind": "lookahead",
+      "stages": ["due"],
+      "lookahead_days": 7,
+      "templates": {"title": "Coming up in {group}", "body": "{count} due: {list}{more}"}
+    }
+  ]
+}
+```
+
+The answer shows the canonical form: caps, per-type defaults and `expires_after_seconds` are filled in.
+
+```json docs-replay:catalog_put status=200
+{
+  "catalog": {
+    "version": 1,
+    "slot_minutes": 15,
+    "caps": {"items": 2000, "groups": 200, "persons": 500, "sends_per_tick": 100},
+    "types": [
+      {
+        "id": "chore_due",
+        "kind": "ping",
+        "stages": ["due_soon", "due"],
+        "defaults": {"enabled": true, "routing": "ntfy", "cadence": {"every": "once"}},
+        "expires_after_seconds": 604800,
+        "templates": {"title": "{label} is due", "body": "Due {due} in {group}"}
+      },
+      {
+        "id": "chore_overdue",
+        "kind": "digest",
+        "stages": ["overdue"],
+        "defaults": {"enabled": true, "routing": "ntfy"},
+        "digest_window": "state",
+        "expires_after_seconds": 604800,
+        "templates": {"title": "{count} overdue in {group}", "body": "{list}{more}"}
+      },
+      {
+        "id": "week_ahead",
+        "kind": "lookahead",
+        "stages": ["due"],
+        "defaults": {"enabled": true, "routing": "ntfy"},
+        "lookahead_days": 7,
+        "expires_after_seconds": 604800,
+        "templates": {"title": "Coming up in {group}", "body": "{count} due: {list}{more}"}
+      }
+    ]
+  }
+}
+```
+
+An invalid catalog is refused with the offending field named:
+
+```http docs-replay:catalog_invalid
+PUT /v1/apps/{app_id}/reminders/catalog
+
+{"version": 1, "slot_minutes": 7, "types": []}
+```
+
+```json docs-replay:catalog_invalid status=400
+{"error": "slot_minutes: …", "code": "invalid_catalog"}
+```
+
+**Manifest path.** Instead of calling the route, put a top-level `reminders` section in your app manifest and
+let `make onboard` (or the `notifs-app` action) upload it; it is app-target only (`--target app`), and
+omitting the section never deletes a stored catalog. The section is linted offline, planned against the
+stored catalog, uploaded on `apply` and compared on `verify` (`reminders: pass`, or `fail` when the catalog is
+missing or differs). See [`apps/README.md`](../apps/README.md).
+
+### Pushing state
+
+`POST /v1/apps/{app_id}/reminders/state` applies one batch all-or-nothing (up to 256 KiB). Every key is
+optional; unknown keys are `400`.
+
+- **Group:** `key`, `label`, optional `time_zone` (an IANA name), `members` (person hashes) and
+  `destinations`. Each destination is a `destination_id` your app owns, a `slot_minute` (required, minutes
+  after local midnight, a multiple of the catalog's `slot_minutes`, 480 is 08:00) and `enabled_types`.
+- **Item:** `key`, `group_key`, `type_id`, `label`, optional `url` and `actor_person_hash`, an `audience`
+  (empty means every member) and `stages` (`name`, `at` as RFC3339). Never send `expires_at` or
+  `stage_epoch`; the hub sets `expires_at` to the latest stage plus the type's `expires_after_seconds`.
+- **Preference:** `person_hash`, `enabled`, optional `time_zone`, `slot_minute` and `weekday`, and the
+  child arrays `groups` (opt-ins), `types` (per-type enabled, routing, cadence) and `items` (mutes), which
+  replace the stored children wholesale.
+- **Apply order:** group upserts, item upserts, preference upserts, item deletes, group deletes (a group
+  delete cascades to its members, destinations and items), preference deletes. A key may not appear twice
+  or in both `upsert` and `delete`; an item may name a group created earlier in the same batch.
+- **Caps:** growth past the catalog's `caps.items`, `caps.groups` or `caps.persons`, or past the hard
+  ceiling of 2 x `caps.items` stored item rows, is `429` `over_cap`. An update at a cap succeeds.
+- Keys in a URL must be percent-encoded; a missing row is `404` `not_found`.
+
+A group's destination must be one your app owns, so create one first (a webhook here; the `url` and
+`signing_secret` are stand-ins to replace with your own webhook URL and a secret you generate):
+
+```http docs-replay:destination_create
+POST /v1/apps/{app_id}/destinations
+
+{
+  "name": "{app_id}_hook",
+  "type": "webhook",
+  "kind": "business",
+  "secrets": {
+    "url": "https://8.8.8.8/hook/placeholder",
+    "signing_secret": "replace-with-your-own-secret-00000000000"
+  }
+}
+```
+
+```json docs-replay:destination_create status=201
+{
+  "destination": {
+    "id": "<capture:destination_id>",
+    "name": "{app_id}_hook",
+    "type": "webhook",
+    "state": "active",
+    "pending": false,
+    "kind": "business",
+    "enabled": true,
+    "disabled_reason": null,
+    "filled_by": "app",
+    "disabled_by": null,
+    "last_changed_by": "app",
+    "last_changed_at": "<timestamp>",
+    "config": {},
+    "secrets": {"signing_secret": "****", "url": "https://8.8.8.8/****"},
+    "owner_kind": "app",
+    "owner_app_id": "{app_id}",
+    "manifest_declared": false,
+    "manifest_form": null,
+    "created_at": "<timestamp>",
+    "updated_at": "<timestamp>"
+  }
+}
+```
+
+Now one batch with a group, an item with two future stages and one person's preference:
+
+```http docs-replay:state_apply
+POST /v1/apps/{app_id}/reminders/state
+
+{
+  "groups": {
+    "upsert": [
+      {
+        "key": "household",
+        "label": "Household",
+        "time_zone": "America/Los_Angeles",
+        "members": ["aaaabbbbccccdddd"],
+        "destinations": [
+          {"destination_id": "{{capture:destination_id}}", "slot_minute": 480, "enabled_types": ["chore_due"]}
+        ]
+      }
+    ]
+  },
+  "items": {
+    "upsert": [
+      {
+        "key": "dishes",
+        "group_key": "household",
+        "type_id": "chore_due",
+        "label": "Wash the dishes",
+        "url": "https://chores.example.com/dishes",
+        "stages": [
+          {"name": "due_soon", "at": "{{in:24h}}"},
+          {"name": "due", "at": "{{in:48h}}"}
+        ]
+      }
+    ]
+  },
+  "preferences": {
+    "upsert": [
+      {
+        "person_hash": "aaaabbbbccccdddd",
+        "time_zone": "America/Los_Angeles",
+        "groups": [{"group_key": "household", "opted_in": true}],
+        "types": [{"type_id": "chore_due", "enabled": true, "routing": "ntfy"}],
+        "items": [{"item_key": "dishes", "muted": false}]
+      }
+    ]
+  }
+}
+```
+
+```json docs-replay:state_apply status=200
+{
+  "applied": {
+    "groups": {"upserted": 1, "deleted": 0},
+    "items": {"upserted": 1, "deleted": 0},
+    "preferences": {"upserted": 1, "deleted": 0}
+  }
+}
+```
+
+A batch that names a group that does not exist is refused whole, and nothing in it is applied:
+
+```http docs-replay:state_unknown_group
+POST /v1/apps/{app_id}/reminders/state
+
+{
+  "items": {
+    "upsert": [
+      {
+        "key": "orphan",
+        "group_key": "missing_group",
+        "type_id": "chore_due",
+        "label": "Orphan",
+        "stages": [{"name": "due", "at": "{{in:24h}}"}]
+      }
+    ]
+  }
+}
+```
+
+```json docs-replay:state_unknown_group status=400
+{"error": "unknown group", "code": "invalid_reminder_state"}
+```
+
+### Reading state back
+
+`GET` a group, an item or a preference by key (percent-encode the key). The item answer adds the hub's
+`stage_epoch` and `expires_at`.
+
+```http docs-replay:group_get group_key=household
+GET /v1/apps/{app_id}/reminders/groups/{group_key}
+```
+
+```json docs-replay:group_get status=200
+{
+  "group": {
+    "key": "household",
+    "label": "Household",
+    "time_zone": "America/Los_Angeles",
+    "members": ["aaaabbbbccccdddd"],
+    "destinations": [
+      {"destination_id": "{{capture:destination_id}}", "slot_minute": 480, "enabled_types": ["chore_due"]}
+    ]
+  }
+}
+```
+
+```http docs-replay:item_get item_key=dishes
+GET /v1/apps/{app_id}/reminders/items/{item_key}
+```
+
+```json docs-replay:item_get status=200
+{
+  "item": {
+    "key": "dishes",
+    "group_key": "household",
+    "type_id": "chore_due",
+    "label": "Wash the dishes",
+    "url": "https://chores.example.com/dishes",
+    "audience": [],
+    "stages": [
+      {"name": "due_soon", "at": "<timestamp>"},
+      {"name": "due", "at": "<timestamp>"}
+    ],
+    "stage_epoch": "<int>",
+    "expires_at": "<timestamp>"
+  }
+}
+```
+
+```http docs-replay:preference_get person_hash=aaaabbbbccccdddd
+GET /v1/apps/{app_id}/reminders/preferences/{person_hash}
+```
+
+```json docs-replay:preference_get status=200
+{
+  "preference": {
+    "person_hash": "aaaabbbbccccdddd",
+    "enabled": true,
+    "time_zone": "America/Los_Angeles",
+    "groups": [{"group_key": "household", "opted_in": true}],
+    "types": [{"type_id": "chore_due", "enabled": true, "routing": "ntfy"}],
+    "items": [{"item_key": "dishes", "muted": false}]
+  }
+}
+```
+
+### Full resync
+
+Use a resync to make the hub's mirror exactly equal to yours (after an outage, a bulk import or a bug).
+Run one at a time.
+
+1. `POST /v1/apps/{app_id}/reminders/snapshots` opens a snapshot (`201` with `snapshot_id` and `expires_at`;
+   valid for one hour, at most 4 open at once, a fifth is `429` `too_many_snapshots`).
+2. Send your whole state as ordinary state batches that carry the `snapshot_id` (upserts only, a group
+   before its items). Chunks to an open snapshot are idempotent, so reuse a persisted id after a crash.
+3. `POST /v1/apps/{app_id}/reminders/snapshots/{snapshot_id}/commit` deletes every group, item and
+   preference of the app that no chunk stamped, and answers how many it removed. A commit with no chunks
+   deletes the app's whole mirror.
+
+Refusals: an unknown id is `404` `snapshot_not_found`; an expired uncommitted one is `410`
+`snapshot_expired`; a committed one is `409` `snapshot_committed` (also for a repeated commit or a late
+chunk); a commit that would cascade-delete a stamped item because its group was not re-sent is `409`
+`snapshot_inconsistent`, deletes nothing and leaves the snapshot open, so re-send the group and commit again.
+
+```http docs-replay:snapshot_open
+POST /v1/apps/{app_id}/reminders/snapshots
+
+{}
+```
+
+```json docs-replay:snapshot_open status=201
+{"snapshot_id": "<capture:snapshot_id>", "expires_at": "<timestamp>"}
+```
+
+This chunk re-sends exactly the state above, so the commit has nothing left to delete:
+
+```http docs-replay:snapshot_chunk
+POST /v1/apps/{app_id}/reminders/state
+
+{
+  "snapshot_id": "{{capture:snapshot_id}}",
+  "groups": {
+    "upsert": [
+      {
+        "key": "household",
+        "label": "Household",
+        "time_zone": "America/Los_Angeles",
+        "members": ["aaaabbbbccccdddd"],
+        "destinations": [
+          {"destination_id": "{{capture:destination_id}}", "slot_minute": 480, "enabled_types": ["chore_due"]}
+        ]
+      }
+    ]
+  },
+  "items": {
+    "upsert": [
+      {
+        "key": "dishes",
+        "group_key": "household",
+        "type_id": "chore_due",
+        "label": "Wash the dishes",
+        "url": "https://chores.example.com/dishes",
+        "stages": [
+          {"name": "due_soon", "at": "{{in:24h}}"},
+          {"name": "due", "at": "{{in:48h}}"}
+        ]
+      }
+    ]
+  },
+  "preferences": {
+    "upsert": [
+      {
+        "person_hash": "aaaabbbbccccdddd",
+        "time_zone": "America/Los_Angeles",
+        "groups": [{"group_key": "household", "opted_in": true}],
+        "types": [{"type_id": "chore_due", "enabled": true, "routing": "ntfy"}],
+        "items": [{"item_key": "dishes", "muted": false}]
+      }
+    ]
+  }
+}
+```
+
+```json docs-replay:snapshot_chunk status=200
+{
+  "applied": {
+    "groups": {"upserted": 1, "deleted": 0},
+    "items": {"upserted": 1, "deleted": 0},
+    "preferences": {"upserted": 1, "deleted": 0}
+  }
+}
+```
+
+```http docs-replay:snapshot_commit
+POST /v1/apps/{app_id}/reminders/snapshots/{snapshot_id}/commit
+
+{}
+```
+
+```json docs-replay:snapshot_commit status=200
+{
+  "snapshot_id": "{{capture:snapshot_id}}",
+  "deleted": {"groups": 0, "items": 0, "preferences": 0}
+}
+```
+
+```http docs-replay:snapshot_commit_again
+POST /v1/apps/{app_id}/reminders/snapshots/{snapshot_id}/commit
+
+{}
+```
+
+```json docs-replay:snapshot_commit_again status=409
+{"error": "snapshot already committed", "code": "snapshot_committed"}
+```
+
+### Rules and edge cases
+
+- Deleting a missing key is not an error; items removed only by a group's cascade are not counted in
+  `applied`. A preference's `enabled`, omitted or `null`, means `true`. A present `0` for
+  `personal_destination_id` or `cadence_days` is `400`. A group destination's `slot_minute` is required
+  (omitted or `null` is `400`; an explicit `0` is valid). A batch `snapshot_id` must be 32 lowercase hex
+  characters. A body must be a JSON object (`null` is `400`).
+- Keys `.` and `..` can be written but not read. An empty key segment is a router `404`; a key over 128 bytes,
+  with a control character (`%00`) or with invalid UTF-8 (`%FF`) is `400`.
+- Errors found while decoding the path or body (malformed JSON, unknown key, wrong type, unparsable `at`,
+  malformed `snapshot_id` or key) are `400` even for an app with no catalog or a dead snapshot; messages are
+  fixed text and never echo your input. Every other refusal comes in this order: no catalog `409`,
+  malformed `snapshot_id` `400`, snapshot state `404` / `409` / `410`, body rules `400`, caps `429`.
+- `over_cap` carries no `Retry-After`; its messages are `items cap exceeded`, `items hard ceiling
+  exceeded`, `groups cap exceeded` and `persons cap exceeded` (`persons` counts distinct person hashes over
+  members and preferences). A lowered cap never evicts.
+- Resync details: rows inserted by a non-snapshot batch are deleted at commit unless re-sent in the
+  snapshot. Chunks count only their own stamped rows against the caps (stored rows can briefly reach about
+  twice the cap), and an app at its live cap should not re-send already-expired items. There is no abort
+  route. A committed snapshot keeps answering `409`, and an expired one `410`, until the app's next open
+  purges the row (then `404`). A fifth open clears when the oldest snapshot expires (at most an hour).
+- An app rename is refused while the app has any stored reminder state.
+
+### When reminders are sent
+
+- The loop ticks every 60 seconds. A due slot that was missed (an outage, a deploy) is still sent for up to
+  3 hours, after which its ledger row is closed `stale` instead.
+- A **person message** is sent at the person's preference `slot_minute` (default 480, which is 08:00 local,
+  rounded down to the catalog's slot size) in the person's zone, else the group's zone. A **group post**
+  is sent at its group destination's `slot_minute` in the group's zone; it covers only items with an empty
+  audience, skips the person gates (opt-in, mutes, actor) and is switched by the destination's
+  `enabled_types` alone.
+- With no usable zone (none set, or a name that does not load), a digest or lookahead is recorded as
+  `missing_timezone` and retried for the catch-up window, then closed `stale`; a ping is skipped with no
+  ledger row.
+- Digests send daily at the slot. Lookaheads send once per ISO week on the person's preference `weekday`
+  (1-7, default 1 = Monday); a group lookahead post uses Monday. A ping is sent at the first slot at or
+  after the stage time, then repeats per the effective cadence (item override, else type override, else the
+  catalog default, `once` unless set).
+- DST: a local time the zone repeats (clocks fall back) fires at its first occurrence; a local time the zone
+  skips (clocks spring forward) fires when the gap ends.
+- The first `since_last` digest for a person is empty (the cursor starts at the first evaluation, so there is
+  nothing to diff against): it sends nothing and records a terminal `empty` row; later ones list what changed.
+- A ping links to the item `url`; digests and lookaheads have no click URL.
+
+### Failure semantics
+
+Every decision is a row in the fire ledger with a `status` (`claimed`, `sent`, `failed`, `skipped`), an
+`outcome` (`sent`, `sent_fallback`, `skipped`, `failed`) and, for anything but a clean send, a `reason`. A
+**terminal** reason closes the row for that slot; a **re-claimable** one is tried again on later ticks of the
+catch-up window and then closes `stale`. A cadence wait (a person's `once`, `weekly` or `every_n_days`
+cadence says not yet) is only logged and writes no ledger row.
+
+| `reason`                  | Class       | Meaning                                                                 |
+| ------------------------- | ----------- | ----------------------------------------------------------------------- |
+| `send_failed`             | re-claimable | the message pipeline refused or failed the send                       |
+| `invalid_message`         | terminal    | the composed message failed validation                                  |
+| `paused`                  | terminal    | the operator paused your app's reminders                                |
+| `over_cap`                | re-claimable | the per-tick send cap (`sends_per_tick`, or the operator override) was reached; the rest wait for the next tick |
+| `stale`                   | terminal    | the catch-up window closed before the send succeeded                    |
+| `unknown_type`            | terminal    | the item names a type no longer in the catalog                          |
+| `unknown_stage`           | terminal    | the stage is not one of the type's stages                               |
+| `missing_timezone`        | re-claimable | a digest or lookahead has no usable zone (none set, or the name does not load) |
+| `missing_template`        | re-claimable | the message could not be composed from the type's templates             |
+| `muted`                   | terminal    | the person muted this item (a preference item row with `muted` true)    |
+| `not_opted_in`            | terminal    | the person has no preference row, the row's `enabled` is false, or its entry for the group has `opted_in` false (a member with no pushed preference gets nothing) |
+| `not_audience`            | terminal    | the person is not in the item's audience                                |
+| `actor_excluded`          | terminal    | the person is the item's `actor_person_hash` (their own action)         |
+| `disabled`                | terminal    | the person's per-type `enabled` is false (or, with no override, the catalog default is), or a per-item preference row has `enabled` false |
+| `empty`                   | terminal    | a digest or lookahead had nothing to list                               |
+| `recipient_refused`       | terminal    | the recipient has no usable route for the message                       |
+| `destination_unavailable` | re-claimable | the group destination is disabled, pending, personal-only or gone, or the person's `personal` routing has no usable personal destination |
+
+`sent_fallback` means that with routing `both` the personal route was unavailable and the message went to
+ntfy only. With routing `personal` the same problem sends nothing and records `destination_unavailable`.
+
+### Error codes
+
+| Code                                 | Status | When                                                               |
+| ------------------------------------ | ------ | ------------------------------------------------------------------ |
+| `invalid_catalog`                    | 400    | a catalog rule failed (`error` starts with the field)              |
+| `invalid_reminder_state`             | 400    | a state batch rule failed (unknown key, group, type, bad time)     |
+| `no_catalog`                         | 409    | a state route was called before any catalog was stored             |
+| `not_found`                          | 404    | a group, item or preference read found no row                      |
+| `snapshot_not_found`                 | 404    | the snapshot id is unknown (or was purged)                         |
+| `snapshot_committed`                 | 409    | the snapshot was already committed                                 |
+| `snapshot_inconsistent`              | 409    | a commit would cascade-delete a stamped item; re-send its group    |
+| `snapshot_expired`                   | 410    | the snapshot passed its one-hour life without a commit             |
+| `over_cap`                           | 429    | growth past a catalog cap or the hard item ceiling                 |
+| `too_many_snapshots`                 | 429    | a fifth open snapshot while four unexpired ones exist              |
+| (no code) `app key required` / `invalid app key` | 401 | no key, or a key the hub does not know              |
+| (no code) `app_id does not match app key`        | 403 | the key belongs to another app                      |
+| (no code) `reminders unavailable`    | 503    | the hub's reminders routes are switched off                        |
+
+### Operator controls
+
+The operator sees what the hub holds, per app, under the admin routes in the operator endpoints table, and
+can pause an app's reminders or override its `sends_per_tick` cap (1-1000; `null` returns to the catalog's);
+both take effect from the next tick. The examples below are the operator's read-only view and a cap override.
+
+```http docs-replay:admin_summary
+GET /v1/admin/reminders/apps/{app_id}
+```
+
+```json docs-replay:admin_summary status=200
+{
+  "app_id": "{app_id}",
+  "catalog_exists": true,
+  "settings": {
+    "paused": false,
+    "cap_override": null,
+    "effective_cap": 100,
+    "cap_source": "catalog",
+    "cap_bounds": {"min": 1, "max": 1000}
+  },
+  "loop": {"enabled": "<bool>", "last_run_at": "<timestamp>|null", "stale": "<bool>"},
+  "counts": {"groups": 1, "items": 1, "preferences": 1},
+  "fallbacks": {"window_days": "<int>", "by_person": "<any>"}
+}
+```
+
+```http docs-replay:admin_cap_override
+PATCH /v1/admin/reminders/apps/{app_id}/settings
+
+{"cap_override": 3}
+```
+
+```json docs-replay:admin_cap_override status=200
+{
+  "settings": {
+    "paused": false,
+    "cap_override": 3,
+    "effective_cap": 3,
+    "cap_source": "override",
+    "cap_bounds": {"min": 1, "max": 1000}
+  }
+}
+```
+
+```http docs-replay:admin_cap_clear
+PATCH /v1/admin/reminders/apps/{app_id}/settings
+
+{"cap_override": null}
+```
+
+```json docs-replay:admin_cap_clear status=200
+{
+  "settings": {
+    "paused": false,
+    "cap_override": null,
+    "effective_cap": 100,
+    "cap_source": "catalog",
+    "cap_bounds": {"min": 1, "max": 1000}
+  }
+}
+```
+
+```http docs-replay:admin_cap_out_of_range
+PATCH /v1/admin/reminders/apps/{app_id}/settings
+
+{"cap_override": 100000}
+```
+
+```json docs-replay:admin_cap_out_of_range status=422
+{"error": "cap_override out of range", "code": "cap_out_of_range"}
+```
+
+The list routes are paged (`limit`, and `next_cursor` to continue; `null` on the last page):
+
+```http docs-replay:admin_items
+GET /v1/admin/reminders/apps/{app_id}/items?limit=1
+```
+
+```json docs-replay:admin_items status=200
+{
+  "items": [
+    {
+      "item_id": "dishes",
+      "type": "chore_due",
+      "group_key": "household",
+      "label": "Wash the dishes",
+      "url": "https://chores.example.com/dishes",
+      "actor": "<string>|null",
+      "audience": [],
+      "zone": "America/Los_Angeles",
+      "stage_epoch": "<int>",
+      "expires_at": "<timestamp>",
+      "stages": [
+        {"stage": "due_soon", "at": "<timestamp>"},
+        {"stage": "due", "at": "<timestamp>"}
+      ]
+    }
+  ],
+  "next_cursor": "<cursor>|null"
+}
+```
+
+```http docs-replay:admin_groups
+GET /v1/admin/reminders/apps/{app_id}/groups
+```
+
+```json docs-replay:admin_groups status=200
+{
+  "groups": [
+    {
+      "group_key": "household",
+      "label": "Household",
+      "zone": "America/Los_Angeles",
+      "members": ["aaaabbbbccccdddd"],
+      "destinations": [
+        {"destination_id": "<int>", "name": "{app_id}_hook", "status": "<string>"}
+      ]
+    }
+  ],
+  "next_cursor": "<cursor>|null"
+}
+```
+
+```http docs-replay:admin_preferences
+GET /v1/admin/reminders/apps/{app_id}/preferences
+```
+
+```json docs-replay:admin_preferences status=200
+{
+  "preferences": [
+    {
+      "person_hash": "aaaabbbbccccdddd",
+      "zone": "America/Los_Angeles",
+      "enabled": true,
+      "types": [
+        {"type": "chore_due", "enabled": true, "routing": "ntfy", "personal_destination_id": "<int>|null"}
+      ],
+      "muted_items": []
+    }
+  ],
+  "next_cursor": "<cursor>|null"
+}
+```
+
+The fire ledger is empty on a stack where the loop is off, and filled by shape where it is on, so the rows
+are not pinned here. `reason` filters by the vocabulary above; an unknown reason is `422`.
+
+```http docs-replay:admin_fires
+GET /v1/admin/reminders/apps/{app_id}/fires
+```
+
+```json docs-replay:admin_fires status=200
+{"fires": "<any>", "next_cursor": "<cursor>|null"}
+```
+
+```http docs-replay:admin_fires_unknown_reason
+GET /v1/admin/reminders/apps/{app_id}/fires?reason=nope
+```
+
+```json docs-replay:admin_fires_unknown_reason status=422
+{"error": "unknown reason", "code": "unknown_reason"}
+```
+
 ---
 
 ## Integration checklist
+
+### Reminders (see "Reminders (time-based notifications the hub sends for you)")
+
+- [ ] Stored a catalog (`PUT /v1/apps/{app_id}/reminders/catalog`, or the manifest `reminders` section) and
+      read it back.
+- [ ] Group destinations are ones your app owns; every group destination sends `slot_minute`.
+- [ ] State is pushed in batches under 256 KiB; the app never sends `expires_at` or `stage_epoch`.
+- [ ] A full resync (open, chunks, commit) runs from one place at a time and persists its `snapshot_id`.
+- [ ] `429 over_cap` and `too_many_snapshots` are handled (back off; do not retry in a loop).
 
 ### delivery-api and heartbeats (see "Onboarding a new app")
 
