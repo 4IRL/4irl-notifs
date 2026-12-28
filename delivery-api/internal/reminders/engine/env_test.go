@@ -115,18 +115,29 @@ func remindersCodeDefaultInteger(testInstance *testing.T) int {
 	return 0
 }
 
-func TestRemindersEnabledDefaultMatchesComposeFiles(testInstance *testing.T) {
+// remindersComposeDefault is the one DELIVERY_REMINDERS_ENABLED default a compose file spells.
+func remindersComposeDefault(testInstance *testing.T, composeName string) string {
+	testInstance.Helper()
 	pattern := regexp.MustCompile(`(?m)^\s*- DELIVERY_REMINDERS_ENABLED=\$\{DELIVERY_REMINDERS_ENABLED:-(\d+)\}\s*$`)
+	matches := pattern.FindAllStringSubmatch(repoFile(testInstance, composeName), -1)
+	if len(matches) != 1 {
+		testInstance.Fatalf("%s has %d DELIVERY_REMINDERS_ENABLED default lines, want exactly 1", composeName, len(matches))
+	}
+	return matches[0][1]
+}
+
+// The dev compose file keeps the loop off, equal to the code default.
+func TestRemindersEnabledDefaultMatchesTheDevComposeFile(testInstance *testing.T) {
 	want := strconv.Itoa(remindersCodeDefaultInteger(testInstance))
-	for _, composeName := range []string{"docker-compose.yml", "docker-compose.prod.yml"} {
-		matches := pattern.FindAllStringSubmatch(repoFile(testInstance, composeName), -1)
-		if len(matches) != 1 {
-			testInstance.Fatalf("%s has %d DELIVERY_REMINDERS_ENABLED default lines, want exactly 1", composeName, len(matches))
-		}
-		if matches[0][1] != want {
-			testInstance.Errorf("%s defaults DELIVERY_REMINDERS_ENABLED to %s, want the code default %s",
-				composeName, matches[0][1], want)
-		}
+	if got := remindersComposeDefault(testInstance, "docker-compose.yml"); got != want {
+		testInstance.Errorf("docker-compose.yml defaults DELIVERY_REMINDERS_ENABLED to %s, want the code default %s", got, want)
+	}
+}
+
+// Production turns the loop on (reminders-engine P8 rollout), so its default is 1 whatever the code default is.
+func TestRemindersEnabledProductionComposeDefaultIsOn(testInstance *testing.T) {
+	if got := remindersComposeDefault(testInstance, "docker-compose.prod.yml"); got != "1" {
+		testInstance.Errorf("docker-compose.prod.yml defaults DELIVERY_REMINDERS_ENABLED to %s, want 1 (production runs the loop)", got)
 	}
 }
 
