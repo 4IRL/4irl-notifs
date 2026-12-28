@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { jsonTagsOf, realIdentifiersIn } from './docs-helpers.mjs';
+import { jsonTagsOf, realIdentifiersIn, sectionOf } from './docs-helpers.mjs';
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 const readRepoFile = (relativePath) => readFileSync(join(repoRoot, relativePath), 'utf8');
@@ -71,16 +71,6 @@ export function unknownDocumentedFields(docText, knownTags) {
     }
   }
   return [...unknown];
-}
-
-// The text from a heading to the next heading of the same or higher level.
-export function sectionOf(docText, heading) {
-  const start = docText.indexOf(`${heading}\n`);
-  if (start === -1) return null;
-  const level = heading.match(/^#+/)[0].length;
-  const rest = docText.slice(start + heading.length + 1);
-  const nextHeading = rest.match(new RegExp(`^#{1,${level}} `, 'm'));
-  return nextHeading ? rest.slice(0, nextHeading.index) : rest;
 }
 
 test('every documented /v1/admin/heartbeats route exists in server.go', () => {

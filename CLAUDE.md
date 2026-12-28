@@ -39,6 +39,7 @@ Guidance for Claude Code when working in this repository.
   | Workflow YAML lint | `make workflows-lint` (actionlint, pinned; part of `make lint`; also lints composite actions under `.github/actions/*/action.yml` through generated wrappers in `.local/action-lint/`; needs node (wrapper generation) and Go (actionlint), no npm install) |
   | Admin UI dev server | `make dev-web` (foreground) / `make dev-web-bg` + `make dev-web-stop` (detached) |
   | End-to-end smoke test | `make notif-smoke-test` (`scripts/notif-smoke-test.mjs`: provision → `to.recipient` message → subscriber delivery, all through delivery-api) |
+  | Docs example replay | `make docs-replay` (`scripts/docs-replay.mjs`: replays the guide's `docs-replay` request/response example pairs in order against the local stack, needs `make local-up`, the default flag-off stack is enough; fails on a status or shape drift; not part of `make test` or `make lint`) |
   | Help / all lint / all unit tests | `make help` / `make lint` / `make test` |
   | Script tests | `make scripts-test` (`scripts/*.test.mjs`, node:test) |
   | Backup shell lint / tests | `make backup-lint` (pinned shellcheck from `ops/backup/pins.env`, fetched into gitignored `.local/bin` by `ops/backup/fetch-pinned.sh`; covers `ops/backup/**/*.sh` and `ops/notifs-ops/*.sh`) / `make backup-test` (`ops/backup/test/run.sh`: every `test_*.sh` except the live ones; runs in CI's own `Backup tests` job); both are part of `make lint` / `make test` |
@@ -106,7 +107,7 @@ Components:
   app message envelope API (`/v1/messages`, including `DELETE /v1/messages` cancel of scheduled
   messages), the operator delivery log and replay endpoints (`/v1/admin/deliveries`) and the operator
   scheduled-message list and cancel (`/v1/admin/scheduled-messages`), the operator held-message failure
-  list (`GET /v1/admin/held-failures`) and held counts (`GET /v1/admin/held-messages`), the operator app id rename (`POST /v1/admin/apps/{app_id}/rename`), the operator reminders routes (`/v1/admin/reminders/apps/{app_id}`: summary, paged groups/items/preferences/fires, and `PATCH .../settings` for pause and the send cap override, applied from the next loop tick), heartbeat pings
+  list (`GET /v1/admin/held-failures`) and held counts (`GET /v1/admin/held-messages`), the operator app id rename (`POST /v1/admin/apps/{app_id}/rename`), the app reminders routes (`/v1/apps/{app_id}/reminders/catalog` get and put, `/state` batch upserts, `/groups/{group_key}`, `/items/{item_key}` and `/preferences/{person_hash}` reads, and `/snapshots` plus `/snapshots/{snapshot_id}/commit` for a full resync; app key only, always wired), the operator reminders routes (`/v1/admin/reminders/apps/{app_id}`: summary, paged groups/items/preferences/fires, and `PATCH .../settings` for pause and the send cap override, applied from the next loop tick), heartbeat pings
   (`/v1/heartbeats`) and the operator heartbeat CRUD (`/v1/admin/heartbeats`; create refuses an app outside the union of person-service registry apps and approved bindings, 400 `unknown app` / 503 `app lookup unavailable`, and the UI dropdown uses the same union), the operator Access-host allowlist (`/v1/admin/access-hosts`, migration 0023 `access_hosts`; `send_access_token` on `GET /v1/watchdog/targets`, admin-only `access_host_allowlisted` on the heartbeat view, and the VPS prober suppresses allowlisted external checks and the checker tick leaves those watchdog-owned checks alone too, resetting any stale down (one recovery alert if its DOWN was already delivered, none if the DOWN was unsent)), alongside `/healthz` and
   `/readyz`. Every app-facing endpoint needs the calling app's own delivery key (`dak_...`, from the
   GitHub OIDC exchange at `/v1/app-identity/exchange`, approved by the operator under
@@ -120,7 +121,7 @@ Components:
   operator under `/v1/admin/personal-destinations`; a `to.recipient` message reaches only the ones it names (`to.via` +
   `to.personal_destination_ids`) as `@personal_<id>` deliveries (see `ARCHITECTURE.md` "Personal destinations"). It runs the delivery worker (webhook,
   Discord and ntfy sinks, including `to.recipient` delivery through each app's ntfy publisher
-  token), the scheduled-message releaser (`RunReleaser`), the always-on held-message releaser (`RunReleaser` with kind `held`), the heartbeat checker, the heartbeat prober (website probe loop, 10 s scan,
+  token), the scheduled-message releaser (`RunReleaser`), the always-on held-message releaser (`RunReleaser` with kind `held`), the reminders loop (`internal/reminders/engine`, 60 s tick, sends the digests, pings and lookaheads the catalog and pushed state call for; only when `DELIVERY_REMINDERS_ENABLED=1`, default `0` locally and `1` in `docker-compose.prod.yml`), the heartbeat checker, the heartbeat prober (website probe loop, 10 s scan,
   bounded concurrency) and the retention
   sweeper in-process.
 - **watchdog** — Cloudflare cron Worker that probes delivery-api, provisioning-api (through delivery-api's
@@ -177,6 +178,7 @@ shown for reference only.
 | `make setup-web-build` (`npm run build`) | Production build of the setup page (`tsc -b` + Vite → `dist/`) |
 | `make setup-web-lint` / `make setup-web-format` (`npx eslint` + `npx prettier`) | Lint and format-check / auto-format the setup page |
 | `make notif-smoke-test` | End-to-end smoke test through delivery-api: provision → `to.recipient` message → subscriber delivery (no direct provisioning-api calls) |
+| `make docs-replay` (`node scripts/docs-replay.mjs`) | Replay the guide's `docs-replay` example pairs against the local stack (needs `make local-up`; fails on a status or response-shape drift; deprovisions its own `docsrp_` app) |
 | `make help` | List all targets |
 | `make lint` | Run all linters (both Go modules, both frontends, scripts, workflow YAML) |
 | `make test` | Run all unit tests (both Go modules, web + setup-web Vitest, worker Vitest, watchdog Vitest, scripts) |
