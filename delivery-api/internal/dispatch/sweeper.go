@@ -128,93 +128,26 @@ func RunSweeper(ctx context.Context, config SweeperConfig) {
 		return
 	}
 
-	// Each phase has its own recover guard so a panic or error in one never
-	// skips the other; the next tick retries.
-	retentionSweep := func(sweepStart time.Time) {
-		defer func() {
-			if recover() != nil {
-				logger.Error("retention sweep panicked")
-			}
-		}()
-		deleted, deleteErr := expirer.DeleteExpired(ctx, sweepStart.Add(-retention))
-		if deleteErr != nil && !errors.Is(deleteErr, context.Canceled) {
-			logger.Error("retention sweep failed", "deleted", deleted, "error", deleteErr)
-			return
-		}
-		if deleted > 0 {
-			logger.Info("retention sweep deleted expired messages", "deleted", deleted)
-		}
-	}
-	heldSweep := func(sweepStart time.Time) {
-		defer func() {
-			if recover() != nil {
-				logger.Error("held sweep panicked")
-			}
-		}()
-		deleted, deleteErr := expirer.DeleteExpiredHeld(ctx, sweepStart.Add(-heldTTL))
-		if deleteErr != nil && !errors.Is(deleteErr, context.Canceled) {
-			logger.Error("held sweep failed", "deleted", deleted, "error", deleteErr)
-			return
-		}
-		if deleted > 0 {
-			logger.Info("held messages expired", "deleted", deleted)
-		}
-	}
-	reminders := config.Reminders
-	reminderRetentionValid := config.ReminderFireRetention > 0
-	if reminders != nil && !reminderRetentionValid {
+	reminderRetentionValid := config.Reminders != nil && config.ReminderFireRetention > 0
+	if config.Reminders != nil && !reminderRetentionValid {
 		logger.Error("reminder sweeps disabled: invalid fire retention", "retention_valid", false)
 	}
-	reminderItemSweep := func(sweepStart time.Time) {
-		phaseStarted := time.Now()
-		defer func() {
-			if recover() != nil {
-				logger.Error("reminder item sweep panicked", "duration_ms", time.Since(phaseStarted).Milliseconds())
-			}
-		}()
-		deleted, purgeErr := reminders.PurgeExpiredItems(ctx, sweepStart)
-		if purgeErr != nil && !errors.Is(purgeErr, context.Canceled) {
-			logger.Error("reminder item sweep failed", "deleted", deleted, "error", purgeErr,
-				"duration_ms", time.Since(phaseStarted).Milliseconds())
-			return
-		}
-		if deleted > 0 {
-			logger.Info("reminder item sweep deleted expired items", "deleted", deleted,
-				"duration_ms", time.Since(phaseStarted).Milliseconds())
-		}
-	}
-	reminderFireSweep := func(sweepStart time.Time) {
-		phaseStarted := time.Now()
-		defer func() {
-			if recover() != nil {
-				logger.Error("reminder fire sweep panicked", "duration_ms", time.Since(phaseStarted).Milliseconds())
-			}
-		}()
-		deleted, purgeErr := reminders.PurgeAgedFires(ctx, sweepStart.Add(-config.ReminderFireRetention))
-		if purgeErr != nil && !errors.Is(purgeErr, context.Canceled) {
-			logger.Error("reminder fire sweep failed", "deleted", deleted, "error", purgeErr,
-				"duration_ms", time.Since(phaseStarted).Milliseconds())
-			return
-		}
-		if deleted > 0 {
-			logger.Info("reminder fire sweep deleted old ledger rows", "deleted", deleted,
-				"duration_ms", time.Since(phaseStarted).Milliseconds())
-		}
-	}
-	sweep := func() {
-		sweepStart := now()
-		retentionSweep(sweepStart)
-		heldSweep(sweepStart)
-		if reminders != nil && reminderRetentionValid {
-			reminderItemSweep(sweepStart)
-			reminderFireSweep(sweepStart)
-		}
+	runner := &sweeper{
+		expirer:         expirer,
+		reminders:       config.Reminders,
+		retention:       retention,
+		heldTTL:         heldTTL,
+		fireRetention:   config.ReminderFireRetention,
+		runReminders:    reminderRetentionValid,
+		logger:          logger,
+		now:             now,
+		phaseTimeSource: time.Now,
 	}
 
 	if ctx.Err() != nil {
 		return
 	}
-	sweep()
+	runner.sweep(ctx)
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
@@ -222,7 +155,129 @@ func RunSweeper(ctx context.Context, config SweeperConfig) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			sweep()
+			runner.sweep(ctx)
 		}
 	}
+}
+
+// sweeper holds one RunSweeper's validated configuration. Each phase is a
+// method so a test can call it directly; every phase has its own recover guard
+// so a panic or error in one never skips the others, and the next tick retries.
+type sweeper struct {
+	expirer       Expirer
+	reminders     ReminderPurger
+	retention     time.Duration
+	heldTTL       time.Duration
+	fireRetention time.Duration
+	// runReminders is true only when reminders is non-nil and fireRetention is
+	// positive; otherwise the reminders phases are skipped.
+	runReminders bool
+	logger       *slog.Logger
+	now          func() time.Time
+	// phaseTimeSource times the reminders phases (a test hook, time.Now in use).
+	phaseTimeSource func() time.Time
+}
+
+// phaseLog names the three log lines a phase can write. timed adds duration_ms
+// to each of them.
+type phaseLog struct {
+	panicked string
+	failed   string
+	deleted  string
+	timed    bool
+}
+
+var (
+	retentionPhaseLog = phaseLog{
+		panicked: "retention sweep panicked",
+		failed:   "retention sweep failed",
+		deleted:  "retention sweep deleted expired messages",
+	}
+	heldPhaseLog = phaseLog{
+		panicked: "held sweep panicked",
+		failed:   "held sweep failed",
+		deleted:  "held messages expired",
+	}
+	reminderItemPhaseLog = phaseLog{
+		panicked: "reminder item sweep panicked",
+		failed:   "reminder item sweep failed",
+		deleted:  "reminder item sweep deleted expired items",
+		timed:    true,
+	}
+	reminderFirePhaseLog = phaseLog{
+		panicked: "reminder fire sweep panicked",
+		failed:   "reminder fire sweep failed",
+		deleted:  "reminder fire sweep deleted old ledger rows",
+		timed:    true,
+	}
+)
+
+// sweep runs every phase once at a single sweep time.
+func (s *sweeper) sweep(ctx context.Context) {
+	sweepStart := s.now()
+	s.retentionSweep(ctx, sweepStart)
+	s.heldSweep(ctx, sweepStart)
+	if s.runReminders {
+		s.reminderItemSweep(ctx, sweepStart)
+		s.reminderFireSweep(ctx, sweepStart)
+	}
+}
+
+func (s *sweeper) retentionSweep(ctx context.Context, sweepStart time.Time) {
+	phaseStarted := s.phaseTimeSource()
+	defer s.recoverPhase(retentionPhaseLog, phaseStarted)
+	deleted, err := s.expirer.DeleteExpired(ctx, sweepStart.Add(-s.retention))
+	s.reportPhase(retentionPhaseLog, phaseStarted, deleted, err)
+}
+
+func (s *sweeper) heldSweep(ctx context.Context, sweepStart time.Time) {
+	phaseStarted := s.phaseTimeSource()
+	defer s.recoverPhase(heldPhaseLog, phaseStarted)
+	deleted, err := s.expirer.DeleteExpiredHeld(ctx, sweepStart.Add(-s.heldTTL))
+	s.reportPhase(heldPhaseLog, phaseStarted, deleted, err)
+}
+
+func (s *sweeper) reminderItemSweep(ctx context.Context, sweepStart time.Time) {
+	phaseStarted := s.phaseTimeSource()
+	defer s.recoverPhase(reminderItemPhaseLog, phaseStarted)
+	deleted, err := s.reminders.PurgeExpiredItems(ctx, sweepStart)
+	s.reportPhase(reminderItemPhaseLog, phaseStarted, deleted, err)
+}
+
+func (s *sweeper) reminderFireSweep(ctx context.Context, sweepStart time.Time) {
+	phaseStarted := s.phaseTimeSource()
+	defer s.recoverPhase(reminderFirePhaseLog, phaseStarted)
+	deleted, err := s.reminders.PurgeAgedFires(ctx, sweepStart.Add(-s.fireRetention))
+	s.reportPhase(reminderFirePhaseLog, phaseStarted, deleted, err)
+}
+
+// recoverPhase is deferred by each phase and turns a panic into one Error line.
+func (s *sweeper) recoverPhase(phase phaseLog, phaseStarted time.Time) {
+	if recover() == nil {
+		return
+	}
+	s.logger.Error(phase.panicked, s.phaseAttrs(phase, phaseStarted)...)
+}
+
+// reportPhase logs a phase's outcome: a failure at Error (context.Canceled is
+// ignored, it is shutdown) and a non-zero delete count at Info.
+func (s *sweeper) reportPhase(phase phaseLog, phaseStarted time.Time, deleted int64, err error) {
+	if err != nil && !errors.Is(err, context.Canceled) {
+		attrs := append([]any{"deleted", deleted, "error", err}, s.phaseAttrs(phase, phaseStarted)...)
+		s.logger.Error(phase.failed, attrs...)
+		return
+	}
+	if deleted > 0 {
+		attrs := append([]any{"deleted", deleted}, s.phaseAttrs(phase, phaseStarted)...)
+		s.logger.Info(phase.deleted, attrs...)
+	}
+}
+
+// phaseAttrs is the duration_ms attribute for a timed phase and nothing for the
+// others.
+func (s *sweeper) phaseAttrs(phase phaseLog, phaseStarted time.Time) []any {
+	if !phase.timed {
+		return nil
+	}
+	return []any{"duration_ms", s.phaseTimeSource().Sub(phaseStarted).Milliseconds()}
 }
