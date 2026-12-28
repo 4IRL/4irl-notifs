@@ -70,6 +70,49 @@ func (store *MemStore) ListAgedOpenFires(_ context.Context, appID string, slotBe
 	return fires, nil
 }
 
+// ListFires implements Store.
+func (store *MemStore) ListFires(_ context.Context, appID string, query FireQuery) ([]Fire, error) {
+	store.mutex.Lock()
+	defer store.mutex.Unlock()
+	matched := []Fire{}
+	for _, fire := range store.fires {
+		if fire.Key.AppID != appID {
+			continue
+		}
+		if query.Reason != "" && fire.Reason != query.Reason {
+			continue
+		}
+		if query.PersonHash != "" &&
+			(fire.Key.Target.Kind != TargetPerson || fire.Key.Target.Ref != query.PersonHash) {
+			continue
+		}
+		if query.Before != nil && !firesBefore(*fire, *query.Before) {
+			continue
+		}
+		matched = append(matched, *fire)
+	}
+	slices.SortFunc(matched, func(left, right Fire) int {
+		return cmp.Or(right.CreatedAt.Compare(left.CreatedAt), cmp.Compare(right.ID, left.ID))
+	})
+	if query.Limit < 0 {
+		query.Limit = 0
+	}
+	if len(matched) > query.Limit {
+		matched = matched[:query.Limit]
+	}
+	return matched, nil
+}
+
+// firesBefore reports whether fire sorts strictly before position in the
+// newest-first (created_at, id) order.
+func firesBefore(fire Fire, position FirePosition) bool {
+	createdAt := normalizeTime(position.CreatedAt)
+	if fire.CreatedAt.Before(createdAt) {
+		return true
+	}
+	return fire.CreatedAt.Equal(createdAt) && fire.ID < position.ID
+}
+
 // CountTickSends implements Store.
 func (store *MemStore) CountTickSends(_ context.Context, appID string, since time.Time) (int, error) {
 	since = normalizeTime(since)

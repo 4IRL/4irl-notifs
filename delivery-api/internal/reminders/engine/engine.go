@@ -304,13 +304,8 @@ func (engine *Engine) tolerate(run *appRun, err error) error {
 // capLimit is the per-tick send limit (D12): the settings override when set
 // (a negative one counts as 0), else the catalog cap.
 func capLimit(settings reminders.AppSettings, catalog reminders.Catalog) int {
-	if settings.SendCapOverride != nil {
-		return max(*settings.SendCapOverride, 0)
-	}
-	if catalog.Caps.SendsPerTick > 0 {
-		return catalog.Caps.SendsPerTick
-	}
-	return reminders.DefaultSendsPerTick
+	limit, _ := reminders.ResolveSendCap(settings, &catalog)
+	return limit
 }
 
 // candidates builds the app's one ordered candidate list (E12): digests,

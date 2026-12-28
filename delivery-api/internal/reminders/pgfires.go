@@ -3,6 +3,7 @@ package reminders
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -82,6 +83,38 @@ func (store *PGStore) ListAgedOpenFires(ctx context.Context, appID string, slotB
 	}
 	return scanFires(ctx, store.pool, "list aged open reminder fires", listAgedOpenFiresSQL,
 		appID, normalizeTime(slotBefore), normalizeTime(claimedBefore), cursorSlot, after.ID, limit)
+}
+
+// listFiresSQL builds the keyset-paged ledger read for query. Reason and person
+// filters and the (created_at, id) bound apply in SQL before the limit, and the
+// order matches reminder_fires_app_created_idx (app_id, created_at DESC, id DESC).
+func listFiresSQL(appID string, query FireQuery) (string, []any) {
+	sql := `SELECT ` + fireColumns + ` FROM reminder_fires WHERE app_id = $1`
+	args := []any{appID}
+	if query.Reason != "" {
+		args = append(args, string(query.Reason))
+		sql += fmt.Sprintf(` AND reason = $%d`, len(args))
+	}
+	if query.PersonHash != "" {
+		args = append(args, query.PersonHash)
+		sql += fmt.Sprintf(` AND target_kind = 'person' AND target_ref = $%d`, len(args))
+	}
+	if query.Before != nil {
+		args = append(args, normalizeTime(query.Before.CreatedAt), query.Before.ID)
+		sql += fmt.Sprintf(` AND (created_at, id) < ($%d, $%d)`, len(args)-1, len(args))
+	}
+	args = append(args, query.Limit)
+	sql += fmt.Sprintf(` ORDER BY created_at DESC, id DESC LIMIT $%d`, len(args))
+	return sql, args
+}
+
+// ListFires implements Store.
+func (store *PGStore) ListFires(ctx context.Context, appID string, query FireQuery) ([]Fire, error) {
+	if query.Limit <= 0 {
+		return []Fire{}, nil
+	}
+	sql, args := listFiresSQL(appID, query)
+	return scanFires(ctx, store.pool, "list reminder fires", sql, args...)
 }
 
 // CountTickSends implements Store.

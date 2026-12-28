@@ -368,6 +368,39 @@ FROM generate_series(1, 5000) AS n`)
 	}
 }
 
+func TestPGStoreListFiresUsesAppCreatedIndex(testInstance *testing.T) {
+	_, pool := newPGStoreAndPool(testInstance)
+	// Spread rows over several apps so the app-prefixed index is the cheap choice.
+	_, err := pool.Exec(contractCtx,
+		`INSERT INTO reminder_fires (app_id, target_kind, target_ref, type_id, item_key, group_key, period_key,
+	period_tuple, status, slot_at, claimed_at, created_at)
+SELECT 'app_' || (n % 100), 'person', 'ddajelyohopj5bff', 'type_' || (n % 50), 'item_' || n, 'group_' || (n % 20),
+	'rem1:' || lpad(to_hex(n), 64, '0'), 'tuple', 'claimed', now(), now(), now() - make_interval(secs => n)
+FROM generate_series(1, 5000) AS n`)
+	mustNoError(testInstance, err, "seed fires")
+	_, err = pool.Exec(contractCtx, `ANALYZE reminder_fires`)
+	mustNoError(testInstance, err, "analyze")
+	sql, args := listFiresSQL("app_1", FireQuery{Limit: 50})
+	tx, err := pool.Begin(contractCtx)
+	mustNoError(testInstance, err, "begin")
+	defer func() { _ = tx.Rollback(contractCtx) }()
+	_, err = tx.Exec(contractCtx, `SET LOCAL enable_seqscan = off`)
+	mustNoError(testInstance, err, "set")
+	rows, err := tx.Query(contractCtx, `EXPLAIN `+sql, args...)
+	mustNoError(testInstance, err, "explain")
+	defer rows.Close()
+	var plan strings.Builder
+	for rows.Next() {
+		var line string
+		mustNoError(testInstance, rows.Scan(&line), "scan plan")
+		plan.WriteString(line + "\n")
+	}
+	mustNoError(testInstance, rows.Err(), "plan rows")
+	if !strings.Contains(plan.String(), "reminder_fires_app_created_idx") {
+		testInstance.Fatalf("ListFires plan does not use reminder_fires_app_created_idx:\n%s", plan.String())
+	}
+}
+
 func TestPGStoreLoadAppItemsUsesAppScopedIndex(testInstance *testing.T) {
 	_, pool := newPGStoreAndPool(testInstance)
 	// Spread items over many apps so the planner has statistics that make an

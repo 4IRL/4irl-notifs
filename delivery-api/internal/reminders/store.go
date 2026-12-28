@@ -174,6 +174,13 @@ type Store interface {
 	// without a settings row gets AppSettings{} (not paused, no override).
 	GetAppSettings(ctx context.Context, appID string) (AppSettings, error)
 
+	// UpdateAppSettings merges patch into the app's settings row (created on
+	// first write) and returns the merged settings. Only the supplied fields
+	// change; a SetCapOverride patch with a nil CapOverride clears the override.
+	// An empty patch, or an override outside [MinSendsPerTick, MaxSendsPerTick],
+	// is a *ValidationError and writes nothing. Repeating a patch is idempotent.
+	UpdateAppSettings(ctx context.Context, appID string, patch AppSettingsPatch, now time.Time) (AppSettings, error)
+
 	// LoadAppState reads the app's groups, live items (expires_at > now) and
 	// preferences as one consistent view (one REPEATABLE READ read-only
 	// transaction in the Postgres store). Groups sort by key, items by key
@@ -211,6 +218,61 @@ type Store interface {
 	// with outcome sent_fallback and claimed_at >= since. Persons with none are
 	// absent; group-destination rows and other apps' rows never count.
 	CountSentFallbacks(ctx context.Context, appID string, since time.Time) (map[string]int, error)
+
+	// ListGroupsPage returns at most limit of the app's groups with key strictly
+	// after afterKey, in byte order of the key, with members and destinations
+	// loaded as LoadAppState loads them (one query per child table). Never nil.
+	ListGroupsPage(ctx context.Context, appID, afterKey string, limit int) ([]Group, error)
+
+	// ListItemsPage returns at most limit of the app's live items (expires_at >
+	// now) with key strictly after afterKey, in byte order of the key, with
+	// stages and audience loaded as LoadAppState loads them and Zone set to the
+	// owning group's time zone. Never nil.
+	ListItemsPage(ctx context.Context, appID, afterKey string, limit int, now time.Time) ([]ListedItem, error)
+
+	// ListPreferencesPage returns at most limit of the app's preferences with
+	// person hash strictly after afterHash, in byte order of the hash, loaded as
+	// LoadAppState loads them. Never nil.
+	ListPreferencesPage(ctx context.Context, appID, afterHash string, limit int) ([]Preference, error)
+
+	// ListFires returns the app's ledger rows newest first by (created_at, id),
+	// strictly before query.Before when set, filtered by query.Reason and by
+	// query.PersonHash (person-target rows only) when set, at most query.Limit
+	// rows. Never nil.
+	ListFires(ctx context.Context, appID string, query FireQuery) ([]Fire, error)
+
+	// CountAppState counts the app's groups, live items (expires_at > now) and
+	// preferences.
+	CountAppState(ctx context.Context, appID string, now time.Time) (AppStateCounts, error)
+}
+
+// ListedItem is a stored item with its owning group's time zone ("" when the
+// group has none).
+type ListedItem struct {
+	StoredItem
+	Zone string
+}
+
+// FireQuery selects one page of ledger rows. Zero Reason and PersonHash mean no
+// filter; a nil Before starts from the newest row.
+type FireQuery struct {
+	Reason     Reason
+	PersonHash string
+	Before     *FirePosition
+	Limit      int
+}
+
+// FirePosition is the (created_at, id) of the last row of the previous page.
+type FirePosition struct {
+	CreatedAt time.Time
+	ID        int64
+}
+
+// AppStateCounts is what CountAppState returns.
+type AppStateCounts struct {
+	Groups      int
+	Items       int
+	Preferences int
 }
 
 // FallbackWindow is the look-back the admin reads use for the per-person

@@ -5,8 +5,10 @@ package remindertest
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/pgutil"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/reminders"
@@ -56,6 +58,29 @@ func (store *Store) GetAppSettings(_ context.Context, appID string) (reminders.A
 	store.mutex.Lock()
 	defer store.mutex.Unlock()
 	return copySettings(store.settings[appID]), nil
+}
+
+// UpdateAppSettings implements reminders.Store on the same map GetAppSettings
+// reads, so a write through the wrapper is visible on the next read.
+func (store *Store) UpdateAppSettings(_ context.Context, appID string, patch reminders.AppSettingsPatch, _ time.Time) (reminders.AppSettings, error) {
+	if patch.Paused == nil && !patch.SetCapOverride {
+		return reminders.AppSettings{}, errors.New("remindertest: empty settings patch")
+	}
+	store.mutex.Lock()
+	defer store.mutex.Unlock()
+	merged := copySettings(store.settings[appID])
+	if patch.Paused != nil {
+		merged.Paused = *patch.Paused
+	}
+	if patch.SetCapOverride {
+		merged.SendCapOverride = nil
+		if patch.CapOverride != nil {
+			override := *patch.CapOverride
+			merged.SendCapOverride = &override
+		}
+	}
+	store.settings[appID] = copySettings(merged)
+	return merged, nil
 }
 
 // ListCatalogApps implements reminders.Store: the embedded store's list, kept
