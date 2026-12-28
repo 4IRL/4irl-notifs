@@ -244,6 +244,18 @@ type Store interface {
 	// CountAppState counts the app's groups, live items (expires_at > now) and
 	// preferences.
 	CountAppState(ctx context.Context, appID string, now time.Time) (AppStateCounts, error)
+
+	// PurgeExpiredItems deletes every item with expires_at <= now (stages and
+	// audience go with them), in batches, and returns how many. It stops between
+	// batches with ctx.Err() once ctx is done and after a bounded number of
+	// batches (the next call continues).
+	PurgeExpiredItems(ctx context.Context, now time.Time) (int64, error)
+
+	// PurgeAgedFires deletes ledger rows with created_at < cutoff that are neither
+	// the latest row of their key (app, target, type, item, group; created_at then
+	// id order) nor the latest sent row of it. Digest cursors are never touched.
+	// Batched like PurgeExpiredItems.
+	PurgeAgedFires(ctx context.Context, cutoff time.Time) (int64, error)
 }
 
 // ListedItem is a stored item with its owning group's time zone ("" when the

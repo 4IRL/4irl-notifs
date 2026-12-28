@@ -46,6 +46,17 @@ type Expirer interface {
 	DeleteExpiredHeld(ctx context.Context, heldCutoff time.Time) (int64, error)
 }
 
+// ReminderPurger deletes expired reminder items and old reminder ledger rows. It
+// is satisfied by *reminders.PGStore and is separate from Expirer so the message
+// phases never depend on it.
+type ReminderPurger interface {
+	// PurgeExpiredItems deletes items with expires_at <= now and returns how many.
+	PurgeExpiredItems(ctx context.Context, now time.Time) (int64, error)
+	// PurgeAgedFires deletes ledger rows older than cutoff, keeping each key's
+	// latest row and latest sent row, and returns how many.
+	PurgeAgedFires(ctx context.Context, cutoff time.Time) (int64, error)
+}
+
 // RetentionFromEnv reads DELIVERY_RETENTION_DAYS through getenv. An empty value
 // gives DefaultRetentionDays; anything else must be an integer from 1 to
 // MaxRetentionDays. The error text never echoes the value.
@@ -77,6 +88,13 @@ type SweeperConfig struct {
 	// held_at.
 	HeldTTL  time.Duration
 	Interval time.Duration
+
+	// Reminders, when non-nil, adds the reminders phases after the message
+	// phases: an expired-item purge (cutoff now) and a ledger purge (cutoff now -
+	// ReminderFireRetention). A non-positive ReminderFireRetention logs an error
+	// and skips only these phases.
+	Reminders             ReminderPurger
+	ReminderFireRetention time.Duration
 
 	// Now supplies the sweep time, so tests can run on a fake clock.
 	Now    func() time.Time
@@ -142,10 +160,55 @@ func RunSweeper(ctx context.Context, config SweeperConfig) {
 			logger.Info("held messages expired", "deleted", deleted)
 		}
 	}
+	reminders := config.Reminders
+	reminderRetentionValid := config.ReminderFireRetention > 0
+	if reminders != nil && !reminderRetentionValid {
+		logger.Error("reminder sweeps disabled: invalid fire retention", "retention_valid", false)
+	}
+	reminderItemSweep := func(sweepStart time.Time) {
+		phaseStarted := time.Now()
+		defer func() {
+			if recover() != nil {
+				logger.Error("reminder item sweep panicked", "duration_ms", time.Since(phaseStarted).Milliseconds())
+			}
+		}()
+		deleted, purgeErr := reminders.PurgeExpiredItems(ctx, sweepStart)
+		if purgeErr != nil && !errors.Is(purgeErr, context.Canceled) {
+			logger.Error("reminder item sweep failed", "deleted", deleted, "error", purgeErr,
+				"duration_ms", time.Since(phaseStarted).Milliseconds())
+			return
+		}
+		if deleted > 0 {
+			logger.Info("reminder item sweep deleted expired items", "deleted", deleted,
+				"duration_ms", time.Since(phaseStarted).Milliseconds())
+		}
+	}
+	reminderFireSweep := func(sweepStart time.Time) {
+		phaseStarted := time.Now()
+		defer func() {
+			if recover() != nil {
+				logger.Error("reminder fire sweep panicked", "duration_ms", time.Since(phaseStarted).Milliseconds())
+			}
+		}()
+		deleted, purgeErr := reminders.PurgeAgedFires(ctx, sweepStart.Add(-config.ReminderFireRetention))
+		if purgeErr != nil && !errors.Is(purgeErr, context.Canceled) {
+			logger.Error("reminder fire sweep failed", "deleted", deleted, "error", purgeErr,
+				"duration_ms", time.Since(phaseStarted).Milliseconds())
+			return
+		}
+		if deleted > 0 {
+			logger.Info("reminder fire sweep deleted old ledger rows", "deleted", deleted,
+				"duration_ms", time.Since(phaseStarted).Milliseconds())
+		}
+	}
 	sweep := func() {
 		sweepStart := now()
 		retentionSweep(sweepStart)
 		heldSweep(sweepStart)
+		if reminders != nil && reminderRetentionValid {
+			reminderItemSweep(sweepStart)
+			reminderFireSweep(sweepStart)
+		}
 	}
 
 	if ctx.Err() != nil {

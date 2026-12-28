@@ -233,6 +233,11 @@ func RunStoreContract(testInstance *testing.T, newHarness func(*testing.T) Harne
 		{"count_app_state", contractCountAppState},
 		{"list_fires", contractListFires},
 		{"list_fires_reclaim_between_pages", contractListFiresReclaimBetweenPages},
+		{"purge_aged_fires_keep_rules", contractPurgeAgedFiresKeepRules},
+		{"purge_aged_fires_cutoff_boundary", contractPurgeAgedFiresCutoffBoundary},
+		{"purge_aged_fires_batches", contractPurgeAgedFiresBatches},
+		{"purge_expired_items", contractPurgeExpiredItems},
+		{"purge_expired_items_batches", contractPurgeExpiredItemsBatches},
 	}
 	for _, tc := range cases {
 		testInstance.Run(tc.name, func(testInstance *testing.T) {
