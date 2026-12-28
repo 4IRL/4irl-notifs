@@ -9,3 +9,5 @@ TestUnroutedSubmitIsRefusedWhenHoldOff
 TestAnotherAppsDestinationIsRefusedWhenHoldOff
 # TestRemindersLoopWhenEnabled needs a delivery-api started with DELIVERY_REMINDERS_ENABLED=1; the default stack runs with the loop off.
 TestRemindersLoopWhenEnabled
+# TestRemindersAdminPauseWhenEnabled runs in the same flag-on stack as the loop test; the default stack skips it.
+TestRemindersAdminPauseWhenEnabled
