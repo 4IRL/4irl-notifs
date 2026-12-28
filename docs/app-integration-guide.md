@@ -974,7 +974,7 @@ from these routes carries a `label`. Pings and watchdog targets stay keyed on `a
 stages, defaults and message templates) with `GET /v1/apps/{app_id}/reminders/catalog` (`200 {"catalog": …}`,
 `null` when none is stored) and `PUT /v1/apps/{app_id}/reminders/catalog` (the bare catalog object, up to 512 KiB;
 `200` with the stored canonical catalog, `400` with `code` `invalid_catalog` for a rule failure, `413` over the
-cap), with the same key rules (`401`, `403`, `503 reminders unavailable`). The reminder state routes read the catalog (for validation and caps), and so does the hub's reminders loop (digest, ping and lookahead kinds; behind `DELIVERY_REMINDERS_ENABLED`, off in production until reminders-engine P8). The
+cap), with the same key rules (`401`, `403`, `503 reminders unavailable`). The reminder state routes read the catalog (for validation and caps), and so does the hub's reminders loop (digest, ping and lookahead kinds; behind `DELIVERY_REMINDERS_ENABLED`, on in production). The
 reminders chapter of this guide lands in a later step (reminders-engine master Step 9).
 
 **Reminder state (app key).** An app mirrors its reminder groups, items and people's preferences to the hub; all
