@@ -219,6 +219,7 @@ func RunStoreContract(testInstance *testing.T, newHarness func(*testing.T) Harne
 		{"caps_hard_ceiling_never_evicts", contractCapsHardCeilingNeverEvicts},
 		{"list_catalog_apps", contractListCatalogApps},
 		{"app_settings", contractAppSettings},
+		{"update_app_settings", contractUpdateAppSettings},
 		{"load_app_state", contractLoadAppState},
 		{"fires_by_period_keys", contractFiresByPeriodKeys},
 		{"count_tick_sends", contractCountTickSends},
@@ -226,6 +227,12 @@ func RunStoreContract(testInstance *testing.T, newHarness func(*testing.T) Harne
 		{"list_utc_keyed_fires", contractListUTCKeyedFires},
 		{"rekey_utc_fire", contractRekeyUTCFire},
 		{"list_aged_open_fires", contractListAgedOpenFires},
+		{"list_groups_page", contractListGroupsPage},
+		{"list_items_page", contractListItemsPage},
+		{"list_preferences_page", contractListPreferencesPage},
+		{"count_app_state", contractCountAppState},
+		{"list_fires", contractListFires},
+		{"list_fires_reclaim_between_pages", contractListFiresReclaimBetweenPages},
 	}
 	for _, tc := range cases {
 		testInstance.Run(tc.name, func(testInstance *testing.T) {
