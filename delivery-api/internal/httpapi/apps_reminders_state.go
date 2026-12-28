@@ -35,6 +35,9 @@ const (
 	errCodeSnapshotExpired      = "snapshot_expired"
 	errCodeOverCap              = "over_cap"
 	errCodeTooManySnapshots     = "too_many_snapshots"
+	errCodeUnknownApp           = "unknown_app"
+	errCodeCapOutOfRange        = "cap_out_of_range"
+	errCodeUnknownReason        = "unknown_reason"
 
 	errMsgReminderMalformed      = "$: malformed JSON"
 	errMsgReminderNotFound       = "not found"
