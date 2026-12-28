@@ -23,6 +23,7 @@ const SKIP_STEP = 'Check no silent skips';
 const PG_LOGS_STEP = 'Show Postgres logs on failure';
 const PG_REMOVE_STEP = 'Remove throwaway Postgres';
 const ONBOARD_STEP = 'Run app onboarding integration test';
+const REPLAY_STEP = 'Run docs example replay';
 const START_STEP = 'Start local stack';
 const HEALTH_WAIT_STEP = 'Wait for delivery-api to be healthy';
 const VERIFY_FLAG_ON_STEP = 'Verify delivery-api is flag-on';
@@ -62,7 +63,7 @@ const HOLD_SEQUENCE = [
 const JOB_CONTRACT = {
   Integration: {
     recreates: 0,
-    lastTestStep: ONBOARD_STEP,
+    lastTestStep: REPLAY_STEP,
     flagLines: [],
     waitSteps: [HEALTH_WAIT_STEP],
     checkIntervalSteps: [START_STEP],
@@ -535,6 +536,126 @@ describe('CI wiring of the onboarding step', () => {
       return withoutBlock.replace(afterAudit, () => `${match[0]}${afterAudit}`);
     });
     assertFails(assertOnboardingBetweenStackAndAudit, moved);
+  });
+});
+
+/** The replay step exists (found by name first), runs `make docs-replay`, is shard-1 gated and sits between the stack steps and the audit. */
+function assertDocsReplayStep(workflow) {
+  const steps = stepsOf(workflow, 'Integration');
+  const index = steps.findIndex((step) => nameOf(step) === REPLAY_STEP);
+  assert.ok(index !== -1, `the Integration job has the step "${REPLAY_STEP}" (step exists)`);
+  assert.equal(keyOf(steps[index], 'if'), STACK_RUN_ONCE_IF, 'the replay step is gated to shard 1');
+  assert.deepEqual(
+    runLines(steps[index]),
+    ['make docs-replay'],
+    'the replay step runs exactly make docs-replay',
+  );
+  assert.ok(
+    stepIndex(steps, HEALTH_WAIT_STEP) < index && stepIndex(steps, ONBOARD_STEP) < index,
+    'the replay step runs after the stack-up steps and the onboarding test',
+  );
+  assert.ok(
+    index < stepIndex(steps, AUDIT_STEP),
+    'the replay step runs before the credential audit',
+  );
+}
+
+/** The Makefile `docs-replay` recipe exports NOTIFS_DELIVERY_URL from DELIVERY_URL and runs the replay script. */
+function assertDocsReplayRecipe(makefile) {
+  const start = makefile.indexOf('\ndocs-replay:');
+  assert.ok(start !== -1, 'the Makefile has a docs-replay target');
+  const recipe = /^\t.*$/m.exec(makefile.slice(start + 1))?.[0];
+  assert.ok(recipe, 'the docs-replay target has a recipe line');
+  assert.match(
+    recipe,
+    /NOTIFS_DELIVERY_URL=\$\(DELIVERY_URL\)/,
+    'the docs-replay recipe sets NOTIFS_DELIVERY_URL from DELIVERY_URL',
+  );
+  assert.match(
+    recipe,
+    /node scripts\/docs-replay\.mjs/,
+    'the docs-replay recipe invokes node scripts/docs-replay.mjs',
+  );
+}
+
+describe('Makefile docs-replay recipe', () => {
+  it('sets NOTIFS_DELIVERY_URL and runs the replay script', () => {
+    assertDocsReplayRecipe(MAKEFILE);
+  });
+
+  it('control: a recipe without the env var or without the script fails', () => {
+    assertFailsWith(
+      'sets NOTIFS_DELIVERY_URL',
+      assertDocsReplayRecipe,
+      mutate(
+        MAKEFILE,
+        'NOTIFS_DELIVERY_URL=$(DELIVERY_URL) node scripts/docs-replay.mjs',
+        'node scripts/docs-replay.mjs',
+      ),
+    );
+    assertFailsWith(
+      'invokes node scripts/docs-replay.mjs',
+      assertDocsReplayRecipe,
+      mutate(MAKEFILE, 'node scripts/docs-replay.mjs', 'echo replay'),
+    );
+  });
+});
+
+describe('CI wiring of the docs example replay step', () => {
+  const onStack = (transform) => mutateJobSlice(WORKFLOW, 'Integration', transform);
+  const block = /      - name: Run docs example replay\n(?:        .*\n|\n)*?(?=      - name:)/;
+
+  it('the replay step is present, gated, runs make docs-replay and precedes the audit', () => {
+    assertDocsReplayStep(WORKFLOW);
+  });
+
+  it('control: removing the step fails the step-exists assertion', () => {
+    assertFailsWith(
+      'step exists',
+      assertDocsReplayStep,
+      onStack((slice) => {
+        const match = block.exec(slice);
+        assert.ok(match, 'the Integration slice has the replay block');
+        return slice.replace(match[0], '');
+      }),
+    );
+  });
+
+  it('control: moving the step after the audit fails', () => {
+    assertFailsWith(
+      'before the credential audit',
+      assertDocsReplayStep,
+      onStack((slice) => {
+        const match = block.exec(slice);
+        assert.ok(match, 'the Integration slice has the replay block');
+        const withoutBlock = slice.replace(match[0], '');
+        const afterAudit = '      - name: Dump container state on failure';
+        assert.ok(withoutBlock.includes(afterAudit), 'the step after the audit is present');
+        return withoutBlock.replace(afterAudit, () => `${match[0]}${afterAudit}`);
+      }),
+    );
+  });
+
+  it('control: dropping the shard-1 gate fails', () => {
+    assertFailsWith(
+      'gated to shard 1',
+      assertDocsReplayStep,
+      onStack((slice) =>
+        mutate(
+          slice,
+          `      - name: ${REPLAY_STEP}\n        if: ${STACK_RUN_ONCE_IF}\n`,
+          `      - name: ${REPLAY_STEP}\n`,
+        ),
+      ),
+    );
+  });
+
+  it('control: replacing make docs-replay with an echo fails', () => {
+    assertFailsWith(
+      'runs exactly make docs-replay',
+      assertDocsReplayStep,
+      onStack((slice) => mutate(slice, 'run: make docs-replay', 'run: echo docs-replay')),
+    );
   });
 });
 
@@ -1749,7 +1870,7 @@ const STACK_GATE_JOB = 'IntegrationGate';
 const STACK_GATE_NAME = 'Integration';
 const STACK_LEG_NAME = 'Integration (stack shard ${{ matrix.shard }})';
 const STACK_GO_STEP = 'Run Go integration tests';
-const STACK_RUN_ONCE_STEPS = [STACK_GO_STEP, ONBOARD_STEP];
+const STACK_RUN_ONCE_STEPS = [STACK_GO_STEP, ONBOARD_STEP, REPLAY_STEP];
 const STACK_RUN_ONCE_IF = 'matrix.shard == 1';
 const STACK_GATE_ANCHOR =
   '  # Reports the required `Integration` check once every stack shard passed';
