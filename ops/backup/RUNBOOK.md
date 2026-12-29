@@ -149,8 +149,9 @@ The restore writes into a new directory outside every docker volume; you swap th
 1. **Have the secrets ready from Infisical:** `RESTIC_PASSWORD`, the R2 credentials and bucket endpoint, the Discord
    webhook, and `DELIVERY_MASTER_KEY` (plus `DELIVERY_MASTER_KEY_PREVIOUS` if a rotation was in flight when the
    snapshot was taken: a mid-rotation backup holds rows sealed under both keys, so it needs both), plus
-   `DELIVERY_VAPID_PRIVATE_KEY` and `DELIVERY_VAPID_SUBJECT` if web push was enabled (restored webpush rows only work
-   with the same VAPID key).
+   `DELIVERY_VAPID_PRIVATE_KEY` if web push was enabled (restored webpush rows only work with the same VAPID key).
+   `DELIVERY_VAPID_SUBJECT` is not a secret and may not be in Infisical: set it to `https://notifs-setup.4irl.app`
+   (both or neither, or the deploy aborts).
 2. **Deploy the stack.** The deploy rewrites `secrets-persistent/` from GitHub secrets, so `DELIVERY_MASTER_KEY` must be
    present as the GitHub secret. If GitHub lost it, restore it from Infisical first. A different key here would orphan
    every sealed row.

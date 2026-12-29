@@ -488,7 +488,8 @@ End users can receive an app's `to.recipient` messages at their own Discord or w
   losing `DELIVERY_VAPID_PRIVATE_KEY` leaves every existing `webpush` destination failing. The key is effectively
   non-rotatable (a rotation means every device re-subscribes). A mismatch surfaces as persistent 401/403
   terminal failures that never disable the destination, so the operator sees failed deliveries, not gone
-  devices. Changing only `DELIVERY_VAPID_SUBJECT` does not strand subscriptions. Back the private key up offline
+  devices. Changing only `DELIVERY_VAPID_SUBJECT` does not strand subscriptions; it is not a secret, and
+  production uses `https://notifs-setup.4irl.app`. Back the private key up offline
   in Infisical; it is not in the nightly R2 backup (see "Backups"). The deploy secrets are described under
   `DELIVERY_VAPID_PRIVATE_KEY` in the deploy secret list.
 
