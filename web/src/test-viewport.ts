@@ -15,8 +15,14 @@ interface StubList {
 
 const lists = new Set<StubList>();
 let compact = false;
+let coarsePointer = false;
+
+const COARSE_POINTER_QUERY = '(pointer: coarse)';
 
 function matchesOf(query: string): boolean {
+  if (query === COARSE_POINTER_QUERY) {
+    return coarsePointer;
+  }
   return query === COMPACT_TABLE_QUERY && compact;
 }
 
@@ -58,8 +64,14 @@ export function setCompactViewport(next: boolean): void {
   });
 }
 
+/** Makes `(pointer: coarse)` match (a phone) or not (a mouse); reset after every test. */
+export function setCoarsePointer(next: boolean): void {
+  coarsePointer = next;
+}
+
 /** Back to the roomy layout; called after every test. */
 export function resetViewport(): void {
   compact = false;
+  coarsePointer = false;
   lists.clear();
 }
