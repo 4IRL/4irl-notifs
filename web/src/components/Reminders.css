@@ -1,0 +1,199 @@
+.reminders {
+  min-width: 0;
+  display: grid;
+  gap: var(--space-4);
+}
+
+.reminders__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.reminders__head h2 {
+  margin: 0;
+  flex: 1 1 auto;
+}
+
+.reminders__hint {
+  font-size: 0.8125rem;
+  margin: 0;
+}
+
+.reminders__app-field {
+  max-width: 24rem;
+}
+
+.reminders__status {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.reminders__status--error {
+  color: var(--danger);
+}
+
+.reminders__banners {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.reminders__banner {
+  margin: 0;
+  border-radius: var(--radius);
+  padding: var(--space-2) var(--space-3);
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+
+.reminders__banner strong {
+  color: inherit;
+}
+
+.reminders__banner--warn {
+  color: var(--accent);
+  background: var(--accent-bg);
+  border: 1px solid var(--accent-border);
+}
+
+.reminders__banner--error {
+  color: var(--danger);
+  background: var(--danger-bg);
+  border: 1px solid var(--danger);
+}
+
+.reminders__banner--neutral {
+  color: var(--text-h);
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+/* 44px unconditionally (not pointer: coarse, so the 420px Playwright check holds). */
+.reminders__button {
+  min-height: 2.75rem;
+  min-width: 2.75rem;
+  border-radius: var(--radius);
+  padding: var(--space-1) var(--space-2);
+  font-size: 0.8125rem;
+  cursor: pointer;
+  border: 1px solid var(--accent-2-border);
+  background: var(--accent-2-bg);
+  color: var(--accent-2);
+  white-space: nowrap;
+}
+
+.reminders__button--ghost {
+  border-color: var(--border);
+  background: var(--surface);
+  color: var(--text);
+}
+
+.reminders__button[aria-disabled='true'] {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.reminders__button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.reminders__utc-line {
+  display: block;
+}
+
+.reminders__list {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.reminders__list h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.reminders__list h3:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.reminders__more {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.reminders__note {
+  font-size: 0.8125rem;
+  margin: 0;
+}
+
+.reminders__note:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.reminders__mono {
+  font-family: var(--mono);
+  font-size: 0.8125rem;
+}
+
+.reminders__sub {
+  display: block;
+  color: var(--text);
+  font-size: 0.75rem;
+}
+
+.reminders__name {
+  display: block;
+  color: var(--text-h);
+}
+
+.reminders__person {
+  font-family: var(--mono);
+}
+
+.reminders__person-field:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.reminders__result {
+  margin: 0;
+  font-size: 0.8125rem;
+  color: var(--text-h);
+}
+
+.reminders__pill {
+  display: inline-block;
+  font-size: 0.75rem;
+  font-weight: 600;
+  padding: 0.1rem 0.6rem;
+  border-radius: 999px;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  color: var(--text);
+  background: var(--surface-hover);
+  border: 1px solid var(--border);
+}
+
+.reminders__pill--sent {
+  color: var(--ok);
+  background: var(--ok-bg);
+  border-color: var(--ok);
+}
+
+.reminders__pill--fallback {
+  color: var(--accent);
+  background: var(--accent-bg);
+  border-color: var(--accent-border);
+}
+
+.reminders__pill--failed {
+  color: var(--danger);
+  background: var(--danger-bg);
+  border-color: var(--danger-border);
+}
