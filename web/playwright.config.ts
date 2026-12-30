@@ -15,6 +15,7 @@ const E2E_ENV = {
   VITE_HEARTBEATS_ENABLED: 'true',
   VITE_APP_IDENTITIES_ENABLED: 'true',
   VITE_PERSONAL_DESTINATIONS_ENABLED: 'true',
+  VITE_REMINDERS_ENABLED: 'true',
 };
 
 // E2E config for the admin UI. Tests run against the production build served

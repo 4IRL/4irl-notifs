@@ -99,6 +99,184 @@ export interface DeliveryMockSeed {
   watchdog?: Json;
   /** When set, the watchdog route answers this status with an `{error}` body. */
   watchdogStatus?: number;
+  /**
+   * Reminders read views by app id. An app with no entry answers no catalog and empty lists; an
+   * entry answers a catalog (`catalog_exists` true) unless its `summary` says otherwise.
+   */
+  reminders?: Record<string, RemindersSeed>;
+}
+
+/**
+ * What the reminders admin routes answer for one app. A list is served in pages of `pageSize`
+ * (default: the requested limit) with a numeric-offset string as the fake opaque cursor.
+ */
+type RemindersList = 'groups' | 'items' | 'preferences' | 'fires';
+
+export interface RemindersSeed {
+  /** Summary body; defaults to `reminderSummaryWire` with counts taken from the lists. */
+  summary?: Json;
+  /** Status for failed summary requests (default 500). Alone, it fails every request. */
+  summaryStatus?: number;
+  /** The `{error}` message of a failed summary request. */
+  summaryError?: string;
+  /** The `code` of a failed summary request (e.g. `unknown_app`). */
+  summaryCode?: string;
+  groups?: Json[];
+  items?: Json[];
+  preferences?: Json[];
+  fires?: Json[];
+  /** Status for failed list requests (default 500). Alone, it fails every list request. */
+  listStatus?: number;
+  pageSize?: number;
+  /** The first N summary requests fail, then every later one succeeds. */
+  summaryFailCount?: number;
+  /** The first N requests to each of the four list routes fail, then later ones succeed. */
+  listFailCount?: number;
+  /** Holds every successful reminders response by this many ms. */
+  delayMs?: number;
+}
+
+export function reminderSummaryWire({
+  appId,
+  catalogExists = true,
+  paused = false,
+  loopEnabled = true,
+  lastRunAt = '2026-12-29T14:02:00Z',
+  stale = false,
+  counts = { groups: 0, items: 0, preferences: 0 },
+  fallbackByPerson = {},
+}: {
+  appId: string;
+  catalogExists?: boolean;
+  paused?: boolean;
+  loopEnabled?: boolean;
+  lastRunAt?: string | null;
+  stale?: boolean;
+  counts?: { groups: number; items: number; preferences: number };
+  fallbackByPerson?: Record<string, number>;
+}): Json {
+  return {
+    app_id: appId,
+    catalog_exists: catalogExists,
+    settings: {
+      paused,
+      cap_override: null,
+      effective_cap: 100,
+      cap_source: 'default',
+      cap_bounds: null,
+    },
+    loop: { enabled: loopEnabled, last_run_at: lastRunAt, stale },
+    counts,
+    fallbacks: { window_days: 7, by_person: fallbackByPerson },
+  };
+}
+
+export function reminderGroupWire({
+  groupKey = 'household-1',
+  label = 'Household one',
+  zone = 'America/Los_Angeles',
+  members = ['aaaaaaaaaaaaaaaa'],
+  destinations = [{ destination_id: 7, name: 'family-discord', status: 'active' }],
+}: {
+  groupKey?: string;
+  label?: string;
+  zone?: string | null;
+  members?: string[];
+  destinations?: Json[];
+} = {}): Json {
+  return { group_key: groupKey, label, zone, members, destinations };
+}
+
+export function reminderItemWire({
+  itemId = 'item-1',
+  type = 'chore',
+  groupKey = 'household-1',
+  label = 'Take out the bins',
+  zone = 'America/Los_Angeles',
+  audience = [],
+  expiresAt = '2026-12-31T08:00:00Z',
+  stages = [
+    { stage: 'lookahead', at: '2026-12-30T17:00:00Z' },
+    { stage: 'due', at: '2026-12-31T08:00:00Z' },
+  ],
+}: {
+  itemId?: string;
+  type?: string;
+  groupKey?: string;
+  label?: string;
+  zone?: string | null;
+  audience?: string[];
+  expiresAt?: string;
+  stages?: Json[];
+} = {}): Json {
+  return {
+    item_id: itemId,
+    type,
+    group_key: groupKey,
+    label,
+    url: null,
+    actor: null,
+    audience,
+    zone,
+    stage_epoch: 1,
+    expires_at: expiresAt,
+    stages,
+  };
+}
+
+export function reminderPreferenceWire({
+  personHash = 'aaaaaaaaaaaaaaaa',
+  zone = 'America/Los_Angeles',
+  enabled = true,
+  types = [{ type: 'chore', enabled: true, routing: null, destination_id: null }],
+  mutedItems = [],
+}: {
+  personHash?: string;
+  zone?: string | null;
+  enabled?: boolean;
+  types?: Json[];
+  mutedItems?: string[];
+} = {}): Json {
+  return {
+    person_hash: personHash,
+    zone,
+    enabled,
+    types,
+    muted_items: mutedItems,
+  };
+}
+
+export function reminderFireWire({
+  status = 'sent',
+  outcome = 'sent',
+  reason = null,
+  personHash = 'aaaaaaaaaaaaaaaa',
+  type = 'chore',
+  item = 'item-1',
+  slotAt = '2026-12-29T08:00:00Z',
+  zone = 'America/Los_Angeles',
+}: {
+  status?: string;
+  outcome?: string | null;
+  reason?: string | null;
+  personHash?: string | null;
+  type?: string;
+  item?: string | null;
+  slotAt?: string;
+  zone?: string | null;
+} = {}): Json {
+  return {
+    status,
+    outcome,
+    reason,
+    person_hash: personHash,
+    destination_id: null,
+    group_key: null,
+    type,
+    item,
+    slot_at: slotAt,
+    zone,
+  };
 }
 
 /** One target of the watchdog report, as the admin route returns it. */
@@ -1281,6 +1459,157 @@ export async function mockDelivery(
     });
   }
 
+  // Request counters for the fail-then-succeed knobs; they live and reset with this mock.
+  const remindersRequestCounts = new Map<string, number>();
+
+  function nextReminderRequestNumber(key: string): number {
+    const number = (remindersRequestCounts.get(key) ?? 0) + 1;
+    remindersRequestCounts.set(key, number);
+    return number;
+  }
+
+  async function fulfillReminders({
+    route,
+    body,
+    delayMs,
+  }: {
+    route: Route;
+    body: unknown;
+    delayMs?: number;
+  }) {
+    if (delayMs !== undefined && delayMs > 0) {
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
+    await reply({ route, body });
+  }
+
+  /** A fail count fails the first N requests; a status alone fails every request. */
+  function shouldFailReminders({
+    requestNumber,
+    failCount,
+    status,
+  }: {
+    requestNumber: number;
+    failCount: number | undefined;
+    status: number | undefined;
+  }): boolean {
+    return failCount !== undefined ? requestNumber <= failCount : status !== undefined;
+  }
+
+  /** A cursor or limit query value; anything malformed or below `min` falls back. */
+  function parsePageNumber({
+    raw,
+    fallback,
+    min,
+  }: {
+    raw: string | null;
+    fallback: number;
+    min: number;
+  }): number {
+    const parsed = raw === null ? Number.NaN : Number(raw);
+    return Number.isInteger(parsed) && parsed >= min ? parsed : fallback;
+  }
+
+  /** The seeded rows of one list after the fires filters, before paging. */
+  function remindersRows({
+    seeded,
+    list,
+    search,
+  }: {
+    seeded: RemindersSeed;
+    list: RemindersList;
+    search: URLSearchParams;
+  }): Json[] {
+    const rows = seeded[list] ?? [];
+    if (list !== 'fires') {
+      return rows;
+    }
+    const reason = search.get('reason');
+    const person = search.get('person');
+    return rows.filter(
+      (row) =>
+        (reason === null || row.reason === reason) &&
+        (person === null || row.person_hash === person),
+    );
+  }
+
+  async function answerReminders({
+    route,
+    appId,
+    list,
+    search,
+  }: {
+    route: Route;
+    appId: string;
+    list: RemindersList | undefined;
+    search: URLSearchParams;
+  }) {
+    const seeded = seed.reminders?.[appId] ?? {};
+    const requestKey = `${appId}/${list ?? 'summary'}`;
+    const requestNumber = nextReminderRequestNumber(requestKey);
+    if (list === undefined) {
+      if (
+        shouldFailReminders({
+          requestNumber,
+          failCount: seeded.summaryFailCount,
+          status: seeded.summaryStatus,
+        })
+      ) {
+        await reply({
+          route,
+          status: seeded.summaryStatus ?? 500,
+          body: { error: seeded.summaryError ?? 'boom', code: seeded.summaryCode },
+        });
+        return;
+      }
+      const counts = {
+        groups: seeded.groups?.length ?? 0,
+        items: seeded.items?.length ?? 0,
+        preferences: seeded.preferences?.length ?? 0,
+      };
+      await fulfillReminders({
+        route,
+        body:
+          seeded.summary ??
+          reminderSummaryWire({
+            appId,
+            catalogExists: seed.reminders?.[appId] !== undefined,
+            counts,
+          }),
+        delayMs: seeded.delayMs,
+      });
+      return;
+    }
+    if (
+      shouldFailReminders({
+        requestNumber,
+        failCount: seeded.listFailCount,
+        status: seeded.listStatus,
+      })
+    ) {
+      await reply({
+        route,
+        status: seeded.listStatus ?? 500,
+        body: { error: 'boom' },
+      });
+      return;
+    }
+    const rows = remindersRows({ seeded, list, search });
+    const offset = parsePageNumber({ raw: search.get('cursor'), fallback: 0, min: 0 });
+    const size =
+      seeded.pageSize ??
+      parsePageNumber({ raw: search.get('limit'), fallback: rows.length, min: 1 });
+    const end = offset + size;
+    await fulfillReminders({
+      route,
+      body: {
+        [list]: rows.slice(offset, end),
+        next_cursor: end < rows.length ? String(end) : null,
+      },
+      delayMs: seeded.delayMs,
+    });
+  }
+
   await page.route('**/delivery/**', async (route) => {
     const request = route.request();
     const url = new URL(request.url());
@@ -1711,6 +2040,21 @@ export async function mockDelivery(
         body: found
           ? { message_id: id, cancelled: true, status: 'cancelled' }
           : { message_id: id, cancelled: false, status: 'not_found' },
+      });
+      return;
+    }
+    // Reminders read views: seeded per app, else a no-catalog app with empty lists. Matched
+    // on the path alone, so any query (cursor, limit, reason, person) is answered too.
+    const remindersMatch =
+      /^\/delivery\/v1\/admin\/reminders\/apps\/([^/]+)(?:\/(groups|items|preferences|fires))?$/.exec(
+        pathname,
+      );
+    if (method === 'GET' && remindersMatch !== null) {
+      await answerReminders({
+        route,
+        appId: decodeURIComponent(remindersMatch[1]),
+        list: remindersMatch[2] as RemindersList | undefined,
+        search: url.searchParams,
       });
       return;
     }
