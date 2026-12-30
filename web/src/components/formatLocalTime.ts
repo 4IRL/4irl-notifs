@@ -102,6 +102,49 @@ export function formatDateTimeZone({ timestamp, timeZone }: TimestampArgs): stri
   return `${parts.year}-${parts.month}-${parts.day} ${clock({ parts, withSeconds: false })} ${parts.timeZoneName}`;
 }
 
+/** "2026-10-17T08:12:44Z" -> "2026-10-17 08:12" in UTC; the raw value when unparseable. */
+export function formatUtcMinute({ timestamp }: { timestamp: string }): string {
+  const date = parseTimestamp(timestamp);
+  if (date === null) {
+    return timestamp;
+  }
+  const parts = getParts({
+    date,
+    timeZone: 'UTC',
+    withSeconds: false,
+    withZoneName: false,
+    withDate: true,
+  });
+  return `${parts.year}-${parts.month}-${parts.day} ${clock({ parts, withSeconds: false })}`;
+}
+
+/**
+ * The instant in a recipient's IANA zone: `local` ("2026-10-17 13:42 GMT+5:30"), `utc`
+ * ("2026-10-17 08:12") and `zoneLabel` (the zone name). Null when the zone is missing or not a
+ * valid IANA zone, or the timestamp is unparseable. Never throws.
+ */
+export function formatInZone({
+  timestamp,
+  zone,
+}: {
+  timestamp: string;
+  zone: string | null;
+}): { local: string; utc: string; zoneLabel: string } | null {
+  if (zone === null || zone.trim() === '' || parseTimestamp(timestamp) === null) {
+    return null;
+  }
+  try {
+    new Intl.DateTimeFormat(LOCALE, { timeZone: zone });
+    return {
+      local: formatDateTimeZone({ timestamp, timeZone: zone }),
+      utc: formatUtcMinute({ timestamp }),
+      zoneLabel: zone,
+    };
+  } catch {
+    return null;
+  }
+}
+
 /** "HH:mm", or "HH:mm:ss" when withSeconds is true. */
 export function formatTimeOfDay({
   timestamp,
