@@ -134,12 +134,39 @@ export interface RemindersSeed {
   listFailCount?: number;
   /** Holds every successful reminders response by this many ms. */
   delayMs?: number;
+  /**
+   * Makes the settings PATCH answer 404 `unknown_app`. Any other app, seeded or not, is
+   * PATCH-able, because the summary GET answers 200 for every app (an unseeded one has no
+   * catalog).
+   */
+  unknownApp?: boolean;
+  /**
+   * The cap `cap_override: null` restores. Default: the seeded summary's `effective_cap` when
+   * its `cap_source` is `catalog` or `default`, else 100.
+   */
+  catalogCap?: number;
+  /** Status of a failed settings PATCH (default 500). Alone, it fails every PATCH. */
+  settingsStatus?: number;
+  /** The `{error}` message of a failed settings PATCH. */
+  settingsError?: string;
+  /** The `code` of a failed settings PATCH (e.g. `unknown_app`). */
+  settingsCode?: string;
+  /** The first N settings PATCHes fail (and change nothing), then later ones succeed. */
+  settingsFailCount?: number;
+  /** A settings PATCH is aborted with a network failure (the first N when a fail count is set). */
+  settingsAbort?: boolean;
+  /** Holds a successful settings PATCH by this many ms before it applies, to show a busy state. */
+  settingsDelayMs?: number;
 }
 
 export function reminderSummaryWire({
   appId,
   catalogExists = true,
   paused = false,
+  capOverride = null,
+  effectiveCap = 100,
+  capSource = 'default',
+  capBounds = null,
   loopEnabled = true,
   lastRunAt = '2026-12-29T14:02:00Z',
   stale = false,
@@ -149,6 +176,10 @@ export function reminderSummaryWire({
   appId: string;
   catalogExists?: boolean;
   paused?: boolean;
+  capOverride?: number | null;
+  effectiveCap?: number;
+  capSource?: 'override' | 'catalog' | 'default';
+  capBounds?: { min: number; max: number } | null;
   loopEnabled?: boolean;
   lastRunAt?: string | null;
   stale?: boolean;
@@ -160,10 +191,10 @@ export function reminderSummaryWire({
     catalog_exists: catalogExists,
     settings: {
       paused,
-      cap_override: null,
-      effective_cap: 100,
-      cap_source: 'default',
-      cap_bounds: null,
+      cap_override: capOverride,
+      effective_cap: effectiveCap,
+      cap_source: capSource,
+      cap_bounds: capBounds,
     },
     loop: { enabled: loopEnabled, last_run_at: lastRunAt, stale },
     counts,
@@ -1533,6 +1564,153 @@ export async function mockDelivery(
     );
   }
 
+  // The mutable per-app settings object (the wire `settings`: paused, cap_override,
+  // effective_cap, cap_source, cap_bounds), created on first use from the seeded summary.
+  const remindersSettings = new Map<string, Json>();
+
+  function remindersSettingsFor({ appId, base }: { appId: string; base: Json }): Json {
+    const existing = remindersSettings.get(appId);
+    if (existing !== undefined) {
+      return existing;
+    }
+    const created = { ...(base.settings as Json) };
+    remindersSettings.set(appId, created);
+    return created;
+  }
+
+  /** The summary body an app's GET starts from, before the settings copy is applied. */
+  function baseSummary({
+    appId,
+    counts,
+  }: {
+    appId: string;
+    counts?: { groups: number; items: number; preferences: number };
+  }): Json {
+    const seeded = seed.reminders?.[appId] ?? {};
+    return (
+      seeded.summary ??
+      reminderSummaryWire({ appId, catalogExists: seed.reminders?.[appId] !== undefined, counts })
+    );
+  }
+
+  function catalogCapFor({ appId, base }: { appId: string; base: Json }): number {
+    const seeded = seed.reminders?.[appId] ?? {};
+    if (seeded.catalogCap !== undefined) {
+      return seeded.catalogCap;
+    }
+    const baseSettings = base.settings as Json;
+    return baseSettings.cap_source === 'catalog' || baseSettings.cap_source === 'default'
+      ? (baseSettings.effective_cap as number)
+      : 100;
+  }
+
+  /**
+   * The bodies below mirror the Go handler's order. In the mock `no_catalog` follows `cap_bounds`
+   * being null (Go decides from catalog existence; the real server keeps the two aligned, the
+   * mock can express a catalog with null bounds that it cannot), and a summary's `catalog_exists`
+   * is not consulted.
+   */
+  function applyRemindersPatch({ appId, body }: { appId: string; body: unknown }): {
+    status: number;
+    body: Json;
+  } {
+    const base = baseSummary({ appId });
+    const current = remindersSettingsFor({ appId, base });
+    if (seed.reminders?.[appId]?.unknownApp === true) {
+      return { status: 404, body: { error: 'unknown app', code: 'unknown_app' } };
+    }
+    const invalidJson = { status: 400, body: { error: 'invalid JSON body' } };
+    if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+      return invalidJson;
+    }
+    const patch = body as Json;
+    if (Object.keys(patch).some((key) => key !== 'paused' && key !== 'cap_override')) {
+      return invalidJson;
+    }
+    const hasPaused = 'paused' in patch;
+    const hasCap = 'cap_override' in patch;
+    if (!hasPaused && !hasCap) {
+      return {
+        status: 400,
+        body: { error: 'at least one of paused, cap_override is required' },
+      };
+    }
+    if (hasPaused && typeof patch.paused !== 'boolean') {
+      return { status: 400, body: { error: 'invalid paused' } };
+    }
+    const cap = patch.cap_override;
+    if (hasCap && cap !== null && !Number.isInteger(cap)) {
+      return { status: 400, body: { error: 'invalid cap_override' } };
+    }
+    const bounds = current.cap_bounds as { min: number; max: number } | null;
+    if (hasCap && cap !== null) {
+      if (bounds === null) {
+        return { status: 422, body: { error: 'app has no reminders catalog', code: 'no_catalog' } };
+      }
+      if ((cap as number) < bounds.min || (cap as number) > bounds.max) {
+        return {
+          status: 422,
+          body: { error: 'cap_override out of range', code: 'cap_out_of_range' },
+        };
+      }
+    }
+    if (hasPaused) {
+      current.paused = patch.paused;
+    }
+    if (hasCap) {
+      current.cap_override = cap;
+      if (cap !== null) {
+        current.effective_cap = cap;
+        current.cap_source = 'override';
+      } else if (bounds !== null) {
+        current.effective_cap = catalogCapFor({ appId, base });
+        current.cap_source = 'catalog';
+      } else {
+        current.effective_cap = 100;
+        current.cap_source = 'default';
+      }
+    }
+    return { status: 200, body: { settings: { ...current } } };
+  }
+
+  async function answerRemindersPatch({
+    route,
+    appId,
+    body,
+  }: {
+    route: Route;
+    appId: string;
+    body: unknown;
+  }) {
+    const seeded = seed.reminders?.[appId] ?? {};
+    const requestNumber = nextReminderRequestNumber(`${appId}/settings-patch`);
+    const withinFailCount =
+      seeded.settingsFailCount === undefined || requestNumber <= seeded.settingsFailCount;
+    if (seeded.settingsAbort === true && withinFailCount) {
+      await route.abort('failed');
+      return;
+    }
+    if (
+      shouldFailReminders({
+        requestNumber,
+        failCount: seeded.settingsFailCount,
+        status: seeded.settingsStatus,
+      })
+    ) {
+      await reply({
+        route,
+        status: seeded.settingsStatus ?? 500,
+        body: { error: seeded.settingsError ?? 'boom', code: seeded.settingsCode },
+      });
+      return;
+    }
+    if (seeded.settingsDelayMs !== undefined && seeded.settingsDelayMs > 0) {
+      await new Promise((resolve) => setTimeout(resolve, seeded.settingsDelayMs));
+    }
+    const result = applyRemindersPatch({ appId, body });
+    await reply({ route, status: result.status, body: result.body });
+  }
+
   async function answerReminders({
     route,
     appId,
@@ -1567,15 +1745,12 @@ export async function mockDelivery(
         items: seeded.items?.length ?? 0,
         preferences: seeded.preferences?.length ?? 0,
       };
+      const base = baseSummary({ appId, counts });
+      // The settings copy replaces only `settings`, `effective_cap`, `cap_source` and `cap_bounds`.
+      const current = remindersSettingsFor({ appId, base });
       await fulfillReminders({
         route,
-        body:
-          seeded.summary ??
-          reminderSummaryWire({
-            appId,
-            catalogExists: seed.reminders?.[appId] !== undefined,
-            counts,
-          }),
+        body: { ...base, settings: { ...current } },
         delayMs: seeded.delayMs,
       });
       return;
@@ -1622,11 +1797,22 @@ export async function mockDelivery(
       return;
     }
     const raw = request.postData();
+    // A body that is not JSON is recorded as its raw text, so a spec can send one on purpose.
+    let parsedBody: unknown = null;
+    let bodyIsJson = true;
+    if (raw !== null) {
+      try {
+        parsedBody = JSON.parse(raw) as unknown;
+      } catch {
+        parsedBody = raw;
+        bodyIsJson = false;
+      }
+    }
     const recorded: RecordedRequest = {
       method,
       pathname,
       search: url.search,
-      body: raw === null ? null : (JSON.parse(raw) as unknown),
+      body: parsedBody,
     };
     if (method === 'GET') {
       mock.reads.push(recorded);
@@ -2049,6 +2235,17 @@ export async function mockDelivery(
       /^\/delivery\/v1\/admin\/reminders\/apps\/([^/]+)(?:\/(groups|items|preferences|fires))?$/.exec(
         pathname,
       );
+    const remindersSettingsMatch =
+      /^\/delivery\/v1\/admin\/reminders\/apps\/([^/]+)\/settings$/.exec(pathname);
+    if (method === 'PATCH' && remindersSettingsMatch !== null) {
+      await answerRemindersPatch({
+        route,
+        appId: decodeURIComponent(remindersSettingsMatch[1]),
+        // A non-JSON body reaches the handler as a value it rejects as an invalid body.
+        body: bodyIsJson ? parsedBody : [],
+      });
+      return;
+    }
     if (method === 'GET' && remindersMatch !== null) {
       await answerReminders({
         route,

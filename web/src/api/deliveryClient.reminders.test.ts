@@ -5,6 +5,7 @@ import {
   createDeliveryApiClient,
   remindersErrorKind,
   remindersFiresErrorKind,
+  remindersSettingsErrorKind,
 } from './deliveryClient';
 
 describe('delivery api client: reminders reads', () => {
@@ -462,6 +463,109 @@ describe('delivery api client: reminders reads', () => {
       expect(remindersErrorKind(new ApiError({ status: 404, message: 'x' }))).toBe('failed');
       expect(remindersErrorKind(new TypeError('network'))).toBe('failed');
       expect(remindersErrorKind('boom')).toBe('failed');
+    });
+  });
+
+  describe('updateRemindersSettings', () => {
+    const settingsWire = {
+      paused: true,
+      cap_override: 5,
+      effective_cap: 5,
+      cap_source: 'override',
+      cap_bounds: { min: 1, max: 1000 },
+    };
+
+    function lastPatch(): { url: string; init: RequestInit } {
+      const [url, init] = fetchMock.mock.calls[fetchMock.mock.calls.length - 1] as [
+        string,
+        RequestInit,
+      ];
+      return { url, init };
+    }
+
+    it.each([
+      [{ paused: true }, { paused: true }],
+      [{ paused: false }, { paused: false }],
+      [{ capOverride: 5 }, { cap_override: 5 }],
+      [{ capOverride: null }, { cap_override: null }],
+    ])('PATCHes %j as exactly %j', async (patch, wireBody) => {
+      fetchMock.mockResolvedValue(jsonResponse({ body: { settings: settingsWire } }));
+      await makeClient().updateRemindersSettings({ appId: 'a/b', patch });
+      const { url, init } = lastPatch();
+      expect(url).toBe('https://admin.test/delivery/v1/admin/reminders/apps/a%2Fb/settings');
+      expect(init.method).toBe('PATCH');
+      expect(new Headers(init.headers).get('X-Requested-With')).toBe('admin-ui');
+      expect(JSON.parse(init.body as string)).toEqual(wireBody);
+    });
+
+    it('maps the returned settings, including null bounds', async () => {
+      fetchMock.mockResolvedValue(
+        jsonResponse({ body: { settings: { ...settingsWire, cap_bounds: null } } }),
+      );
+      const settings = await makeClient().updateRemindersSettings({
+        appId: 'dates',
+        patch: { paused: true },
+      });
+      expect(settings).toEqual({
+        paused: true,
+        capOverride: 5,
+        effectiveCap: 5,
+        capSource: 'override',
+        capBounds: null,
+      });
+    });
+
+    it.each([
+      ['no settings key', {}],
+      ['null settings', { settings: null }],
+      ['malformed settings', { settings: { ...settingsWire, paused: 'yes' } }],
+    ])('rejects %s as malformed', async (_label, body) => {
+      fetchMock.mockResolvedValue(jsonResponse({ body }));
+      await expect(
+        makeClient().updateRemindersSettings({ appId: 'dates', patch: { paused: true } }),
+      ).rejects.toThrow('malformed response');
+    });
+
+    it.each([
+      [400, { error: 'invalid paused' }],
+      [404, { error: 'unknown app', code: 'unknown_app' }],
+      [422, { error: 'cap_override out of range', code: 'cap_out_of_range' }],
+      [422, { error: 'app has no reminders catalog', code: 'no_catalog' }],
+      [503, { error: 'reminders unavailable' }],
+    ])('passes %i through as an ApiError', async (status, body) => {
+      fetchMock.mockResolvedValue(jsonResponse({ status, body }));
+      const rejection = await makeClient()
+        .updateRemindersSettings({ appId: 'dates', patch: { paused: true } })
+        .catch((caught: unknown) => caught);
+      expect(rejection).toBeInstanceOf(ApiError);
+      expect(rejection).toMatchObject({
+        status,
+        message: body.error,
+        code: (body as { code?: string }).code,
+      });
+    });
+  });
+
+  describe('remindersSettingsErrorKind', () => {
+    it.each([
+      [422, 'x', 'cap_out_of_range', 'cap-out-of-range'],
+      [422, 'x', 'no_catalog', 'no-catalog'],
+      [400, 'invalid cap_override', undefined, 'invalid'],
+      [404, 'unknown app', 'unknown_app', 'app-not-found'],
+      [503, 'reminders unavailable', undefined, 'not-deployed'],
+      [422, 'x', 'something_else', 'failed'],
+      [422, 'x', undefined, 'failed'],
+      [404, 'x', undefined, 'failed'],
+      [500, 'internal error', undefined, 'failed'],
+      [503, 'app lookup unavailable', undefined, 'failed'],
+    ])('maps %i %s %s to %s', (status, message, code, kind) => {
+      expect(remindersSettingsErrorKind(new ApiError({ status, message, code }))).toBe(kind);
+    });
+
+    it('fails closed for non-ApiError rejections', () => {
+      expect(remindersSettingsErrorKind(new TypeError('network'))).toBe('failed');
+      expect(remindersSettingsErrorKind(new Error('reminders: malformed response'))).toBe('failed');
+      expect(remindersSettingsErrorKind('boom')).toBe('failed');
     });
   });
 

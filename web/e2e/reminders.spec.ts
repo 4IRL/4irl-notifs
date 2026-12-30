@@ -1,12 +1,9 @@
 import { expect, test } from '@playwright/test';
-import type { Locator, Page } from '@playwright/test';
+import type { Locator } from '@playwright/test';
 
 import {
   expectNoPageOverflow,
   expectTouchTarget,
-  heartbeatAppBindings,
-  mockDelivery,
-  mockProvisioning,
   reminderFireWire,
   reminderGroupWire,
   reminderItemWire,
@@ -14,12 +11,10 @@ import {
   reminderSummaryWire,
 } from './support/adminMocks';
 import type { DeliveryMock, RemindersSeed } from './support/adminMocks';
+import { APP, PHONE, openReminders, pressUntilFocused } from './support/reminders';
 
-const APP = 'urls4irl';
 const PERSON_A = 'aaaaaaaaaaaaaaaa';
 const PERSON_B = 'bbbbbbbbbbbbbbbb';
-const DESKTOP = { width: 1280, height: 900 };
-const PHONE = { width: 420, height: 900 };
 
 /** Three of every row type and five fires (newest first), so a page size of 2 always pages. */
 function populatedSeed(overrides: RemindersSeed = {}): RemindersSeed {
@@ -67,35 +62,6 @@ function populatedSeed(overrides: RemindersSeed = {}): RemindersSeed {
   };
 }
 
-/** Mocks the stack, opens the Reminders tab and (by default) picks the app. */
-async function openReminders({
-  page,
-  seed,
-  viewport = DESKTOP,
-  selectApp = true,
-}: {
-  page: Page;
-  seed?: RemindersSeed;
-  viewport?: { width: number; height: number };
-  selectApp?: boolean;
-}): Promise<{ mock: DeliveryMock; section: Locator }> {
-  await mockProvisioning(page);
-  const mock = await mockDelivery(page, {
-    identityBindings: heartbeatAppBindings(),
-    reminders: seed === undefined ? undefined : { [APP]: seed },
-  });
-  await page.setViewportSize(viewport);
-  await page.goto('/#reminders');
-  const section = page.getByRole('region', { name: 'Reminders' });
-  await expect(section).toBeVisible();
-  const select = section.getByLabel('App ID');
-  await expect(select.locator('option[value="urls4irl"]')).toHaveCount(1);
-  if (selectApp) {
-    await select.selectOption(APP);
-  }
-  return { mock, section };
-}
-
 function listOf({ section, heading }: { section: Locator; heading: string }): Locator {
   return section
     .locator('.reminders__list')
@@ -104,26 +70,6 @@ function listOf({ section, heading }: { section: Locator; heading: string }): Lo
 
 function readsOf({ mock, suffix }: { mock: DeliveryMock; suffix: string }) {
   return mock.reads.filter((read) => read.pathname.endsWith(suffix));
-}
-
-/** Presses `key` until `target` holds focus (keyboard-only reach). */
-async function pressUntilFocused({
-  page,
-  target,
-  key = 'Tab',
-}: {
-  page: Page;
-  target: Locator;
-  key?: string;
-}): Promise<void> {
-  const limit = 120;
-  for (let step = 0; step < limit; step += 1) {
-    if (await target.evaluate((element) => element === document.activeElement)) {
-      return;
-    }
-    await page.keyboard.press(key);
-  }
-  throw new Error(`pressUntilFocused: ${key} never reached the target in ${limit} presses`);
 }
 
 test.describe('Reminders read views (desktop)', () => {
