@@ -6,6 +6,8 @@ interface TabVisibilityFlags {
   /** `destinationsEnabled && heartbeatsEnabled`, computed by the caller. */
   heartbeatsSectionEnabled?: boolean;
   deliveryLogEnabled?: boolean;
+  /** VITE_REMINDERS_ENABLED: the read-only Reminders tab. */
+  remindersEnabled?: boolean;
 }
 
 /**
@@ -19,12 +21,14 @@ export function tabVisibility({
   appIdentitiesEnabled = false,
   heartbeatsSectionEnabled = false,
   deliveryLogEnabled = false,
+  remindersEnabled = false,
 }: TabVisibilityFlags): {
   overview: boolean;
   apps: boolean;
   people: boolean;
   routing: boolean;
   heartbeats: boolean;
+  reminders: boolean;
   activity: boolean;
 } {
   return {
@@ -38,6 +42,7 @@ export function tabVisibility({
     people: true,
     routing: destinationsEnabled,
     heartbeats: heartbeatsSectionEnabled,
+    reminders: remindersEnabled,
     activity: true,
   };
 }

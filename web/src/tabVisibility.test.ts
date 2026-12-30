@@ -8,6 +8,7 @@ const ALL_OFF = {
   appIdentitiesEnabled: false,
   heartbeatsSectionEnabled: false,
   deliveryLogEnabled: false,
+  remindersEnabled: false,
 };
 
 describe('tabVisibility', () => {
@@ -71,7 +72,15 @@ describe('tabVisibility', () => {
       people: true,
       routing: false,
       heartbeats: false,
+      reminders: false,
       activity: true,
     });
+  });
+
+  it('shows Reminders only from its own flag and never from the Overview flags', () => {
+    expect(tabVisibility({ ...ALL_OFF, remindersEnabled: true }).reminders).toBe(true);
+    expect(tabVisibility({ ...ALL_OFF, remindersEnabled: true }).overview).toBe(false);
+    expect(tabVisibility({ ...ALL_OFF, destinationsEnabled: true }).reminders).toBe(false);
+    expect(tabVisibility(ALL_OFF).reminders).toBe(false);
   });
 });

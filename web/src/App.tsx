@@ -45,6 +45,7 @@ import { OverviewPanel } from './components/OverviewPanel';
 import { PendingSends } from './components/PendingSends';
 import { PersonalDestinations } from './components/PersonalDestinations';
 import { ProvisionForm } from './components/ProvisionForm';
+import { Reminders } from './components/Reminders';
 import { SendTestNotification } from './components/SendTestNotification';
 import { UsersTable } from './components/UsersTable';
 import { PeopleTable } from './components/PeopleTable';
@@ -115,6 +116,8 @@ interface AppProps {
   appIdentitiesEnabled?: boolean;
   /** VITE_PERSONAL_DESTINATIONS_ENABLED: the Personal destinations section. */
   personalDestinationsEnabled?: boolean;
+  /** VITE_REMINDERS_ENABLED: the read-only Reminders tab. */
+  remindersEnabled?: boolean;
 }
 
 function App({
@@ -128,6 +131,7 @@ function App({
   heartbeatsEnabled = false,
   appIdentitiesEnabled = false,
   personalDestinationsEnabled = false,
+  remindersEnabled = false,
 }: AppProps) {
   const [users, setUsers] = useState<UserSummary[]>([]);
   const [loading, setLoading] = useState(true);
@@ -329,7 +333,8 @@ function App({
   // The approved bindings, owned here so the identities panel and the heartbeat App ID select
   // share one fetch. It runs whenever either needs it, regardless of the other's flag.
   const bindingsEnabled =
-    deliveryClient !== undefined && (appIdentitiesEnabled || heartbeatsSectionEnabled);
+    deliveryClient !== undefined &&
+    (appIdentitiesEnabled || heartbeatsSectionEnabled || remindersEnabled);
   const bindingsStore = useBindings({ client: deliveryClient, enabled: bindingsEnabled });
   const reloadBindings = bindingsStore.reload;
 
@@ -825,9 +830,11 @@ function App({
       pendingSendsEnabled ||
       heartbeatsSectionEnabled ||
       appIdentitiesEnabled ||
-      personalDestinationsEnabled);
+      personalDestinationsEnabled ||
+      remindersEnabled);
 
   const visibleTabs = tabVisibility({
+    remindersEnabled,
     destinationsEnabled,
     appsSectionEnabled,
     appIdentitiesEnabled,
@@ -1010,6 +1017,12 @@ function App({
                     />
                   </>
                 ),
+              },
+              {
+                id: 'reminders',
+                label: strings.tabReminders,
+                visible: visibleTabs.reminders,
+                render: () => <Reminders client={deliveryClient} knownApps={knownApps} />,
               },
               {
                 id: 'activity',
