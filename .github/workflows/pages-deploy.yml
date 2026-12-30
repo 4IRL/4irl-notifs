@@ -23,8 +23,9 @@ env:
   # section (approve app identity requests, manage keys); it likewise ships with its backend
   # (/v1/admin/app-identity/*). VITE_PERSONAL_DESTINATIONS_ENABLED turns on the Personal
   # destinations section (disable, enable or delete people's own endpoints); it ships with its
-  # backend (/v1/admin/personal-destinations). The backend hostnames + service-token secrets
-  # are RUNTIME Pages Function bindings (PERSON_SERVICE_URL, DELIVERY_API_URL,
+  # backend (/v1/admin/personal-destinations). VITE_REMINDERS_ENABLED turns on the read-only
+  # Reminders tab; its backend routes (/v1/admin/reminders/*) are live. The backend hostnames
+  # + service-token secrets are RUNTIME Pages Function bindings (PERSON_SERVICE_URL, DELIVERY_API_URL,
   # PROXY_ACCESS_CLIENT_ID, PROXY_ACCESS_CLIENT_SECRET), set on the Pages project — see
   # ARCHITECTURE.md ("Admin-UI same-origin proxy").
   VITE_PEOPLE_ENABLED: 'true'
@@ -35,6 +36,7 @@ env:
   VITE_HEARTBEATS_ENABLED: 'true'
   VITE_APP_IDENTITIES_ENABLED: 'true'
   VITE_PERSONAL_DESTINATIONS_ENABLED: 'true'
+  VITE_REMINDERS_ENABLED: 'true'
 
 jobs:
   PagesDeploy:

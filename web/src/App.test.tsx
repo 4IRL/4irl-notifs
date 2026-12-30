@@ -5527,3 +5527,77 @@ describe('App heartbeat App ID select', () => {
     await waitFor(() => expect(optionLabels()).toContain('app_1'));
   });
 });
+
+describe('App Reminders tab', () => {
+  beforeEach(() => {
+    window.history.replaceState(null, '', '/');
+  });
+
+  afterEach(() => {
+    window.history.replaceState(null, '', '/');
+  });
+
+  it('has no Reminders tab when remindersEnabled is off, and rewrites #reminders to the first tab', () => {
+    window.history.replaceState(null, '', '/#reminders');
+    render(
+      <App
+        client={buildFakeClient()}
+        deliveryClient={buildFakeDeliveryClient()}
+        destinationsEnabled
+      />,
+    );
+
+    expect(screen.queryByRole('tab', { name: strings.tabReminders })).toBeNull();
+    expect(screen.getByRole('tab', { name: strings.tabOverview })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    expect(window.location.hash).toBe('#overview');
+  });
+
+  it('renders the Reminders tab between Heartbeats and Activity when the flag is on', async () => {
+    const user = userEvent.setup();
+    render(
+      <App
+        client={buildFakeClient()}
+        deliveryClient={buildFakeDeliveryClient()}
+        destinationsEnabled
+        heartbeatsEnabled
+        remindersEnabled
+      />,
+    );
+
+    const names = screen.getAllByRole('tab').map((element) => element.textContent);
+    expect(names.indexOf(strings.tabReminders)).toBe(names.indexOf(strings.tabHeartbeats) + 1);
+    expect(names.indexOf(strings.tabActivity)).toBe(names.indexOf(strings.tabReminders) + 1);
+    await user.click(screen.getByRole('tab', { name: strings.tabReminders }));
+    expect(await screen.findByRole('heading', { name: strings.remindersHeading })).toBeTruthy();
+  });
+
+  it('a reminders-only build renders the tab bar and fills the App ID select from the bindings', async () => {
+    window.history.replaceState(null, '', '/#reminders');
+    const deliveryClient = buildFakeDeliveryClient({
+      listIdentityBindings: vi.fn().mockResolvedValue([
+        {
+          appId: 'chores4irl',
+          githubRepository: '4IRL/chores4irl',
+          githubRepositoryId: 812345601,
+          githubOwnerId: 55,
+          workflowPath: '.github/workflows/prod-deploy.yml',
+          gitRef: 'refs/heads/main',
+          environment: 'production',
+          approvedAt: '2026-10-21T18:10:00Z',
+          registrar: null,
+          acknowledgedAt: '2026-10-21T18:10:00Z',
+        },
+      ]),
+    });
+    render(<App client={buildFakeClient()} deliveryClient={deliveryClient} remindersEnabled />);
+
+    expect(screen.getByRole('tab', { name: strings.tabReminders })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    expect(await screen.findByRole('option', { name: 'chores4irl' })).toBeTruthy();
+  });
+});
