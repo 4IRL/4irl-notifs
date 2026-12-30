@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   formatDateTimeZone,
+  formatInZone,
   formatTimeOfDay,
+  formatUtcMinute,
   localZoneName,
   toIsoInstant,
 } from './formatLocalTime';
@@ -116,6 +118,32 @@ describe('formatTimeOfDay', () => {
 
   it('returns unparseable input unchanged', () => {
     expect(formatTimeOfDay({ timestamp: 'nope', timeZone: 'UTC' })).toBe('nope');
+  });
+});
+
+describe('formatUtcMinute', () => {
+  it('prints the UTC minute and returns an unparseable timestamp unchanged', () => {
+    expect(formatUtcMinute({ timestamp: '2026-10-17T08:12:44Z' })).toBe('2026-10-17 08:12');
+    expect(formatUtcMinute({ timestamp: 'soon' })).toBe('soon');
+  });
+});
+
+describe('formatInZone', () => {
+  const timestamp = '2026-10-18T14:05:00Z';
+
+  it('returns local and UTC text for a valid zone', () => {
+    const result = formatInZone({ timestamp, zone: LA });
+    expect(result?.local).toBe('2026-10-18 07:05 PDT');
+    expect(result?.utc).toBe('2026-10-18 14:05');
+  });
+
+  it('returns null for an empty or whitespace zone', () => {
+    expect(formatInZone({ timestamp, zone: '' })).toBeNull();
+    expect(formatInZone({ timestamp, zone: '   ' })).toBeNull();
+  });
+
+  it('returns null for an unparseable timestamp', () => {
+    expect(formatInZone({ timestamp: 'soon', zone: LA })).toBeNull();
   });
 });
 
