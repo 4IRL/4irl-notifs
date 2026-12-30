@@ -805,7 +805,7 @@ test.describe('admin UI critical flows', () => {
   });
 });
 
-type TabName = 'Overview' | 'Apps' | 'People' | 'Routing' | 'Heartbeats' | 'Activity';
+type TabName = 'Overview' | 'Apps' | 'People' | 'Routing' | 'Heartbeats' | 'Reminders' | 'Activity';
 
 /** Selects an admin tab (tabs stay mounted once visited, so state carries over). */
 async function openTab({ page, name }: { page: Page; name: TabName }): Promise<void> {
