@@ -699,6 +699,108 @@ export interface PersonalDestinationIdParam {
   id: number;
 }
 
+export type ReminderCapSource = 'override' | 'catalog' | 'default';
+
+export interface ReminderSettings {
+  paused: boolean;
+  capOverride: number | null;
+  effectiveCap: number;
+  capSource: ReminderCapSource;
+  capBounds: { min: number; max: number } | null;
+}
+
+export interface ReminderLoop {
+  enabled: boolean;
+  lastRunAt: string | null;
+  stale: boolean;
+}
+
+export interface ReminderSummary {
+  appId: string;
+  catalogExists: boolean;
+  settings: ReminderSettings;
+  loop: ReminderLoop;
+  counts: { groups: number; items: number; preferences: number };
+  fallbacks: { windowDays: number; byPerson: Record<string, number> };
+}
+
+export interface ReminderGroupDestination {
+  destinationId: number;
+  name: string | null;
+  status: string;
+}
+
+export interface ReminderGroup {
+  groupKey: string;
+  label: string;
+  zone: string | null;
+  members: string[];
+  destinations: ReminderGroupDestination[];
+}
+
+export interface ReminderStage {
+  stage: string;
+  at: string;
+}
+
+export interface ReminderItem {
+  itemId: string;
+  type: string;
+  groupKey: string;
+  label: string;
+  url: string | null;
+  actor: string | null;
+  audience: string[];
+  zone: string | null;
+  stageEpoch: number;
+  expiresAt: string;
+  stages: ReminderStage[];
+}
+
+export interface ReminderPreferenceType {
+  type: string;
+  enabled: boolean | null;
+  routing: string | null;
+  personalDestinationId: number | null;
+}
+
+export interface ReminderPreference {
+  personHash: string;
+  zone: string | null;
+  enabled: boolean;
+  types: ReminderPreferenceType[];
+  mutedItems: string[];
+}
+
+export interface ReminderFire {
+  status: string;
+  outcome: string | null;
+  reason: string | null;
+  personHash: string | null;
+  destinationId: number | null;
+  groupKey: string | null;
+  type: string;
+  item: string | null;
+  slotAt: string;
+  zone: string | null;
+}
+
+export interface ReminderPage<T> {
+  rows: T[];
+  nextCursor: string | null;
+}
+
+export interface ListRemindersParams {
+  appId: string;
+  cursor?: string;
+  limit?: number;
+}
+
+export interface ListReminderFiresParams extends ListRemindersParams {
+  reason?: string;
+  person?: string;
+}
+
 /** Configuration for createDeliveryApiClient. */
 export interface DeliveryApiClientConfig {
   baseUrl?: string;
@@ -732,6 +834,11 @@ export interface DeliveryApiClient {
   ): Promise<CancelScheduledMessageResult>;
   getHeldMessages(): Promise<HeldMessages>;
   getWatchdogStatus(): Promise<WatchdogStatus>;
+  getRemindersSummary(params: { appId: string }): Promise<ReminderSummary>;
+  listReminderGroups(params: ListRemindersParams): Promise<ReminderPage<ReminderGroup>>;
+  listReminderItems(params: ListRemindersParams): Promise<ReminderPage<ReminderItem>>;
+  listReminderPreferences(params: ListRemindersParams): Promise<ReminderPage<ReminderPreference>>;
+  listReminderFires(params: ListReminderFiresParams): Promise<ReminderPage<ReminderFire>>;
   listHeldFailures(): Promise<HeldFailuresList>;
   listHeartbeats(): Promise<HeartbeatCheck[]>;
   createHeartbeat(params: CreateHeartbeatParams): Promise<HeartbeatCheck>;
@@ -1529,6 +1636,303 @@ function mapMessage(wire: MessageWire): MessageSummary {
   };
 }
 
+function remindersPath({
+  appId,
+  suffix,
+  query,
+}: {
+  appId: string;
+  suffix: string;
+  query: Record<string, string | number | undefined>;
+}): string {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(query)) {
+    if (value !== undefined && value !== '') {
+      params.set(key, String(value));
+    }
+  }
+  const queryString = params.toString();
+  const base = `/v1/admin/reminders/apps/${encodeURIComponent(appId)}${suffix}`;
+  return queryString === '' ? base : `${base}?${queryString}`;
+}
+
+function malformedReminders(): Error {
+  return new Error('reminders: malformed response');
+}
+
+function remindersBoolean(value: unknown): boolean {
+  if (typeof value !== 'boolean') {
+    throw malformedReminders();
+  }
+  return value;
+}
+
+function remindersInteger(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isInteger(value)) {
+    throw malformedReminders();
+  }
+  return value;
+}
+
+function remindersCount(value: unknown): number {
+  return requireNonNegativeInteger({ value, what: 'reminders' });
+}
+
+function remindersString(value: unknown): string {
+  if (typeof value !== 'string') {
+    throw malformedReminders();
+  }
+  return value;
+}
+
+function remindersNullableString(value: unknown): string | null {
+  if (value === null || value === undefined) {
+    return null;
+  }
+  return remindersString(value);
+}
+
+function remindersStringList(value: unknown): string[] {
+  return requireList<unknown>({ value, what: 'reminders' }).map(remindersString);
+}
+
+function mapReminderCapBounds(value: unknown): { min: number; max: number } | null {
+  if (value === null || value === undefined) {
+    return null;
+  }
+  const wire = requireObject({ payload: value, what: 'reminders' }) as {
+    min?: unknown;
+    max?: unknown;
+  };
+  return { min: remindersInteger(wire.min), max: remindersInteger(wire.max) };
+}
+
+function mapReminderCapSource(value: unknown): ReminderCapSource {
+  if (value === 'override' || value === 'catalog' || value === 'default') {
+    return value;
+  }
+  throw malformedReminders();
+}
+
+function mapReminderSettings(payload: unknown): ReminderSettings {
+  const wire = requireObject({ payload, what: 'reminders' }) as Record<string, unknown>;
+  const capOverride = wire.cap_override;
+  return {
+    paused: remindersBoolean(wire.paused),
+    capOverride:
+      capOverride === null || capOverride === undefined ? null : remindersInteger(capOverride),
+    effectiveCap: remindersInteger(wire.effective_cap),
+    capSource: mapReminderCapSource(wire.cap_source),
+    capBounds: mapReminderCapBounds(wire.cap_bounds),
+  };
+}
+
+function mapReminderLoop(payload: unknown): ReminderLoop {
+  const wire = requireObject({ payload, what: 'reminders' }) as Record<string, unknown>;
+  return {
+    enabled: remindersBoolean(wire.enabled),
+    lastRunAt: remindersNullableString(wire.last_run_at),
+    stale: remindersBoolean(wire.stale),
+  };
+}
+
+function mapReminderFallbackCounts(value: unknown): Record<string, number> {
+  if (value === null || value === undefined) {
+    return {};
+  }
+  const wire = requireObject({ payload: value, what: 'reminders' }) as Record<string, unknown>;
+  const byPerson: Record<string, number> = {};
+  for (const [person, count] of Object.entries(wire)) {
+    // defineProperty keeps a "__proto__" person key as an own property instead of
+    // hitting the prototype setter.
+    Object.defineProperty(byPerson, person, {
+      value: remindersCount(count),
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+  }
+  return byPerson;
+}
+
+function mapReminderSummary(payload: unknown): ReminderSummary {
+  const wire = requireObject({ payload, what: 'reminders' }) as Record<string, unknown>;
+  const counts = requireObject({ payload: wire.counts, what: 'reminders' }) as Record<
+    string,
+    unknown
+  >;
+  const fallbacks = requireObject({ payload: wire.fallbacks, what: 'reminders' }) as Record<
+    string,
+    unknown
+  >;
+  return {
+    appId: remindersString(wire.app_id),
+    catalogExists: remindersBoolean(wire.catalog_exists),
+    settings: mapReminderSettings(wire.settings),
+    loop: mapReminderLoop(wire.loop),
+    counts: {
+      groups: remindersCount(counts.groups),
+      items: remindersCount(counts.items),
+      preferences: remindersCount(counts.preferences),
+    },
+    fallbacks: {
+      windowDays: remindersInteger(fallbacks.window_days),
+      byPerson: mapReminderFallbackCounts(fallbacks.by_person),
+    },
+  };
+}
+
+function mapReminderPage<T>({
+  payload,
+  listKey,
+  mapRow,
+}: {
+  payload: unknown;
+  listKey: string;
+  mapRow: (row: unknown) => T;
+}): ReminderPage<T> {
+  const wire = requireObject({ payload, what: 'reminders' }) as Record<string, unknown>;
+  const nextCursor = wire.next_cursor;
+  if (nextCursor !== null && typeof nextCursor !== 'string') {
+    throw malformedReminders();
+  }
+  if (!(listKey in wire)) {
+    throw malformedReminders();
+  }
+  const rows = requireList<unknown>({ value: wire[listKey], what: 'reminders' });
+  return { rows: rows.map(mapRow), nextCursor };
+}
+
+function mapReminderGroup(row: unknown): ReminderGroup {
+  const wire = requireObject({ payload: row, what: 'reminders' }) as Record<string, unknown>;
+  return {
+    groupKey: remindersString(wire.group_key),
+    label: remindersString(wire.label),
+    zone: remindersNullableString(wire.zone),
+    members: remindersStringList(wire.members),
+    destinations: requireList<unknown>({ value: wire.destinations, what: 'reminders' }).map(
+      mapReminderGroupDestination,
+    ),
+  };
+}
+
+function mapReminderGroupDestination(entry: unknown): ReminderGroupDestination {
+  const destination = requireObject({ payload: entry, what: 'reminders' }) as Record<
+    string,
+    unknown
+  >;
+  return {
+    destinationId: remindersInteger(destination.destination_id),
+    name: remindersNullableString(destination.name),
+    status: remindersString(destination.status),
+  };
+}
+
+function mapReminderStage(entry: unknown): ReminderStage {
+  const stage = requireObject({ payload: entry, what: 'reminders' }) as Record<string, unknown>;
+  return { stage: remindersString(stage.stage), at: remindersString(stage.at) };
+}
+
+function mapReminderPreferenceType(entry: unknown): ReminderPreferenceType {
+  const type = requireObject({ payload: entry, what: 'reminders' }) as Record<string, unknown>;
+  const enabled = type.enabled;
+  const destinationId = type.personal_destination_id;
+  return {
+    type: remindersString(type.type),
+    enabled: enabled === null || enabled === undefined ? null : remindersBoolean(enabled),
+    routing: remindersNullableString(type.routing),
+    personalDestinationId:
+      destinationId === null || destinationId === undefined
+        ? null
+        : remindersInteger(destinationId),
+  };
+}
+
+function mapReminderItem(row: unknown): ReminderItem {
+  const wire = requireObject({ payload: row, what: 'reminders' }) as Record<string, unknown>;
+  return {
+    itemId: remindersString(wire.item_id),
+    type: remindersString(wire.type),
+    groupKey: remindersString(wire.group_key),
+    label: remindersString(wire.label),
+    url: remindersNullableString(wire.url),
+    actor: remindersNullableString(wire.actor),
+    audience: remindersStringList(wire.audience),
+    zone: remindersNullableString(wire.zone),
+    stageEpoch: remindersInteger(wire.stage_epoch),
+    expiresAt: remindersString(wire.expires_at),
+    stages: requireList<unknown>({ value: wire.stages, what: 'reminders' }).map(mapReminderStage),
+  };
+}
+
+function mapReminderPreference(row: unknown): ReminderPreference {
+  const wire = requireObject({ payload: row, what: 'reminders' }) as Record<string, unknown>;
+  return {
+    personHash: remindersString(wire.person_hash),
+    zone: remindersNullableString(wire.zone),
+    enabled: remindersBoolean(wire.enabled),
+    types: requireList<unknown>({ value: wire.types, what: 'reminders' }).map(
+      mapReminderPreferenceType,
+    ),
+    mutedItems: remindersStringList(wire.muted_items),
+  };
+}
+
+function mapReminderFire(row: unknown): ReminderFire {
+  const wire = requireObject({ payload: row, what: 'reminders' }) as Record<string, unknown>;
+  const destinationId = wire.destination_id;
+  return {
+    status: remindersString(wire.status),
+    outcome: remindersNullableString(wire.outcome),
+    reason: remindersNullableString(wire.reason),
+    personHash: remindersNullableString(wire.person_hash),
+    destinationId:
+      destinationId === null || destinationId === undefined
+        ? null
+        : remindersInteger(destinationId),
+    groupKey: remindersNullableString(wire.group_key),
+    type: remindersString(wire.type),
+    item: remindersNullableString(wire.item),
+    slotAt: remindersString(wire.slot_at),
+    zone: remindersNullableString(wire.zone),
+  };
+}
+
+/**
+ * Classifies a reminders summary failure. Fail closed: only the dark-config 503 is
+ * `not-deployed` and only the unknown_app 404 is `app-not-found`; everything else is `failed`.
+ */
+export function remindersErrorKind(
+  rejection: unknown,
+): 'not-deployed' | 'app-not-found' | 'failed' {
+  if (!(rejection instanceof ApiError)) {
+    return 'failed';
+  }
+  if (rejection.status === 503 && rejection.message === 'reminders unavailable') {
+    return 'not-deployed';
+  }
+  if (rejection.status === 404 && rejection.code === 'unknown_app') {
+    return 'app-not-found';
+  }
+  return 'failed';
+}
+
+/** Classifies a reminders fires failure; anything unrecognised is `failed`. */
+export function remindersFiresErrorKind(
+  rejection: unknown,
+): 'invalid-person' | 'unknown-reason' | 'failed' {
+  if (!(rejection instanceof ApiError)) {
+    return 'failed';
+  }
+  if (rejection.status === 400 && rejection.message === 'invalid person') {
+    return 'invalid-person';
+  }
+  if (rejection.status === 422 && rejection.code === 'unknown_reason') {
+    return 'unknown-reason';
+  }
+  return 'failed';
+}
+
 const DEFAULT_BASE_URL = '';
 /** delivery-api's per-call id limit for acknowledge-all. */
 export const ACKNOWLEDGE_ALL_LIMIT = 200;
@@ -1985,6 +2389,70 @@ export function createDeliveryApiClient({
 
     async getWatchdogStatus(): Promise<WatchdogStatus> {
       return mapWatchdogStatus(await request({ path: '/v1/admin/watchdog', method: 'GET' }));
+    },
+
+    async getRemindersSummary({ appId }: { appId: string }): Promise<ReminderSummary> {
+      return mapReminderSummary(
+        await request({ path: remindersPath({ appId, suffix: '', query: {} }), method: 'GET' }),
+      );
+    },
+
+    async listReminderGroups({
+      appId,
+      cursor,
+      limit,
+    }: ListRemindersParams): Promise<ReminderPage<ReminderGroup>> {
+      const path = remindersPath({ appId, suffix: '/groups', query: { cursor, limit } });
+      return mapReminderPage({
+        payload: await request({ path, method: 'GET' }),
+        listKey: 'groups',
+        mapRow: mapReminderGroup,
+      });
+    },
+
+    async listReminderItems({
+      appId,
+      cursor,
+      limit,
+    }: ListRemindersParams): Promise<ReminderPage<ReminderItem>> {
+      const path = remindersPath({ appId, suffix: '/items', query: { cursor, limit } });
+      return mapReminderPage({
+        payload: await request({ path, method: 'GET' }),
+        listKey: 'items',
+        mapRow: mapReminderItem,
+      });
+    },
+
+    async listReminderPreferences({
+      appId,
+      cursor,
+      limit,
+    }: ListRemindersParams): Promise<ReminderPage<ReminderPreference>> {
+      const path = remindersPath({ appId, suffix: '/preferences', query: { cursor, limit } });
+      return mapReminderPage({
+        payload: await request({ path, method: 'GET' }),
+        listKey: 'preferences',
+        mapRow: mapReminderPreference,
+      });
+    },
+
+    async listReminderFires({
+      appId,
+      cursor,
+      limit,
+      reason,
+      person,
+    }: ListReminderFiresParams): Promise<ReminderPage<ReminderFire>> {
+      const path = remindersPath({
+        appId,
+        suffix: '/fires',
+        query: { cursor, limit, reason, person },
+      });
+      return mapReminderPage({
+        payload: await request({ path, method: 'GET' }),
+        listKey: 'fires',
+        mapRow: mapReminderFire,
+      });
     },
 
     async listHeldFailures(): Promise<HeldFailuresList> {

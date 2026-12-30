@@ -53,6 +53,14 @@ interface ChannelWarningParams {
   channel: string;
 }
 
+/** How many leading characters of a person hash the reminder views show. */
+export const REMINDER_SHORT_HASH_LENGTH = 8;
+
+/** "fire" or "fires" for a reminder fire count. */
+function reminderFireNoun(count: number): string {
+  return count === 1 ? 'fire' : 'fires';
+}
+
 const DESTINATION_TYPE_LABELS: Record<DestinationType, string> = {
   ntfy: 'ntfy',
   discord: 'Discord',
@@ -341,6 +349,7 @@ export const strings = {
   tabRouting: 'Routing',
   tabActivity: 'Activity',
   tabHeartbeats: 'Heartbeats',
+  tabReminders: 'Reminders',
   tabOverview: 'Overview',
 
   // Overview tab: Needs attention list.
@@ -1769,4 +1778,187 @@ export const strings = {
     `${appId} has no approved delivery key yet. Approve its key request under App identities on the Apps tab, then add it again.`,
   appNotBoundRetryError: ({ appId }: { appId: string }) =>
     `${appId} has no approved delivery key yet. Approve its key request under App identities on the Apps tab, then try again.`,
+  reminderValueUnknown: ({ value }: { value: string }): string => `${value} (not recognised)`,
+  reminderNoTimeZone: 'no time zone',
+  reminderStatusClaimed: 'in progress',
+  reminderStatusSent: 'sent',
+  reminderStatusFailed: 'failed',
+  reminderStatusSkipped: 'skipped',
+  reminderOutcomeSent: 'Sent',
+  reminderOutcomeSentFallback: 'sent via ntfy fallback',
+  reminderOutcomeSkipped: 'Skipped',
+  reminderOutcomeFailed: 'Failed',
+  reminderReasonSendFailed: 'Send failed (will retry)',
+  reminderReasonInvalidMessage: 'Message was invalid',
+  reminderReasonPaused: 'Paused by an operator',
+  reminderReasonOverCap: 'Over the per-tick send cap (will retry)',
+  reminderReasonStale: 'Too old to send',
+  reminderReasonUnknownType: 'Unknown reminder type',
+  reminderReasonUnknownStage: 'Unknown reminder stage',
+  reminderReasonMissingTimezone: 'No time zone set (will retry)',
+  reminderReasonMissingTemplate: 'No message template yet (will retry)',
+  reminderReasonMuted: 'Muted by the recipient',
+  reminderReasonNotOptedIn: 'Recipient has not opted in',
+  reminderReasonNotAudience: 'Recipient is not in the audience',
+  reminderReasonActorExcluded: 'Recipient made the change themselves',
+  reminderReasonDisabled: 'Reminder type is disabled',
+  reminderReasonEmpty: 'Nothing to send',
+  reminderReasonRecipientRefused: 'Recipient refused the message',
+  reminderReasonDestinationUnavailable: 'Destination unavailable (will retry)',
+  remindersHeading: 'Reminders',
+  remindersRefresh: 'Refresh',
+  remindersRetry: 'Retry',
+  remindersHint:
+    "Read-only view of what the hub stores and sends for one app. Times are shown in each recipient's zone with the UTC instant below.",
+  remindersAppLabel: 'App ID',
+  remindersAppPlaceholder: 'Select an app',
+  remindersAppsNone: 'No apps yet. Add one on the Apps tab.',
+  remindersAppsIncomplete: 'Some apps may be missing: one list failed to load.',
+  remindersPickApp: 'Pick an app to see its reminders.',
+  remindersLoading: ({ appId }: { appId: string }): string => `Loading reminders for ${appId}…`,
+  remindersLoaded: ({ appId }: { appId: string }): string => `Loaded reminders for ${appId}`,
+  remindersSummaryFailed: ({ appId }: { appId: string }): string =>
+    `Could not load reminders for ${appId}. Please try again.`,
+  remindersSummaryFailedStale: ({ appId }: { appId: string }): string =>
+    `Could not refresh reminders for ${appId}. The summary shown may be out of date.`,
+  remindersNotDeployedTitle: 'Reminders backend not deployed.',
+  remindersNotDeployedBody:
+    'The delivery service answered that reminders are unavailable. This view works once the reminders admin API is enabled on the server.',
+  remindersNotFoundTitle: 'App not found.',
+  remindersNotFoundBody: ({ appId }: { appId: string }): string =>
+    `The hub does not know an app called ${appId}.`,
+  remindersNoCatalogTitle: 'No reminders catalog.',
+  remindersNoCatalogBody: ({ appId }: { appId: string }): string =>
+    `${appId} has not declared any reminder types, so nothing is scheduled. Add a reminders section to its onboarding manifest.`,
+  remindersPausedTitle: 'Paused.',
+  remindersPausedBody: ({ appId }: { appId: string }): string =>
+    `Reminders for ${appId} are paused: nothing is sent and skipped slots are not sent later.`,
+  remindersLoopDisabledTitle: 'Reminders loop is off.',
+  remindersLoopDisabledBody:
+    'The hub is not sending any reminders right now (the loop is disabled on the server).',
+  remindersLoopStartingTitle: 'Reminders loop starting.',
+  remindersLoopStartingBody: 'It has not finished a run since the server started.',
+  remindersLoopStalledTitle: 'Reminders loop stalled.',
+  remindersLoopStalledPrefix: 'Last run ',
+  remindersLoopStalledSuffix: '; it should run every minute.',
+  remindersFactCatalog: 'Catalog',
+  remindersFactGroups: 'Groups',
+  remindersFactItems: 'Live items',
+  remindersFactPreferences: 'People with preferences',
+  remindersFactCap: 'Send cap per tick',
+  remindersFactStatus: 'Status',
+  remindersCatalogYes: 'yes',
+  remindersCatalogNone: 'none',
+  remindersStatusActive: 'Active',
+  remindersStatusPaused: 'Paused',
+  remindersCapSource: ({ cap, source }: { cap: number; source: string }): string =>
+    `${cap} (${source})`,
+  remindersGroupsHeading: 'Groups',
+  remindersItemsHeading: 'Items',
+  remindersPreferencesHeading: 'Preferences',
+  remindersNounGroups: 'groups',
+  remindersNounItems: 'items',
+  remindersNounPeople: 'people',
+  remindersNoGroups: 'No groups stored for this app yet.',
+  remindersNoItems: 'No live items for this app.',
+  remindersNoPreferences: 'No preferences stored for this app.',
+  remindersListLoading: ({ noun }: { noun: string }): string => `Loading ${noun}…`,
+  remindersLoadMore: ({ noun }: { noun: string }): string => `Load more ${noun}`,
+  remindersShowingOf: ({
+    shown,
+    total,
+    noun,
+  }: {
+    shown: number;
+    total: number;
+    noun: string;
+  }): string => `Showing ${shown} of ${total} ${noun}.`,
+  remindersLoadedMore: ({
+    added,
+    noun,
+    shown,
+    total,
+  }: {
+    added: number;
+    noun: string;
+    shown: number;
+    total: number;
+  }): string => `Loaded ${added} more ${noun}, showing ${shown} of ${total}.`,
+  remindersListFailed: ({ noun }: { noun: string }): string =>
+    `Could not load ${noun}. Please try again.`,
+  remindersListLoadMoreFailed: ({ noun }: { noun: string }): string =>
+    `More ${noun} could not be loaded. The rows above are still current up to what loaded. Retry tries the same page again.`,
+  remindersListRefreshFailedStale: ({ noun }: { noun: string }): string =>
+    `Could not refresh ${noun}. The ${noun} shown may be out of date. Retry reloads them.`,
+  remindersFiresHeading: 'Recent fires',
+  remindersFiresCaption: 'Recent fires, newest first',
+  remindersNounFires: 'fires',
+  remindersNoFires: 'No fires recorded yet for this app.',
+  remindersFiresNoMatch: 'No fires match these filters.',
+  remindersFiresNoMatchWithHint:
+    'No fires match these filters. Clear the person filter or pick another reason.',
+  remindersFiresLoaded: ({ count }: { count: number }): string =>
+    `Loaded ${count} ${reminderFireNoun(count)}.`,
+  remindersFiresMatched: ({ count }: { count: number }): string =>
+    `${count} ${count === 1 ? 'fire matches' : 'fires match'} these filters.`,
+  remindersFiresLoadedMore: ({ added, shown }: { added: number; shown: number }): string =>
+    `Loaded ${added} more ${reminderFireNoun(added)}, ${shown} shown.`,
+  remindersShowingLatest: ({ count }: { count: number }): string =>
+    `Showing latest ${count} ${reminderFireNoun(count)}.`,
+  remindersShowingAll: ({ count }: { count: number }): string =>
+    `Showing all ${count} ${reminderFireNoun(count)}.`,
+  remindersReasonFilterLabel: 'Reason',
+  remindersReasonAny: 'Any reason',
+  remindersPersonFilterLabel: 'Person',
+  remindersPersonPlaceholder: 'person hash',
+  remindersPersonHint: '16-character person hash, or pick one from a row.',
+  remindersPersonNotApplied:
+    'That is not a 16-character person hash, so the filter is not applied. The previous filter is still shown.',
+  remindersReasonNotApplied:
+    'The server did not recognise that reason, so the filter is not applied. The rows shown are from the previous filter.',
+  remindersClearPerson: 'Clear person filter',
+  showOnlyReminderPerson: ({ hash }: { hash: string }): string =>
+    `Show only ${hash.slice(0, REMINDER_SHORT_HASH_LENGTH)}, full hash ${hash}`,
+  columnReminderSlot: 'Slot',
+  columnReminderStatus: 'Status',
+  columnReminderReason: 'Reason',
+  columnReminderTypeItem: 'Type / item',
+  columnReminderGroup: 'Group',
+  columnReminderZone: 'Time zone',
+  columnReminderMembers: 'Members',
+  columnReminderDestinations: 'Destinations',
+  columnReminderItem: 'Item',
+  columnReminderItemGroup: 'Group',
+  columnReminderAudience: 'Audience',
+  columnReminderExpires: 'Expires',
+  columnReminderStageDetail: 'Stage detail',
+  columnReminderStage: 'Stage',
+  columnReminderStageAt: 'At',
+  columnReminderPerson: 'Person',
+  columnReminderEnabled: 'Reminders',
+  columnReminderTypes: 'Types',
+  columnReminderFallbacks: ({ days }: { days: number }): string =>
+    `Ntfy fallbacks (last ${days} days)`,
+  columnReminderMuted: 'Muted',
+  reminderOn: 'on',
+  reminderOff: 'off',
+  reminderDefault: 'default',
+  reminderNone: 'none',
+  reminderAllMembers: 'all members',
+  reminderAudienceCount: ({ count }: { count: number }): string => `${count} people`,
+  reminderMutedCount: ({ count }: { count: number }): string =>
+    count === 1 ? '1 item' : `${count} items`,
+  reminderDestinationNamed: ({ id }: { id: number }): string => `destination ${id}`,
+  reminderPreferenceType: ({
+    type,
+    state,
+    routing,
+  }: {
+    type: string;
+    state: string;
+    routing: string | null;
+  }): string => (routing === null ? `${type}: ${state}` : `${type}: ${state}, routing ${routing}`),
+  reminderStagesLabel: ({ label }: { label: string }): string => `Stages for ${label}`,
+  showReminderStages: ({ label }: { label: string }): string => `Show stages for ${label}`,
+  hideReminderStages: ({ label }: { label: string }): string => `Hide stages for ${label}`,
 } as const;

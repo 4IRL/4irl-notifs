@@ -84,6 +84,11 @@ function buildClient(overrides: Partial<DeliveryApiClient> = {}): DeliveryApiCli
     getHeldMessages: vi
       .fn()
       .mockResolvedValue({ apps: [], unassignedChecks: [], unassignedTotal: 0 }),
+    getRemindersSummary: vi.fn().mockRejectedValue(new Error('unused')),
+    listReminderGroups: vi.fn().mockResolvedValue({ rows: [], nextCursor: null }),
+    listReminderItems: vi.fn().mockResolvedValue({ rows: [], nextCursor: null }),
+    listReminderPreferences: vi.fn().mockResolvedValue({ rows: [], nextCursor: null }),
+    listReminderFires: vi.fn().mockResolvedValue({ rows: [], nextCursor: null }),
     getWatchdogStatus: vi.fn().mockResolvedValue({
       reportedAt: null,
       runAt: null,
