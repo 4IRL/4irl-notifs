@@ -1809,7 +1809,80 @@ export const strings = {
   remindersRefresh: 'Refresh',
   remindersRetry: 'Retry',
   remindersHint:
-    "Read-only view of what the hub stores and sends for one app. Times are shown in each recipient's zone with the UTC instant below.",
+    "What the hub stores and sends for one app, with controls to pause reminders and override the send cap. Times are shown in each recipient's zone with the UTC instant below.",
+  remindersControlsBlocked: 'Wait for the current action to finish.',
+  remindersAppLockedWrite: ({ appId }: { appId: string }): string =>
+    `Finishing the change to ${appId}. Switching apps and refreshing are blocked until it completes.`,
+  remindersControlsHeading: 'Controls',
+  remindersControlsHint: 'Changes apply from the next loop run.',
+  remindersPauseStatusActive: ({ appId }: { appId: string }): string =>
+    `Reminders for ${appId} are active.`,
+  remindersPauseStatusPaused: ({ appId }: { appId: string }): string =>
+    `Reminders for ${appId} are paused.`,
+  remindersPauseTrigger: 'Pause reminders',
+  remindersPauseBusy: 'Pausing…',
+  remindersResumeTrigger: 'Resume reminders',
+  remindersResumeBusy: 'Resuming…',
+  remindersPauseDialogTitle: 'Pause reminders?',
+  remindersPauseDismiss: 'Keep sending',
+  remindersResumeDialogTitle: 'Resume reminders?',
+  remindersResumeDismiss: 'Stay paused',
+  remindersDialogItemLabel: 'App',
+  remindersPauseNotice: ({ appId }: { appId: string }): string =>
+    `Nothing is sent for ${appId} while it is paused. Slots skipped while paused are not sent after you resume, so one-time reminders that fall in the pause are lost.`,
+  remindersResumeNotice: ({ appId }: { appId: string }): string =>
+    `Sending for ${appId} resumes from the next slot. Slots skipped while it was paused are not sent (no backfill).`,
+  remindersPauseFailed: ({ appId, reason }: { appId: string; reason: string }): string =>
+    `Could not pause reminders for ${appId}: ${reason}`,
+  remindersResumeFailed: ({ appId, reason }: { appId: string; reason: string }): string =>
+    `Could not resume reminders for ${appId}: ${reason}`,
+  remindersCapLabel: 'Send cap override',
+  remindersCapSourceOverride: 'override',
+  remindersCapSourceCatalog: 'catalog default',
+  remindersCapSourceDefault: 'built-in default',
+  remindersCapHint: ({
+    cap,
+    source,
+    min,
+    max,
+  }: {
+    cap: number;
+    source: string;
+    min: number;
+    max: number;
+  }): string => `Effective cap: ${cap} per tick (${source}). Allowed ${min} to ${max}.`,
+  remindersCapHintNoCatalog: ({ appId, cap }: { appId: string; cap: number }): string =>
+    `${appId} has no reminders catalog, so the send cap cannot be overridden. Effective cap: ${cap} per tick (built-in default).`,
+  remindersCapHintNoCatalogOverride: ({
+    appId,
+    cap,
+    source,
+  }: {
+    appId: string;
+    cap: number;
+    source: string;
+  }): string =>
+    `${appId} has no reminders catalog, so a new send cap cannot be set. Effective cap: ${cap} per tick (${source}). Use catalog default removes the override.`,
+  remindersCapSave: 'Save override',
+  remindersCapSaveBusy: 'Saving…',
+  remindersCapClear: 'Use catalog default',
+  remindersCapClearBusy: 'Resetting…',
+  remindersCapFieldError: ({ min, max }: { min: number; max: number }): string =>
+    `Enter a whole number from ${min} to ${max}.`,
+  remindersCapSaved: ({ appId, cap }: { appId: string; cap: number }): string =>
+    `Send cap for ${appId} set to ${cap} per tick.`,
+  remindersCapReset: ({ appId, cap }: { appId: string; cap: number }): string =>
+    `Send cap for ${appId} reset to the catalog default (${cap} per tick).`,
+  remindersCapRemoved: ({ appId, cap }: { appId: string; cap: number }): string =>
+    `Send cap override for ${appId} removed. Effective cap: ${cap} per tick (built-in default).`,
+  remindersCapFailed: ({ appId, reason }: { appId: string; reason: string }): string =>
+    `Could not save the send cap for ${appId}: ${reason}`,
+  remindersReasonNoCatalog: 'the app has no reminders catalog.',
+  remindersReasonAppNotFound: 'the app is no longer known to the hub.',
+  remindersReasonNotDeployed: 'the reminders backend is not deployed.',
+  remindersReasonNetwork: 'check your connection and try again.',
+  remindersReasonMalformed:
+    'the server sent an unexpected answer; refresh to check the current state.',
   remindersAppLabel: 'App ID',
   remindersAppPlaceholder: 'Select an app',
   remindersAppsNone: 'No apps yet. Add one on the Apps tab.',

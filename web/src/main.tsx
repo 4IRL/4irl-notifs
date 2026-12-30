@@ -37,7 +37,7 @@ const heartbeatsEnabled = destinationsEnabled && import.meta.env.VITE_HEARTBEATS
 const appIdentitiesEnabled = import.meta.env.VITE_APP_IDENTITIES_ENABLED === 'true';
 // Personal destinations (the operator view of people's own endpoints) is likewise independent.
 const personalDestinationsEnabled = import.meta.env.VITE_PERSONAL_DESTINATIONS_ENABLED === 'true';
-// Reminders (the read-only operator view of an app's reminders) is likewise independent.
+// Reminders (the operator view and controls for an app's reminders) is likewise independent.
 const remindersEnabled = import.meta.env.VITE_REMINDERS_ENABLED === 'true';
 const deliveryClient =
   destinationsEnabled ||

@@ -99,6 +99,95 @@
   outline-offset: 2px;
 }
 
+.reminders__controls {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.reminders__controls h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.reminders__controls-hint {
+  margin: 0;
+  font-size: 0.8125rem;
+}
+
+.reminders__pause {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+
+.reminders__pause-status {
+  margin: 0;
+  color: var(--text-h);
+  flex: 1 1 16rem;
+  overflow-wrap: anywhere;
+}
+
+/* The always-mounted error paragraphs collapse when empty (no [hidden], so alerts still announce). */
+.reminders__controls .destination-form__error:empty,
+.reminders__controls .destination-form__field-error:empty {
+  display: none;
+}
+
+.reminders__controls .destination-form__button {
+  min-height: 2.75rem;
+}
+
+.reminders__controls-divider {
+  width: 100%;
+  margin: 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+
+.reminders__cap-form {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.reminders__cap-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: var(--space-2);
+}
+
+.reminders__cap-form .reminders__cap-row input {
+  width: 8rem;
+  flex: 0 0 auto;
+}
+
+/* The input is aria-disabled (not disabled) so it keeps focus; dim it like a disabled input. */
+.destination-form input[aria-disabled='true'] {
+  cursor: not-allowed;
+  opacity: 0.7;
+}
+
+@media (max-width: 30rem) {
+  .reminders__cap-row {
+    flex-direction: column;
+  }
+
+  .reminders__cap-form .reminders__cap-row input {
+    width: 100%;
+  }
+
+  .reminders__pause .destination-form__button {
+    flex: 1 1 100%;
+  }
+}
+
+.reminders__controls-blocked {
+  margin: 0;
+  font-size: 0.8125rem;
+  color: var(--text);
+}
+
 .reminders__utc-line {
   display: block;
 }

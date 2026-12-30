@@ -54,11 +54,18 @@ function deferred<T>(): Deferred<T> {
   return { promise, resolve, reject };
 }
 
-function clientWith(getRemindersSummary: ReturnType<typeof vi.fn>): DeliveryApiClient {
+function clientWith({
+  getRemindersSummary,
+  updateRemindersSettings = vi.fn(),
+}: {
+  getRemindersSummary: ReturnType<typeof vi.fn>;
+  updateRemindersSettings?: ReturnType<typeof vi.fn>;
+}): DeliveryApiClient {
   // The lists mount under a successful summary; these tests only look at the summary side.
   const emptyPage = vi.fn().mockResolvedValue({ rows: [], nextCursor: null });
   return {
     getRemindersSummary,
+    updateRemindersSettings,
     listReminderGroups: emptyPage,
     listReminderItems: emptyPage,
     listReminderPreferences: emptyPage,
@@ -68,13 +75,20 @@ function clientWith(getRemindersSummary: ReturnType<typeof vi.fn>): DeliveryApiC
 
 function setup({
   getRemindersSummary,
+  updateRemindersSettings,
   knownApps = KNOWN_APPS,
 }: {
   getRemindersSummary: ReturnType<typeof vi.fn>;
+  updateRemindersSettings?: ReturnType<typeof vi.fn>;
   knownApps?: KnownApps;
 }) {
   const user = userEvent.setup();
-  render(<Reminders client={clientWith(getRemindersSummary)} knownApps={knownApps} />);
+  render(
+    <Reminders
+      client={clientWith({ getRemindersSummary, updateRemindersSettings })}
+      knownApps={knownApps}
+    />,
+  );
   return user;
 }
 
@@ -94,6 +108,26 @@ function refreshButton() {
 
 function retryButton() {
   return screen.getByRole('button', { name: strings.remindersRetry });
+}
+
+/** The summary-level alert; the controls' own always-mounted alert region is excluded. */
+function summaryAlertOrNull(): HTMLElement | null {
+  return (
+    screen.queryAllByRole('alert').find((element) => !element.closest('.reminders__controls')) ??
+    null
+  );
+}
+
+function summaryAlert(): HTMLElement {
+  const alert = summaryAlertOrNull();
+  if (alert === null) {
+    throw new Error('no summary alert');
+  }
+  return alert;
+}
+
+async function findSummaryAlert(): Promise<HTMLElement> {
+  return vi.waitFor(summaryAlert);
 }
 
 function loadedRegion() {
@@ -148,7 +182,7 @@ describe('Reminders summary states', () => {
     const user = setup({ getRemindersSummary: vi.fn().mockRejectedValue(NOT_DEPLOYED) });
     await pickApp({ user, appId: 'chores4irl' });
 
-    const alert = await screen.findByRole('alert');
+    const alert = await findSummaryAlert();
     expect(alert).toHaveTextContent(strings.remindersNotDeployedTitle);
     expect(screen.queryByText(strings.remindersFactCatalog)).toBeNull();
     expect(loadedRegion()).toBeEmptyDOMElement();
@@ -158,7 +192,7 @@ describe('Reminders summary states', () => {
     const user = setup({ getRemindersSummary: vi.fn().mockRejectedValue(OTHER_503) });
     await pickApp({ user, appId: 'chores4irl' });
 
-    const alert = await screen.findByRole('alert');
+    const alert = await findSummaryAlert();
     expect(alert).toHaveTextContent(strings.remindersSummaryFailed({ appId: 'chores4irl' }));
     expect(alert).not.toHaveTextContent(strings.remindersNotDeployedTitle);
     expect(retryButton()).toBeTruthy();
@@ -168,7 +202,7 @@ describe('Reminders summary states', () => {
     const user = setup({ getRemindersSummary: vi.fn().mockRejectedValue(UNKNOWN_APP) });
     await pickApp({ user, appId: 'chores4irl' });
 
-    const alert = await screen.findByRole('alert');
+    const alert = await findSummaryAlert();
     expect(alert).toHaveTextContent(strings.remindersNotFoundTitle);
     expect(alert).toHaveTextContent(strings.remindersNotFoundBody({ appId: 'chores4irl' }));
   });
@@ -331,12 +365,12 @@ describe('Reminders summary Retry', () => {
       .mockReturnValueOnce(retry.promise);
     const user = setup({ getRemindersSummary });
     await pickApp({ user, appId: 'chores4irl' });
-    await screen.findByRole('alert');
+    await findSummaryAlert();
 
     await user.click(retryButton());
 
     expect(getRemindersSummary).toHaveBeenCalledTimes(2);
-    expect(screen.getByRole('alert')).toBeTruthy();
+    expect(summaryAlert()).toBeTruthy();
     expect(retryButton()).toHaveAttribute('aria-disabled', 'true');
     expect(retryButton()).toHaveAttribute('aria-busy', 'true');
     expect(retryButton()).toHaveFocus();
@@ -347,7 +381,7 @@ describe('Reminders summary Retry', () => {
     await act(async () => {
       retry.resolve(summaryOf());
     });
-    expect(screen.queryByRole('alert')).toBeNull();
+    expect(summaryAlertOrNull()).toBeNull();
     expect(screen.getByRole('heading', { name: strings.remindersHeading })).toHaveFocus();
     expect(loadedRegion()).toHaveTextContent(strings.remindersLoaded({ appId: 'chores4irl' }));
   });
@@ -361,14 +395,14 @@ describe('Reminders summary Retry', () => {
         .mockReturnValueOnce(retry.promise),
     });
     await pickApp({ user, appId: 'chores4irl' });
-    await screen.findByRole('alert');
+    await findSummaryAlert();
     await user.click(retryButton());
 
     await act(async () => {
       retry.reject(OTHER_503);
     });
 
-    expect(screen.getByRole('alert')).toBeTruthy();
+    expect(summaryAlert()).toBeTruthy();
     expect(retryButton()).not.toHaveAttribute('aria-disabled');
     expect(retryButton()).toHaveFocus();
     expect(loadedRegion()).toBeEmptyDOMElement();
@@ -383,14 +417,14 @@ describe('Reminders summary Retry', () => {
         .mockReturnValueOnce(retry.promise),
     });
     await pickApp({ user, appId: 'chores4irl' });
-    await screen.findByRole('alert');
+    await findSummaryAlert();
     await user.click(retryButton());
 
     await act(async () => {
       retry.reject(NOT_DEPLOYED);
     });
 
-    expect(screen.getByRole('alert')).toHaveTextContent(strings.remindersNotDeployedTitle);
+    expect(summaryAlert()).toHaveTextContent(strings.remindersNotDeployedTitle);
     expect(screen.queryByRole('button', { name: strings.remindersRetry })).toBeNull();
     expect(screen.getByRole('heading', { name: strings.remindersHeading })).toHaveFocus();
   });
@@ -466,14 +500,14 @@ describe('Reminders Refresh', () => {
 
     await user.click(refreshButton());
 
-    const alert = await screen.findByRole('alert');
+    const alert = await findSummaryAlert();
     expect(alert).toHaveTextContent(strings.remindersSummaryFailedStale({ appId: 'chores4irl' }));
     expect(screen.getByText('41')).toBeTruthy();
 
     await user.click(retryButton());
     expect(getRemindersSummary).toHaveBeenCalledTimes(3);
     expect(await screen.findAllByText('9')).toHaveLength(3);
-    expect(screen.queryByRole('alert')).toBeNull();
+    expect(summaryAlertOrNull()).toBeNull();
   });
 
   it('bumps reloadToken on Refresh only, never on Retry, an ignored click or an app change', async () => {
@@ -498,7 +532,7 @@ describe('Reminders Refresh', () => {
     await act(async () => {
       pending.reject(OTHER_503);
     });
-    await screen.findByRole('alert');
+    await findSummaryAlert();
 
     await user.click(retryButton());
     await screen.findByText(strings.remindersFactCatalog);
@@ -518,7 +552,7 @@ describe('Reminders Refresh', () => {
     await pickApp({ user, appId: 'chores4irl' });
     await screen.findByText(strings.remindersFactCatalog);
     await user.click(refreshButton());
-    await screen.findByRole('alert');
+    await findSummaryAlert();
     const region = loadedRegion();
     const writes: string[] = [];
     const observer = new MutationObserver(() => {
@@ -540,7 +574,7 @@ describe('Reminders Refresh', () => {
       getRemindersSummary: vi.fn().mockRejectedValueOnce(OTHER_503).mockResolvedValue(summaryOf()),
     });
     await pickApp({ user, appId: 'chores4irl' });
-    await screen.findByRole('alert');
+    await findSummaryAlert();
 
     await user.click(refreshButton());
 
@@ -560,9 +594,309 @@ describe('Reminders Refresh', () => {
 
     await user.click(refreshButton());
 
-    expect(await screen.findByRole('alert')).toHaveTextContent(strings.remindersNotFoundTitle);
+    expect(await findSummaryAlert()).toHaveTextContent(strings.remindersNotFoundTitle);
     expect(screen.queryByText(strings.remindersFactCatalog)).toBeNull();
     expect(loadedRegion()).toBeEmptyDOMElement();
+  });
+});
+
+describe('Reminders pause and resume controls', () => {
+  function pauseTrigger() {
+    return screen.getByRole('button', { name: strings.remindersPauseTrigger });
+  }
+
+  function controlsAlert() {
+    return document.querySelector('.reminders__controls [role="alert"]') as HTMLElement;
+  }
+
+  async function confirmPause(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(pauseTrigger());
+    await user.click(
+      within(screen.getByRole('dialog')).getByRole('button', {
+        name: strings.remindersPauseTrigger,
+      }),
+    );
+  }
+
+  async function loadApp(user: ReturnType<typeof userEvent.setup>) {
+    await pickApp({ user, appId: 'chores4irl' });
+    await screen.findByText(strings.remindersFactCatalog);
+  }
+
+  it('shows Paused in the banner and facts after a pause, with one summary request', async () => {
+    const getRemindersSummary = vi.fn().mockResolvedValue(summaryOf());
+    const updateRemindersSettings = vi
+      .fn()
+      .mockResolvedValue({ ...summaryOf().settings, paused: true });
+    const user = setup({ getRemindersSummary, updateRemindersSettings });
+    await loadApp(user);
+
+    await confirmPause(user);
+
+    expect(await screen.findByText(strings.remindersPausedTitle)).toBeTruthy();
+    expect(screen.getByText(strings.remindersStatusPaused)).toBeTruthy();
+    expect(screen.getByRole('button', { name: strings.remindersResumeTrigger })).toBeTruthy();
+    expect(getRemindersSummary).toHaveBeenCalledTimes(1);
+  });
+
+  it('locks the select, Refresh and Retry while a write runs, then releases them', async () => {
+    const pending = deferred<ReminderSummary['settings']>();
+    const getRemindersSummary = vi.fn().mockResolvedValue(summaryOf());
+    const user = setup({
+      getRemindersSummary,
+      updateRemindersSettings: vi.fn().mockReturnValue(pending.promise),
+      knownApps: { ...KNOWN_APPS, status: 'incomplete' },
+    });
+    await loadApp(user);
+    const select = screen.getByLabelText(strings.remindersAppLabel);
+    const hint = document.getElementById(select.getAttribute('aria-describedby') as string);
+    expect(hint).toHaveTextContent(strings.remindersAppsIncomplete);
+
+    await confirmPause(user);
+
+    const locked = strings.remindersAppLockedWrite({ appId: 'chores4irl' });
+    expect(hint).toHaveTextContent(locked);
+    expect(select).toHaveAttribute('aria-disabled', 'true');
+    expect(refreshButton()).toHaveAttribute('aria-disabled', 'true');
+    expect(refreshButton()).toHaveAttribute('aria-describedby', hint?.id);
+    await user.selectOptions(select, 'urls4irl');
+    await user.click(refreshButton());
+    expect(getRemindersSummary).toHaveBeenCalledTimes(1);
+    expect((select as HTMLSelectElement).value).toBe('chores4irl');
+
+    await act(async () => {
+      pending.resolve({ ...summaryOf().settings, paused: true });
+    });
+    expect(hint).toHaveTextContent(strings.remindersAppsIncomplete);
+    expect(select).not.toHaveAttribute('aria-disabled');
+    expect(refreshButton()).not.toHaveAttribute('aria-disabled');
+  });
+
+  it('releases the lock after a failed write', async () => {
+    const user = setup({
+      getRemindersSummary: vi.fn().mockResolvedValue(summaryOf()),
+      updateRemindersSettings: vi.fn().mockRejectedValue(new TypeError('Failed to fetch')),
+    });
+    await loadApp(user);
+
+    await confirmPause(user);
+
+    expect(controlsAlert()).toHaveTextContent(strings.remindersReasonNetwork);
+    expect(screen.getByLabelText(strings.remindersAppLabel)).not.toHaveAttribute('aria-disabled');
+    expect(refreshButton()).not.toHaveAttribute('aria-disabled');
+  });
+
+  it('blocks the controls while a Refresh is pending and Refresh is aria-disabled', async () => {
+    const refreshing = deferred<ReminderSummary>();
+    const user = setup({
+      getRemindersSummary: vi
+        .fn()
+        .mockResolvedValueOnce(summaryOf())
+        .mockReturnValueOnce(refreshing.promise),
+    });
+    await loadApp(user);
+
+    await user.click(refreshButton());
+
+    expect(pauseTrigger()).toHaveAttribute('aria-disabled', 'true');
+    await act(async () => {
+      refreshing.resolve(summaryOf());
+    });
+    expect(pauseTrigger()).not.toHaveAttribute('aria-disabled');
+  });
+
+  it('changes the sentence and label together when a Refresh returns paused flipped', async () => {
+    const user = setup({
+      getRemindersSummary: vi
+        .fn()
+        .mockResolvedValueOnce(summaryOf())
+        .mockResolvedValueOnce(summaryOf({ settings: { ...summaryOf().settings, paused: true } })),
+    });
+    await loadApp(user);
+
+    await user.click(refreshButton());
+
+    expect(
+      await screen.findByText(strings.remindersPauseStatusPaused({ appId: 'chores4irl' })),
+    ).toBeTruthy();
+    expect(screen.getByRole('button', { name: strings.remindersResumeTrigger })).toBeTruthy();
+  });
+
+  it('still writes over a stale summary after a failed Refresh', async () => {
+    const updateRemindersSettings = vi
+      .fn()
+      .mockResolvedValue({ ...summaryOf().settings, paused: true });
+    const user = setup({
+      getRemindersSummary: vi
+        .fn()
+        .mockResolvedValueOnce(summaryOf())
+        .mockRejectedValueOnce(new ApiError({ status: 500, message: 'boom' })),
+      updateRemindersSettings,
+    });
+    await loadApp(user);
+    await user.click(refreshButton());
+    await screen.findByText(strings.remindersSummaryFailedStale({ appId: 'chores4irl' }));
+
+    await confirmPause(user);
+
+    expect(updateRemindersSettings).toHaveBeenCalledWith({
+      appId: 'chores4irl',
+      patch: { paused: true },
+    });
+    expect(await screen.findByText(strings.remindersPausedTitle)).toBeTruthy();
+  });
+
+  it('reloads the summary once after a refused write and keeps the trigger focused when it is ready', async () => {
+    const reload = deferred<ReminderSummary>();
+    const getRemindersSummary = vi
+      .fn()
+      .mockResolvedValueOnce(summaryOf())
+      .mockReturnValueOnce(reload.promise);
+    const updateRemindersSettings = vi.fn().mockRejectedValue(UNKNOWN_APP);
+    const user = setup({ getRemindersSummary, updateRemindersSettings });
+    await loadApp(user);
+
+    await confirmPause(user);
+
+    await vi.waitFor(() => expect(getRemindersSummary).toHaveBeenCalledTimes(2));
+    expect(controlsAlert()).toHaveTextContent(strings.remindersReasonAppNotFound);
+    // While the reload is pending the controls are blocked and a second write is not sent.
+    expect(pauseTrigger()).toHaveAttribute('aria-disabled', 'true');
+    await user.click(pauseTrigger());
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(updateRemindersSettings).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      reload.resolve(summaryOf());
+    });
+    expect(pauseTrigger()).not.toHaveAttribute('aria-disabled');
+    expect(pauseTrigger()).toHaveFocus();
+    expect(getRemindersSummary).toHaveBeenCalledTimes(2);
+  });
+
+  it('focuses the heading when the refused-write reload lands in a banner', async () => {
+    const getRemindersSummary = vi
+      .fn()
+      .mockResolvedValueOnce(summaryOf())
+      .mockRejectedValueOnce(UNKNOWN_APP);
+    const user = setup({
+      getRemindersSummary,
+      updateRemindersSettings: vi.fn().mockRejectedValue(UNKNOWN_APP),
+    });
+    await loadApp(user);
+
+    await confirmPause(user);
+
+    expect(await screen.findByText(strings.remindersNotFoundTitle)).toBeTruthy();
+    expect(screen.getByRole('heading', { name: strings.remindersHeading, level: 2 })).toHaveFocus();
+  });
+
+  it('focuses the heading when the refused-write reload lands in the not-deployed banner', async () => {
+    const getRemindersSummary = vi
+      .fn()
+      .mockResolvedValueOnce(summaryOf())
+      .mockRejectedValueOnce(NOT_DEPLOYED);
+    const user = setup({
+      getRemindersSummary,
+      updateRemindersSettings: vi.fn().mockRejectedValue(NOT_DEPLOYED),
+    });
+    await loadApp(user);
+
+    await confirmPause(user);
+
+    expect(await screen.findByText(strings.remindersNotDeployedTitle)).toBeTruthy();
+    expect(screen.getByRole('heading', { name: strings.remindersHeading, level: 2 })).toHaveFocus();
+  });
+
+  it('leaves the controls usable when the refused-write reload itself fails', async () => {
+    const getRemindersSummary = vi
+      .fn()
+      .mockResolvedValueOnce(summaryOf())
+      .mockRejectedValueOnce(new ApiError({ status: 500, message: 'boom' }));
+    const user = setup({
+      getRemindersSummary,
+      updateRemindersSettings: vi.fn().mockRejectedValue(NOT_DEPLOYED),
+    });
+    await loadApp(user);
+
+    await confirmPause(user);
+
+    await screen.findByText(strings.remindersSummaryFailedStale({ appId: 'chores4irl' }));
+    expect(pauseTrigger()).not.toHaveAttribute('aria-disabled');
+    // A reload after a refusal never bumps the lists' reload token.
+    expect(document.querySelector('section.reminders')).toHaveAttribute('data-reload-token', '0');
+  });
+
+  it('locks Retry while a write runs over a stale summary, and releases it after', async () => {
+    const pending = deferred<ReminderSummary['settings']>();
+    const getRemindersSummary = vi
+      .fn()
+      .mockResolvedValueOnce(summaryOf())
+      .mockRejectedValueOnce(new ApiError({ status: 500, message: 'boom' }))
+      .mockResolvedValue(summaryOf());
+    const user = setup({
+      getRemindersSummary,
+      updateRemindersSettings: vi.fn().mockReturnValue(pending.promise),
+    });
+    await loadApp(user);
+    await user.click(refreshButton());
+    await screen.findByText(strings.remindersSummaryFailedStale({ appId: 'chores4irl' }));
+    expect(getRemindersSummary).toHaveBeenCalledTimes(2);
+
+    await confirmPause(user);
+
+    const select = screen.getByLabelText(strings.remindersAppLabel);
+    const hintId = select.getAttribute('aria-describedby') as string;
+    expect(retryButton()).toHaveAttribute('aria-disabled', 'true');
+    expect(retryButton()).toHaveAttribute('aria-describedby', hintId);
+    expect(document.getElementById(hintId)).toHaveTextContent(
+      strings.remindersAppLockedWrite({ appId: 'chores4irl' }),
+    );
+    await user.click(retryButton());
+    expect(getRemindersSummary).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      pending.resolve({ ...summaryOf().settings, paused: true });
+    });
+    expect(retryButton()).not.toHaveAttribute('aria-disabled');
+    await user.click(retryButton());
+    await vi.waitFor(() => expect(getRemindersSummary).toHaveBeenCalledTimes(3));
+  });
+
+  it('keeps a cap override in the facts card after a pause', async () => {
+    const withOverride = { ...summaryOf().settings, capOverride: 7, effectiveCap: 7 };
+    const user = setup({
+      getRemindersSummary: vi
+        .fn()
+        .mockResolvedValue(summaryOf({ settings: { ...withOverride, capSource: 'override' } })),
+      updateRemindersSettings: vi
+        .fn()
+        .mockResolvedValue({ ...withOverride, capSource: 'override', paused: true }),
+    });
+    await loadApp(user);
+    const capText = strings.remindersCapSource({ cap: 7, source: 'override' });
+    expect(screen.getByText(capText)).toBeTruthy();
+
+    await confirmPause(user);
+
+    expect(await screen.findByText(strings.remindersPausedTitle)).toBeTruthy();
+    expect(screen.getByText(capText)).toBeTruthy();
+  });
+
+  it('does not reload for a 500', async () => {
+    const getRemindersSummary = vi.fn().mockResolvedValue(summaryOf());
+    const user = setup({
+      getRemindersSummary,
+      updateRemindersSettings: vi
+        .fn()
+        .mockRejectedValue(new ApiError({ status: 500, message: 'boom' })),
+    });
+    await loadApp(user);
+
+    await confirmPause(user);
+
+    expect(controlsAlert()).toHaveTextContent('boom');
+    expect(getRemindersSummary).toHaveBeenCalledTimes(1);
   });
 });
 
