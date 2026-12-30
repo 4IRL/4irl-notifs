@@ -116,7 +116,7 @@ interface AppProps {
   appIdentitiesEnabled?: boolean;
   /** VITE_PERSONAL_DESTINATIONS_ENABLED: the Personal destinations section. */
   personalDestinationsEnabled?: boolean;
-  /** VITE_REMINDERS_ENABLED: the read-only Reminders tab. */
+  /** VITE_REMINDERS_ENABLED: the Reminders tab (view, pause and send-cap controls). */
   remindersEnabled?: boolean;
 }
 

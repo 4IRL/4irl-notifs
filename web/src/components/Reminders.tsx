@@ -1,12 +1,13 @@
-import { useCallback, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { ChangeEvent, ReactNode } from 'react';
 
 import { remindersErrorKind } from '../api/deliveryClient';
-import type { DeliveryApiClient, ReminderSummary } from '../api/deliveryClient';
+import type { DeliveryApiClient, ReminderSettings, ReminderSummary } from '../api/deliveryClient';
 import { useLatestRequest } from '../hooks/useLatestRequest';
 import { NO_KNOWN_APPS, knownAppOptionText } from '../knownApps';
 import type { KnownApps } from '../knownApps';
 import { strings } from '../strings';
+import { RemindersControls } from './RemindersControls';
 import { RemindersFires } from './RemindersFires';
 import { RemindersLists } from './RemindersLists';
 import { ZonedTime } from './ZonedTime';
@@ -117,7 +118,7 @@ function SummaryFacts({ summary }: { summary: ReminderSummary }) {
   );
 }
 
-/** The admin Reminders tab: a read-only view of one app's reminders. */
+/** The admin Reminders tab: one app's reminders, with controls to pause them and cap their sends. */
 export function Reminders({ client, knownApps = NO_KNOWN_APPS }: RemindersProps) {
   const headingId = useId();
   const appSelectId = useId();
@@ -135,9 +136,25 @@ export function Reminders({ client, knownApps = NO_KNOWN_APPS }: RemindersProps)
   // Bumped by Refresh only (never by Retry or an app change). Each list reloads in place when
   // it changes; it is also exposed as a data attribute for tests.
   const [reloadToken, setReloadToken] = useState(0);
+  // A settings write is in flight in the controls: the app select, Refresh and Retry are locked.
+  const [settingsBusy, setSettingsBusy] = useState(false);
+  // The current app, for write results that may arrive after the app changed.
+  const appIdRef = useRef(appId);
+  useEffect(() => {
+    appIdRef.current = appId;
+  }, [appId]);
 
   const loadSummary = useCallback(
-    ({ targetApp, mode }: { targetApp: string; mode: LoadMode }) => {
+    ({
+      targetApp,
+      mode,
+      focusBanner = false,
+    }: {
+      targetApp: string;
+      mode: LoadMode;
+      /** Move focus to the heading when the load lands in a banner (the controls unmount). */
+      focusBanner?: boolean;
+    }) => {
       if (mode === 'first') {
         setSummary(null);
         setPhase('loading');
@@ -172,7 +189,7 @@ export function Reminders({ client, knownApps = NO_KNOWN_APPS }: RemindersProps)
           setPhase(kind);
           setFailureStale(false);
           setLoadedMessage('');
-          if (mode === 'retry') {
+          if (mode === 'retry' || focusBanner) {
             headingRef.current?.focus();
           }
           return;
@@ -187,6 +204,11 @@ export function Reminders({ client, knownApps = NO_KNOWN_APPS }: RemindersProps)
   );
 
   function handleAppChange(event: ChangeEvent<HTMLSelectElement>) {
+    if (settingsBusy) {
+      // No state changes, so React would not re-render: put the select back on the current app.
+      event.target.value = appId;
+      return;
+    }
     const next = event.target.value;
     setAppId(next);
     if (next === '') {
@@ -203,7 +225,7 @@ export function Reminders({ client, knownApps = NO_KNOWN_APPS }: RemindersProps)
   }
 
   function handleRefresh() {
-    if (appId === '' || pending || phase === 'loading') {
+    if (settingsBusy || appId === '' || pending || phase === 'loading') {
       return;
     }
     setReloadToken((token) => token + 1);
@@ -212,21 +234,46 @@ export function Reminders({ client, knownApps = NO_KNOWN_APPS }: RemindersProps)
   }
 
   function handleRetry() {
-    if (pending) {
+    if (settingsBusy || pending) {
       return;
     }
     loadSummary({ targetApp: appId, mode: 'retry' });
   }
 
+  function handleSaved({
+    appId: savedAppId,
+    settings,
+  }: {
+    appId: string;
+    settings: ReminderSettings;
+  }) {
+    if (savedAppId !== appIdRef.current) {
+      return;
+    }
+    setSummary((previous) =>
+      previous !== null && previous.appId === savedAppId ? { ...previous, settings } : previous,
+    );
+  }
+
+  function handleWriteRefused({ appId: refusedAppId }: { appId: string }) {
+    if (refusedAppId !== appIdRef.current) {
+      return;
+    }
+    loadSummary({ targetApp: refusedAppId, mode: 'refresh', focusBanner: true });
+  }
+
   const appBlocked = knownApps.options.length === 0;
   let appHint = '';
-  if (knownApps.status === 'none') {
+  if (settingsBusy) {
+    appHint = strings.remindersAppLockedWrite({ appId });
+  } else if (knownApps.status === 'none') {
     appHint = strings.remindersAppsNone;
   } else if (knownApps.status === 'incomplete') {
     appHint = strings.remindersAppsIncomplete;
   }
   const refreshBusy = pending || phase === 'loading';
-  const refreshInert = refreshBusy || appId === '';
+  const refreshInert = refreshBusy || appId === '' || settingsBusy;
+  const lockedDescribedBy = settingsBusy ? appHintId : undefined;
 
   let body: ReactNode;
   if (phase === 'idle') {
@@ -260,8 +307,9 @@ export function Reminders({ client, knownApps = NO_KNOWN_APPS }: RemindersProps)
             <button
               type="button"
               className="reminders__button reminders__button--ghost"
-              aria-disabled={pending ? 'true' : undefined}
+              aria-disabled={pending || settingsBusy ? 'true' : undefined}
               aria-busy={pending ? 'true' : undefined}
+              aria-describedby={lockedDescribedBy}
               onClick={handleRetry}
             >
               {strings.remindersRetry}
@@ -272,6 +320,16 @@ export function Reminders({ client, knownApps = NO_KNOWN_APPS }: RemindersProps)
           <>
             <SummaryBanners appId={appId} summary={summary} />
             <SummaryFacts summary={summary} />
+            <RemindersControls
+              key={appId}
+              client={client}
+              appId={appId}
+              settings={summary.settings}
+              summaryPending={pending}
+              onSaved={handleSaved}
+              onBusyChange={setSettingsBusy}
+              onWriteRefused={handleWriteRefused}
+            />
             <RemindersLists
               key={appId}
               client={client}
@@ -298,6 +356,7 @@ export function Reminders({ client, knownApps = NO_KNOWN_APPS }: RemindersProps)
           className="reminders__button reminders__button--ghost"
           aria-disabled={refreshInert ? 'true' : undefined}
           aria-busy={refreshBusy ? 'true' : undefined}
+          aria-describedby={lockedDescribedBy}
           onClick={handleRefresh}
         >
           {strings.remindersRefresh}
@@ -315,6 +374,7 @@ export function Reminders({ client, knownApps = NO_KNOWN_APPS }: RemindersProps)
             id={appSelectId}
             value={appId}
             disabled={appBlocked}
+            aria-disabled={settingsBusy ? 'true' : undefined}
             aria-describedby={appHintId}
             onChange={handleAppChange}
           >
