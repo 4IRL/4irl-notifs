@@ -128,6 +128,7 @@ function buildFakeDeliveryClient(overrides: Partial<DeliveryApiClient> = {}): De
       .fn()
       .mockResolvedValue({ apps: [], unassignedChecks: [], unassignedTotal: 0 }),
     getRemindersSummary: vi.fn().mockRejectedValue(new Error('unused')),
+    updateRemindersSettings: vi.fn().mockRejectedValue(new Error('unused')),
     listReminderGroups: vi.fn().mockResolvedValue({ rows: [], nextCursor: null }),
     listReminderItems: vi.fn().mockResolvedValue({ rows: [], nextCursor: null }),
     listReminderPreferences: vi.fn().mockResolvedValue({ rows: [], nextCursor: null }),

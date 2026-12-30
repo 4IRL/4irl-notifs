@@ -701,6 +701,9 @@ export interface PersonalDestinationIdParam {
 
 export type ReminderCapSource = 'override' | 'catalog' | 'default';
 
+/** Exactly one settings key per write: the type forbids both and neither. */
+export type RemindersSettingsPatch = { paused: boolean } | { capOverride: number | null };
+
 export interface ReminderSettings {
   paused: boolean;
   capOverride: number | null;
@@ -835,6 +838,10 @@ export interface DeliveryApiClient {
   getHeldMessages(): Promise<HeldMessages>;
   getWatchdogStatus(): Promise<WatchdogStatus>;
   getRemindersSummary(params: { appId: string }): Promise<ReminderSummary>;
+  updateRemindersSettings(params: {
+    appId: string;
+    patch: RemindersSettingsPatch;
+  }): Promise<ReminderSettings>;
   listReminderGroups(params: ListRemindersParams): Promise<ReminderPage<ReminderGroup>>;
   listReminderItems(params: ListRemindersParams): Promise<ReminderPage<ReminderItem>>;
   listReminderPreferences(params: ListRemindersParams): Promise<ReminderPage<ReminderPreference>>;
@@ -1917,6 +1924,36 @@ export function remindersErrorKind(
   return 'failed';
 }
 
+export type RemindersSettingsErrorKind =
+  'cap-out-of-range' | 'no-catalog' | 'invalid' | 'app-not-found' | 'not-deployed' | 'failed';
+
+/**
+ * Classifies a reminders settings write failure. Fail closed: only the exact documented
+ * status/code pairs get a specific kind; everything else (other 422 codes, 500, the 503 app
+ * lookup, network errors, malformed responses) is `failed`.
+ */
+export function remindersSettingsErrorKind(rejection: unknown): RemindersSettingsErrorKind {
+  if (!(rejection instanceof ApiError)) {
+    return 'failed';
+  }
+  if (rejection.status === 422 && rejection.code === 'cap_out_of_range') {
+    return 'cap-out-of-range';
+  }
+  if (rejection.status === 422 && rejection.code === 'no_catalog') {
+    return 'no-catalog';
+  }
+  if (rejection.status === 400) {
+    return 'invalid';
+  }
+  if (rejection.status === 404 && rejection.code === 'unknown_app') {
+    return 'app-not-found';
+  }
+  if (rejection.status === 503 && rejection.message === 'reminders unavailable') {
+    return 'not-deployed';
+  }
+  return 'failed';
+}
+
 /** Classifies a reminders fires failure; anything unrecognised is `failed`. */
 export function remindersFiresErrorKind(
   rejection: unknown,
@@ -2395,6 +2432,26 @@ export function createDeliveryApiClient({
       return mapReminderSummary(
         await request({ path: remindersPath({ appId, suffix: '', query: {} }), method: 'GET' }),
       );
+    },
+
+    async updateRemindersSettings({
+      appId,
+      patch,
+    }: {
+      appId: string;
+      patch: RemindersSettingsPatch;
+    }): Promise<ReminderSettings> {
+      const body =
+        'paused' in patch ? { paused: patch.paused } : { cap_override: patch.capOverride };
+      const wire = requireObject({
+        payload: await request({
+          path: remindersPath({ appId, suffix: '/settings', query: {} }),
+          method: 'PATCH',
+          body,
+        }),
+        what: 'reminders',
+      }) as { settings?: unknown };
+      return mapReminderSettings(wire.settings);
     },
 
     async listReminderGroups({
