@@ -33,6 +33,7 @@ type Group struct {
 	Key          string
 	Label        string
 	TimeZone     string
+	URL          string
 	Members      []string
 	Destinations []GroupDestination
 }

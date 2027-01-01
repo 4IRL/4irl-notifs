@@ -142,6 +142,66 @@ func TestRemindersCatalogInvalidBodyLeavesStoredCatalog(testInstance *testing.T)
 	}
 }
 
+func TestRemindersCatalogChannel(testInstance *testing.T) {
+	rig := newCatalogRig(testInstance)
+	withChannel := func(channel any) map[string]any {
+		document := catalogDocument("t1")
+		document["channel"] = channel
+		return document
+	}
+
+	status, body := rig.call(rig.appA, rig.appA, http.MethodPut, withChannel("all"))
+	requireStatus(testInstance, "PUT channel all", status, http.StatusOK, body)
+	if stored := catalogOf(testInstance, body); !strings.Contains(stored, `"channel":"all"`) {
+		testInstance.Fatalf("stored catalog lacks the channel: %s", stored)
+	}
+	status, body = rig.call(rig.appA, rig.appA, http.MethodGet, nil)
+	requireStatus(testInstance, "GET channel all", status, http.StatusOK, body)
+	stored := catalogOf(testInstance, body)
+	if !strings.Contains(stored, `"channel":"all"`) {
+		testInstance.Fatalf("GET lacks the channel: %s", stored)
+	}
+
+	// Every bad value is a 400 on channel and leaves the stored catalog alone.
+	for _, bad := range []any{"", "All", "_x", "a-b", strings.Repeat("a", 33), nil, 7} {
+		status, body = rig.call(rig.appA, rig.appA, http.MethodPut, withChannel(bad))
+		requireStatus(testInstance, fmt.Sprintf("PUT channel %v", bad), status, http.StatusBadRequest, body)
+		var refusal catalogErrorBody
+		decodeBody(testInstance, "refusal", body, &refusal)
+		if refusal.Code != invalidCatalogCode || !strings.HasPrefix(refusal.Error, "channel: ") {
+			testInstance.Fatalf("refusal for %v = %+v, want code %s on channel", bad, refusal, invalidCatalogCode)
+		}
+	}
+
+	// The topic {app}-{16}-{channel} may be 64 characters and no more.
+	fits := 64 - len(rig.appA) - 18
+	if fits < 1 || fits > 31 {
+		testInstance.Fatalf("app id length %d leaves no room to test the topic limit", len(rig.appA))
+	}
+	status, body = rig.call(rig.appA, rig.appA, http.MethodPut, withChannel(strings.Repeat("c", fits)))
+	requireStatus(testInstance, "PUT channel at the topic limit", status, http.StatusOK, body)
+	status, body = rig.call(rig.appA, rig.appA, http.MethodPut, withChannel(strings.Repeat("c", fits+1)))
+	requireStatus(testInstance, "PUT channel over the topic limit", status, http.StatusBadRequest, body)
+	var refusal catalogErrorBody
+	decodeBody(testInstance, "topic refusal", body, &refusal)
+	if refusal.Code != invalidCatalogCode || !strings.HasPrefix(refusal.Error, "channel: ") {
+		testInstance.Fatalf("topic refusal = %+v", refusal)
+	}
+
+	// The default channel, spelled out or omitted, reads back without the key.
+	for _, explicit := range []bool{true, false} {
+		document := catalogDocument("t1")
+		if explicit {
+			document["channel"] = "reminders"
+		}
+		status, body = rig.call(rig.appA, rig.appA, http.MethodPut, document)
+		requireStatus(testInstance, "PUT default channel", status, http.StatusOK, body)
+		if got := catalogOf(testInstance, body); strings.Contains(got, `"channel"`) {
+			testInstance.Fatalf("default channel (explicit=%v) read back with a channel: %s", explicit, got)
+		}
+	}
+}
+
 func TestRemindersCatalogIsPerAppAndKeyProtected(testInstance *testing.T) {
 	rig := newCatalogRig(testInstance)
 

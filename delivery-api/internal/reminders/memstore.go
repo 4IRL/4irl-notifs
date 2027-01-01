@@ -120,7 +120,7 @@ func copyItem(stored StoredItem) StoredItem {
 }
 
 func groupsEqual(left, right Group) bool {
-	return left.Label == right.Label && left.TimeZone == right.TimeZone &&
+	return left.Label == right.Label && left.TimeZone == right.TimeZone && left.URL == right.URL &&
 		slices.Equal(left.Members, right.Members) &&
 		slices.EqualFunc(left.Destinations, right.Destinations, func(leftDest, rightDest GroupDestination) bool {
 			return leftDest.DestinationID == rightDest.DestinationID && leftDest.SlotMinute == rightDest.SlotMinute &&

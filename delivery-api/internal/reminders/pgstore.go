@@ -127,9 +127,9 @@ func (store *PGStore) UpsertGroups(ctx context.Context, appID string, groups []G
 
 func upsertGroup(ctx context.Context, tx pgx.Tx, appID string, incoming Group, now time.Time) error {
 	tag, err := tx.Exec(ctx,
-		`INSERT INTO reminder_groups (app_id, group_key, label, time_zone, created_at, updated_at)
-VALUES ($1, $2, $3, NULLIF($4, ''), $5, $5) ON CONFLICT (app_id, group_key) DO NOTHING`,
-		appID, incoming.Key, incoming.Label, incoming.TimeZone, now)
+		`INSERT INTO reminder_groups (app_id, group_key, label, time_zone, url, created_at, updated_at)
+VALUES ($1, $2, $3, NULLIF($4, ''), NULLIF($5, ''), $6, $6) ON CONFLICT (app_id, group_key) DO NOTHING`,
+		appID, incoming.Key, incoming.Label, incoming.TimeZone, incoming.URL, now)
 	if err != nil {
 		return err
 	}
@@ -147,9 +147,9 @@ VALUES ($1, $2, $3, NULLIF($4, ''), $5, $5) ON CONFLICT (app_id, group_key) DO N
 		return nil
 	}
 	if _, err = tx.Exec(ctx,
-		`UPDATE reminder_groups SET label = $3, time_zone = NULLIF($4, ''), updated_at = $5
+		`UPDATE reminder_groups SET label = $3, time_zone = NULLIF($4, ''), url = NULLIF($5, ''), updated_at = $6
 WHERE app_id = $1 AND group_key = $2`,
-		appID, incoming.Key, incoming.Label, incoming.TimeZone, now); err != nil {
+		appID, incoming.Key, incoming.Label, incoming.TimeZone, incoming.URL, now); err != nil {
 		return err
 	}
 	if _, err = tx.Exec(ctx, `DELETE FROM reminder_group_members WHERE app_id = $1 AND group_key = $2`,
@@ -186,12 +186,12 @@ VALUES ($1, $2, $3, $4, $5)`,
 // loadGroup reads a group with its children in canonical form. A missing group
 // is ErrGroupNotFound.
 func loadGroup(ctx context.Context, querier pgutil.Querier, appID, groupKey string, lock bool) (Group, error) {
-	query := `SELECT label, COALESCE(time_zone, '') FROM reminder_groups WHERE app_id = $1 AND group_key = $2`
+	query := `SELECT label, COALESCE(time_zone, ''), COALESCE(url, '') FROM reminder_groups WHERE app_id = $1 AND group_key = $2`
 	if lock {
 		query += ` FOR UPDATE`
 	}
 	group := Group{Key: groupKey}
-	if err := querier.QueryRow(ctx, query, appID, groupKey).Scan(&group.Label, &group.TimeZone); err != nil {
+	if err := querier.QueryRow(ctx, query, appID, groupKey).Scan(&group.Label, &group.TimeZone, &group.URL); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return Group{}, ErrGroupNotFound
 		}

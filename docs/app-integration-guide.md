@@ -2556,7 +2556,7 @@ stand-ins: replace them with your own webhook URL and a secret you generate.
   A **group post** goes to a group destination you listed (a named send), at that destination's slot.
 - Kinds: `ping` (one message per item stage, links to the item `url`), `digest` (one summary per person
   per slot) and `lookahead` (a summary of what falls due in the next `lookahead_days`). Digests and
-  lookaheads carry no click URL.
+  lookaheads open the group's `url` when it has one, and carry no click URL otherwise.
 - The loop that sends is switched on by the operator (`DELIVERY_REMINDERS_ENABLED`; on in production). The
   routes below work either way, so you can wire your sync before the loop is on for your app.
 
@@ -2569,6 +2569,15 @@ stored canonical form, with every default filled in. A repeated `PUT` replaces t
 - `version` is `1`; `slot_minutes` is one of 5, 10, 15, 30, 60.
 - `caps` (all optional): `items` 1-20000 (default 2000), `groups` 1-2000 (200), `persons` 1-5000 (500),
   `sends_per_tick` 1-1000 (100).
+- `channel` (optional): the message channel your reminders are sent on, so they reach the ntfy topic
+  `{app_id}-{person_hash}-{channel}` people already subscribe to (for example `all`). It matches
+  `[a-z0-9][a-z0-9_]{0,31}`, and the whole topic (`app_id` + 1 + 16 + 1 + `channel`) may be at most 64
+  characters; a longer one is `400` `invalid_catalog` on `channel`. Without it the channel is `reminders`, and
+  an explicit `"reminders"` is stored as no channel and reads back without the key. Messages already queued or
+  retrying keep the channel they were created with; only later sends use the new one. Before switching, subscribe
+  people to the new topic (the setup link's `channel=<id>:<label>`; not for `all`, which the setup page always
+  shows and refuses as an extra id). The hub must be deployed before a manifest sends `channel`: an older hub
+  refuses the unknown key.
 - `types` has 1-50 entries. Each has an `id`, a `kind`, 1-16 `stages` (names), `templates` (`title` 1-120
   runes, `body` 1-1500 runes) and optional `defaults` (`enabled`, `routing` `ntfy`, `personal` or `both`,
   `cadence`), `expires_after_seconds` (3600-31536000, default 604800), `digest_window` (digests only:
@@ -2614,6 +2623,74 @@ POST /v1/apps/{app_id}/reminders/state
 
 ```json docs-replay:state_no_catalog status=409
 {"error": "no catalog", "code": "no_catalog"}
+```
+
+A catalog that names its own channel (the next `PUT` below replaces it):
+
+```http docs-replay:catalog_channel_put
+PUT /v1/apps/{app_id}/reminders/catalog
+
+{
+  "version": 1,
+  "slot_minutes": 15,
+  "channel": "all",
+  "types": [
+    {
+      "id": "chore_due",
+      "kind": "ping",
+      "stages": ["due"],
+      "templates": {"title": "{label} is due", "body": "Due {due} in {group}"}
+    }
+  ]
+}
+```
+
+The answer carries the channel and the canonical defaults. A catalog without `channel`, or with `"channel":
+"reminders"`, comes back with no `channel` key at all:
+
+```json docs-replay:catalog_channel_put status=200
+{
+  "catalog": {
+    "version": 1,
+    "slot_minutes": 15,
+    "channel": "all",
+    "caps": {"items": 2000, "groups": 200, "persons": 500, "sends_per_tick": 100},
+    "types": [
+      {
+        "id": "chore_due",
+        "kind": "ping",
+        "stages": ["due"],
+        "defaults": {"enabled": true, "routing": "ntfy", "cadence": {"every": "once"}},
+        "expires_after_seconds": 604800,
+        "templates": {"title": "{label} is due", "body": "Due {due} in {group}"}
+      }
+    ]
+  }
+}
+```
+
+A channel that breaks the pattern is refused, and the stored catalog stays as it was:
+
+```http docs-replay:catalog_channel_invalid
+PUT /v1/apps/{app_id}/reminders/catalog
+
+{
+  "version": 1,
+  "slot_minutes": 15,
+  "channel": "Not-A-Channel",
+  "types": [
+    {
+      "id": "chore_due",
+      "kind": "ping",
+      "stages": ["due"],
+      "templates": {"title": "{label} is due", "body": "Due {due} in {group}"}
+    }
+  ]
+}
+```
+
+```json docs-replay:catalog_channel_invalid status=400
+{"error": "channel: …", "code": "invalid_catalog"}
 ```
 
 A small catalog with one type of each kind:
@@ -2712,8 +2789,12 @@ missing or differs). See [`apps/README.md`](../apps/README.md).
 `POST /v1/apps/{app_id}/reminders/state` applies one batch all-or-nothing (up to 256 KiB). Every key is
 optional; unknown keys are `400`.
 
-- **Group:** `key`, `label`, optional `time_zone` (an IANA name), `members` (person hashes) and
-  `destinations`. Each destination is a `destination_id` your app owns, a `slot_minute` (required, minutes
+- **Group:** `key`, `label`, optional `time_zone` (an IANA name), optional `url`, `members` (person hashes) and
+  `destinations`. `url` is the page a tap on the group's reminder summary opens: an absolute `https://` link with
+  a host, no username or password, at most 2048 bytes (anything else is `400 invalid_reminder_state`). Pushing
+  the group without `url` clears the stored one, like `time_zone`. Item `url` follows the same rule.
+  The admin group list always carries `url` (a string, or `null` for a group without one).
+  Each destination is a `destination_id` your app owns, a `slot_minute` (required, minutes
   after local midnight, a multiple of the catalog's `slot_minutes`, 480 is 08:00) and `enabled_types`.
 - **Item:** `key`, `group_key`, `type_id`, `label`, optional `url` and `actor_person_hash`, an `audience`
   (empty means every member) and `stages` (`name`, `at` as RFC3339). Never send `expires_at` or
@@ -2784,6 +2865,7 @@ POST /v1/apps/{app_id}/reminders/state
         "key": "household",
         "label": "Household",
         "time_zone": "America/Los_Angeles",
+        "url": "https://chores.example.com/household",
         "members": ["aaaabbbbccccdddd"],
         "destinations": [
           {"destination_id": "{{capture:destination_id}}", "slot_minute": 480, "enabled_types": ["chore_due"]}
@@ -2869,6 +2951,7 @@ GET /v1/apps/{app_id}/reminders/groups/{group_key}
     "key": "household",
     "label": "Household",
     "time_zone": "America/Los_Angeles",
+    "url": "https://chores.example.com/household",
     "members": ["aaaabbbbccccdddd"],
     "destinations": [
       {"destination_id": "{{capture:destination_id}}", "slot_minute": 480, "enabled_types": ["chore_due"]}
@@ -2958,6 +3041,7 @@ POST /v1/apps/{app_id}/reminders/state
         "key": "household",
         "label": "Household",
         "time_zone": "America/Los_Angeles",
+        "url": "https://chores.example.com/household",
         "members": ["aaaabbbbccccdddd"],
         "destinations": [
           {"destination_id": "{{capture:destination_id}}", "slot_minute": 480, "enabled_types": ["chore_due"]}
@@ -3070,7 +3154,8 @@ POST /v1/apps/{app_id}/reminders/snapshots/{snapshot_id}/commit
   skips (clocks spring forward) fires when the gap ends.
 - The first `since_last` digest for a person is empty (the cursor starts at the first evaluation, so there is
   nothing to diff against): it sends nothing and records a terminal `empty` row; later ones list what changed.
-- A ping links to the item `url`; digests and lookaheads have no click URL.
+- A ping links to the item `url`, or to the group `url` when the item has none. Digests and lookaheads link to
+  the group `url`. With no `url` on either, the message has no click URL.
 
 ### Failure semantics
 
@@ -3238,7 +3323,8 @@ GET /v1/admin/reminders/apps/{app_id}/groups
       "members": ["aaaabbbbccccdddd"],
       "destinations": [
         {"destination_id": "<int>", "name": "{app_id}_hook", "status": "<string>"}
-      ]
+      ],
+      "url": "https://chores.example.com/household"
     }
   ],
   "next_cursor": "<cursor>|null"

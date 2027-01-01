@@ -208,16 +208,16 @@ func loadAppGroups(ctx context.Context, querier pgutil.Querier, appID string) ([
 func loadGroups(ctx context.Context, querier pgutil.Querier, appID string, scope pageScope) ([]Group, error) {
 	groups := []Group{}
 	byKey := map[string]int{}
-	headSQL := `SELECT group_key, label, COALESCE(time_zone, '') FROM reminder_groups WHERE app_id = $1 ORDER BY group_key`
+	headSQL := `SELECT group_key, label, COALESCE(time_zone, ''), COALESCE(url, '') FROM reminder_groups WHERE app_id = $1 ORDER BY group_key`
 	headArgs := []any{appID}
 	if scope.paged {
-		headSQL = `SELECT group_key, label, COALESCE(time_zone, '') FROM reminder_groups
+		headSQL = `SELECT group_key, label, COALESCE(time_zone, ''), COALESCE(url, '') FROM reminder_groups
 WHERE app_id = $1 AND group_key COLLATE "C" > $2 ORDER BY group_key COLLATE "C" LIMIT $3`
 		headArgs = []any{appID, scope.after, scope.limit}
 	}
 	err := forEachRow(ctx, querier, headSQL, headArgs, func(rows pgx.Rows) error {
 		group := Group{Members: []string{}, Destinations: []GroupDestination{}}
-		if err := rows.Scan(&group.Key, &group.Label, &group.TimeZone); err != nil {
+		if err := rows.Scan(&group.Key, &group.Label, &group.TimeZone, &group.URL); err != nil {
 			return err
 		}
 		byKey[group.Key] = len(groups)

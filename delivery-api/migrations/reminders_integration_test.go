@@ -34,7 +34,7 @@ const (
 var remindersColumns = map[string]string{
 	"reminder_catalogs":           "app_id:t catalog:j created_at:ts updated_at:ts",
 	"reminder_app_settings":       "app_id:t paused:b send_cap_override:i? updated_at:ts",
-	"reminder_groups":             "app_id:t group_key:t label:t time_zone:t? snapshot_id:t? created_at:ts updated_at:ts",
+	"reminder_groups":             "app_id:t group_key:t label:t time_zone:t? snapshot_id:t? created_at:ts updated_at:ts url:t?",
 	"reminder_group_members":      "app_id:t group_key:t person_hash:t",
 	"reminder_group_destinations": "app_id:t group_key:t destination_id:bi slot_minute:i enabled_types:a",
 	"reminder_items":              "app_id:t item_key:t group_key:t type_id:t label:t url:t? actor_person_hash:t? stage_epoch:i expires_at:ts snapshot_id:t? created_at:ts updated_at:ts",
@@ -474,6 +474,18 @@ func TestRemindersByteLengthChecks(testInstance *testing.T) {
 	expectConstraint(testInstance, "http url", remindersInsertItem(ctx, pool, "url_http", remindersGroup, "http://x"),
 		sqlStateCheckViolation, "reminder_items_url_check")
 
+	insertGroupURL := func(groupKey string, link any) error {
+		return remindersExec(ctx, pool,
+			`INSERT INTO reminder_groups (app_id, group_key, label, url) VALUES ($1, $2, 'label', $3)`,
+			remindersApp, groupKey, link)
+	}
+	expectConstraint(testInstance, "2048-byte group url", insertGroupURL("gurl_ok", maxURL), "", "")
+	expectConstraint(testInstance, "2049-byte group url", insertGroupURL("gurl_over", maxURL+"a"),
+		sqlStateCheckViolation, "reminder_groups_url_check")
+	expectConstraint(testInstance, "http group url", insertGroupURL("gurl_http", "http://x"),
+		sqlStateCheckViolation, "reminder_groups_url_check")
+	expectConstraint(testInstance, "null group url", insertGroupURL("gurl_null", nil), "", "")
+
 	insertTuple := func(sequence int, tuple string) error {
 		return remindersExec(ctx, pool,
 			`INSERT INTO reminder_fires (app_id, target_kind, target_ref, type_id, period_key, period_tuple, status, slot_at, claimed_at)
@@ -585,4 +597,30 @@ SELECT $1, $2, id, 0 FROM destinations WHERE name = $3`, remindersApp, reminders
 	expectConstraint(testInstance, "operator row over existing data", link("op_row"),
 		sqlStateForeignKeyViolation, "reminder_group_destinations_destination_fk")
 	expectConstraint(testInstance, "own row over existing data", link("owner_app_row"), "", "")
+}
+
+// TestReminderGroupsURLAppliesOverExistingGroups loads the 0028 schema with a group, applies 0029 and
+// checks the old row reads back with a NULL url.
+func TestReminderGroupsURLAppliesOverExistingGroups(testInstance *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), registryTestBudget)
+	defer cancel()
+	pool := pgtest.IsolatedPoolUpTo(ctx, testInstance, 28)
+	remindersMust(ctx, testInstance, pool,
+		`INSERT INTO reminder_groups (app_id, group_key, label) VALUES ($1, $2, 'label')`, remindersApp, remindersGroup)
+
+	loaded, loadErr := migrate.Load(migrations.FS)
+	if loadErr != nil {
+		testInstance.Fatalf("load migrations: %v", loadErr)
+	}
+	if _, runErr := migrate.Run(ctx, migrate.NewPGStore(pool), loaded, slog.New(slog.DiscardHandler)); runErr != nil {
+		testInstance.Fatalf("apply 0029 over existing rows: %v", runErr)
+	}
+	var link *string
+	if scanErr := pool.QueryRow(ctx, `SELECT url FROM reminder_groups WHERE app_id = $1 AND group_key = $2`,
+		remindersApp, remindersGroup).Scan(&link); scanErr != nil {
+		testInstance.Fatalf("read old group: %v", scanErr)
+	}
+	if link != nil {
+		testInstance.Fatalf("old group url = %q, want NULL", *link)
+	}
 }

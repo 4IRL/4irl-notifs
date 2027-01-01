@@ -597,7 +597,7 @@ func TestAdminRemindersRowSchemas(testInstance *testing.T) {
 	}
 
 	group := getListPage(testInstance, harness, "groups", "").rows[0]
-	assertKeys("group", group, "group_key", "label", "zone", "members", "destinations")
+	assertKeys("group", group, "group_key", "label", "zone", "members", "destinations", "url")
 	item := getListPage(testInstance, harness, "items", "").rows[0]
 	assertKeys("item", item, "item_id", "type", "group_key", "label", "url", "actor", "audience", "zone", "stage_epoch", "expires_at", "stages")
 	if item["url"] != nil || item["actor"] != nil || item["zone"] != nil {

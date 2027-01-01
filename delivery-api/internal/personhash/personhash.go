@@ -85,6 +85,15 @@ func PersonChannelTopic(appID, hash, channel string) string {
 	return appID + "-" + hash + "-" + channel
 }
 
+// MaxTopicLength is ntfy's cap on a topic name.
+const MaxTopicLength = 64
+
+// PersonTopicTooLong reports whether the topic "{appID}-{hash}-{channel}" of a
+// person hash would exceed ntfy's topic limit.
+func PersonTopicTooLong(appID, channel string) bool {
+	return len(appID)+1+hashLength+1+len(channel) > MaxTopicLength
+}
+
 // NtfyUserFromHash returns the global ntfy username for a person hash:
 // "u_" + hash. Callers that already hold the hash (rather than the email)
 // use this so the "u_" prefix stays single-sourced here.

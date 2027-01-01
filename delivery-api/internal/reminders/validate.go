@@ -2,7 +2,6 @@ package reminders
 
 import (
 	"fmt"
-	"net/url"
 	"regexp"
 	"strings"
 	"time"
@@ -10,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/appid"
+	"github.com/4IRL/4irl-notifs/delivery-api/internal/message"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/personhash"
 )
 
@@ -97,7 +97,10 @@ func validateLabel(field, label string) error {
 	return nil
 }
 
-func validateURL(field, rawURL string) error {
+// validateLinkURL is the one link rule for group and item urls: empty means
+// unset; otherwise the literal https:// prefix (the DB CHECK) plus the display
+// rule a send applies (host, no userinfo, at most 2048 bytes).
+func validateLinkURL(field, rawURL string) error {
 	if rawURL == "" {
 		return nil
 	}
@@ -110,9 +113,8 @@ func validateURL(field, rawURL string) error {
 	if !strings.HasPrefix(rawURL, "https://") {
 		return invalid(field, "must be an absolute https:// URL")
 	}
-	parsed, err := url.Parse(rawURL)
-	if err != nil || parsed.Host == "" {
-		return invalid(field, "must be an absolute https:// URL")
+	if err := message.ValidateDisplay(&message.Display{URL: rawURL}); err != nil {
+		return invalid(field, "must be an absolute https:// URL with a host and no credentials")
 	}
 	return nil
 }
@@ -224,6 +226,9 @@ func validateGroupFields(group Group) error {
 	if err := validateZone("group.time_zone", group.TimeZone); err != nil {
 		return err
 	}
+	if err := validateLinkURL("group.url", group.URL); err != nil {
+		return err
+	}
 	if err := validateHashes("group.members", group.Members); err != nil {
 		return err
 	}
@@ -300,7 +305,7 @@ func validateItemFields(item Item) error {
 	if err := validateLabel("item.label", item.Label); err != nil {
 		return err
 	}
-	if err := validateURL("item.url", item.URL); err != nil {
+	if err := validateLinkURL("item.url", item.URL); err != nil {
 		return err
 	}
 	if item.ActorPersonHash != "" && !personhash.IsHash(item.ActorPersonHash) {

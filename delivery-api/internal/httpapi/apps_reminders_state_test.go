@@ -431,7 +431,7 @@ func TestReminderStateResponseWireMapping(testInstance *testing.T) {
 		`"groups":[{"group_key":"g1","opted_in":true}],` +
 		`"types":[{"type_id":"chore_due","enabled":false,"routing":"personal","personal_destination_id":5,"cadence":"every_n_days","cadence_days":3}],` +
 		`"items":[{"item_key":"i1","muted":true,"enabled":true,"cadence":"every_n_days","cadence_days":4}]}`
-	body := `{"groups":{"upsert":[{"key":"g1","label":"G","time_zone":"Europe/Paris","members":["` + testPersonHash + `"],` +
+	body := `{"groups":{"upsert":[{"key":"g1","label":"G","time_zone":"Europe/Paris","url":"https://example.com/g1","members":["` + testPersonHash + `"],` +
 		`"destinations":[{"destination_id":7,"slot_minute":45,"enabled_types":["chore_due"]}]}]},` +
 		`"items":{"upsert":[` + item + `]},"preferences":{"upsert":[` + preference + `]}}`
 	if recorder := rig.post(statePath, body); recorder.Code != http.StatusOK {
@@ -454,7 +454,7 @@ func TestReminderStateResponseWireMapping(testInstance *testing.T) {
 			`"stages":[{"name":"due","at":"2026-12-24T10:00:00Z"}]`,
 		}},
 		{"group", "groups/g1", []string{
-			`"time_zone":"Europe/Paris"`, `"members":["` + testPersonHash + `"]`,
+			`"time_zone":"Europe/Paris"`, `"url":"https://example.com/g1"`, `"members":["` + testPersonHash + `"]`,
 			`"destinations":[{"destination_id":7,"slot_minute":45,"enabled_types":["chore_due"]}]`,
 		}},
 	}
