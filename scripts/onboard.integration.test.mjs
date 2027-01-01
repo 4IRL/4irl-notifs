@@ -872,6 +872,39 @@ describe(
       const settled = await run('plan');
       assert.match(settled.stdout, /No changes\./);
 
+      // A channel-only edit plans an update naming channel, applies, and settles; removing it
+      // moves the catalog back to the default channel the same way.
+      manifest.reminders.channel = 'all';
+      fs.writeFileSync(manifestPath, JSON.stringify(manifest));
+      const channelPlan = await run('plan');
+      assert.equal(channelPlan.exitCode, undefined, channelPlan.stderr);
+      assert.match(channelPlan.stdout, /channel: reminders → all/);
+      const channelApplied = await run('apply');
+      assert.equal(
+        channelApplied.exitCode,
+        undefined,
+        `${channelApplied.stdout}\n${channelApplied.stderr}`,
+      );
+      const channelSettled = await run('plan');
+      assert.match(channelSettled.stdout, /No changes\./);
+      const channelVerified = await run('verify');
+      assert.match(channelVerified.stdout, /reminders: pass/);
+      const channelStored = await appRequest({ key, method: 'GET', pathname: getPath });
+      assert.equal(channelStored.payload.catalog.channel, 'all');
+
+      delete manifest.reminders.channel;
+      fs.writeFileSync(manifestPath, JSON.stringify(manifest));
+      const channelRemoved = await run('plan');
+      assert.match(channelRemoved.stdout, /channel: all → reminders/);
+      const channelReapplied = await run('apply');
+      assert.equal(
+        channelReapplied.exitCode,
+        undefined,
+        `${channelReapplied.stdout}\n${channelReapplied.stderr}`,
+      );
+      const channelBack = await run('plan');
+      assert.match(channelBack.stdout, /No changes\./);
+
       const beforePrune = await appRequest({ key, method: 'GET', pathname: getPath });
       assert.ok(beforePrune.payload?.catalog, JSON.stringify(beforePrune.payload));
       fs.writeFileSync(manifestPath, JSON.stringify({ app_id: REMINDERS_APP_ID }));

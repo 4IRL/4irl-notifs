@@ -48,6 +48,7 @@ export const SERIAL_NAMES = [
   // Real clock and the global /readyz body (the reminders loop flag tests).
   'TestRemindersLoopWhenEnabled',
   'TestRemindersLoopIdleWhenDisabled',
+  'TestRemindersLinksAndChannelWhenEnabled',
 ];
 
 // The hold tests the glob must keep finding in delivery-api/integration (a mass rename would otherwise pass silently).

@@ -94,20 +94,29 @@ func seedDueDigest(testInstance *testing.T, appID string) {
 	pushDueDigest(testInstance, appID)
 }
 
+// remindersAppTables are the reminder tables that carry an app_id column (the child tables cascade from them).
+var remindersAppTables = []string{
+	"reminder_fires", "reminder_digest_cursors", "reminder_app_settings", "reminder_items",
+	"reminder_groups", "reminder_preferences", "reminder_snapshots", "reminder_catalogs",
+}
+
+// registerRemindersAppCleanup removes every reminder row appID owns when the test ends.
+func registerRemindersAppCleanup(testInstance *testing.T, appID string) {
+	testInstance.Helper()
+	testInstance.Cleanup(func() {
+		for _, table := range remindersAppTables {
+			psql(testInstance, fmt.Sprintf("DELETE FROM %s WHERE app_id = '%s'", table, appID))
+		}
+	})
+}
+
 // seedDigestCatalog binds appID, registers its cleanup and PUTs its digest catalog, without pushing any state, so a
 // test can change the app's settings before the digest is due.
 func seedDigestCatalog(testInstance *testing.T, appID string) {
 	testInstance.Helper()
 	rig := stateRig{testInstance: testInstance}
 	appKeyFor(testInstance, appID) // binds first, so the cleanup below runs before the unbind
-	testInstance.Cleanup(func() {
-		for _, table := range []string{
-			"reminder_fires", "reminder_digest_cursors", "reminder_app_settings", "reminder_items",
-			"reminder_groups", "reminder_preferences", "reminder_snapshots", "reminder_catalogs",
-		} {
-			psql(testInstance, fmt.Sprintf("DELETE FROM %s WHERE app_id = '%s'", table, appID))
-		}
-	})
+	registerRemindersAppCleanup(testInstance, appID)
 
 	catalog := map[string]any{
 		"version": 1, "slot_minutes": remindersSlotMinutes,

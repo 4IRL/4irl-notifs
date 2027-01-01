@@ -77,6 +77,12 @@ describe('canonicalizeCatalog', () => {
     assert.equal('digest_window' in result.types[2], false);
   });
 
+  it('keeps a chosen channel and drops the default one', () => {
+    assert.equal(canonical(catalog({ channel: 'all' })).channel, 'all');
+    assert.equal('channel' in canonical(catalog({ channel: 'reminders' })), false);
+    assert.deepEqual(canonical(catalog({ channel: 'reminders' })), canonical(catalog()));
+  });
+
   it('does not mutate its input', () => {
     const input = catalog();
     const snapshot = JSON.stringify(input);
@@ -106,6 +112,29 @@ describe('computePlan — reminders', () => {
     const actions = plan(want, structuredClone(want));
     assert.deepEqual(actions, []);
     assert.equal(formatPlan(actions), 'No changes.');
+  });
+
+  it('plans an update when the manifest drops a channel the hub holds', () => {
+    const server = canonical(catalog({ channel: 'all' }));
+    const actions = plan(canonical(catalog()), server);
+    assert.equal(actions.length, 1);
+    assert.equal(actions[0].type, 'update-reminders');
+    assert.notEqual(formatPlan(actions), 'No changes.');
+    assert.deepEqual(actions[0].changes, [{ field: 'channel', before: 'all', after: 'reminders' }]);
+  });
+
+  it('plans a channel-only update naming channel when the manifest adds one', () => {
+    const server = canonical(catalog());
+    const actions = plan(canonical(catalog({ channel: 'all' })), server);
+    assert.equal(actions.length, 1);
+    assert.equal(actions[0].type, 'update-reminders');
+    assert.deepEqual(actions[0].changes, [{ field: 'channel', before: 'reminders', after: 'all' }]);
+    assert.match(formatPlan(actions), /channel: reminders → all/);
+  });
+
+  it('plans nothing for a manifest without a channel against a catalog stored without one', () => {
+    const want = canonical(catalog());
+    assert.deepEqual(plan(want, structuredClone(want)), []);
   });
 
   it('plans nothing when desired omits defaults the server has filled in', () => {

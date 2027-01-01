@@ -13,6 +13,7 @@
 // with `my_`, whenever `my_app` is itself a known app id. This is what makes `apply --prune` safe
 // even when the authoring-time lint (which also catches this collision) hasn't run.
 
+import { DEFAULT_REMINDERS_CHANNEL } from './onboard-constants.mjs';
 import { catalogsEqual } from './onboard-reminders.mjs';
 
 /** Action types that stop `apply` before any write; `onboard.mjs` filters on this list. */
@@ -332,6 +333,11 @@ function reminderChanges(want, existing) {
       before: existing.slot_minutes,
       after: want.slot_minutes,
     });
+  }
+  const wantChannel = want.channel ?? DEFAULT_REMINDERS_CHANNEL;
+  const existingChannel = existing.channel ?? DEFAULT_REMINDERS_CHANNEL;
+  if (wantChannel !== existingChannel) {
+    changes.push({ field: 'channel', before: existingChannel, after: wantChannel });
   }
   for (const key of Object.keys(want.caps ?? {})) {
     if (want.caps[key] !== existing.caps?.[key]) {

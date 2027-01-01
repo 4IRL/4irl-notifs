@@ -68,6 +68,11 @@ mirrored by the offline lint; the source of truth is
   reject it, so there are no per-environment overrides.
 - `plan` diffs it against the stored catalog, `apply` uploads it (a refusal stops the run before any other
   write and shows the server's `<field>: <problem>` text) and `verify` compares it.
+- `reminders.channel` (optional, `^[a-z0-9][a-z0-9_]{0,31}$`, default `reminders`) picks the ntfy channel the
+  app's reminders arrive on: topic `{app_id}-{person_hash}-{channel}`. The lint refuses a channel that makes
+  that topic longer than 64 characters for the manifest's `app_id`; an explicit `"reminders"` is the same as
+  leaving it out. Changing or removing it plans an update naming `channel`; messages already queued keep their
+  old channel, so subscribe people to the new topic before switching.
 - Omitting `reminders` never deletes a stored catalog (with or without `--prune`); no catalog request is made.
 - A hub without the catalog endpoint answers `404`: the run stops in the read-only listing, naming the
   missing endpoint. A `503 reminders unavailable` means the hub has its catalog routes switched off.
