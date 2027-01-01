@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/4IRL/4irl-notifs/delivery-api/internal/message"
 )
 
 // The catalog document (v1) an app stores on the hub: slot size, caps and
@@ -115,10 +117,13 @@ func (catalog Catalog) TypeByID(id string) (CatalogType, bool) {
 
 // Catalog is the canonical catalog document.
 type Catalog struct {
-	Version     int           `json:"version"`
-	SlotMinutes int           `json:"slot_minutes"`
-	Caps        CatalogCaps   `json:"caps"`
-	Types       []CatalogType `json:"types"`
+	Version     int `json:"version"`
+	SlotMinutes int `json:"slot_minutes"`
+	// Channel is the message channel the app's reminders use; empty means the
+	// default (DefaultChannel) and is never stored or emitted.
+	Channel string        `json:"channel,omitempty"`
+	Caps    CatalogCaps   `json:"caps"`
+	Types   []CatalogType `json:"types"`
 }
 
 // CatalogCaps are the per-app size and send caps.
@@ -179,7 +184,12 @@ const (
 	problemBadChars       = "contains a forbidden character"
 	problemTemplateLen    = "length out of range"
 	problemCountOutRange  = "count out of range"
+	problemBadChannel     = "must match ^[a-z0-9][a-z0-9_]{0,31}$ and not be the default"
+	problemTopicTooLong   = "makes the ntfy topic longer than 64 characters for this app"
 )
+
+// DefaultChannel is the channel reminders use when a catalog names none.
+const DefaultChannel = "reminders"
 
 var catalogSlugPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_]{0,62}$`)
 
@@ -365,11 +375,20 @@ func ParseCatalog(raw []byte) (Catalog, error) {
 }
 
 func readCatalog(tree any) (Catalog, error) {
-	root, err := openObject(tree, "$", "version", "slot_minutes", "caps", "types")
+	root, err := openObject(tree, "$", "version", "slot_minutes", "channel", "caps", "types")
 	if err != nil {
 		return Catalog{}, err
 	}
 	var catalog Catalog
+	if catalog.Channel, _, err = root.stringField("channel"); err != nil {
+		return Catalog{}, err
+	}
+	if root.has("channel") && message.ValidateChannel(catalog.Channel) != nil {
+		return Catalog{}, invalid("channel", problemBadChannel)
+	}
+	if catalog.Channel == DefaultChannel {
+		catalog.Channel = ""
+	}
 	if catalog.Version, _, err = root.intField("version"); err != nil {
 		return Catalog{}, err
 	}
@@ -560,6 +579,9 @@ func ValidateCatalog(catalog Catalog) error {
 	}
 	if !slices.Contains(CatalogSlotMinutes, catalog.SlotMinutes) {
 		return invalid("slot_minutes", problemBadValue)
+	}
+	if catalog.Channel != "" && (catalog.Channel == DefaultChannel || message.ValidateChannel(catalog.Channel) != nil) {
+		return invalid("channel", problemBadChannel)
 	}
 	capChecks := []struct {
 		field         string

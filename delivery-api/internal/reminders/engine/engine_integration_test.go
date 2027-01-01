@@ -268,6 +268,17 @@ func TestPGSentCommitsCursorAndLedgerTogether(t *testing.T) {
 	}
 }
 
+// The group url column reaches the engine through loadGroups and becomes the digest click url.
+func TestPGDigestClickURLIsTheStoredGroupURL(t *testing.T) {
+	fix, _, _ := newPGFixture(t)
+	fix.batch(testApp, []reminders.Group{groupWithURL(householdURL, hashAlice)},
+		[]itemSpec{{key: "i1", typeID: "st", at: hourAgo()}}, []reminders.Preference{optedIn(hashAlice)})
+	fix.tick()
+	if got := fix.envelopeFor(hashAlice).Display.URL; got != householdURL {
+		t.Fatalf("url = %q, want %q", got, householdURL)
+	}
+}
+
 func TestPGStaleClaimedAndAgedFailedRowsClosedStale(t *testing.T) {
 	fix, _, _ := newPGFixture(t)
 	fix.batch(testApp, []reminders.Group{group(testGroup, hashAlice, hashBob, hashCarol)},

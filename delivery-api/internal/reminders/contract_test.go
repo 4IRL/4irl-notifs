@@ -166,6 +166,7 @@ func RunStoreContract(testInstance *testing.T, newHarness func(*testing.T) Harne
 		{"delete_keeps_ledger_and_cursor", contractDeleteKeepsLedger},
 		{"round_trip_instants", contractRoundTrip},
 		{"catalog_basics", contractCatalogBasics},
+		{"catalog_channel", contractCatalogChannel},
 		{"catalog_updated_at", contractCatalogUpdatedAt},
 		{"catalog_app_isolation", contractCatalogIsolation},
 		{"catalog_orphaning", contractCatalogOrphaning},
@@ -183,6 +184,7 @@ func RunStoreContract(testInstance *testing.T, newHarness func(*testing.T) Harne
 		{"batch_updated_at_rules", contractBatchUpdatedAtRules},
 		{"batch_app_isolation", contractBatchAppIsolation},
 		{"batch_keeps_ledger", contractBatchKeepsLedger},
+		{"group_url", contractGroupURL},
 		{"snapshot_commit_replaces_mirror", contractSnapshotCommitReplacesMirror},
 		{"snapshot_never_committed_deletes_nothing", contractSnapshotNeverCommittedDeletesNothing},
 		{"snapshot_expired_commit", contractSnapshotExpiredCommit},
@@ -1013,6 +1015,56 @@ func contractCatalogBasics(testInstance *testing.T, harness Harness) {
 		testInstance.Fatal("a refused put changed the stored catalog")
 	}
 	mustEqualTime(testInstance, after.UpdatedAt, microNow(0), "updated_at after refusals")
+}
+
+func contractCatalogChannel(testInstance *testing.T, harness Harness) {
+	// A chosen channel is stored and read back; dropping it later is a change.
+	withChannel := contractCatalog(testInstance, func(changed *Catalog) { changed.Channel = "all" })
+	putCatalog(testInstance, harness, contractApp, withChannel, 0)
+	got, err := harness.Store.GetCatalog(contractCtx, contractApp)
+	mustNoError(testInstance, err, "get with channel")
+	if got.Catalog.Channel != "all" {
+		testInstance.Fatalf("channel = %q, want all", got.Catalog.Channel)
+	}
+	changed := putCatalog(testInstance, harness, contractApp, contractCatalog(testInstance, nil), time.Hour)
+	mustEqualTime(testInstance, changed.UpdatedAt, microNow(time.Hour), "removing the channel is a change")
+	got, err = harness.Store.GetCatalog(contractCtx, contractApp)
+	mustNoError(testInstance, err, "get after removal")
+	if got.Catalog.Channel != "" {
+		testInstance.Fatalf("channel = %q after removal, want none", got.Catalog.Channel)
+	}
+
+	// The topic "{app}-{16}-{channel}" may be 64 characters and no more.
+	for _, testCase := range []struct {
+		appLen  int
+		channel string
+		refused bool
+	}{
+		{43, "all", false},
+		{44, "all", true},
+		{14, strings.Repeat("c", 32), false},
+		{15, strings.Repeat("c", 32), true},
+	} {
+		app := strings.Repeat("a", testCase.appLen)
+		catalog := contractCatalog(testInstance, func(changed *Catalog) { changed.Channel = testCase.channel })
+		_, err := harness.Store.PutCatalog(contractCtx, app, catalog, contractNow.Add(2*time.Hour))
+		if !testCase.refused {
+			mustNoError(testInstance, err, "topic at the limit")
+			continue
+		}
+		mustValidationError(testInstance, err, "topic over the limit")
+		var validationErr *ValidationError
+		if !errors.As(err, &validationErr) || validationErr.Field != "channel" || validationErr.Problem != problemTopicTooLong {
+			testInstance.Fatalf("err = %v, want channel / topic too long", err)
+		}
+		_, err = harness.Store.GetCatalog(contractCtx, app)
+		mustIs(testInstance, err, ErrCatalogNotFound, "refused put wrote nothing")
+	}
+
+	// No channel: any valid app id is accepted however long.
+	long := strings.Repeat("b", 50)
+	_, err = harness.Store.PutCatalog(contractCtx, long, contractCatalog(testInstance, nil), contractNow.Add(2*time.Hour))
+	mustNoError(testInstance, err, "long app id without a channel")
 }
 
 func contractCatalogUpdatedAt(testInstance *testing.T, harness Harness) {

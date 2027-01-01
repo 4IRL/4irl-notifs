@@ -129,12 +129,21 @@ func (engine *Engine) evalDigest(ctx context.Context, run *appRun, cand candidat
 	return engine.sendCandidate(ctx, run, cand, engine.baseEnvelope(run, cand, payload, title, body), &cursorAt, counts)
 }
 
-// baseEnvelope is the D10 envelope shared by every reminder kind: the reminders
+// catalogChannel is the channel an app's reminders are sent on: the catalog's
+// own, or the default when it names none.
+func catalogChannel(catalog reminders.Catalog) string {
+	if catalog.Channel == "" {
+		return Channel
+	}
+	return catalog.Channel
+}
+
+// baseEnvelope is the D10 envelope shared by every reminder kind: the app's
 // channel, the period key as idempotency key, and an ntfy delivery to the person.
 func (engine *Engine) baseEnvelope(run *appRun, cand candidate, payload json.RawMessage, title, body string) message.Envelope {
 	envelope := message.Envelope{
 		AppID:          run.appID,
-		Channel:        Channel,
+		Channel:        catalogChannel(run.catalog),
 		IdempotencyKey: cand.periodKey,
 		Payload:        payload,
 		Display:        reminderDisplay(cand, title, body),
@@ -152,8 +161,10 @@ func (engine *Engine) baseEnvelope(run *appRun, cand candidate, payload json.Raw
 // reminderDisplay is the display block shared by person and group envelopes.
 func reminderDisplay(cand candidate, title, body string) *message.Display {
 	display := &message.Display{Title: title, Body: body, Priority: "default"}
-	if cand.item != nil {
-		// A ping links to its item (E11); a digest or lookahead has no item.
+	// A ping links to its item (E11) when the item has a url; every other case,
+	// and an item with none, links to the group's url (empty when it has none).
+	display.URL = cand.group.URL
+	if cand.item != nil && cand.item.URL != "" {
 		display.URL = cand.item.URL
 	}
 	return display

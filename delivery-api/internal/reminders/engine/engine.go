@@ -10,13 +10,10 @@ import (
 	"time"
 
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/message"
+	"github.com/4IRL/4irl-notifs/delivery-api/internal/personhash"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/registry"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/reminders"
 )
-
-// maxTopicAppIDLength is the longest app id whose ntfy recipient topic still
-// fits the 64-char topic limit (D10).
-const maxTopicAppIDLength = 37
 
 // Messages is the one message.Service method the engine uses.
 type Messages interface {
@@ -228,12 +225,13 @@ func (cand candidate) target() reminders.Target {
 }
 
 func (engine *Engine) tickApp(ctx context.Context, appID string, now time.Time, counts *TickCounts) error {
-	if len(appID) > maxTopicAppIDLength {
-		engine.config.Logger.Warn("reminders app id too long for ntfy topics", "step", "topic_length", "app", appID)
-	}
 	stored, err := engine.config.Store.GetCatalog(ctx, appID)
 	if err != nil {
 		return &stepError{step: "load", err: err}
+	}
+	channel := catalogChannel(stored.Catalog)
+	if personhash.PersonTopicTooLong(appID, channel) {
+		engine.config.Logger.Warn("reminders app id and channel make the ntfy topic too long", "step", "topic_length", "app", appID, "channel", channel)
 	}
 	state, err := engine.config.Store.LoadAppState(ctx, appID, now)
 	if err != nil {

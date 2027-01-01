@@ -7886,5 +7886,281 @@
   },
   "valid": false,
   "field": "types[0].templates.body"
+ },
+ {
+  "name": "channel all",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "channel": "all",
+   "types": [
+    {
+     "id": "p",
+     "kind": "ping",
+     "stages": [
+      "s"
+     ],
+     "templates": {
+      "title": "t",
+      "body": "{s}"
+     }
+    }
+   ]
+  },
+  "valid": true,
+  "field": null
+ },
+ {
+  "name": "channel of one character",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "channel": "a",
+   "types": [
+    {
+     "id": "p",
+     "kind": "ping",
+     "stages": [
+      "s"
+     ],
+     "templates": {
+      "title": "t",
+      "body": "{s}"
+     }
+    }
+   ]
+  },
+  "valid": true,
+  "field": null
+ },
+ {
+  "name": "channel of 32 characters",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "channel": "abcdefghijklmnopqrstuvwxyzabcdef",
+   "types": [
+    {
+     "id": "p",
+     "kind": "ping",
+     "stages": [
+      "s"
+     ],
+     "templates": {
+      "title": "t",
+      "body": "{s}"
+     }
+    }
+   ]
+  },
+  "valid": true,
+  "field": null
+ },
+ {
+  "name": "channel with an underscore",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "channel": "chores_all",
+   "types": [
+    {
+     "id": "p",
+     "kind": "ping",
+     "stages": [
+      "s"
+     ],
+     "templates": {
+      "title": "t",
+      "body": "{s}"
+     }
+    }
+   ]
+  },
+  "valid": true,
+  "field": null
+ },
+ {
+  "name": "channel set to the default reminders",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "channel": "reminders",
+   "types": [
+    {
+     "id": "p",
+     "kind": "ping",
+     "stages": [
+      "s"
+     ],
+     "templates": {
+      "title": "t",
+      "body": "{s}"
+     }
+    }
+   ]
+  },
+  "valid": true,
+  "field": null
+ },
+ {
+  "name": "empty channel",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "channel": "",
+   "types": [
+    {
+     "id": "p",
+     "kind": "ping",
+     "stages": [
+      "s"
+     ],
+     "templates": {
+      "title": "t",
+      "body": "{s}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "channel"
+ },
+ {
+  "name": "uppercase channel",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "channel": "All",
+   "types": [
+    {
+     "id": "p",
+     "kind": "ping",
+     "stages": [
+      "s"
+     ],
+     "templates": {
+      "title": "t",
+      "body": "{s}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "channel"
+ },
+ {
+  "name": "channel starting with an underscore",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "channel": "_x",
+   "types": [
+    {
+     "id": "p",
+     "kind": "ping",
+     "stages": [
+      "s"
+     ],
+     "templates": {
+      "title": "t",
+      "body": "{s}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "channel"
+ },
+ {
+  "name": "channel with a hyphen",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "channel": "a-b",
+   "types": [
+    {
+     "id": "p",
+     "kind": "ping",
+     "stages": [
+      "s"
+     ],
+     "templates": {
+      "title": "t",
+      "body": "{s}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "channel"
+ },
+ {
+  "name": "channel of 33 characters",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "channel": "abcdefghijklmnopqrstuvwxyzabcdefg",
+   "types": [
+    {
+     "id": "p",
+     "kind": "ping",
+     "stages": [
+      "s"
+     ],
+     "templates": {
+      "title": "t",
+      "body": "{s}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "channel"
+ },
+ {
+  "name": "null channel",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "channel": null,
+   "types": [
+    {
+     "id": "p",
+     "kind": "ping",
+     "stages": [
+      "s"
+     ],
+     "templates": {
+      "title": "t",
+      "body": "{s}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "channel"
+ },
+ {
+  "name": "channel as a number",
+  "catalog": {
+   "version": 1,
+   "slot_minutes": 15,
+   "channel": 7,
+   "types": [
+    {
+     "id": "p",
+     "kind": "ping",
+     "stages": [
+      "s"
+     ],
+     "templates": {
+      "title": "t",
+      "body": "{s}"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "field": "channel"
  }
 ]

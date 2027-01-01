@@ -74,6 +74,7 @@ type wireGroup struct {
 	Key          string            `json:"key"`
 	Label        string            `json:"label"`
 	TimeZone     string            `json:"time_zone"`
+	URL          string            `json:"url"`
 	Members      []string          `json:"members"`
 	Destinations []wireDestination `json:"destinations"`
 }
@@ -139,6 +140,7 @@ type wireGroupOut struct {
 	Key          string               `json:"key"`
 	Label        string               `json:"label"`
 	TimeZone     string               `json:"time_zone,omitempty"`
+	URL          string               `json:"url,omitempty"`
 	Members      []string             `json:"members"`
 	Destinations []wireDestinationOut `json:"destinations"`
 }
@@ -215,7 +217,7 @@ func convertStateBody(wire wireStateBody) (reminders.Batch, error) {
 		DeletePreferences: wire.Preferences.Delete,
 	}
 	for groupIndex, group := range wire.Groups.Upsert {
-		converted := reminders.Group{Key: group.Key, Label: group.Label, TimeZone: group.TimeZone, Members: group.Members}
+		converted := reminders.Group{Key: group.Key, Label: group.Label, TimeZone: group.TimeZone, URL: group.URL, Members: group.Members}
 		for destinationIndex, destination := range group.Destinations {
 			if destination.SlotMinute == nil {
 				// Required: an omitted slot must not silently schedule at midnight (fail closed).
@@ -454,7 +456,7 @@ func (server *Server) handleAppGetReminderGroup(responseWriter http.ResponseWrit
 		return
 	}
 	out := wireGroupOut{
-		Key: group.Key, Label: group.Label, TimeZone: group.TimeZone,
+		Key: group.Key, Label: group.Label, TimeZone: group.TimeZone, URL: group.URL,
 		Members: nonNil(group.Members), Destinations: []wireDestinationOut{},
 	}
 	for _, destination := range group.Destinations {

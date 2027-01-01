@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/4IRL/4irl-notifs/delivery-api/internal/personhash"
 )
 
 // Store is the reminders storage contract. Every method that needs time takes
@@ -413,5 +415,11 @@ func validateCatalogPut(appID string, catalog Catalog) error {
 	if err := validateAppID(appID); err != nil {
 		return err
 	}
-	return ValidateCatalog(catalog)
+	if err := ValidateCatalog(catalog); err != nil {
+		return err
+	}
+	if catalog.Channel != "" && personhash.PersonTopicTooLong(appID, catalog.Channel) {
+		return invalid("channel", problemTopicTooLong)
+	}
+	return nil
 }

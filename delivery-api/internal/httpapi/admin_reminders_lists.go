@@ -47,6 +47,7 @@ type adminGroupBody struct {
 	Zone         *string                     `json:"zone"`
 	Members      []string                    `json:"members"`
 	Destinations []adminGroupDestinationBody `json:"destinations"`
+	URL          *string                     `json:"url"`
 }
 
 type adminStageBody struct {
@@ -252,7 +253,7 @@ func (server *Server) renderAdminGroups(ctx context.Context, appID string, group
 			destinations = append(destinations, body)
 		}
 		views = append(views, adminGroupBody{
-			GroupKey: group.Key, Label: group.Label, Zone: stringOrNil(group.TimeZone),
+			GroupKey: group.Key, Label: group.Label, Zone: stringOrNil(group.TimeZone), URL: stringOrNil(group.URL),
 			Members: nonNil(group.Members), Destinations: destinations,
 		})
 	}

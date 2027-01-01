@@ -3,7 +3,11 @@
 // (duplicate object keys are caught on the raw manifest text, see findDuplicateKeys).
 // Never contacts the hub. Errors use the server's field path format and fixed problem texts.
 
-import { NAME_PATTERN } from './onboard-constants.mjs';
+import {
+  CHANNEL_EXACT_PATTERN,
+  DEFAULT_REMINDERS_CHANNEL,
+  NAME_PATTERN,
+} from './onboard-constants.mjs';
 
 // Mirrors delivery-api/internal/reminders/catalog.go CatalogVersion
 export const CATALOG_VERSION = 1;
@@ -56,6 +60,7 @@ const P_BAD_PLACEHOLDER = 'invalid placeholder';
 const P_BAD_CHARS = 'contains a forbidden character';
 const P_TEMPLATE_LEN = 'length out of range';
 const P_COUNT = 'count out of range';
+const P_BAD_CHANNEL = 'must match ^[a-z0-9][a-z0-9_]{0,31}$ and not be the default';
 
 const TITLE_FORBIDDEN = /[\u0000-\u001f\u007f-\u009f]/u;
 const BODY_FORBIDDEN = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/u;
@@ -164,8 +169,12 @@ export function validateCatalog(value) {
   const readBool = (object, objectPath, key) =>
     readField(object, objectPath, key, (raw) => typeof raw === 'boolean');
 
-  const root = openObject(value, '$', ['version', 'slot_minutes', 'caps', 'types']);
+  const root = openObject(value, '$', ['version', 'slot_minutes', 'channel', 'caps', 'types']);
   if (root === null) return errors;
+
+  // An explicit "reminders" is accepted and canonicalized to absent, as the hub does.
+  const channel = readString(root, '$', 'channel');
+  if (channel.ok && !CHANNEL_EXACT_PATTERN.test(channel.value)) push('channel', P_BAD_CHANNEL);
 
   const version = readInt(root, '$', 'version');
   if (!version.present || (version.ok && version.value !== CATALOG_VERSION))
@@ -416,7 +425,11 @@ export function canonicalizeCatalog(value) {
     if (type.kind === 'lookahead') canonical.lookahead_days = type.lookahead_days;
     return canonical;
   });
-  return { version: value.version, slot_minutes: value.slot_minutes, caps, types };
+  const canonical = { version: value.version, slot_minutes: value.slot_minutes };
+  if (value.channel !== undefined && value.channel !== DEFAULT_REMINDERS_CHANNEL) {
+    canonical.channel = value.channel;
+  }
+  return { ...canonical, caps, types };
 }
 
 /** Deep equality ignoring object key order but respecting array order. */

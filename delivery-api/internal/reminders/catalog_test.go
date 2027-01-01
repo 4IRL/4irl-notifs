@@ -174,6 +174,32 @@ func TestParseCatalogCanonicalDefaults(testInstance *testing.T) {
 	}
 }
 
+func TestParseCatalogChannelCanonicalization(testInstance *testing.T) {
+	const typesJSON = `"types":[{"id":"p","kind":"ping","stages":["s"],"templates":{"title":"t","body":"{s}"}}]}`
+	for _, testCase := range []struct{ name, doc, want string }{
+		{"absent stays absent", `{"version":1,"slot_minutes":15,` + typesJSON, ""},
+		{"explicit default reads back absent", `{"version":1,"slot_minutes":15,"channel":"reminders",` + typesJSON, ""},
+		{"chosen channel is kept", `{"version":1,"slot_minutes":15,"channel":"all",` + typesJSON, "all"},
+	} {
+		testInstance.Run(testCase.name, func(testInstance *testing.T) {
+			catalog, err := ParseCatalog([]byte(testCase.doc))
+			if err != nil {
+				testInstance.Fatal(err)
+			}
+			if catalog.Channel != testCase.want {
+				testInstance.Fatalf("channel = %q, want %q", catalog.Channel, testCase.want)
+			}
+			marshalled, err := json.Marshal(catalog)
+			if err != nil {
+				testInstance.Fatal(err)
+			}
+			if hasKey := strings.Contains(string(marshalled), `"channel"`); hasKey != (testCase.want != "") {
+				testInstance.Fatalf("channel key present = %v in %s", hasKey, marshalled)
+			}
+		})
+	}
+}
+
 func TestParseCatalogRoundTrip(testInstance *testing.T) {
 	for _, testCase := range loadCatalogCases(testInstance) {
 		if !testCase.Valid {
@@ -236,6 +262,8 @@ func TestValidateCatalogRefusesNonCanonical(testInstance *testing.T) {
 			catalog.Types[0].Defaults.Cadence = &Cadence{Every: CatalogEveryNDays}
 		}, "types[0].defaults.cadence.days"},
 		{"unknown kind", func(catalog *Catalog) { catalog.Types[0].Kind = "nudge" }, "types[0].kind"},
+		{"default channel spelled out", func(catalog *Catalog) { catalog.Channel = DefaultChannel }, "channel"},
+		{"channel failing the pattern", func(catalog *Catalog) { catalog.Channel = "Bad-Channel" }, "channel"},
 	}
 	for _, testCase := range cases {
 		testInstance.Run(testCase.name, func(testInstance *testing.T) {
@@ -302,6 +330,7 @@ func TestCatalogErrorsNeverEchoInput(testInstance *testing.T) {
 		{`{"version":1,"slot_minutes":15,"slot_minutes":15,` + typeJSON("", "b"), "$", problemDuplicateKey},
 		{`{"version":1,"slot_minutes":"SECRETWRONGTYPE","types":[]}`, "slot_minutes", problemWrongType},
 		{`{"version": SECRETMALFORMED`, "$", problemMalformed},
+		{`{"version":1,"slot_minutes":15,"channel":"SECRETPLACEHOLDER",` + typeJSON("", "b"), "channel", problemBadChannel},
 	}
 	for index, testCase := range inputs {
 		_, err := ParseCatalog([]byte(testCase.input))

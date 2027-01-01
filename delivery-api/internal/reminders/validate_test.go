@@ -123,9 +123,12 @@ func TestValidateURL(testInstance *testing.T) {
 		{"NUL", "https://e.com/\x00", false},
 		{"2048 bytes", "https://e.com/" + strings.Repeat("a", 2048-14), true},
 		{"2049 bytes", "https://e.com/" + strings.Repeat("a", 2049-14), false},
+		{"userinfo", "https://user:pw@example.com/", false},
+		{"port only", "https://:443", false},
+		{"uppercase scheme", "HTTPS://example.com", false},
 	}
 	for _, tc := range cases {
-		assertValidation(testInstance, validateURL("url", tc.url), !tc.valid, tc.name)
+		assertValidation(testInstance, validateLinkURL("url", tc.url), !tc.valid, tc.name)
 	}
 }
 
@@ -159,6 +162,13 @@ func TestValidateGroups(testInstance *testing.T) {
 		{"good zone", mutate(func(group *Group) { group.TimeZone = "Pacific/Auckland" }), true},
 		{"duplicate key in batch", []Group{base(), base()}, false},
 		{"empty label", mutate(func(group *Group) { group.Label = "" }), false},
+		{"good url", mutate(func(group *Group) { group.URL = "https://example.com/a" }), true},
+		{"http url", mutate(func(group *Group) { group.URL = "http://example.com/a" }), false},
+		{"url no host", mutate(func(group *Group) { group.URL = "https://" }), false},
+		{"url port only", mutate(func(group *Group) { group.URL = "https://:443" }), false},
+		{"url userinfo", mutate(func(group *Group) { group.URL = "https://u:p@example.com" }), false},
+		{"url NUL", mutate(func(group *Group) { group.URL = "https://e.com/\x00" }), false},
+		{"url 2049 bytes", mutate(func(group *Group) { group.URL = "https://e.com/" + strings.Repeat("a", 2049-14) }), false},
 	}
 	for _, tc := range cases {
 		assertValidation(testInstance, validateGroups("app_one", tc.groups), !tc.valid, tc.name)
