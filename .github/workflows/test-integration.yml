@@ -466,6 +466,8 @@ jobs:
         run: |
           NOTIFS_DELIVERY_DB_CONTAINER="$(docker compose --project-directory . -f docker-compose.yml ps -q delivery-postgres)"
           export NOTIFS_DELIVERY_DB_CONTAINER
+          NOTIFS_NTFY_CONTAINER="$(docker compose --project-directory . -f docker-compose.yml ps -q ntfy)"
+          export NOTIFS_NTFY_CONTAINER
           make delivery-integration-test-reminders-run
 
       - name: Recreate delivery-api with the reminders loop off

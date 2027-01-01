@@ -64,6 +64,7 @@ type ntfyEvent struct {
 	Event   string `json:"event"`
 	Title   string `json:"title"`
 	Message string `json:"message"`
+	Click   string `json:"click"`
 }
 
 func ntfyBaseURL() string {

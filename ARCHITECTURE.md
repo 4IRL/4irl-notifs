@@ -565,6 +565,11 @@ for the `to.via` contract). Routing is per person and type, read from the prefer
   the same registry refusals returned by a racing Submit map to the same row. A nil lookup fails closed. A lookup
   error writes no group rows for that app this tick (person candidates proceed; the groups retry next tick).
   A group with no resolvable zone writes no row. Ledger rows use `target_kind = 'group_destination'`.
+- **Group link and app channel:** a reminder group may carry an optional https `url`; digests and lookaheads (person
+  and group) use it as their click URL, and a ping uses it when its item has none. An app's catalog may carry an
+  optional `channel` (default `reminders`, never stored when it is the default), so its person reminders land on
+  ntfy topic `{app_id}-{person_hash}-{channel}`. A channel change applies only to messages submitted afterwards.
+  `TestRemindersLinksAndChannelWhenEnabled` proves both against real ntfy.
 - **Isolation:** one broken destination only affects its own rows; person candidates and other destinations in the
   same tick proceed. The real-service cases are in `reminders/engine/routing_integration_test.go`.
 

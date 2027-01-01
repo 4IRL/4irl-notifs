@@ -9,15 +9,26 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 
-import { NAME_PATTERN } from './onboard-constants.mjs';
+import {
+  CHANNEL_EXACT_PATTERN,
+  DEFAULT_REMINDERS_CHANNEL,
+  NAME_PATTERN,
+} from './onboard-constants.mjs';
+
 import {
   canonicalizeCatalog,
   remindersDuplicateKeyErrors,
   validateCatalog,
 } from './onboard-reminders.mjs';
 
-// Mirrors registry/validate.go's channelExactPattern / channelPrefixPattern.
-export const CHANNEL_EXACT_PATTERN = /^[a-z0-9][a-z0-9_]{0,31}$/;
+// The person hash in an ntfy topic is 16 characters; a topic may be at most 64.
+const PERSON_HASH_LENGTH = 16;
+const MAX_NTFY_TOPIC_LENGTH = 64;
+
+// The exact pattern lives in onboard-constants.mjs (shared with onboard-reminders.mjs).
+export { CHANNEL_EXACT_PATTERN };
+
+// Mirrors registry/validate.go's channelPrefixPattern.
 export const CHANNEL_PREFIX_PATTERN = /^[a-z0-9][a-z0-9_]{0,30}\*$/;
 
 // Mirrors registry/validate.go's ntfyTopicPattern.
@@ -572,6 +583,24 @@ function validateAppManifest(json, { push, fileName, appTarget = false }) {
   if (appIdValid && typeof fileName === 'string') {
     const base = path.basename(fileName, '.json');
     if (base !== appId) push('app_id', `file name must equal app_id (expected ${base}.json)`);
+  }
+
+  if (
+    appTarget &&
+    appIdValid &&
+    json.reminders !== null &&
+    typeof json.reminders === 'object' &&
+    typeof json.reminders.channel === 'string' &&
+    CHANNEL_EXACT_PATTERN.test(json.reminders.channel) &&
+    json.reminders.channel !== DEFAULT_REMINDERS_CHANNEL
+  ) {
+    const topic = `${appId}-${'0'.repeat(PERSON_HASH_LENGTH)}-${json.reminders.channel}`;
+    if (topic.length > MAX_NTFY_TOPIC_LENGTH) {
+      push(
+        'reminders.channel',
+        `topic "{app_id}-<${PERSON_HASH_LENGTH}>-{channel}" would be ${topic.length} characters (max ${MAX_NTFY_TOPIC_LENGTH}) for this app_id`,
+      );
+    }
   }
 
   const prefix = appIdValid ? `${appId}_` : null;

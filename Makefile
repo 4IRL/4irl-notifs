@@ -448,12 +448,12 @@ delivery-integration-test-reminders-run: ## Run the flag-on reminders loop test 
 	@OUT="$$(mktemp -d)" || exit 1; \
 	D="$${NOTIFS_DELIVERY_DB_CONTAINER:-$$($(COMPOSE) ps -q delivery-postgres)}"; \
 	GO_RC=0; \
-	(cd delivery-api && NOTIFS_DELIVERY_REMINDERS_ENABLED=1 NOTIFS_DELIVERY_REMINDERS_TICK_SECONDS="$${NOTIFS_DELIVERY_REMINDERS_TICK_SECONDS:-$(REMINDERS_TEST_TICK_SECONDS)}" NOTIFS_DELIVERY_DB_CONTAINER="$$D" NOTIFS_DELIVERY_URL=$(DELIVERY_URL) NOTIFS_NTFY_URL=$(NTFY_URL) go test -v -count=1 -p 1 -tags integration -run '^(TestRemindersLoopWhenEnabled|TestRemindersAdminPauseWhenEnabled)$$' ./integration/) > "$$OUT/go.txt" 2>&1 || GO_RC=$$?; \
+	(cd delivery-api && NOTIFS_DELIVERY_REMINDERS_ENABLED=1 NOTIFS_DELIVERY_REMINDERS_TICK_SECONDS="$${NOTIFS_DELIVERY_REMINDERS_TICK_SECONDS:-$(REMINDERS_TEST_TICK_SECONDS)}" NOTIFS_DELIVERY_DB_CONTAINER="$$D" NOTIFS_DELIVERY_URL=$(DELIVERY_URL) NOTIFS_NTFY_URL=$(NTFY_URL) go test -v -count=1 -p 1 -tags integration -run '^(TestRemindersLoopWhenEnabled|TestRemindersAdminPauseWhenEnabled|TestRemindersLinksAndChannelWhenEnabled)$$' ./integration/) > "$$OUT/go.txt" 2>&1 || GO_RC=$$?; \
 	cat "$$OUT/go.txt"; \
-	PASSED=0; grep -Eq '^[[:space:]]*--- PASS: TestRemindersLoopWhenEnabled' "$$OUT/go.txt" && grep -Eq '^[[:space:]]*--- PASS: TestRemindersAdminPauseWhenEnabled' "$$OUT/go.txt" && PASSED=1; \
+	PASSED=0; grep -Eq '^[[:space:]]*--- PASS: TestRemindersLoopWhenEnabled' "$$OUT/go.txt" && grep -Eq '^[[:space:]]*--- PASS: TestRemindersAdminPauseWhenEnabled' "$$OUT/go.txt" && grep -Eq '^[[:space:]]*--- PASS: TestRemindersLinksAndChannelWhenEnabled' "$$OUT/go.txt" && PASSED=1; \
 	rm -rf "$$OUT"; \
 	if [ "$$GO_RC" -ne 0 ]; then echo "reminders: the flag-on test failed (exit $$GO_RC)" >&2; exit "$$GO_RC"; fi; \
-	if [ "$$PASSED" -ne 1 ]; then echo "reminders: TestRemindersLoopWhenEnabled and TestRemindersAdminPauseWhenEnabled must both pass (a skip counts as failure): NOTIFS_DELIVERY_REMINDERS_ENABLED must be exactly 1 and the stack recreated with the flag" >&2; exit 1; fi
+	if [ "$$PASSED" -ne 1 ]; then echo "reminders: TestRemindersLoopWhenEnabled, TestRemindersAdminPauseWhenEnabled and TestRemindersLinksAndChannelWhenEnabled must all pass (a skip counts as failure): NOTIFS_DELIVERY_REMINDERS_ENABLED must be exactly 1 and the stack recreated with the flag" >&2; exit 1; fi
 
 delivery-integration-test-reminders-off-run: ## Run the flag-off reminders loop test (with its proof tick) against an already flag-off stack (never touches the stack)
 	@OUT="$$(mktemp -d)" || exit 1; \

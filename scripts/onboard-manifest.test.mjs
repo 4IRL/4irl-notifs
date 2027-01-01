@@ -766,6 +766,44 @@ describe('validateManifest — reminders section', () => {
     assert.deepEqual(result.errors, []);
   });
 
+  describe('channel', () => {
+    const lint = (appId, channel) =>
+      validateManifest(
+        { app_id: appId, reminders: { ...validReminders(), channel } },
+        { target: 'app' },
+      ).errors;
+    const appId20 = 'a'.repeat(20);
+
+    it('accepts a chosen channel', () => {
+      assert.deepEqual(lint('myapp', 'all'), []);
+    });
+
+    it('refuses a bad-pattern channel', () => {
+      assert.deepEqual(
+        lint('myapp', 'Bad-Channel').map((e) => e.path),
+        ['reminders.channel'],
+      );
+    });
+
+    it('accepts a 64-character topic and refuses a 65-character one', () => {
+      assert.deepEqual(lint(appId20, 'c'.repeat(26)), []);
+      const errors = lint(appId20, 'c'.repeat(27));
+      assert.deepEqual(
+        errors.map((e) => e.path),
+        ['reminders.channel'],
+      );
+    });
+
+    it('accepts an explicit default channel for an app id over 37 characters', () => {
+      assert.deepEqual(lint('a'.repeat(40), 'reminders'), []);
+    });
+
+    it('does not add a length error when the app id is invalid', () => {
+      const paths = lint('Bad Id', 'c'.repeat(32)).map((e) => e.path);
+      assert.deepEqual(paths, ['app_id']);
+    });
+  });
+
   it('reports the operator message without a target', () => {
     const result = validateManifest(baseAppManifest({ reminders: validReminders() }));
     assert.deepEqual(result.errors, [{ path: 'reminders', message: OPERATOR_REMINDERS_MESSAGE }]);
