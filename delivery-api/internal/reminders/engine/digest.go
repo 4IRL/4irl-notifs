@@ -221,31 +221,29 @@ func (engine *Engine) sendCandidate(ctx context.Context, run *appRun, cand candi
 	if !cand.isGroup {
 		routing, personalIDs = EffectiveRouting(cand.pref, cand.typ)
 	}
-	fellBack := false
-	if routing == reminders.CatalogRoutingBoth && len(personalIDs) == 0 {
-		// F4: no personal destination to try, so the ntfy-only send is the fallback.
-		fellBack = true
-		engine.logFallback(run, cand, "no personal destination id")
-	}
-
-	run.attempts++
-	submitErr := engine.submit(ctx, envelope)
+	sent := engine.submitRouted(ctx, run, cand, envelope, routing, personalIDs)
 	if ctx.Err() != nil {
 		// Shutdown: complete nothing; the claim ages out and is reclaimed.
 		return ctx.Err()
 	}
-	if routing == reminders.CatalogRoutingBoth && !fellBack && errors.Is(submitErr, message.ErrPersonalDestinationUnavailable) {
-		fellBack = true
-		engine.logFallback(run, cand, submitErr.Error())
-		run.attempts++
-		submitErr = engine.submit(ctx, ntfyOnly(envelope))
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-	}
+	submitErr, fellBack := sent.submitErr, sent.fellBack
 
 	var validation *message.ValidationError
 	switch {
+	case sent.lookupErr != nil || sent.lostRace:
+		// A failed lookup or a twice-lost race: nothing was sent and the row is retried after a backoff.
+		if sent.lookupErr != nil {
+			run.consecutive++
+		} else {
+			engine.config.Logger.Warn("reminders personal destinations changed twice during a send",
+				"step", "personal_lost_race", "app", run.appID, "type", cand.typ.ID, "person", cand.personHash)
+		}
+		if err := engine.complete(ctx, claimed.Fire, reminders.FireCompletion{
+			Status: reminders.StatusFailed, Outcome: reminders.OutcomeFailed, Reason: reminders.ReasonSendFailed,
+		}); err != nil {
+			return err
+		}
+		counts.Failed++
 	case submitErr == nil:
 		run.consecutive = 0
 		// The message went out, so it counts against the cap even if the ledger write is lost.

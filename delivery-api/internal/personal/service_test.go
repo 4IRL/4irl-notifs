@@ -39,6 +39,8 @@ type fakeStore struct {
 	updates int
 	// optedInErr, when set, makes IsOptedIn fail.
 	optedInErr error
+	// listErr, when set, makes ListEnabledOptedInByIDs fail.
+	listErr error
 }
 
 func newFakeStore(sealer *seal.Sealer) *fakeStore {
@@ -198,6 +200,9 @@ func (store *fakeStore) IsOptedIn(_ context.Context, appID string, id int64) (bo
 }
 
 func (store *fakeStore) ListEnabledOptedInByIDs(_ context.Context, appID, personHash string, ids []int64) ([]Destination, error) {
+	if store.listErr != nil {
+		return nil, store.listErr
+	}
 	var out []Destination
 	for id, row := range store.rows {
 		if row.PersonHash == personHash && row.Enabled && store.optIns[id][appID] && slices.Contains(ids, id) {

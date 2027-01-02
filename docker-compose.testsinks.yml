@@ -1,0 +1,38 @@
+# TEST-ONLY overlay for the reminders live targets. Used only as
+# `docker compose -f docker-compose.yml -f docker-compose.testsinks.yml ...` by
+# `make delivery-integration-test-reminders` and the `Integration (reminders)` CI job, never alone and never with
+# docker-compose.prod.yml or any deploy file. It adds the recording test-sink receiver (the same service as in
+# docker-compose.harness.yml) and the three DELIVERY_TEST_SINK* lines on delivery-api, so a reminder naming two
+# webhook devices really delivers to https://test-sink:8443. It publishes no port.
+services:
+  test-sink:
+    build:
+      context: .
+      dockerfile: delivery-api/Dockerfile
+      target: testsink
+    user: "1000:1000"
+    restart: unless-stopped
+    volumes:
+      - harness-ca:/run/harness-ca
+    # The testsink image stage has no HEALTHCHECK. Healthy also means ca.pem is written, which
+    # delivery-api needs at startup.
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://localhost:8080/healthz || exit 1"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+      start_period: 2s
+
+  delivery-api:
+    environment:
+      - DELIVERY_TEST_SINKS=1
+      - DELIVERY_TEST_SINK_DISCORD_HOST=test-sink:8443
+      - DELIVERY_TEST_SINK_CA_FILE=/run/harness-ca/ca.pem
+    volumes:
+      - harness-ca:/run/harness-ca:ro
+    depends_on:
+      test-sink:
+        condition: service_healthy
+
+volumes:
+  harness-ca:

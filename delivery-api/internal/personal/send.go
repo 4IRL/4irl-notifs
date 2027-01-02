@@ -72,6 +72,24 @@ func (service *Service) SelectedTargets(ctx context.Context, appID, personHash s
 	return targets, nil
 }
 
+// UsableTargets is SelectedTargets narrowed to destinations whose type can be
+// delivered to right now (the service's supported types), ordered by id. It is
+// the reminders engine's pre-send lookup: an id that is gone, another person's,
+// disabled, not opted in for appID or of an unsupported type is absent.
+func (service *Service) UsableTargets(ctx context.Context, appID, personHash string, ids []int64) ([]Target, error) {
+	selected, selectErr := service.SelectedTargets(ctx, appID, personHash, ids)
+	if selectErr != nil {
+		return nil, selectErr
+	}
+	usable := make([]Target, 0, len(selected))
+	for _, target := range selected {
+		if service.typeSupported(target.Type) {
+			usable = append(usable, target)
+		}
+	}
+	return usable, nil
+}
+
 // DisablePersonal disables an enabled personal destination as 'system' with
 // reason. Only an enabled row transitions, so an operator or app disable is
 // never overwritten. An absent row is not an error.

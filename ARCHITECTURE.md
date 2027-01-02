@@ -540,19 +540,30 @@ and lookahead as one `message.Envelope` and sends it through `message.Service.Su
 for the `to.via` contract). Routing is per person and type, read from the preferences mirror.
 
 - **Effective routing** (`engine.EffectiveRouting`): the per-type override `routing` when set, else the catalog
-  type's `defaults.routing`, else `ntfy`. `personal` and `both` carry the override's `personal_destination_id`
-  (a soft reference with no foreign key, so it may be nil or dangling); `both` with a nil id is a plain ntfy
+  type's `defaults.routing`, else `ntfy`. `personal` and `both` carry the override's `personal_destination_ids`
+  (soft references with no foreign key, so any may be dangling); `both` with an empty list is a plain ntfy
   envelope. An unrecognised value fails closed.
-- **`both` fallback:** the first Submit is `both` with the personal id; on `ErrPersonalDestinationUnavailable` the
-  engine retries once as `ntfy` (ids cleared, same idempotency key) and records outcome `sent_fallback`. A refused
-  first call stores nothing, so exactly one message exists. A reclaimed claim whose first call returns `Duplicate`
-  completes `sent`, not `sent_fallback` (Submit looks the key up before resolving targets), so the count can
-  undercount after a crash. `both` with no personal id skips the first call and goes straight to ntfy, recorded
-  as `sent_fallback`. `reminders.Store.CountSentFallbacks` counts a person's `sent_fallback` rows (person
-  targets, by `claimed_at`) over `reminders.FallbackWindow` (7 days).
-- **`destination_unavailable`:** `personal` with a nil or unavailable id sends nothing (no ntfy leg) and writes a
-  `failed` row with reason `destination_unavailable` (a nil id is decided before any Submit; an unavailable id
-  after the refused Submit, which still uses the per-app-tick Submit bound). That reason is re-claimable: the row
+- **Usable-destination lookup:** for `personal` and `both` with a non-empty list, `sendCandidate` (after the claim)
+  asks the injected `engine.PersonalDestinations` (`Config.Personal`, `personal.Service.UsableTargets`: the
+  person's ids that exist, are enabled, opted in for the app and of a supported type) which ids can be used, each
+  lookup under its own `SubmitTimeout`, and submits exactly those. With none usable it submits the named list and
+  lets the message service answer, so a reclaimed fire whose message is already stored still resolves as a
+  Duplicate. A failed lookup (or a nil `Config.Personal`) sends nothing, records `failed`/`send_failed`, counts
+  toward the consecutive-failure breaker and is logged (`step=personal_lookup`); one log line
+  (`step=personal_dropped`) names the ids a send left out. `ntfy` routing never looks up.
+- **`both` fallback:** the first Submit is `both` with the usable ids (or the named list when none is usable); on
+  `ErrPersonalDestinationUnavailable` the engine retries once as `ntfy` (ids cleared, same idempotency key) and
+  records outcome `sent_fallback`. A refused first call stores nothing, so exactly one message exists. When a
+  filtered Submit is refused (a device changed between the lookup and the submit), the engine looks up once more
+  and resubmits the new usable set inside the same attempt (none usable: the named list, so the paths here
+  apply); a second refusal records `failed`/`send_failed` and sends no ntfy leg that tick. A reclaimed claim whose
+  first call returns `Duplicate` completes `sent`, not `sent_fallback` (Submit looks the key up before resolving
+  targets), so the count can undercount after a crash. `both` with an empty id list skips the first call and goes
+  straight to ntfy, recorded as `sent_fallback`. `reminders.Store.CountSentFallbacks` counts a person's
+  `sent_fallback` rows (person targets, by `claimed_at`) over `reminders.FallbackWindow` (7 days).
+- **`destination_unavailable`:** `personal` with an empty list or no usable id sends nothing (no ntfy leg) and
+  writes a `failed` row with reason `destination_unavailable` (an empty list is decided before any Submit; no usable
+  id after the refused Submit of the named list, which still uses the per-app-tick Submit bound). That reason is re-claimable: the row
   is re-evaluated on every later tick of the catch-up window, its `attempts` column does not grow, it does not
   count toward the failure breaker, and it is not retry spaced. The log line is deduplicated per (app, period
   key, cause); the counts are not.
@@ -1595,7 +1606,11 @@ account IDs stay in the Cloudflare dashboard and are never committed.
 ## Local acceptance harness
 
 HARNESS-ONLY. Never production: production never sets `DELIVERY_TEST_SINKS`, and
-`docker-compose.harness.yml` is never deployed (`TestHarnessComposeIsNeverDeployed`).
+`docker-compose.harness.yml` is never deployed (`TestHarnessComposeIsNeverDeployed`). The small overlay
+`docker-compose.testsinks.yml` also sets the three `DELIVERY_TEST_SINK*` lines (with the same `test-sink`
+service, no published port), only for `make delivery-integration-test-reminders` and the `Integration
+(reminders)` CI job, so the live two-devices reminder test (`TestRemindersTwoDevicesWhenEnabled`) delivers to a
+real receiver; it is never part of production or deploy files (`TestTestSinksOverlayIsNeverDeployed`).
 
 The harness lets a local delivery-api deliver Discord and webhook messages to a recording fake
 receiver, so another repo's acceptance tests can assert on what the hub sent. Three SSRF guards

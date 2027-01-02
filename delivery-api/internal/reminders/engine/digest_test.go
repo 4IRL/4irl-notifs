@@ -98,13 +98,14 @@ func (fake *fakeMessages) calls() int {
 }
 
 type fixture struct {
-	t        *testing.T
-	store    *remindertest.Store
-	recorder *claimRecorder
-	messages *fakeMessages
-	clock    *fakeClock
-	logs     *lockedBuffer
-	engine   *Engine
+	t         *testing.T
+	store     *remindertest.Store
+	recorder  *claimRecorder
+	messages  *fakeMessages
+	personals *fakePersonals
+	clock     *fakeClock
+	logs      *lockedBuffer
+	engine    *Engine
 }
 
 // testNow is 10:00 UTC: the 08:00 slot is due (2 h old) and yesterday's is stale.
@@ -122,10 +123,10 @@ func newFixtureOn(t *testing.T, inner reminders.Store) *fixture {
 	recorder := &claimRecorder{Store: inner, keys: map[string]map[string]bool{}}
 	fix := &fixture{
 		t: t, store: remindertest.NewStore(recorder), recorder: recorder, messages: &fakeMessages{},
-		clock: &fakeClock{now: testNow}, logs: &lockedBuffer{},
+		clock: &fakeClock{now: testNow}, logs: &lockedBuffer{}, personals: &fakePersonals{},
 	}
 	engine, err := New(Config{
-		Store: fix.store, Messages: fix.messages, Now: fix.clock.Now,
+		Store: fix.store, Messages: fix.messages, Personal: fix.personals, Now: fix.clock.Now,
 		Logger: slog.New(slog.NewTextHandler(fix.logs, nil)),
 	})
 	if err != nil {
