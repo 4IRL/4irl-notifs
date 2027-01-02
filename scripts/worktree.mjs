@@ -389,6 +389,9 @@ export function removeWorktree({
 
   const project = rmComposeProject({ worktreeDir: root, warn });
   if (project !== null) {
+    // The reminders test-sink overlay adds a volume and a built image of its own; pass it so `down` removes them.
+    const overlay = path.join(root, 'docker-compose.testsinks.yml');
+    const overlayArgs = existsSync(overlay) ? ['-f', overlay] : [];
     try {
       docker([
         'compose',
@@ -398,6 +401,7 @@ export function removeWorktree({
         root,
         '-f',
         path.join(root, 'docker-compose.yml'),
+        ...overlayArgs,
         'down',
         '-v',
         '--rmi',
