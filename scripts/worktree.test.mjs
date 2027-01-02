@@ -479,6 +479,48 @@ describe('removeWorktree', () => {
     assert.deepEqual(removal.args, ['worktree', 'remove', worktree]);
   });
 
+  it('passes the test-sink overlay to docker only when the worktree has the file', () => {
+    function downArgs(withOverlay) {
+      const { worktree, git } = layout();
+      fs.writeFileSync(
+        path.join(worktree, '.worktree.env'),
+        'COMPOSE_PROJECT_NAME=4irl-notifs-proof-a\n',
+      );
+      if (withOverlay) fs.writeFileSync(path.join(worktree, 'docker-compose.testsinks.yml'), '');
+      const dockerCalls = [];
+      removeWorktree({
+        worktreeRoot: worktree,
+        git,
+        docker: (args) => dockerCalls.push(args),
+        runDevStop: () => {},
+        warn: () => {},
+      });
+      return { args: dockerCalls[0], worktree };
+    }
+    const without = downArgs(false);
+    assert.deepEqual(without.args.slice(3, 9), [
+      '--project-directory',
+      without.worktree,
+      '-f',
+      path.join(without.worktree, 'docker-compose.yml'),
+      'down',
+      '-v',
+    ]);
+    const withFile = downArgs(true);
+    assert.deepEqual(withFile.args.slice(3), [
+      '--project-directory',
+      withFile.worktree,
+      '-f',
+      path.join(withFile.worktree, 'docker-compose.yml'),
+      '-f',
+      path.join(withFile.worktree, 'docker-compose.testsinks.yml'),
+      'down',
+      '-v',
+      '--rmi',
+      'local',
+    ]);
+  });
+
   it('tolerates docker and dev-stop failures with warnings', () => {
     const { worktree, git } = layout();
     fs.writeFileSync(

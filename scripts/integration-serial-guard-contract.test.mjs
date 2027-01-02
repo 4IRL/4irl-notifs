@@ -49,6 +49,7 @@ export const SERIAL_NAMES = [
   'TestRemindersLoopWhenEnabled',
   'TestRemindersLoopIdleWhenDisabled',
   'TestRemindersLinksAndChannelWhenEnabled',
+  'TestRemindersTwoDevicesWhenEnabled',
 ];
 
 // The hold tests the glob must keep finding in delivery-api/integration (a mass rename would otherwise pass silently).

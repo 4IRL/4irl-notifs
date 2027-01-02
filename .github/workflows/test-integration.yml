@@ -418,14 +418,14 @@ jobs:
         run: make dev-oidc-keys
 
       - name: Build stack images
-        run: docker compose --project-directory . -f docker-compose.yml build --progress=plain
+        run: docker compose --project-directory . -f docker-compose.yml -f docker-compose.testsinks.yml build --progress=plain
 
       - name: Start local stack
         env:
           DELIVERY_REMINDERS_ENABLED: "1"
           # Keep in sync with REMINDERS_TEST_TICK_SECONDS in the Makefile.
           DELIVERY_REMINDERS_TICK_SECONDS: "2"
-        run: docker compose --project-directory . -f docker-compose.yml up -d
+        run: docker compose --project-directory . -f docker-compose.yml -f docker-compose.testsinks.yml up -d
 
       - name: Wait for provisioning-api to be healthy
         run: |
@@ -492,12 +492,12 @@ jobs:
       - name: Dump container state on failure
         if: failure()
         run: |
-          docker compose --project-directory . -f docker-compose.yml ps
-          docker compose --project-directory . -f docker-compose.yml logs
+          docker compose --project-directory . -f docker-compose.yml -f docker-compose.testsinks.yml ps
+          docker compose --project-directory . -f docker-compose.yml -f docker-compose.testsinks.yml logs
 
       - name: Tear down local stack
         if: always()
-        run: docker compose --project-directory . -f docker-compose.yml down -v
+        run: docker compose --project-directory . -f docker-compose.yml -f docker-compose.testsinks.yml down -v
 
   # Reports the required `Integration` check once every stack shard passed
   # (the result rule is scripts/ci-gate.mjs). Sits before IntegrationDBGate, which stays the last job.

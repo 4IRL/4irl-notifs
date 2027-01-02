@@ -11,5 +11,7 @@ TestAnotherAppsDestinationIsRefusedWhenHoldOff
 TestRemindersLoopWhenEnabled
 # TestRemindersLinksAndChannelWhenEnabled also needs the flag-on stack (group url click and app channel proof); the default stack runs with the loop off.
 TestRemindersLinksAndChannelWhenEnabled
+# TestRemindersTwoDevicesWhenEnabled needs the flag-on stack with the docker-compose.testsinks.yml overlay (two devices receive a reminder); the default stack skips it.
+TestRemindersTwoDevicesWhenEnabled
 # TestRemindersAdminPauseWhenEnabled runs in the same flag-on stack as the loop test; the default stack skips it.
 TestRemindersAdminPauseWhenEnabled

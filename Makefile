@@ -444,16 +444,18 @@ delivery-integration-test-hold: ## Recreate delivery-api flag-on, run the live h
 # target. The reminders targets recreate delivery-api with the flag and a 2 s loop tick, run the -run target, then
 # recreate it on DELIVERY_REMINDERS_DEFAULT with the default tick, exactly like the hold targets.
 REMINDERS_TEST_TICK_SECONDS ?= 2
+# The reminders live target layers this overlay (test-sink receiver + DELIVERY_TEST_SINK* on delivery-api), never prod.
+COMPOSE_TESTSINKS := $(COMPOSE) -f docker-compose.testsinks.yml
 delivery-integration-test-reminders-run: ## Run the flag-on reminders loop test against an already flag-on stack (never touches the stack)
 	@OUT="$$(mktemp -d)" || exit 1; \
 	D="$${NOTIFS_DELIVERY_DB_CONTAINER:-$$($(COMPOSE) ps -q delivery-postgres)}"; \
 	GO_RC=0; \
-	(cd delivery-api && NOTIFS_DELIVERY_REMINDERS_ENABLED=1 NOTIFS_DELIVERY_REMINDERS_TICK_SECONDS="$${NOTIFS_DELIVERY_REMINDERS_TICK_SECONDS:-$(REMINDERS_TEST_TICK_SECONDS)}" NOTIFS_DELIVERY_DB_CONTAINER="$$D" NOTIFS_DELIVERY_URL=$(DELIVERY_URL) NOTIFS_NTFY_URL=$(NTFY_URL) go test -v -count=1 -p 1 -tags integration -run '^(TestRemindersLoopWhenEnabled|TestRemindersAdminPauseWhenEnabled|TestRemindersLinksAndChannelWhenEnabled)$$' ./integration/) > "$$OUT/go.txt" 2>&1 || GO_RC=$$?; \
+	(cd delivery-api && NOTIFS_DELIVERY_REMINDERS_ENABLED=1 NOTIFS_DELIVERY_REMINDERS_TICK_SECONDS="$${NOTIFS_DELIVERY_REMINDERS_TICK_SECONDS:-$(REMINDERS_TEST_TICK_SECONDS)}" NOTIFS_DELIVERY_DB_CONTAINER="$$D" NOTIFS_DELIVERY_URL=$(DELIVERY_URL) NOTIFS_NTFY_URL=$(NTFY_URL) go test -v -count=1 -p 1 -tags integration -run '^(TestRemindersLoopWhenEnabled|TestRemindersAdminPauseWhenEnabled|TestRemindersLinksAndChannelWhenEnabled|TestRemindersTwoDevicesWhenEnabled)$$' ./integration/) > "$$OUT/go.txt" 2>&1 || GO_RC=$$?; \
 	cat "$$OUT/go.txt"; \
-	PASSED=0; grep -Eq '^[[:space:]]*--- PASS: TestRemindersLoopWhenEnabled' "$$OUT/go.txt" && grep -Eq '^[[:space:]]*--- PASS: TestRemindersAdminPauseWhenEnabled' "$$OUT/go.txt" && grep -Eq '^[[:space:]]*--- PASS: TestRemindersLinksAndChannelWhenEnabled' "$$OUT/go.txt" && PASSED=1; \
+	PASSED=0; grep -Eq '^[[:space:]]*--- PASS: TestRemindersLoopWhenEnabled' "$$OUT/go.txt" && grep -Eq '^[[:space:]]*--- PASS: TestRemindersAdminPauseWhenEnabled' "$$OUT/go.txt" && grep -Eq '^[[:space:]]*--- PASS: TestRemindersLinksAndChannelWhenEnabled' "$$OUT/go.txt" && grep -Eq '^[[:space:]]*--- PASS: TestRemindersTwoDevicesWhenEnabled' "$$OUT/go.txt" && PASSED=1; \
 	rm -rf "$$OUT"; \
 	if [ "$$GO_RC" -ne 0 ]; then echo "reminders: the flag-on test failed (exit $$GO_RC)" >&2; exit "$$GO_RC"; fi; \
-	if [ "$$PASSED" -ne 1 ]; then echo "reminders: TestRemindersLoopWhenEnabled, TestRemindersAdminPauseWhenEnabled and TestRemindersLinksAndChannelWhenEnabled must all pass (a skip counts as failure): NOTIFS_DELIVERY_REMINDERS_ENABLED must be exactly 1 and the stack recreated with the flag" >&2; exit 1; fi
+	if [ "$$PASSED" -ne 1 ]; then echo "reminders: TestRemindersLoopWhenEnabled, TestRemindersAdminPauseWhenEnabled, TestRemindersLinksAndChannelWhenEnabled and TestRemindersTwoDevicesWhenEnabled must all pass (a skip counts as failure): NOTIFS_DELIVERY_REMINDERS_ENABLED must be exactly 1 and the stack recreated with the flag" >&2; exit 1; fi
 
 delivery-integration-test-reminders-off-run: ## Run the flag-off reminders loop test (with its proof tick) against an already flag-off stack (never touches the stack)
 	@OUT="$$(mktemp -d)" || exit 1; \
@@ -472,15 +474,18 @@ REMINDERS_RESTORE = restore() { echo "reminders: restoring delivery-api with DEL
 	DELIVERY_REMINDERS_ENABLED=$(DELIVERY_REMINDERS_DEFAULT) DELIVERY_REMINDERS_TICK_SECONDS= $(COMPOSE) up -d --build delivery-api || RESTORE_RC=$$?; \
 	if [ "$$RESTORE_RC" -eq 0 ]; then wait_healthy || RESTORE_RC=$$?; fi; \
 	if [ "$$RESTORE_RC" -eq 0 ]; then docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$$($(COMPOSE) ps -q delivery-api)" | grep -qx 'DELIVERY_REMINDERS_ENABLED=$(DELIVERY_REMINDERS_DEFAULT)' || { echo "reminders: the restored delivery-api does not have DELIVERY_REMINDERS_ENABLED=$(DELIVERY_REMINDERS_DEFAULT)" >&2; RESTORE_RC=1; }; fi; \
+	$(COMPOSE_TESTSINKS) rm -sf test-sink || RESTORE_RC=$$?; \
+	if [ "$$RESTORE_RC" -eq 0 ]; then if docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$$($(COMPOSE) ps -q delivery-api)" | grep -q '^DELIVERY_TEST_SINK'; then echo "reminders: the restored delivery-api still has DELIVERY_TEST_SINK settings" >&2; RESTORE_RC=1; fi; fi; \
+	if [ -n "$$($(COMPOSE_TESTSINKS) ps -aq test-sink)" ]; then echo "reminders: a test-sink container is still present after the restore" >&2; RESTORE_RC=1; fi; \
 	if [ "$$RESTORE_RC" -ne 0 ]; then echo "reminders: RESTORE FAILED: delivery-api may not be back on the default reminders setting; run 'make local-up'" >&2; fi; }
 
-delivery-integration-test-reminders: ## Recreate delivery-api with the reminders loop on (2 s tick), run the flag-on live test, restore the default (local stack must be up)
+delivery-integration-test-reminders: ## Recreate delivery-api with the reminders loop on (2 s tick) and the test-sink overlay, run the flag-on live tests (incl. two devices), restore the default and drop the overlay (local stack must be up)
 	@$(HOLD_WAIT_HEALTHY); \
 	RC=0; RESTORE_RC=0; \
 	$(REMINDERS_RESTORE); \
 	trap 'restore; exit 130' INT TERM; \
-	echo "reminders: recreating delivery-api with DELIVERY_REMINDERS_ENABLED=1 DELIVERY_REMINDERS_TICK_SECONDS=$(REMINDERS_TEST_TICK_SECONDS)"; \
-	DELIVERY_REMINDERS_ENABLED=1 DELIVERY_REMINDERS_TICK_SECONDS=$(REMINDERS_TEST_TICK_SECONDS) $(COMPOSE) up -d --build delivery-api || RC=$$?; \
+	echo "reminders: recreating delivery-api with DELIVERY_REMINDERS_ENABLED=1 DELIVERY_REMINDERS_TICK_SECONDS=$(REMINDERS_TEST_TICK_SECONDS) and the test-sink overlay"; \
+	DELIVERY_REMINDERS_ENABLED=1 DELIVERY_REMINDERS_TICK_SECONDS=$(REMINDERS_TEST_TICK_SECONDS) $(COMPOSE_TESTSINKS) up -d --build delivery-api || RC=$$?; \
 	if [ "$$RC" -eq 0 ]; then wait_healthy || RC=$$?; fi; \
 	if [ "$$RC" -eq 0 ]; then docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$$($(COMPOSE) ps -q delivery-api)" | grep -qx 'DELIVERY_REMINDERS_ENABLED=1' || { echo "reminders: delivery-api is not flag-on" >&2; RC=1; }; fi; \
 	if [ "$$RC" -eq 0 ]; then $(MAKE) delivery-integration-test-reminders-run || RC=$$?; fi; \

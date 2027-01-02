@@ -2392,6 +2392,8 @@ const REMINDERS_ON_STEP = 'Run reminders loop flag-on test';
 const REMINDERS_OFF_RECREATE_STEP = 'Recreate delivery-api with the reminders loop off';
 const REMINDERS_OFF_STEP = 'Run reminders loop flag-off test';
 const REMINDERS_VERIFY_STEP = 'Verify delivery-api has the reminders loop on';
+const REMINDERS_DUMP_STEP = 'Dump container state on failure';
+const REMINDERS_TEARDOWN_STEP = 'Tear down local stack';
 const REMINDERS_SEQUENCE = [
   START_STEP,
   PROVISIONING_WAIT_STEP,
@@ -2432,6 +2434,19 @@ function assertRemindersJob(workflow, makefile) {
     'the start turns the loop on',
   );
   assert.equal(unquote(envOf(start, 'DELIVERY_REMINDERS_TICK_SECONDS')), tick, 'start tick');
+  // The flag-on run needs the test-sink receiver: every compose call that builds, starts, dumps or tears down the
+  // stack layers the overlay.
+  for (const stepName of [BUILD_STEP, START_STEP, REMINDERS_DUMP_STEP, REMINDERS_TEARDOWN_STEP]) {
+    const step = steps[stepIndex(steps, stepName)];
+    assert.ok(
+      step.includes('-f docker-compose.yml -f docker-compose.testsinks.yml'),
+      `${stepName} layers docker-compose.testsinks.yml over docker-compose.yml`,
+    );
+    assert.ok(
+      !/-f docker-compose\.yml(?! -f docker-compose\.testsinks\.yml)/.test(step),
+      `${stepName}: every compose call layers docker-compose.testsinks.yml`,
+    );
+  }
   const verify = steps[stepIndex(steps, REMINDERS_VERIFY_STEP)];
   assert.ok(
     verify.includes("grep -qx 'DELIVERY_REMINDERS_ENABLED=1'") && !verify.includes('|| true'),
@@ -2495,6 +2510,11 @@ describe('CI wiring of the reminders job', () => {
       ['make delivery-integration-test-reminders-off-run', 'true'],
       ['DELIVERY_REMINDERS_TICK_SECONDS: "2"', 'DELIVERY_REMINDERS_TICK_SECONDS: "9"'],
       ['name: Integration (reminders)', 'name: Integration (rem)'],
+      [' -f docker-compose.testsinks.yml build', ' build'],
+      [' -f docker-compose.testsinks.yml ps', ' ps'],
+      [' -f docker-compose.testsinks.yml up -d', ' up -d'],
+      [' -f docker-compose.testsinks.yml logs', ' logs'],
+      [' -f docker-compose.testsinks.yml down -v', ' down -v'],
       [
         "grep -qx 'DELIVERY_REMINDERS_ENABLED=1'",
         "grep -qx 'DELIVERY_REMINDERS_ENABLED=1' || true #",
