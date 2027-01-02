@@ -223,8 +223,8 @@ func validatePreference(preference Preference, path string, catalog Catalog) err
 		default:
 			return invalid(typePath+".routing", problemBadValue)
 		}
-		if prefType.PersonalDestinationID != nil && *prefType.PersonalDestinationID <= 0 {
-			return invalid(typePath+".personal_destination_id", "must be positive")
+		if err := validatePersonalDestinations(typePath, prefType); err != nil {
+			return err
 		}
 		if err := validateCadencePair(typePath, prefType.Cadence, prefType.CadenceDays); err != nil {
 			return err
@@ -243,6 +243,35 @@ func validatePreference(preference Preference, path string, catalog Catalog) err
 		if err := validateCadencePair(itemPath, prefItem.Cadence, prefItem.CadenceDays); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// validatePersonalDestinations judges the destination list and the old single
+// id of one preference type. A non-nil list (even empty) counts as sent; the
+// old id must then be exactly that list of one.
+func validatePersonalDestinations(typePath string, prefType PreferenceType) error {
+	legacy := prefType.LegacyPersonalDestinationID
+	if legacy != nil && *legacy <= 0 {
+		return invalid(typePath+".personal_destination_id", "must be positive")
+	}
+	listPath := typePath + ".personal_destination_ids"
+	if len(prefType.PersonalDestinationIDs) > MaxPersonalDestinationsPerType {
+		return invalid(listPath, "must have at most %d ids", MaxPersonalDestinationsPerType)
+	}
+	seen := make(map[int64]struct{}, len(prefType.PersonalDestinationIDs))
+	for _, destinationID := range prefType.PersonalDestinationIDs {
+		if destinationID <= 0 {
+			return invalid(listPath, "ids must be positive")
+		}
+		if _, dup := seen[destinationID]; dup {
+			return invalid(listPath, "contains a duplicate")
+		}
+		seen[destinationID] = struct{}{}
+	}
+	if legacy != nil && prefType.PersonalDestinationIDs != nil &&
+		(len(prefType.PersonalDestinationIDs) != 1 || prefType.PersonalDestinationIDs[0] != *legacy) {
+		return invalid(listPath, "must be exactly [personal_destination_id] when both are sent")
 	}
 	return nil
 }

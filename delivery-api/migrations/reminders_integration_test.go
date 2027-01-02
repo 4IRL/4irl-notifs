@@ -43,7 +43,7 @@ var remindersColumns = map[string]string{
 	"reminder_snapshots":          "app_id:t snapshot_id:t created_at:ts expires_at:ts committed_at:ts?",
 	"reminder_preferences":        "app_id:t person_hash:t enabled:b time_zone:t? slot_minute:i? weekday:si? snapshot_id:t? updated_at:ts",
 	"reminder_preference_groups":  "app_id:t person_hash:t group_key:t opted_in:b",
-	"reminder_preference_types":   "app_id:t person_hash:t type_id:t enabled:b? routing:t? personal_destination_id:bi? cadence:t? cadence_days:i?",
+	"reminder_preference_types":   "app_id:t person_hash:t type_id:t enabled:b? routing:t? personal_destination_ids:a? cadence:t? cadence_days:i?",
 	"reminder_preference_items":   "app_id:t person_hash:t item_key:t muted:b enabled:b? cadence:t? cadence_days:i?",
 	"reminder_fires":              "id:bi app_id:t target_kind:t target_ref:t type_id:t item_key:t? group_key:t? period_key:t period_tuple:t status:t outcome:t? reason:t? slot_at:ts zone:t? attempts:i utc_keyed:b claimed_at:ts created_at:ts",
 	"reminder_digest_cursors":     "app_id:t target_kind:t target_ref:t group_key:t type_id:t last_digest_at:ts created_at:ts",
@@ -541,8 +541,8 @@ VALUES ($1, 'group_destination', '987654', 'no_group', 't', now(), now())`, remi
 			remindersApp, remindersPersonHash), "", "")
 	expectConstraint(testInstance, "preference type naming a missing destination",
 		remindersExec(ctx, pool,
-			`INSERT INTO reminder_preference_types (app_id, person_hash, type_id, personal_destination_id)
-VALUES ($1, $2, 'no_type', 987654)`, remindersApp, remindersPersonHash), "", "")
+			`INSERT INTO reminder_preference_types (app_id, person_hash, type_id, personal_destination_ids)
+VALUES ($1, $2, 'no_type', ARRAY[987654::bigint])`, remindersApp, remindersPersonHash), "", "")
 }
 
 // TestRemindersAppliesOverExistingDestinations loads the 0024 schema with an operator and an app-owned
@@ -622,5 +622,55 @@ func TestReminderGroupsURLAppliesOverExistingGroups(testInstance *testing.T) {
 	}
 	if link != nil {
 		testInstance.Fatalf("old group url = %q, want NULL", *link)
+	}
+}
+
+// TestReminderPreferenceDestinationIDsAppliesOverExistingRows loads the 0029 schema with a type row that
+// names one destination and one that names none, applies 0030 and checks the first reads back as a list
+// of one, the second as NULL, and the list check holds.
+func TestReminderPreferenceDestinationIDsAppliesOverExistingRows(testInstance *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), registryTestBudget)
+	defer cancel()
+	pool := pgtest.IsolatedPoolUpTo(ctx, testInstance, 29)
+	remindersMust(ctx, testInstance, pool,
+		`INSERT INTO reminder_preferences (app_id, person_hash) VALUES ($1, $2)`, remindersApp, remindersPersonHash)
+	remindersMust(ctx, testInstance, pool,
+		`INSERT INTO reminder_preference_types (app_id, person_hash, type_id, personal_destination_id) VALUES ($1, $2, 'with_id', 9)`,
+		remindersApp, remindersPersonHash)
+	remindersMust(ctx, testInstance, pool,
+		`INSERT INTO reminder_preference_types (app_id, person_hash, type_id) VALUES ($1, $2, 'no_id')`,
+		remindersApp, remindersPersonHash)
+
+	loaded, loadErr := migrate.Load(migrations.FS)
+	if loadErr != nil {
+		testInstance.Fatalf("load migrations: %v", loadErr)
+	}
+	if _, runErr := migrate.Run(ctx, migrate.NewPGStore(pool), loaded, slog.New(slog.DiscardHandler)); runErr != nil {
+		testInstance.Fatalf("apply 0030 over existing rows: %v", runErr)
+	}
+	readIDs := func(typeID string) []int64 {
+		var ids []int64
+		if scanErr := pool.QueryRow(ctx,
+			`SELECT personal_destination_ids FROM reminder_preference_types WHERE app_id = $1 AND person_hash = $2 AND type_id = $3`,
+			remindersApp, remindersPersonHash, typeID).Scan(&ids); scanErr != nil {
+			testInstance.Fatalf("read %s: %v", typeID, scanErr)
+		}
+		return ids
+	}
+	if ids := readIDs("with_id"); len(ids) != 1 || ids[0] != 9 {
+		testInstance.Fatalf("migrated ids = %v, want [9]", ids)
+	}
+	if ids := readIDs("no_id"); ids != nil {
+		testInstance.Fatalf("null row ids = %v, want nil", ids)
+	}
+	const idsCheck = "reminder_preference_types_destination_ids_check"
+	for label, statement := range map[string]string{
+		"empty list":   `INSERT INTO reminder_preference_types (app_id, person_hash, type_id, personal_destination_ids) VALUES ($1, $2, 'bad1', '{}')`,
+		"zero id":      `INSERT INTO reminder_preference_types (app_id, person_hash, type_id, personal_destination_ids) VALUES ($1, $2, 'bad2', '{0}')`,
+		"over the cap": `INSERT INTO reminder_preference_types (app_id, person_hash, type_id, personal_destination_ids) SELECT $1, $2, 'bad3', array_agg(n::bigint) FROM generate_series(1, 51) AS n`,
+		"negative id":  `INSERT INTO reminder_preference_types (app_id, person_hash, type_id, personal_destination_ids) VALUES ($1, $2, 'bad4', '{3,-1}')`,
+	} {
+		expectConstraint(testInstance, label, remindersExec(ctx, pool, statement, remindersApp, remindersPersonHash),
+			sqlStateCheckViolation, idsCheck)
 	}
 }

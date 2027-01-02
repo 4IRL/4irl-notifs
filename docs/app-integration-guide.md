@@ -2552,7 +2552,7 @@ stand-ins: replace them with your own webhook URL and a secret you generate.
   future stage times) and **preferences** (each person's opt-ins, mutes and zone).
 - The hub composes messages from your templates, records every decision in a fire ledger so nothing sends
   twice, and sends them through the message pipeline on the channel `reminders`. Routes are not consulted.
-  A **person message** reaches the person by ntfy, their personal destination or both, per their routing.
+  A **person message** reaches the person by ntfy, their personal destinations (the ids in the type's list) or both, per their routing.
   A **group post** goes to a group destination you listed (a named send), at that destination's slot.
 - Kinds: `ping` (one message per item stage, links to the item `url`), `digest` (one summary per person
   per slot) and `lookahead` (a summary of what falls due in the next `lookahead_days`). Digests and
@@ -2802,7 +2802,15 @@ optional; unknown keys are `400`.
 - **Preference:** `person_hash`, `enabled`, optional `time_zone`, `slot_minute` and `weekday`, and the
   child arrays `groups` (opt-ins), `types` (per-type enabled, routing, cadence) and `items` (mutes and
   `enabled`; an item with `enabled: true` is sent even when its type is off for the person), which
-  replace the stored children wholesale.
+  replace the stored children wholesale. A type's optional `personal_destination_ids` names the person's
+  personal destinations (up to 50 unique positive ids, soft references: they are not checked on push, so a
+  destination need not exist yet) that the reminders loop sends to when `routing` is `personal` or `both`;
+  the ids are stored sorted and whatever the routing (used only for `personal` or `both`); omitting the
+  list stores none. The old single `personal_destination_id` is still accepted: alone it means a
+  list of that one id, and sent with the list the list must be exactly `[that id]`. A sent empty list `[]`
+  clears the list, so `[]` together with an old id is `400`. A read returns the list as
+  `personal_destination_ids` (omitted when empty) and, only when it holds exactly one id, also
+  `personal_destination_id`, so a preference you read can be pushed back unchanged.
 - **Apply order:** group upserts, item upserts, preference upserts, item deletes, group deletes (a group
   delete cascades to its members, destinations and items), preference deletes. A key may not appear twice
   or in both `upsert` and `delete`; an item may name a group created earlier in the same batch.
@@ -2895,8 +2903,8 @@ POST /v1/apps/{app_id}/reminders/state
         "person_hash": "aaaabbbbccccdddd",
         "time_zone": "America/Los_Angeles",
         "groups": [{"group_key": "household", "opted_in": true}],
-        "types": [{"type_id": "chore_due", "enabled": true, "routing": "ntfy"}],
-        "items": [{"item_key": "dishes", "muted": false}]
+        "types": [{"type_id": "chore_due", "enabled": true, "routing": "ntfy", "personal_destination_ids": [1, 2]}],
+        "items": [{"item_key": "dishes", "muted": false, "enabled": true}]
       }
     ]
   }
@@ -2995,8 +3003,8 @@ GET /v1/apps/{app_id}/reminders/preferences/{person_hash}
     "enabled": true,
     "time_zone": "America/Los_Angeles",
     "groups": [{"group_key": "household", "opted_in": true}],
-    "types": [{"type_id": "chore_due", "enabled": true, "routing": "ntfy"}],
-    "items": [{"item_key": "dishes", "muted": false}]
+    "types": [{"type_id": "chore_due", "enabled": true, "routing": "ntfy", "personal_destination_ids": [1, 2]}],
+    "items": [{"item_key": "dishes", "muted": false, "enabled": true}]
   }
 }
 ```
@@ -3071,8 +3079,8 @@ POST /v1/apps/{app_id}/reminders/state
         "person_hash": "aaaabbbbccccdddd",
         "time_zone": "America/Los_Angeles",
         "groups": [{"group_key": "household", "opted_in": true}],
-        "types": [{"type_id": "chore_due", "enabled": true, "routing": "ntfy"}],
-        "items": [{"item_key": "dishes", "muted": false}]
+        "types": [{"type_id": "chore_due", "enabled": true, "routing": "ntfy", "personal_destination_ids": [1, 2]}],
+        "items": [{"item_key": "dishes", "muted": false, "enabled": true}]
       }
     ]
   }
@@ -3116,7 +3124,8 @@ POST /v1/apps/{app_id}/reminders/snapshots/{snapshot_id}/commit
 
 - Deleting a missing key is not an error; items removed only by a group's cascade are not counted in
   `applied`. A preference's `enabled`, omitted or `null`, means `true`. A present `0` for
-  `personal_destination_id` or `cadence_days` is `400`. A group destination's `slot_minute` is required
+  `personal_destination_id` or `cadence_days` is `400`, as is a `personal_destination_ids` entry of 0 or
+  below, a duplicate, or more than 50 ids. A group destination's `slot_minute` is required
   (omitted or `null` is `400`; an explicit `0` is valid). A batch `snapshot_id` must be 32 lowercase hex
   characters. A body must be a JSON object (`null` is `400`).
 - Keys `.` and `..` can be written but not read. An empty key segment is a router `404`; a key over 128 bytes,
@@ -3353,14 +3362,19 @@ GET /v1/admin/reminders/apps/{app_id}/preferences
       "zone": "America/Los_Angeles",
       "enabled": true,
       "types": [
-        {"type": "chore_due", "enabled": true, "routing": "ntfy", "personal_destination_id": "<int>|null"}
+        {"type": "chore_due", "enabled": true, "routing": "ntfy", "personal_destination_id": "<int>|null", "personal_destination_ids": [1, 2]}
       ],
-      "muted_items": []
+      "muted_items": [],
+      "enabled_items": ["dishes"]
     }
   ],
   "next_cursor": "<cursor>|null"
 }
 ```
+
+Each type row carries `personal_destination_ids` (always present, `[]` when none) and `personal_destination_id`
+(the id when the list holds exactly one, otherwise `null`). `enabled_items` lists the item keys whose stored
+`enabled` is true (always present, `[]` when none), a muted one included, as `muted_items` lists the muted keys.
 
 The fire ledger is empty on a stack where the loop is off, and filled by shape where it is on, so the rows
 are not pinned here. `reason` filters by the vocabulary above; an unknown reason is `422`.

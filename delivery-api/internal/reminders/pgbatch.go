@@ -390,10 +390,10 @@ func insertPreferenceChildren(ctx context.Context, tx pgx.Tx, appID string, pref
 	for _, prefType := range preference.Types {
 		if _, err := tx.Exec(ctx,
 			`INSERT INTO reminder_preference_types (app_id, person_hash, type_id, enabled, routing,
-	personal_destination_id, cadence, cadence_days)
+	personal_destination_ids, cadence, cadence_days)
 VALUES ($1, $2, $3, $4, NULLIF($5, ''), $6, NULLIF($7, ''), $8)`,
 			appID, preference.PersonHash, prefType.TypeID, prefType.Enabled, prefType.Routing,
-			prefType.PersonalDestinationID, prefType.Cadence, prefType.CadenceDays); err != nil {
+			prefType.PersonalDestinationIDs, prefType.Cadence, prefType.CadenceDays); err != nil {
 			return err
 		}
 	}
@@ -464,7 +464,7 @@ func loadPreferenceGroups(ctx context.Context, querier pgutil.Querier, appID, pe
 
 func loadPreferenceTypes(ctx context.Context, querier pgutil.Querier, appID, personHash string) ([]PreferenceType, error) {
 	rows, err := querier.Query(ctx,
-		`SELECT type_id, enabled, COALESCE(routing, ''), personal_destination_id, COALESCE(cadence, ''), cadence_days
+		`SELECT type_id, enabled, COALESCE(routing, ''), personal_destination_ids, COALESCE(cadence, ''), cadence_days
 FROM reminder_preference_types WHERE app_id = $1 AND person_hash = $2`, appID, personHash)
 	if err != nil {
 		return nil, err
@@ -473,7 +473,7 @@ FROM reminder_preference_types WHERE app_id = $1 AND person_hash = $2`, appID, p
 	types := []PreferenceType{}
 	for rows.Next() {
 		var prefType PreferenceType
-		if err = rows.Scan(&prefType.TypeID, &prefType.Enabled, &prefType.Routing, &prefType.PersonalDestinationID,
+		if err = rows.Scan(&prefType.TypeID, &prefType.Enabled, &prefType.Routing, &prefType.PersonalDestinationIDs,
 			&prefType.Cadence, &prefType.CadenceDays); err != nil {
 			return nil, err
 		}

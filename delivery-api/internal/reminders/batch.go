@@ -111,7 +111,8 @@ func canonicalPreference(preference Preference) Preference {
 	canonical.Types = make([]PreferenceType, len(preference.Types))
 	for index, prefType := range preference.Types {
 		prefType.Enabled = copyPointer(prefType.Enabled)
-		prefType.PersonalDestinationID = copyPointer(prefType.PersonalDestinationID)
+		prefType.PersonalDestinationIDs = canonicalDestinationIDs(prefType)
+		prefType.LegacyPersonalDestinationID = nil
 		prefType.CadenceDays = copyPointer(prefType.CadenceDays)
 		canonical.Types[index] = prefType
 	}
@@ -128,6 +129,20 @@ func canonicalPreference(preference Preference) Preference {
 		return strings.Compare(left.ItemKey, right.ItemKey)
 	})
 	return canonical
+}
+
+// canonicalDestinationIDs returns a sorted copy of the type's ids, folding the
+// old single id in when no list was sent; empty becomes nil.
+func canonicalDestinationIDs(prefType PreferenceType) []int64 {
+	ids := slices.Clone(prefType.PersonalDestinationIDs)
+	if ids == nil && prefType.LegacyPersonalDestinationID != nil {
+		ids = []int64{*prefType.LegacyPersonalDestinationID}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	slices.Sort(ids)
+	return ids
 }
 
 func copyPointer[T any](value *T) *T {

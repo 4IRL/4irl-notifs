@@ -217,12 +217,12 @@ func (engine *Engine) sendCandidate(ctx context.Context, run *appRun, cand candi
 
 	// A group post has no person routing: it is a named send, never a fallback.
 	var routing string
-	var personalID *int64
+	var personalIDs []int64
 	if !cand.isGroup {
-		routing, personalID = EffectiveRouting(cand.pref, cand.typ)
+		routing, personalIDs = EffectiveRouting(cand.pref, cand.typ)
 	}
 	fellBack := false
-	if routing == reminders.CatalogRoutingBoth && personalID == nil {
+	if routing == reminders.CatalogRoutingBoth && len(personalIDs) == 0 {
 		// F4: no personal destination to try, so the ntfy-only send is the fallback.
 		fellBack = true
 		engine.logFallback(run, cand, "no personal destination id")

@@ -181,6 +181,7 @@ func RunStoreContract(testInstance *testing.T, newHarness func(*testing.T) Harne
 		{"batch_all_or_nothing", contractBatchAllOrNothing},
 		{"batch_deletes_and_person_removal", contractBatchDeletesAndPersonRemoval},
 		{"preferences_round_trip", contractPreferencesRoundTrip},
+		{"preference_destination_ids", contractPreferenceDestinationIDs},
 		{"batch_updated_at_rules", contractBatchUpdatedAtRules},
 		{"batch_app_isolation", contractBatchAppIsolation},
 		{"batch_keeps_ledger", contractBatchKeepsLedger},

@@ -107,9 +107,9 @@ func EffectiveCadence(typ reminders.CatalogType, pref *reminders.Preference, ite
 
 // EffectiveRouting is the delivery routing for one person and type (F3): the
 // per-type override when set, else the catalog default, else ntfy. The personal
-// destination id comes only from the per-type override (nil when none); the
+// destination ids come only from the per-type override (nil when none); the
 // caller carries it only for personal and both routing.
-func EffectiveRouting(pref *reminders.Preference, typ reminders.CatalogType) (routing string, personalID *int64) {
+func EffectiveRouting(pref *reminders.Preference, typ reminders.CatalogType) (routing string, personalIDs []int64) {
 	routing = typ.Defaults.Routing
 	if routing == "" {
 		routing = reminders.CatalogRoutingNtfy
@@ -124,9 +124,9 @@ func EffectiveRouting(pref *reminders.Preference, typ reminders.CatalogType) (ro
 		if override.Routing != "" {
 			routing = override.Routing
 		}
-		personalID = override.PersonalDestinationID
+		personalIDs = override.PersonalDestinationIDs
 	}
-	return routing, personalID
+	return routing, personalIDs
 }
 
 // ItemExclusion says why an item is left out of a person's digest (D4), or ""
