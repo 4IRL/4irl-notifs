@@ -119,14 +119,19 @@ func (engine *Engine) evalLookahead(ctx context.Context, run *appRun, cand candi
 	if run.settings.Paused {
 		return engine.skipRow(ctx, run, cand, reminders.ReasonPaused, counts)
 	}
+	offType := false
 	if cand.isGroup {
 		// A group post has no person gate and no Defaults.Enabled check (F1).
 		if handled, err := engine.groupPrecheck(ctx, run, cand, counts); handled || err != nil {
 			return err
 		}
 	} else {
-		if reason := PersonGate(cand.pref, cand.group.Key, cand.typ); reason != "" {
+		if reason := OptedIn(cand.pref, cand.group.Key); reason != "" {
 			return engine.skipRow(ctx, run, cand, reason, counts)
+		}
+		offType = !TypeEnabled(cand.pref, cand.typ)
+		if offType && !hasSwitchedOnItem(run.state, cand.typ, cand.group.Key, cand.pref, run.now) {
+			return engine.skipRow(ctx, run, cand, reminders.ReasonDisabled, counts)
 		}
 		if cand.noZone {
 			cand.utcKeyed = true
@@ -138,8 +143,15 @@ func (engine *Engine) evalLookahead(ctx context.Context, run *appRun, cand candi
 	// never SlotMinute(cand.pref, ...): a group has a nil pref, which reads 08:00.
 	start, end := LookaheadWindow(cand.slot.At, cand.slot.LocalDate, cand.typ.LookaheadDays, cand.slotMinute, cand.location)
 	items := LookaheadItems(run.state, cand.typ, cand.group.Key, cand.personHash, cand.pref, start, end, run.now)
+	if offType {
+		items = onlySwitchedOn(items, cand.pref)
+	}
 	if len(items) == 0 {
-		return engine.skipRow(ctx, run, cand, reminders.ReasonEmpty, counts)
+		reason := reminders.ReasonEmpty
+		if offType {
+			reason = reminders.ReasonDisabled
+		}
+		return engine.skipRow(ctx, run, cand, reason, counts)
 	}
 	title, body, _, composeErr := ComposeDigest(cand.typ, cand.group.Label, items)
 	if composeErr != nil {

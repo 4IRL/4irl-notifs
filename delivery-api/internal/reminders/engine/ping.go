@@ -266,11 +266,14 @@ func (engine *Engine) evalPing(ctx context.Context, run *appRun, cand candidate,
 			return err
 		}
 	} else {
-		if reason := PersonGate(cand.pref, cand.group.Key, cand.typ); reason != "" {
+		if reason := OptedIn(cand.pref, cand.group.Key); reason != "" {
 			return engine.skipRow(ctx, run, cand, reason, counts)
 		}
 		if reason := ItemExclusion(*cand.item, cand.personHash, cand.pref); reason != "" {
 			return engine.skipRow(ctx, run, cand, reason, counts)
+		}
+		if !ItemSwitchedOn(cand.pref, cand.item.Key) && !TypeEnabled(cand.pref, cand.typ) {
+			return engine.skipRow(ctx, run, cand, reminders.ReasonDisabled, counts)
 		}
 	}
 	title, body, composeErr := ComposePing(cand.typ, cand.group.Label, *cand.item, cand.location)
