@@ -20,7 +20,52 @@ func newItem(key, typeID string, stages ...reminders.Stage) reminders.StoredItem
 	}}
 }
 
-func TestPersonGate(t *testing.T) {
+func TestHasSwitchedOnItem(t *testing.T) {
+	typ := reminders.CatalogType{ID: "t"}
+	onPref := &reminders.Preference{Items: []reminders.PreferenceItem{{ItemKey: "a", Enabled: boolPtr(true)}}}
+	expiredItem := newItem("a", "t")
+	expiredItem.ExpiresAt = filterNow.Add(-time.Second)
+	otherGroupItem := newItem("a", "t")
+	otherGroupItem.GroupKey = "g2"
+	dueNowItem := newItem("a", "t")
+	dueNowItem.ExpiresAt = filterNow
+	cases := []struct {
+		name string
+		item reminders.StoredItem
+		pref *reminders.Preference
+		want bool
+	}{
+		{"match", newItem("a", "t"), onPref, true},
+		{"other type", newItem("a", "other"), onPref, false},
+		{"other group", otherGroupItem, onPref, false},
+		{"expired", expiredItem, onPref, false},
+		{"expires exactly now", dueNowItem, onPref, false},
+		{"item key with no item in state", newItem("b", "t"), onPref, false},
+		{"nil pref", newItem("a", "t"), nil, false},
+	}
+	for _, testCase := range cases {
+		state := reminders.AppState{Items: []reminders.StoredItem{testCase.item}}
+		if got := hasSwitchedOnItem(state, typ, "g1", testCase.pref, filterNow); got != testCase.want {
+			t.Errorf("%s: got %v want %v", testCase.name, got, testCase.want)
+		}
+	}
+}
+
+func TestOnlySwitchedOn(t *testing.T) {
+	items := []reminders.StoredItem{newItem("a", "t"), newItem("b", "t"), newItem("c", "t")}
+	pref := &reminders.Preference{Items: []reminders.PreferenceItem{
+		{ItemKey: "a", Enabled: boolPtr(true)}, {ItemKey: "b", Enabled: boolPtr(false)}, {ItemKey: "c"},
+	}}
+	kept := onlySwitchedOn(items, pref)
+	if len(kept) != 1 || kept[0].Key != "a" {
+		t.Errorf("kept = %v, want only a", kept)
+	}
+	if kept := onlySwitchedOn(items, nil); kept == nil || len(kept) != 0 {
+		t.Errorf("nil pref kept = %v, want empty non-nil", kept)
+	}
+}
+
+func TestOptedInAndTypeEnabled(t *testing.T) {
 	typ := reminders.CatalogType{ID: "t", Defaults: reminders.TypeDefaults{Enabled: true}}
 	offType := reminders.CatalogType{ID: "t", Defaults: reminders.TypeDefaults{Enabled: false}}
 	cases := []struct {
@@ -39,8 +84,32 @@ func TestPersonGate(t *testing.T) {
 		{"explicit true beats default off", &reminders.Preference{Enabled: true, Types: []reminders.PreferenceType{{TypeID: "t", Enabled: boolPtr(true)}}}, offType, ""},
 	}
 	for _, testCase := range cases {
-		if got := PersonGate(testCase.pref, "g1", testCase.typ); got != testCase.want {
+		got := OptedIn(testCase.pref, "g1")
+		if got == "" && !TypeEnabled(testCase.pref, testCase.typ) {
+			got = reminders.ReasonDisabled
+		}
+		if got != testCase.want {
 			t.Errorf("%s: got %q want %q", testCase.name, got, testCase.want)
+		}
+	}
+}
+
+func TestItemSwitchedOn(t *testing.T) {
+	cases := []struct {
+		name string
+		pref *reminders.Preference
+		want bool
+	}{
+		{"nil pref", nil, false},
+		{"no entry", &reminders.Preference{Enabled: true}, false},
+		{"enabled unset", &reminders.Preference{Items: []reminders.PreferenceItem{{ItemKey: "i1"}}}, false},
+		{"enabled false", &reminders.Preference{Items: []reminders.PreferenceItem{{ItemKey: "i1", Enabled: boolPtr(false)}}}, false},
+		{"other item on", &reminders.Preference{Items: []reminders.PreferenceItem{{ItemKey: "i2", Enabled: boolPtr(true)}}}, false},
+		{"enabled true", &reminders.Preference{Items: []reminders.PreferenceItem{{ItemKey: "i1", Enabled: boolPtr(true)}}}, true},
+	}
+	for _, testCase := range cases {
+		if got := ItemSwitchedOn(testCase.pref, "i1"); got != testCase.want {
+			t.Errorf("%s: got %v want %v", testCase.name, got, testCase.want)
 		}
 	}
 }

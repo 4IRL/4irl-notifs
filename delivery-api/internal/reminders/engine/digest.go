@@ -58,6 +58,7 @@ func (engine *Engine) evalDigest(ctx context.Context, run *appRun, cand candidat
 	if run.settings.Paused {
 		return engine.skipRow(ctx, run, cand, reminders.ReasonPaused, counts)
 	}
+	offType := false
 	if cand.isGroup {
 		// A group post has no person gate and no Defaults.Enabled check: the
 		// destination's enabled_types is the switch (F1).
@@ -65,8 +66,12 @@ func (engine *Engine) evalDigest(ctx context.Context, run *appRun, cand candidat
 			return err
 		}
 	} else {
-		if reason := PersonGate(cand.pref, cand.group.Key, cand.typ); reason != "" {
+		if reason := OptedIn(cand.pref, cand.group.Key); reason != "" {
 			return engine.skipRow(ctx, run, cand, reason, counts)
+		}
+		offType = !TypeEnabled(cand.pref, cand.typ)
+		if offType && !hasSwitchedOnItem(run.state, cand.typ, cand.group.Key, cand.pref, run.now) {
+			return engine.skipRow(ctx, run, cand, reminders.ReasonDisabled, counts)
 		}
 		if cand.noZone {
 			cand.utcKeyed = true
@@ -87,11 +92,31 @@ func (engine *Engine) evalDigest(ctx context.Context, run *appRun, cand candidat
 		if earliest := run.now.Add(-SinceLastMaxWindow); start.Before(earliest) {
 			start = earliest
 		}
+		if offType {
+			// An off type has no digest history to resume from until one has been
+			// sent: look back over the longest window so an already-due item lists.
+			latest, latestErr := engine.config.Store.LatestFires(ctx, reminders.FireKey{
+				AppID: run.appID, Target: cand.target(), TypeID: cand.typ.ID, GroupKey: cand.group.Key,
+			})
+			if latestErr != nil {
+				return &stepError{step: "claim", err: latestErr}
+			}
+			if latest.LatestSent == nil {
+				start = run.now.Add(-SinceLastMaxWindow)
+			}
+		}
 		windowStart = &start
 	}
 	items := DigestItems(run.state, cand.typ, cand.group.Key, cand.personHash, cand.pref, windowStart, run.now)
+	if offType {
+		items = onlySwitchedOn(items, cand.pref)
+	}
 	if len(items) == 0 {
-		return engine.skipRow(ctx, run, cand, reminders.ReasonEmpty, counts)
+		reason := reminders.ReasonEmpty
+		if offType {
+			reason = reminders.ReasonDisabled
+		}
+		return engine.skipRow(ctx, run, cand, reason, counts)
 	}
 
 	title, body, kept, composeErr := ComposeDigest(cand.typ, cand.group.Label, items)

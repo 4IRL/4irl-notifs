@@ -268,6 +268,19 @@ func TestPGSentCommitsCursorAndLedgerTogether(t *testing.T) {
 	}
 }
 
+// An off-type digest over the real store carries only the switched-on item.
+func TestPGOffTypeDigestCarriesOnlySwitchedOnItem(t *testing.T) {
+	fix, _, _ := newPGFixture(t)
+	fix.batch(testApp, []reminders.Group{group(testGroup, hashAlice)},
+		[]itemSpec{{key: "a", typeID: "off", at: hourAgo()}, {key: "b", typeID: "off", at: hourAgo()}},
+		[]reminders.Preference{withItemOverride(optedIn(hashAlice), itemOn("a"))})
+	fix.tick()
+	fix.wantFire(hashAlice, "off", reminders.StatusSent, "")
+	if body := fix.envelopeFor(hashAlice).Display.Body; body != "- a" {
+		t.Fatalf("body = %q, want only the switched-on item", body)
+	}
+}
+
 // The group url column reaches the engine through loadGroups and becomes the digest click url.
 func TestPGDigestClickURLIsTheStoredGroupURL(t *testing.T) {
 	fix, _, _ := newPGFixture(t)

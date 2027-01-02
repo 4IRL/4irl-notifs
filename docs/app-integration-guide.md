@@ -2800,7 +2800,8 @@ optional; unknown keys are `400`.
   (empty means every member) and `stages` (`name`, `at` as RFC3339). Never send `expires_at` or
   `stage_epoch`; the hub sets `expires_at` to the latest stage plus the type's `expires_after_seconds`.
 - **Preference:** `person_hash`, `enabled`, optional `time_zone`, `slot_minute` and `weekday`, and the
-  child arrays `groups` (opt-ins), `types` (per-type enabled, routing, cadence) and `items` (mutes), which
+  child arrays `groups` (opt-ins), `types` (per-type enabled, routing, cadence) and `items` (mutes and
+  `enabled`; an item with `enabled: true` is sent even when its type is off for the person), which
   replace the stored children wholesale.
 - **Apply order:** group upserts, item upserts, preference upserts, item deletes, group deletes (a group
   delete cascades to its members, destinations and items), preference deletes. A key may not appear twice
@@ -3145,15 +3146,24 @@ POST /v1/apps/{app_id}/reminders/snapshots/{snapshot_id}/commit
   `enabled_types` alone.
 - With no usable zone (none set, or a name that does not load), a digest or lookahead is recorded as
   `missing_timezone` and retried for the catch-up window, then closed `stale`; a ping is skipped with no
-  ledger row.
+  ledger row. For a type that is off for the person, this applies only when an item of that type and group
+  is switched on for them; otherwise the row is `disabled` (checked before the zone).
 - Digests send daily at the slot. Lookaheads send once per ISO week on the person's preference `weekday`
   (1-7, default 1 = Monday); a group lookahead post uses Monday. A ping is sent at the first slot at or
   after the stage time, then repeats per the effective cadence (item override, else type override, else the
   catalog default, `once` unless set).
 - DST: a local time the zone repeats (clocks fall back) fires at its first occurrence; a local time the zone
   skips (clocks spring forward) fires when the gap ends.
-- The first `since_last` digest for a person is empty (the cursor starts at the first evaluation, so there is
-  nothing to diff against): it sends nothing and records a terminal `empty` row; later ones list what changed.
+- The first `since_last` digest for a person is empty for a type that is on (the cursor starts at the first
+  evaluation, so there is nothing to diff against): it sends nothing and records a terminal `empty` row; later
+  ones list what changed. For a type that is off with an item switched on, the first digest looks back 7 days
+  (`SinceLastMaxWindow`) and can send.
+- An item switched on (`items[].enabled: true`) overrides a type that is off for the person: its pings are sent,
+  and an off-type digest or lookahead lists only the items switched on. Switching an item on applies from the
+  next slot not yet evaluated; a recorded slot is never replayed. Until a `since_last` digest has been sent for
+  that group and type, the digest of an off type with an item switched on looks back 7 days; an item whose stage
+  was entered before that window (after a sent digest: before the digest cursor) is not listed until it enters a
+  further stage of the type. The master switch, household opt-out, mute, audience and actor still win.
 - A ping links to the item `url`, or to the group `url` when the item has none. Digests and lookaheads link to
   the group `url`. With no `url` on either, the message has no click URL.
 
@@ -3180,8 +3190,8 @@ cadence says not yet) is only logged and writes no ledger row.
 | `not_opted_in`            | terminal    | the person has no preference row, the row's `enabled` is false, or its entry for the group has `opted_in` false (a member with no pushed preference gets nothing) |
 | `not_audience`            | terminal    | the person is not in the item's audience                                |
 | `actor_excluded`          | terminal    | the person is the item's `actor_person_hash` (their own action)         |
-| `disabled`                | terminal    | the person's per-type `enabled` is false (or, with no override, the catalog default is), or a per-item preference row has `enabled` false |
-| `empty`                   | terminal    | a digest or lookahead had nothing to list                               |
+| `disabled`                | terminal    | the person's per-type `enabled` is false (or, with no override, the catalog default is) and no item of it is switched on (an item switched on overrides an off type), or a per-item preference row has `enabled` false; an off-type digest or lookahead whose switched-on items are all muted, out of audience, actor-excluded or outside the window also records `disabled` |
+| `empty`                   | terminal    | a digest or lookahead of a type that is on had nothing to list (an off type records `disabled` instead) |
 | `recipient_refused`       | terminal    | the recipient has no usable route for the message                       |
 | `destination_unavailable` | re-claimable | the group destination is disabled, pending, personal-only or gone, or the person's `personal` routing has no usable personal destination |
 

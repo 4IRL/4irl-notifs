@@ -22,22 +22,55 @@ func OptedIn(pref *reminders.Preference, groupKey string) reminders.Reason {
 	return ""
 }
 
-// PersonGate is the full person-level gate (D3): OptedIn, then the per-type
-// switch (nil takes the catalog default). It returns "" to pass.
-func PersonGate(pref *reminders.Preference, groupKey string, typ reminders.CatalogType) reminders.Reason {
-	if reason := OptedIn(pref, groupKey); reason != "" {
-		return reason
-	}
+// TypeEnabled is the per-type switch (D3): the preference's types[].enabled,
+// else the catalog default. A nil preference takes the catalog default.
+func TypeEnabled(pref *reminders.Preference, typ reminders.CatalogType) bool {
 	enabled := typ.Defaults.Enabled
+	if pref == nil {
+		return enabled
+	}
 	for _, override := range pref.Types {
 		if override.TypeID == typ.ID && override.Enabled != nil {
 			enabled = *override.Enabled
 		}
 	}
-	if !enabled {
-		return reminders.ReasonDisabled
+	return enabled
+}
+
+// ItemSwitchedOn says whether the person explicitly switched the item on
+// (items[].enabled true). Anything else, including no entry, is false.
+func ItemSwitchedOn(pref *reminders.Preference, itemKey string) bool {
+	if pref == nil {
+		return false
 	}
-	return ""
+	for _, override := range pref.Items {
+		if override.ItemKey == itemKey && override.Enabled != nil && *override.Enabled {
+			return true
+		}
+	}
+	return false
+}
+
+// hasSwitchedOnItem says whether some unexpired item of the type in the group
+// is switched on for the person; it lets an off-type digest or lookahead go on.
+func hasSwitchedOnItem(state reminders.AppState, typ reminders.CatalogType, groupKey string, pref *reminders.Preference, now time.Time) bool {
+	for _, item := range state.Items {
+		if item.TypeID == typ.ID && item.GroupKey == groupKey && item.ExpiresAt.After(now) && ItemSwitchedOn(pref, item.Key) {
+			return true
+		}
+	}
+	return false
+}
+
+// onlySwitchedOn keeps the items the person switched on.
+func onlySwitchedOn(items []reminders.StoredItem, pref *reminders.Preference) []reminders.StoredItem {
+	kept := make([]reminders.StoredItem, 0, len(items))
+	for _, item := range items {
+		if ItemSwitchedOn(pref, item.Key) {
+			kept = append(kept, item)
+		}
+	}
+	return kept
 }
 
 // EffectiveCadence is the ping cadence for one item (E9): the per-item
