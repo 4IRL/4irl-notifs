@@ -158,7 +158,7 @@ func (env *routingEnv) aliceRouting(routing string, personalID *int64) {
 	env.batch(testApp, []reminders.Group{group(testGroup, hashAlice)},
 		[]itemSpec{{key: "i1", typeID: "st", at: hourAgo()}},
 		[]reminders.Preference{withTypeOverride(optedIn(hashAlice),
-			reminders.PreferenceType{TypeID: "st", Routing: routing, PersonalDestinationID: personalID})})
+			reminders.PreferenceType{TypeID: "st", Routing: routing, PersonalDestinationIDs: idList(personalID)})})
 }
 
 func (env *routingEnv) aliceKey() string {

@@ -118,12 +118,13 @@ type wirePrefGroup struct {
 }
 
 type wirePrefTypeIn struct {
-	TypeID                string `json:"type_id"`
-	Enabled               *bool  `json:"enabled"`
-	Routing               string `json:"routing"`
-	PersonalDestinationID *int64 `json:"personal_destination_id"`
-	Cadence               string `json:"cadence"`
-	CadenceDays           *int   `json:"cadence_days"`
+	TypeID                 string  `json:"type_id"`
+	Enabled                *bool   `json:"enabled"`
+	Routing                string  `json:"routing"`
+	PersonalDestinationID  *int64  `json:"personal_destination_id"`
+	PersonalDestinationIDs []int64 `json:"personal_destination_ids"`
+	Cadence                string  `json:"cadence"`
+	CadenceDays            *int    `json:"cadence_days"`
 }
 
 type wirePrefItemInput struct {
@@ -176,12 +177,23 @@ type wirePrefOut struct {
 }
 
 type wirePrefTypeOut struct {
-	TypeID                string `json:"type_id"`
-	Enabled               *bool  `json:"enabled,omitempty"`
-	Routing               string `json:"routing,omitempty"`
-	PersonalDestinationID *int64 `json:"personal_destination_id,omitempty"`
-	Cadence               string `json:"cadence,omitempty"`
-	CadenceDays           *int   `json:"cadence_days,omitempty"`
+	TypeID                 string  `json:"type_id"`
+	Enabled                *bool   `json:"enabled,omitempty"`
+	Routing                string  `json:"routing,omitempty"`
+	PersonalDestinationID  *int64  `json:"personal_destination_id,omitempty"`
+	PersonalDestinationIDs []int64 `json:"personal_destination_ids,omitempty"`
+	Cadence                string  `json:"cadence,omitempty"`
+	CadenceDays            *int    `json:"cadence_days,omitempty"`
+}
+
+// singleDestinationID is the old single-id wire value: the id when the type
+// names exactly one destination, nil otherwise.
+func singleDestinationID(ids []int64) *int64 {
+	if len(ids) != 1 {
+		return nil
+	}
+	only := ids[0]
+	return &only
 }
 
 type wirePrefItemOut struct {
@@ -271,7 +283,8 @@ func convertPreference(wire wirePrefsIn) reminders.Preference {
 	for _, prefType := range wire.Types {
 		preference.Types = append(preference.Types, reminders.PreferenceType{
 			TypeID: prefType.TypeID, Enabled: prefType.Enabled, Routing: prefType.Routing,
-			PersonalDestinationID: prefType.PersonalDestinationID, Cadence: prefType.Cadence, CadenceDays: prefType.CadenceDays,
+			PersonalDestinationIDs:      prefType.PersonalDestinationIDs,
+			LegacyPersonalDestinationID: prefType.PersonalDestinationID, Cadence: prefType.Cadence, CadenceDays: prefType.CadenceDays,
 		})
 	}
 	for _, prefItem := range wire.Items {
@@ -522,7 +535,8 @@ func (server *Server) handleAppGetReminderPreference(responseWriter http.Respons
 	for _, prefType := range preference.Types {
 		out.Types = append(out.Types, wirePrefTypeOut{
 			TypeID: prefType.TypeID, Enabled: prefType.Enabled, Routing: prefType.Routing,
-			PersonalDestinationID: prefType.PersonalDestinationID, Cadence: prefType.Cadence, CadenceDays: prefType.CadenceDays,
+			PersonalDestinationID:  singleDestinationID(prefType.PersonalDestinationIDs),
+			PersonalDestinationIDs: prefType.PersonalDestinationIDs, Cadence: prefType.Cadence, CadenceDays: prefType.CadenceDays,
 		})
 	}
 	for _, prefItem := range preference.Items {

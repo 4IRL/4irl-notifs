@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/message"
@@ -25,19 +26,19 @@ type destUnavailKey struct {
 // (F3): personal and both carry the personal destination id; a both routing with
 // no id and every other routing is the plain ntfy envelope.
 func routedEnvelope(envelope message.Envelope, cand candidate) message.Envelope {
-	routing, personalID := EffectiveRouting(cand.pref, cand.typ)
+	routing, personalIDs := EffectiveRouting(cand.pref, cand.typ)
 	envelope.ToRecipientVia = message.RecipientViaNtfy
 	envelope.ToPersonalDestinationIDs = nil
-	if personalID == nil {
+	if len(personalIDs) == 0 {
 		return envelope
 	}
 	switch routing {
 	case reminders.CatalogRoutingPersonal:
 		envelope.ToRecipientVia = message.RecipientViaPersonal
-		envelope.ToPersonalDestinationIDs = []int64{*personalID}
+		envelope.ToPersonalDestinationIDs = slices.Clone(personalIDs)
 	case reminders.CatalogRoutingBoth:
 		envelope.ToRecipientVia = message.RecipientViaBoth
-		envelope.ToPersonalDestinationIDs = []int64{*personalID}
+		envelope.ToPersonalDestinationIDs = slices.Clone(personalIDs)
 	}
 	return envelope
 }
@@ -54,12 +55,12 @@ func ntfyOnly(envelope message.Envelope) message.Envelope {
 // before the cap check (F3, F5): personal with no id, or an unrecognised
 // routing. "" means the candidate goes on to sendCandidate.
 func earlyRoutingCause(cand candidate) string {
-	routing, personalID := EffectiveRouting(cand.pref, cand.typ)
+	routing, personalIDs := EffectiveRouting(cand.pref, cand.typ)
 	switch routing {
 	case reminders.CatalogRoutingNtfy, reminders.CatalogRoutingBoth:
 		return ""
 	case reminders.CatalogRoutingPersonal:
-		if personalID == nil {
+		if len(personalIDs) == 0 {
 			return causeNoPersonalID
 		}
 		return ""

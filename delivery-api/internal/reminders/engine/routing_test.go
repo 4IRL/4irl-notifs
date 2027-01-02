@@ -17,10 +17,18 @@ const personalID int64 = 77
 
 // routedPref is an opted-in preference whose "st" type has the given override.
 func routedPref(hash, routing string, id *int64) reminders.Preference {
-	return withTypeOverride(optedIn(hash), reminders.PreferenceType{TypeID: "st", Routing: routing, PersonalDestinationID: id})
+	return withTypeOverride(optedIn(hash), reminders.PreferenceType{TypeID: "st", Routing: routing, PersonalDestinationIDs: idList(id)})
 }
 
 func ptrID(id int64) *int64 { return &id }
+
+// idList turns an optional single id into the list the preference type stores.
+func idList(id *int64) []int64 {
+	if id == nil {
+		return nil
+	}
+	return []int64{*id}
+}
 
 func ptrPref(pref reminders.Preference) *reminders.Preference { return &pref }
 
@@ -137,10 +145,30 @@ func TestEffectiveRouting(t *testing.T) {
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
 			routing, id := EffectiveRouting(testCase.pref, testCase.typ)
-			if routing != testCase.routing || (id != nil) != testCase.wantHasID || (id != nil && *id != testCase.wantIDValue) {
+			if routing != testCase.routing || (id != nil) != testCase.wantHasID || (id != nil && id[0] != testCase.wantIDValue) {
 				t.Fatalf("got %q %v", routing, id)
 			}
 		})
+	}
+}
+
+func TestEffectiveRoutingReturnsTheWholeList(t *testing.T) {
+	pref := withTypeOverride(optedIn(hashAlice),
+		reminders.PreferenceType{TypeID: "st", Routing: "both", PersonalDestinationIDs: []int64{3, 9}})
+	_, ids := EffectiveRouting(&pref, reminders.CatalogType{ID: "st"})
+	if !slices.Equal(ids, []int64{3, 9}) {
+		t.Fatalf("ids = %v, want [3 9]", ids)
+	}
+}
+
+func TestEnvelopeCarriesEveryNamedDestination(t *testing.T) {
+	pref := withTypeOverride(optedIn(hashAlice),
+		reminders.PreferenceType{TypeID: "st", Routing: "personal", PersonalDestinationIDs: []int64{3, 9}})
+	fix := routedFixture(t, pref)
+	fix.tick()
+	envelope := fix.envelopeFor(hashAlice)
+	if envelope.ToRecipientVia != message.RecipientViaPersonal || !slices.Equal(envelope.ToPersonalDestinationIDs, []int64{3, 9}) {
+		t.Fatalf("envelope = %+v", envelope)
 	}
 }
 
@@ -787,7 +815,7 @@ func TestPingAndLookaheadUseRoutedEnvelope(t *testing.T) {
 	fix.putCatalog(testApp, pingCatalogDoc)
 	pref := withWeekday(optedIn(hashAlice), 2)
 	for _, typeID := range []string{"p_once", "la"} {
-		pref = withTypeOverride(pref, reminders.PreferenceType{TypeID: typeID, Routing: "both", PersonalDestinationID: ptrID(personalID)})
+		pref = withTypeOverride(pref, reminders.PreferenceType{TypeID: typeID, Routing: "both", PersonalDestinationIDs: []int64{personalID}})
 	}
 	fix.batch(testApp, []reminders.Group{group(testGroup, hashAlice)},
 		[]itemSpec{

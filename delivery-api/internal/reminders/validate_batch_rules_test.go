@@ -14,6 +14,14 @@ func preferenceBatch(preference Preference) Batch {
 	return Batch{UpsertPreferences: []Preference{preference}}
 }
 
+const destinationsField = "preferences.upsert[0].types[0].personal_destination_ids"
+
+// destinationBatch is a one-preference batch with one "chore" type built from the given destination fields.
+func destinationBatch(prefType PreferenceType) Batch {
+	prefType.TypeID = "chore"
+	return preferenceBatch(Preference{PersonHash: testHash(1), Types: []PreferenceType{prefType}})
+}
+
 func TestValidateBatchExtraRules(testInstance *testing.T) {
 	hash := testHash(1)
 	dupStageItem := batchItem("i", "g")
@@ -49,8 +57,21 @@ func TestValidateBatchExtraRules(testInstance *testing.T) {
 		{"type days without cadence", preferenceBatch(Preference{PersonHash: hash, Types: []PreferenceType{{TypeID: "chore", CadenceDays: intPtr(2)}}}), "preferences.upsert[0].types[0].cadence_days"},
 		{"type every_n_days 366 ok", preferenceBatch(Preference{PersonHash: hash, Types: []PreferenceType{{TypeID: "chore", Cadence: CatalogEveryNDays, CadenceDays: intPtr(366)}}}), ""},
 		{"type every_n_days 367", preferenceBatch(Preference{PersonHash: hash, Types: []PreferenceType{{TypeID: "chore", Cadence: CatalogEveryNDays, CadenceDays: intPtr(367)}}}), "preferences.upsert[0].types[0].cadence_days"},
-		{"negative personal destination", preferenceBatch(Preference{PersonHash: hash, Types: []PreferenceType{{TypeID: "chore", PersonalDestinationID: int64Ptr(-1)}}}), "preferences.upsert[0].types[0].personal_destination_id"},
-		{"personal destination 1 ok", preferenceBatch(Preference{PersonHash: hash, Types: []PreferenceType{{TypeID: "chore", Routing: CatalogRoutingBoth, PersonalDestinationID: int64Ptr(1)}}}), ""},
+		{"negative personal destination", preferenceBatch(Preference{PersonHash: hash, Types: []PreferenceType{{TypeID: "chore", LegacyPersonalDestinationID: int64Ptr(-1)}}}), "preferences.upsert[0].types[0].personal_destination_id"},
+		{"personal destination 1 ok", preferenceBatch(Preference{PersonHash: hash, Types: []PreferenceType{{TypeID: "chore", Routing: CatalogRoutingBoth, LegacyPersonalDestinationID: int64Ptr(1)}}}), ""},
+		{"destination list zero", destinationBatch(PreferenceType{PersonalDestinationIDs: []int64{0}}), destinationsField},
+		{"destination list negative", destinationBatch(PreferenceType{PersonalDestinationIDs: []int64{-1}}), destinationsField},
+		{"destination list duplicate", destinationBatch(PreferenceType{PersonalDestinationIDs: []int64{3, 3}}), destinationsField},
+		{"destination list 51", destinationBatch(PreferenceType{PersonalDestinationIDs: rangeIDs(51)}), destinationsField},
+		{"destination list 50 ok", destinationBatch(PreferenceType{PersonalDestinationIDs: rangeIDs(50)}), ""},
+		{"destination list unsorted ok", destinationBatch(PreferenceType{PersonalDestinationIDs: []int64{7, 2}}), ""},
+		{"destination list empty ok", destinationBatch(PreferenceType{PersonalDestinationIDs: []int64{}}), ""},
+		{"old zero", destinationBatch(PreferenceType{LegacyPersonalDestinationID: int64Ptr(0)}), "preferences.upsert[0].types[0].personal_destination_id"},
+		{"old 5 with [6]", destinationBatch(PreferenceType{LegacyPersonalDestinationID: int64Ptr(5), PersonalDestinationIDs: []int64{6}}), destinationsField},
+		{"old 5 with [5, 6]", destinationBatch(PreferenceType{LegacyPersonalDestinationID: int64Ptr(5), PersonalDestinationIDs: []int64{5, 6}}), destinationsField},
+		{"old 5 with []", destinationBatch(PreferenceType{LegacyPersonalDestinationID: int64Ptr(5), PersonalDestinationIDs: []int64{}}), destinationsField},
+		{"old 5 with [5] ok", destinationBatch(PreferenceType{LegacyPersonalDestinationID: int64Ptr(5), PersonalDestinationIDs: []int64{5}}), ""},
+		{"old 5 alone ok", destinationBatch(PreferenceType{LegacyPersonalDestinationID: int64Ptr(5)}), ""},
 		{"routing personal ok", preferenceBatch(Preference{PersonHash: hash, Types: []PreferenceType{{TypeID: "chore", Routing: CatalogRoutingPersonal}}}), ""},
 	}
 	for _, testCase := range cases {

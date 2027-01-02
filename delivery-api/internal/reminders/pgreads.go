@@ -433,13 +433,13 @@ FROM reminder_preferences WHERE app_id = $1`
 		return nil, nil, err
 	}
 	err = forEachRow(ctx, querier,
-		`SELECT person_hash, type_id, enabled, COALESCE(routing, ''), personal_destination_id, COALESCE(cadence, ''),
+		`SELECT person_hash, type_id, enabled, COALESCE(routing, ''), personal_destination_ids, COALESCE(cadence, ''),
 	cadence_days FROM reminder_preference_types WHERE app_id = $1`+filter,
 		args, func(rows pgx.Rows) error {
 			var personHash string
 			var prefType PreferenceType
 			if err := rows.Scan(&personHash, &prefType.TypeID, &prefType.Enabled, &prefType.Routing,
-				&prefType.PersonalDestinationID, &prefType.Cadence, &prefType.CadenceDays); err != nil {
+				&prefType.PersonalDestinationIDs, &prefType.Cadence, &prefType.CadenceDays); err != nil {
 				return err
 			}
 			if preference, found := preferences[personHash]; found {

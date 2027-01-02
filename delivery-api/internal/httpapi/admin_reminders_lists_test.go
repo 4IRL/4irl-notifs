@@ -607,16 +607,17 @@ func TestAdminRemindersRowSchemas(testInstance *testing.T) {
 
 	prefs := getListPage(testInstance, harness, "preferences", "").rows
 	for _, row := range prefs {
-		assertKeys("preference", row, "person_hash", "zone", "enabled", "types", "muted_items")
+		assertKeys("preference", row, "person_hash", "zone", "enabled", "types", "muted_items", "enabled_items")
 	}
 	plain := prefs[0]
-	if plain["zone"] != nil || len(plain["types"].([]any)) != 0 || len(plain["muted_items"].([]any)) != 0 {
+	if plain["zone"] != nil || len(plain["types"].([]any)) != 0 || len(plain["muted_items"].([]any)) != 0 || len(plain["enabled_items"].([]any)) != 0 {
 		testInstance.Errorf("plain preference = %v", plain)
 	}
 	typed := prefs[1]
 	typeRow := typed["types"].([]any)[0].(map[string]any)
-	assertKeys("preference type", typeRow, "type", "enabled", "routing", "personal_destination_id")
-	if typeRow["enabled"] != nil || typeRow["routing"] != "both" || typeRow["personal_destination_id"] != nil {
+	assertKeys("preference type", typeRow, "type", "enabled", "routing", "personal_destination_id", "personal_destination_ids")
+	if typeRow["enabled"] != nil || typeRow["routing"] != "both" || typeRow["personal_destination_id"] != nil ||
+		fmt.Sprint(typeRow["personal_destination_ids"]) != "[]" {
 		testInstance.Errorf("typed preference = %v", typeRow)
 	}
 	if fmt.Sprint(typed["muted_items"]) != "[i000]" {
@@ -643,6 +644,42 @@ func TestAdminRemindersRowSchemas(testInstance *testing.T) {
 	}
 	if personFire["person_hash"] != listHash(1) || personFire["destination_id"] != nil || personFire["item"] != "i000" {
 		testInstance.Errorf("person fire = %v", personFire)
+	}
+}
+
+func TestAdminRemindersPreferenceDestinationListsAndEnabledItems(testInstance *testing.T) {
+	harness := newListHarness(testInstance)
+	seedListItems(testInstance, harness, listApp, 4)
+	preferences := []reminders.Preference{
+		{PersonHash: listHash(1), Types: []reminders.PreferenceType{{TypeID: "t1"}},
+			Items: []reminders.PreferenceItem{
+				{ItemKey: "i000", Muted: true, Enabled: boolPointer(true)}, {ItemKey: "i001", Enabled: boolPointer(false)}, {ItemKey: "i002"},
+				{ItemKey: "i003", Enabled: boolPointer(true)},
+			}},
+		{PersonHash: listHash(2), Types: []reminders.PreferenceType{{TypeID: "t1", PersonalDestinationIDs: []int64{4}}}},
+		{PersonHash: listHash(3), Types: []reminders.PreferenceType{{TypeID: "t1", PersonalDestinationIDs: []int64{3, 9}}}},
+	}
+	_, err := harness.store.ApplyBatch(context.Background(), listApp, reminders.Batch{UpsertPreferences: preferences}, adminRemindersNow)
+	mustOK(testInstance, err, "apply preferences")
+	wantIDs := map[string]string{listHash(1): "[]", listHash(2): "[4]", listHash(3): "[3 9]"}
+	wantSingle := map[string]any{listHash(1): nil, listHash(2): float64(4), listHash(3): nil}
+	rows := getListPage(testInstance, harness, "preferences", "").rows
+	if len(rows) != 3 {
+		testInstance.Fatalf("rows = %d, want 3", len(rows))
+	}
+	for _, row := range rows {
+		person := row["person_hash"].(string)
+		typeRow := row["types"].([]any)[0].(map[string]any)
+		if fmt.Sprint(typeRow["personal_destination_ids"]) != wantIDs[person] || typeRow["personal_destination_id"] != wantSingle[person] {
+			testInstance.Errorf("person %s type = %v, want ids %s single %v", person, typeRow, wantIDs[person], wantSingle[person])
+		}
+		wantEnabled, wantMuted := "[]", "[]"
+		if person == listHash(1) {
+			wantEnabled, wantMuted = "[i000 i003]", "[i000]"
+		}
+		if fmt.Sprint(row["enabled_items"]) != wantEnabled || fmt.Sprint(row["muted_items"]) != wantMuted {
+			testInstance.Errorf("person %s enabled_items = %v muted_items = %v", person, row["enabled_items"], row["muted_items"])
+		}
 	}
 }
 

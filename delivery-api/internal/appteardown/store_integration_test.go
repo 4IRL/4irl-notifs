@@ -348,7 +348,7 @@ func seedReminderRows(ctx context.Context, testInstance *testing.T, pool *pgxpoo
 		{`INSERT INTO reminder_snapshots (app_id, snapshot_id, expires_at) VALUES ($1, 'snap1', now() + interval '1 day')`, []any{appID}},
 		{`INSERT INTO reminder_preferences (app_id, person_hash) VALUES ($1, $2)`, []any{appID, person}},
 		{`INSERT INTO reminder_preference_groups (app_id, person_hash, group_key, opted_in) VALUES ($1, $2, 'g1', true)`, []any{appID, person}},
-		{`INSERT INTO reminder_preference_types (app_id, person_hash, type_id, personal_destination_id) VALUES ($1, $2, 't1', 987654321)`, []any{appID, person}},
+		{`INSERT INTO reminder_preference_types (app_id, person_hash, type_id, personal_destination_ids) VALUES ($1, $2, 't1', ARRAY[987654321::bigint])`, []any{appID, person}},
 		{`INSERT INTO reminder_preference_items (app_id, person_hash, item_key) VALUES ($1, $2, 'i1')`, []any{appID, person}},
 		{`INSERT INTO reminder_fires (app_id, target_kind, target_ref, type_id, group_key, period_key, period_tuple, status, slot_at, claimed_at)
 VALUES ($1, 'person', $2, 't1', 'g1', $3, 'tuple', 'claimed', now(), now())`, []any{appID, person, periodKey}},

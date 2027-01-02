@@ -227,8 +227,8 @@ func TestPGRoutingOutcomesRoundTrip(t *testing.T) {
 	fix.batch(testApp, []reminders.Group{group(testGroup, hashAlice, hashBob)},
 		[]itemSpec{{key: "i1", typeID: "st", at: hourAgo()}},
 		[]reminders.Preference{
-			withTypeOverride(optedIn(hashAlice), reminders.PreferenceType{TypeID: "st", Routing: "both", PersonalDestinationID: &id}),
-			withTypeOverride(optedIn(hashBob), reminders.PreferenceType{TypeID: "st", Routing: "personal", PersonalDestinationID: &id}),
+			withTypeOverride(optedIn(hashAlice), reminders.PreferenceType{TypeID: "st", Routing: "both", PersonalDestinationIDs: []int64{id}}),
+			withTypeOverride(optedIn(hashBob), reminders.PreferenceType{TypeID: "st", Routing: "personal", PersonalDestinationIDs: []int64{id}}),
 		})
 	fix.messages.script = func(_ int, envelope message.Envelope) (message.SubmitOutcome, error) {
 		if envelope.ToRecipientVia != message.RecipientViaNtfy {

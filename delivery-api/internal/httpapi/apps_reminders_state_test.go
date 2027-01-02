@@ -445,7 +445,7 @@ func TestReminderStateResponseWireMapping(testInstance *testing.T) {
 		{"preference", "preferences/" + testPersonHash, []string{
 			`"time_zone":"Europe/Paris"`, `"slot_minute":30`, `"weekday":2`, `"enabled":true`,
 			`"groups":[{"group_key":"g1","opted_in":true}]`,
-			`"types":[{"type_id":"chore_due","enabled":false,"routing":"personal","personal_destination_id":5,"cadence":"every_n_days","cadence_days":3}]`,
+			`"types":[{"type_id":"chore_due","enabled":false,"routing":"personal","personal_destination_id":5,"personal_destination_ids":[5],"cadence":"every_n_days","cadence_days":3}]`,
 			`"items":[{"item_key":"i1","muted":true,"enabled":true,"cadence":"every_n_days","cadence_days":4}]`,
 		}},
 		{"item", "items/i1", []string{
@@ -465,6 +465,78 @@ func TestReminderStateResponseWireMapping(testInstance *testing.T) {
 				testInstance.Errorf("%s response %s lacks %s", testCase.name, got, fragment)
 			}
 		}
+	}
+}
+
+func TestReminderStatePreferenceDestinationListWire(testInstance *testing.T) {
+	preferenceBody := func(typeFields string) string {
+		return `{"preferences":{"upsert":[{"person_hash":"` + testPersonHash + `","types":[{"type_id":"chore_due"` + typeFields + `}]}]}}`
+	}
+	readTypes := func(rig *remindersRig) string {
+		got := rig.getPath("/v1/apps/" + keyApp + "/reminders/preferences/" + testPersonHash).Body.String()
+		start := strings.Index(got, `"types":[`)
+		end := strings.Index(got, `,"items"`)
+		if start < 0 || end < start {
+			testInstance.Fatalf("read body = %s", got)
+		}
+		return got[start:end]
+	}
+	cases := []struct{ name, sent, want string }{
+		{"no ids", ``, `"types":[{"type_id":"chore_due"}]`},
+		{"empty list", `,"personal_destination_ids":[]`, `"types":[{"type_id":"chore_due"}]`},
+		{"one id", `,"personal_destination_ids":[5]`, `"types":[{"type_id":"chore_due","personal_destination_id":5,"personal_destination_ids":[5]}]`},
+		{"two ids", `,"personal_destination_ids":[5,6]`, `"types":[{"type_id":"chore_due","personal_destination_ids":[5,6]}]`},
+		{"old id only", `,"personal_destination_id":5`, `"types":[{"type_id":"chore_due","personal_destination_id":5,"personal_destination_ids":[5]}]`},
+	}
+	for _, testCase := range cases {
+		testInstance.Run(testCase.name, func(testInstance *testing.T) {
+			rig, _, _ := stateRig(testInstance)
+			if recorder := rig.post(statePath, preferenceBody(testCase.sent)); recorder.Code != http.StatusOK {
+				testInstance.Fatalf("post = %d %s", recorder.Code, recorder.Body.String())
+			}
+			first := readTypes(rig)
+			if first != testCase.want {
+				testInstance.Fatalf("read = %s, want %s", first, testCase.want)
+			}
+			// What was read can be pushed back unchanged and stores the same value.
+			echoed := first[len(`"types":`):]
+			echo := `{"preferences":{"upsert":[{"person_hash":"` + testPersonHash + `","types":` + echoed + `}]}}`
+			if recorder := rig.post(statePath, echo); recorder.Code != http.StatusOK {
+				testInstance.Fatalf("echo post = %d %s", recorder.Code, recorder.Body.String())
+			}
+			if second := readTypes(rig); second != first {
+				testInstance.Fatalf("after echo = %s, want %s", second, first)
+			}
+		})
+	}
+}
+
+// overCapIDs is 51 distinct positive ids, one more than the per-type cap.
+func overCapIDs() string {
+	ids := make([]string, 0, reminders.MaxPersonalDestinationsPerType+1)
+	for id := 1; id <= reminders.MaxPersonalDestinationsPerType+1; id++ {
+		ids = append(ids, strconv.Itoa(id))
+	}
+	return strings.Join(ids, ",")
+}
+
+func TestReminderStatePreferenceDestinationListRefusals(testInstance *testing.T) {
+	for name, fields := range map[string]string{
+		"empty list with old id": `,"personal_destination_id":5,"personal_destination_ids":[]`,
+		"disagreeing":            `,"personal_destination_id":5,"personal_destination_ids":[6]`,
+		"duplicate":              `,"personal_destination_ids":[5,5]`,
+		"non positive":           `,"personal_destination_ids":[0]`,
+		"over the cap":           `,"personal_destination_ids":[` + overCapIDs() + `]`,
+		"unknown key":            `,"personal_destination_idz":[5]`,
+	} {
+		testInstance.Run(name, func(testInstance *testing.T) {
+			rig, _, _ := stateRig(testInstance)
+			body := `{"preferences":{"upsert":[{"person_hash":"` + testPersonHash + `","types":[{"type_id":"chore_due"` + fields + `}]}]}}`
+			recorder := rig.post(statePath, body)
+			if recorder.Code != http.StatusBadRequest || !strings.Contains(recorder.Body.String(), "invalid_reminder_state") {
+				testInstance.Fatalf("post = %d %s", recorder.Code, recorder.Body.String())
+			}
+		})
 	}
 }
 

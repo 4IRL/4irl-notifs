@@ -70,18 +70,20 @@ type adminItemBody struct {
 }
 
 type adminPreferenceTypeBody struct {
-	Type                  string  `json:"type"`
-	Enabled               *bool   `json:"enabled"`
-	Routing               *string `json:"routing"`
-	PersonalDestinationID *int64  `json:"personal_destination_id"`
+	Type                   string  `json:"type"`
+	Enabled                *bool   `json:"enabled"`
+	Routing                *string `json:"routing"`
+	PersonalDestinationID  *int64  `json:"personal_destination_id"`
+	PersonalDestinationIDs []int64 `json:"personal_destination_ids"`
 }
 
 type adminPreferenceBody struct {
-	PersonHash string                    `json:"person_hash"`
-	Zone       *string                   `json:"zone"`
-	Enabled    bool                      `json:"enabled"`
-	Types      []adminPreferenceTypeBody `json:"types"`
-	MutedItems []string                  `json:"muted_items"`
+	PersonHash   string                    `json:"person_hash"`
+	Zone         *string                   `json:"zone"`
+	Enabled      bool                      `json:"enabled"`
+	Types        []adminPreferenceTypeBody `json:"types"`
+	MutedItems   []string                  `json:"muted_items"`
+	EnabledItems []string                  `json:"enabled_items"`
 }
 
 type adminFireBody struct {
@@ -310,20 +312,29 @@ func (server *Server) handleAdminListRemindersPreferences(responseWriter http.Re
 			for _, preference := range preferences {
 				types := make([]adminPreferenceTypeBody, 0, len(preference.Types))
 				for _, prefType := range preference.Types {
+					destinationIDs := prefType.PersonalDestinationIDs
+					if destinationIDs == nil {
+						destinationIDs = []int64{}
+					}
 					types = append(types, adminPreferenceTypeBody{
 						Type: prefType.TypeID, Enabled: prefType.Enabled, Routing: stringOrNil(prefType.Routing),
-						PersonalDestinationID: prefType.PersonalDestinationID,
+						PersonalDestinationID:  singleDestinationID(prefType.PersonalDestinationIDs),
+						PersonalDestinationIDs: destinationIDs,
 					})
 				}
 				muted := []string{}
+				enabledItems := []string{}
 				for _, prefItem := range preference.Items {
 					if prefItem.Muted {
 						muted = append(muted, prefItem.ItemKey)
 					}
+					if prefItem.Enabled != nil && *prefItem.Enabled {
+						enabledItems = append(enabledItems, prefItem.ItemKey)
+					}
 				}
 				views = append(views, adminPreferenceBody{
 					PersonHash: preference.PersonHash, Zone: stringOrNil(preference.TimeZone),
-					Enabled: preference.Enabled, Types: types, MutedItems: muted,
+					Enabled: preference.Enabled, Types: types, MutedItems: muted, EnabledItems: enabledItems,
 				})
 			}
 			return views, nil

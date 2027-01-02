@@ -268,13 +268,24 @@ type PreferenceGroup struct {
 // PreferenceType is a per-type override. Pointers keep an explicit wire 0
 // distinguishable from omitted so validation can refuse it.
 type PreferenceType struct {
-	TypeID                string
-	Enabled               *bool
-	Routing               string
-	PersonalDestinationID *int64
-	Cadence               string
-	CadenceDays           *int
+	TypeID  string
+	Enabled *bool
+	Routing string
+	// PersonalDestinationIDs is the stored list of the person's destinations,
+	// sorted ascending, nil when none. On input a non-nil empty slice means the
+	// caller sent an explicit list, which validation needs to see.
+	PersonalDestinationIDs []int64
+	// LegacyPersonalDestinationID is the old single-id wire field. It is input
+	// only: validation judges it against the list, canonicalPreference folds it
+	// into PersonalDestinationIDs and clears it, so it is never stored or read.
+	LegacyPersonalDestinationID *int64
+	Cadence                     string
+	CadenceDays                 *int
 }
+
+// MaxPersonalDestinationsPerType caps the list on one preference type; it
+// mirrors message.MaxPersonalDestinationsPerMessage and the table check.
+const MaxPersonalDestinationsPerType = 50
 
 // PreferenceItem is a per-item override. ItemKey is a soft reference.
 type PreferenceItem struct {

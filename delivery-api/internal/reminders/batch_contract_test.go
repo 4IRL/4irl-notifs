@@ -2,6 +2,7 @@ package reminders
 
 import (
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 )
@@ -70,13 +71,13 @@ func mustEqualCounts(testInstance *testing.T, got, want BatchResult) {
 
 // fullPreference exercises every field, with children deliberately unsorted.
 func fullPreference(person string) Preference {
-	slot, weekday, destination, days := 30, 3, int64(5), 3
+	slot, weekday, days := 30, 3, 3
 	disabled := false
 	return Preference{
 		PersonHash: person, Enabled: true, TimeZone: "Europe/Paris", SlotMinute: &slot, Weekday: &weekday,
 		Groups: []PreferenceGroup{{GroupKey: "gb", OptedIn: false}, {GroupKey: "ga", OptedIn: true}},
 		Types: []PreferenceType{
-			{TypeID: "t2", Enabled: &disabled, Routing: "both", PersonalDestinationID: &destination},
+			{TypeID: "t2", Enabled: &disabled, Routing: "both", PersonalDestinationIDs: []int64{7, 2}},
 			{TypeID: "t1", Cadence: "every_n_days", CadenceDays: &days},
 		},
 		Items: []PreferenceItem{
@@ -349,11 +350,11 @@ func contractPreferencesRoundTrip(testInstance *testing.T, harness Harness) {
 	}
 	typeOne, typeTwo := got.Types[0], got.Types[1]
 	if typeOne.TypeID != "t1" || typeOne.Enabled != nil || typeOne.Cadence != "every_n_days" ||
-		typeOne.CadenceDays == nil || *typeOne.CadenceDays != 3 || typeOne.PersonalDestinationID != nil || typeOne.Routing != "" {
+		typeOne.CadenceDays == nil || *typeOne.CadenceDays != 3 || typeOne.PersonalDestinationIDs != nil || typeOne.Routing != "" {
 		testInstance.Fatalf("type t1 = %+v", typeOne)
 	}
 	if typeTwo.TypeID != "t2" || typeTwo.Enabled == nil || *typeTwo.Enabled || typeTwo.Routing != "both" ||
-		typeTwo.PersonalDestinationID == nil || *typeTwo.PersonalDestinationID != 5 || typeTwo.CadenceDays != nil {
+		!slices.Equal(typeTwo.PersonalDestinationIDs, []int64{2, 7}) || typeTwo.CadenceDays != nil {
 		testInstance.Fatalf("type t2 = %+v", typeTwo)
 	}
 	itemOne, itemTwo := got.Items[0], got.Items[1]
@@ -366,10 +367,10 @@ func contractPreferencesRoundTrip(testInstance *testing.T, harness Harness) {
 
 	// Reads are copies.
 	*got.SlotMinute = 45
-	*got.Types[1].PersonalDestinationID = 99
+	got.Types[1].PersonalDestinationIDs[0] = 99
 	got.Groups[0].OptedIn = false
 	again := mustPreference(testInstance, harness, contractApp, person)
-	if *again.SlotMinute != 30 || *again.Types[1].PersonalDestinationID != 5 || !again.Groups[0].OptedIn {
+	if *again.SlotMinute != 30 || !slices.Equal(again.Types[1].PersonalDestinationIDs, []int64{2, 7}) || !again.Groups[0].OptedIn {
 		testInstance.Fatalf("a caller's edit reached the store: %+v", again)
 	}
 
@@ -396,6 +397,60 @@ func contractPreferencesRoundTrip(testInstance *testing.T, harness Harness) {
 	}}, contractNow)
 	mustValidationError(testInstance, err, "present-but-zero cadence_days")
 	mustNoPreference(testInstance, harness, contractApp, testHash(2))
+}
+
+// contractPreferenceDestinationIDs checks the destination list round-trips the same way in every store:
+// sorted, the old single id folded to a list of one, empty and absent both nil, and a list-only change
+// moves updated_at while an unchanged push does not.
+func contractPreferenceDestinationIDs(testInstance *testing.T, harness Harness) {
+	batchSetup(testInstance, harness)
+	person := testHash(1)
+	legacy := int64(5)
+	push := func(at time.Duration, prefType PreferenceType) PreferenceType {
+		testInstance.Helper()
+		prefType.TypeID = "t1"
+		applyOK(testInstance, harness, contractApp, Batch{UpsertPreferences: []Preference{
+			{PersonHash: person, Enabled: true, Types: []PreferenceType{prefType}},
+		}}, at)
+		return mustPreference(testInstance, harness, contractApp, person).Types[0]
+	}
+	updatedAt := func() time.Time {
+		testInstance.Helper()
+		stamp, err := harness.PreferenceUpdatedAt(contractApp, person)
+		mustNoError(testInstance, err, "preference updated_at")
+		return stamp
+	}
+	for name, testCase := range map[string]struct {
+		input PreferenceType
+		want  []int64
+	}{
+		"unsorted list":       {PreferenceType{PersonalDestinationIDs: []int64{7, 2}}, []int64{2, 7}},
+		"old field alone":     {PreferenceType{LegacyPersonalDestinationID: &legacy}, []int64{5}},
+		"old field and list":  {PreferenceType{LegacyPersonalDestinationID: &legacy, PersonalDestinationIDs: []int64{5}}, []int64{5}},
+		"empty list is none":  {PreferenceType{PersonalDestinationIDs: []int64{}}, nil},
+		"absent list is none": {PreferenceType{}, nil},
+		"fifty ids":           {PreferenceType{PersonalDestinationIDs: rangeIDs(50)}, rangeIDs(50)},
+	} {
+		if got := push(0, testCase.input); !slices.Equal(got.PersonalDestinationIDs, testCase.want) ||
+			(testCase.want == nil && got.PersonalDestinationIDs != nil) || got.LegacyPersonalDestinationID != nil {
+			testInstance.Fatalf("%s: stored %+v, want ids %v", name, got, testCase.want)
+		}
+	}
+
+	push(0, PreferenceType{PersonalDestinationIDs: []int64{7, 2}})
+	mustEqualTime(testInstance, updatedAt(), microNow(0), "insert")
+	push(time.Hour, PreferenceType{PersonalDestinationIDs: []int64{2, 7}})
+	mustEqualTime(testInstance, updatedAt(), microNow(0), "same ids in another order are a no-op write")
+	push(2*time.Hour, PreferenceType{PersonalDestinationIDs: []int64{2, 7, 9}})
+	mustEqualTime(testInstance, updatedAt(), microNow(2*time.Hour), "a list-only change is stored")
+}
+
+func rangeIDs(count int) []int64 {
+	ids := make([]int64, count)
+	for index := range ids {
+		ids[index] = int64(index + 1)
+	}
+	return ids
 }
 
 func contractBatchUpdatedAtRules(testInstance *testing.T, harness Harness) {
