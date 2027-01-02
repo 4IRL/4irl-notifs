@@ -1583,7 +1583,7 @@ func TestProdComposeNeverMentionsTestSinks(testInstance *testing.T) {
 		contents := readRepoFile(testInstance, file)
 		for _, forbidden := range []string{"DELIVERY_TEST_SINK", "test-sink", "harness"} {
 			if strings.Contains(contents, forbidden) {
-				testInstance.Errorf("%s mentions %q: the test sinks belong in docker-compose.harness.yml only", file, forbidden)
+				testInstance.Errorf("%s mentions %q: the test sinks belong in docker-compose.harness.yml and docker-compose.testsinks.yml only", file, forbidden)
 			}
 		}
 	}
@@ -1662,6 +1662,86 @@ func TestHarnessComposeIsNeverDeployed(testInstance *testing.T) {
 	}
 	if strings.Contains(readRepoFile(testInstance, "docker-compose.prod.yml"), overlayName) {
 		testInstance.Errorf("docker-compose.prod.yml names %s", overlayName)
+	}
+}
+
+// TestTestSinksOverlayIsNeverDeployed keeps the reminders test-sink overlay out of the prod compose file, every
+// deploy or prod workflow and the ops files; only the integration workflow may layer it.
+func TestTestSinksOverlayIsNeverDeployed(testInstance *testing.T) {
+	const overlayName = "docker-compose.testsinks"
+	checked := 0
+	workflows, globErr := filepath.Glob(filepath.Join("..", ".github", "workflows", "*.yml"))
+	if globErr != nil {
+		testInstance.Fatalf("glob workflows: %v", globErr)
+	}
+	files := []string{filepath.Join("..", "docker-compose.prod.yml")}
+	for _, workflow := range workflows {
+		name := filepath.Base(workflow)
+		if strings.Contains(name, "deploy") || strings.Contains(name, "prod") {
+			files = append(files, workflow)
+		}
+	}
+	walkErr := filepath.WalkDir(filepath.Join("..", "ops"), func(path string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if !entry.IsDir() {
+			files = append(files, path)
+		}
+		return nil
+	})
+	if walkErr != nil {
+		testInstance.Fatalf("walk ops: %v", walkErr)
+	}
+	for _, path := range files {
+		contents, readErr := os.ReadFile(path)
+		if readErr != nil {
+			testInstance.Fatalf("read %s: %v", path, readErr)
+		}
+		checked++
+		if strings.Contains(string(contents), overlayName) {
+			testInstance.Errorf("%s names %s: the test-sink overlay must never be deployed", path, overlayName)
+		}
+	}
+	if checked < 3 || !slices.Contains(workflows, filepath.Join("..", ".github", "workflows", "prod-deploy.yml")) {
+		testInstance.Fatalf("checked only %d files, want the prod compose file, the deploy workflows (prod-deploy.yml) and the ops files", checked)
+	}
+}
+
+// TestTestSinksOverlaySetsExactlyTheThreeSinkLines pins the reminders overlay to the three DELIVERY_TEST_SINK lines,
+// all on delivery-api, and to no published port.
+func TestTestSinksOverlaySetsExactlyTheThreeSinkLines(testInstance *testing.T) {
+	deliveryLines := composeServiceLines(testInstance, "docker-compose.testsinks.yml", "delivery-api")
+	have := map[string]bool{}
+	for _, line := range deliveryLines {
+		have[line] = true
+	}
+	for _, wantLine := range []string{
+		"- DELIVERY_TEST_SINKS=1",
+		"- DELIVERY_TEST_SINK_DISCORD_HOST=test-sink:8443",
+		"- DELIVERY_TEST_SINK_CA_FILE=/run/harness-ca/ca.pem",
+	} {
+		if !have[wantLine] {
+			testInstance.Errorf("docker-compose.testsinks.yml delivery-api has no line %q", wantLine)
+		}
+	}
+	fileMentions := 0
+	for _, line := range strings.Split(readRepoFile(testInstance, "docker-compose.testsinks.yml"), "\n") {
+		if commentStart := strings.Index(line, "#"); commentStart >= 0 {
+			line = line[:commentStart]
+		}
+		fileMentions += strings.Count(line, "DELIVERY_TEST_SINK")
+	}
+	if fileMentions != 3 {
+		testInstance.Errorf("docker-compose.testsinks.yml has %d DELIVERY_TEST_SINK mentions, want exactly 3 (all in delivery-api)", fileMentions)
+	}
+	for _, service := range []string{"test-sink", "delivery-api"} {
+		if len(composeServiceLines(testInstance, "docker-compose.testsinks.yml", service)) == 0 {
+			testInstance.Errorf("docker-compose.testsinks.yml has no %s service", service)
+		}
+		if ports := composePublishedPorts(composeServiceLines(testInstance, "docker-compose.testsinks.yml", service)); len(ports) != 0 {
+			testInstance.Errorf("docker-compose.testsinks.yml %s publishes ports %v, want none", service, ports)
+		}
 	}
 }
 
@@ -2648,7 +2728,7 @@ func TestNewProberWiringUsesItsOwnFreshnessAndProductionDefaults(testInstance *t
 }
 
 func TestNewRemindersWiringIsNilWhenOff(testInstance *testing.T) {
-	if wiring := newRemindersWiring(false, time.Second, nil, nil, nil, newTestLogger()); wiring != nil {
+	if wiring := newRemindersWiring(false, time.Second, nil, nil, nil, nil, newTestLogger()); wiring != nil {
 		testInstance.Fatal("wiring is not nil with the flag off, want no goroutine and no /readyz entry")
 	}
 }
@@ -2661,12 +2741,22 @@ func (fakeReminderDestinations) AppDestinationsByID(
 	return nil, nil
 }
 
+type fakeReminderPersonals struct{}
+
+func (fakeReminderPersonals) UsableTargets(context.Context, string, string, []int64) ([]personal.Target, error) {
+	return nil, nil
+}
+
 func TestNewRemindersWiringOnHasItsOwnFreshnessAndTheEngineLimit(testInstance *testing.T) {
 	destinations := &fakeReminderDestinations{}
-	wiring := newRemindersWiring(true, 2*time.Second, nil, nil, destinations, newTestLogger())
-	other := newRemindersWiring(true, 2*time.Second, nil, nil, nil, newTestLogger())
+	personals := &fakeReminderPersonals{}
+	wiring := newRemindersWiring(true, 2*time.Second, nil, nil, destinations, personals, newTestLogger())
+	other := newRemindersWiring(true, 2*time.Second, nil, nil, nil, nil, newTestLogger())
 	if wiring == nil {
 		testInstance.Fatal("wiring is nil with the flag on")
+	}
+	if wiring.config.Personal != engine.PersonalDestinations(personals) {
+		testInstance.Error("config.Personal is not the PersonalDestinations passed in")
 	}
 	if wiring.config.Destinations != engine.Destinations(destinations) {
 		testInstance.Error("config.Destinations is not the Destinations passed in")

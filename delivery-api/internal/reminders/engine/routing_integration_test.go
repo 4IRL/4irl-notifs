@@ -13,7 +13,6 @@ import (
 	"slices"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -86,6 +85,8 @@ type routingEnv struct {
 	registry *registry.Service
 	service  *message.Service
 	recorder *recordingMessages
+	// personalService is the real usable-destination lookup and the dispatch worker's personal resolver.
+	personalService *personal.Service
 }
 
 func newRoutingEnv(t *testing.T) *routingEnv {
@@ -103,17 +104,18 @@ func newRoutingEnv(t *testing.T) *routingEnv {
 	supported := map[string]bool{registry.TypeNtfy: true, registry.TypeWebhook: true}
 	personalStore := personal.NewPGStore(pool, sealer)
 	registryService := registry.NewService(registry.NewPGStore(pool), sealer, logger, registry.WithURLChecker(urlCheckerStub{}))
+	personalService := personal.NewService(personalStore, sealer, logger, personal.WithTypeSupport(typeSupport(supported)))
 	service := message.NewService(message.ServiceConfig{
 		Store:           message.NewPGStore(pool),
 		Resolver:        registryService,
-		PersonalTargets: personal.NewService(personalStore, sealer, logger, personal.WithTypeSupport(typeSupport(supported))),
+		PersonalTargets: personalService,
 		Publishers:      publisherStub{},
 		SupportedTypes:  supported,
 		Logger:          logger,
 	})
 	recorder := &recordingMessages{inner: service}
 	engine, newErr := New(Config{
-		Store: fix.store, Messages: recorder, Destinations: registryService, Now: fix.clock.Now,
+		Store: fix.store, Messages: recorder, Destinations: registryService, Personal: personalService, Now: fix.clock.Now,
 		Logger: slog.New(slog.NewTextHandler(fix.logs, nil)),
 	})
 	if newErr != nil {
@@ -122,7 +124,7 @@ func newRoutingEnv(t *testing.T) *routingEnv {
 	fix.engine = engine
 	return &routingEnv{
 		fixture: fix, ctx: ctx, pool: pool, personal: personalStore, registry: registryService,
-		service: service, recorder: recorder,
+		service: service, recorder: recorder, personalService: personalService,
 	}
 }
 
@@ -286,6 +288,32 @@ func TestRealSubmitBothWithAvailablePersonalSendsOnceToBothLegs(t *testing.T) {
 	env.wantDeliveries(key, recipientDelivery, personalDelivery(id, personal.TypeWebhook))
 }
 
+// One usable and one unusable device: the engine sends to the usable one only, with no fallback and one message.
+func TestRealSubmitBothWithOneUnusableDeviceSendsToTheOther(t *testing.T) {
+	env := newRoutingEnv(t)
+	usable := env.personalDestination(personal.TypeWebhook)
+	unusable := env.personalDestination(personal.TypeWebpush)
+	ids := []int64{usable, unusable}
+	slices.Sort(ids)
+	env.batch(testApp, []reminders.Group{group(testGroup, hashAlice)},
+		[]itemSpec{{key: "i1", typeID: "st", at: hourAgo()}},
+		[]reminders.Preference{withTypeOverride(optedIn(hashAlice),
+			reminders.PreferenceType{TypeID: "st", Routing: "both", PersonalDestinationIDs: ids})})
+
+	env.tick()
+
+	row := env.wantFire(hashAlice, "st", reminders.StatusSent, "")
+	if row.Outcome != reminders.OutcomeSent {
+		t.Fatalf("outcome = %s, want sent", row.Outcome)
+	}
+	env.wantVias(message.RecipientViaBoth)
+	key := env.aliceKey()
+	if env.messageCount(key) != 1 || env.totalMessages() != 1 {
+		t.Fatalf("messages for key = %d, total = %d, want 1 and 1", env.messageCount(key), env.totalMessages())
+	}
+	env.wantDeliveries(key, recipientDelivery, personalDelivery(usable, personal.TypeWebhook))
+}
+
 // A dangling personal id is refused by the real Submit with the same sentinel as an unwired type, so
 // both falls back and personal writes destination_unavailable.
 func TestRealSubmitBothWithDanglingPersonalIDFallsBack(t *testing.T) {
@@ -369,22 +397,7 @@ func TestRealSubmitGroupPendingDestinationRefusedHealthyOneSends(t *testing.T) {
 // message (the F4 fallback outcome) but before the ledger write, then lets the reclaim timeout pass.
 func (env *routingEnv) reclaimAfterCrash(personalID int64) reminders.Fire {
 	env.t.Helper()
-	env.aliceRouting("both", &personalID)
-	slot := time.Date(2026, 3, 10, 8, 0, 0, 0, time.UTC)
-	seeded := env.seedClaimed(hashAlice, dateMar10, slot, false, testNow.Add(-time.Minute))
-	_, _, preErr := env.service.Submit(env.ctx, message.Envelope{
-		AppID: testApp, Channel: Channel, IdempotencyKey: seeded.PeriodKey, ToRecipient: hashAlice,
-		ToRecipientVia: message.RecipientViaNtfy, Payload: []byte(`{"order":42}`),
-		Display: &message.Display{Title: "Hello", Body: "Body"},
-	})
-	if preErr != nil {
-		env.t.Fatalf("pre-store the ntfy-only message: %v", preErr)
-	}
-	env.clock.Advance(ReclaimTimeout)
-	if _, tickErr := env.engine.Tick(env.ctx); tickErr != nil {
-		env.t.Fatalf("tick: %v", tickErr)
-	}
-	return seeded
+	return env.reclaimAfterCrashIDs(personalID)
 }
 
 func (env *routingEnv) wantReclaimedSentOnce(seeded reminders.Fire) {

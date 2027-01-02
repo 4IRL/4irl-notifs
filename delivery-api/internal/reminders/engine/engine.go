@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/message"
+	"github.com/4IRL/4irl-notifs/delivery-api/internal/personal"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/personhash"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/registry"
 	"github.com/4IRL/4irl-notifs/delivery-api/internal/reminders"
@@ -26,6 +27,12 @@ type Destinations interface {
 	AppDestinationsByID(ctx context.Context, appID string, ids []int64) (map[int64]registry.AppDestination, error)
 }
 
+// PersonalDestinations says which of a person's named personal destinations can be sent to right now.
+// Config.Personal may be nil; a candidate that names destinations then fails closed as send_failed.
+type PersonalDestinations interface {
+	UsableTargets(ctx context.Context, appID, personHash string, ids []int64) ([]personal.Target, error)
+}
+
 // FreshnessRecorder is told when a tick reaches its end.
 type FreshnessRecorder interface {
 	Record(at time.Time)
@@ -38,10 +45,12 @@ type Config struct {
 	Messages Messages
 	// Destinations is optional (nil allowed): group destination lookup.
 	Destinations Destinations
-	Interval     time.Duration
-	Now          func() time.Time
-	Logger       *slog.Logger
-	Freshness    FreshnessRecorder
+	// Personal is optional (nil allowed): the usable-destination lookup for personal and both routing.
+	Personal  PersonalDestinations
+	Interval  time.Duration
+	Now       func() time.Time
+	Logger    *slog.Logger
+	Freshness FreshnessRecorder
 }
 
 // TickCounts summarises one tick. BoundedApps counts apps that hit the D12

@@ -3207,6 +3207,15 @@ cadence says not yet) is only logged and writes no ledger row.
 `sent_fallback` means that with routing `both` the personal route was unavailable and the message went to
 ntfy only. With routing `personal` the same problem sends nothing and records `destination_unavailable`.
 
+**Several destinations.** When a type names several personal destinations, the hub checks just before each send
+which of them still work (they exist, belong to the person, are enabled, are opted in for your app and are of a
+supported type) and sends one message to those only, so one removed or switched-off device no longer stops the
+others. With `both`, a person with at least one working device gets ntfy plus those devices and the outcome is
+`sent`; with none working, `both` is `sent_fallback` (ntfy only) and `personal` is `destination_unavailable`. If
+that check itself fails, nothing is sent and the row is `send_failed`, retried later; the hub never guesses. Your
+app's daily resync should look up each person's destinations, stop pushing ids that are disabled or gone and may
+ask the person to add the device again.
+
 ### Error codes
 
 | Code                                 | Status | When                                                               |

@@ -106,6 +106,37 @@ func TestSelectedTargets(testInstance *testing.T) {
 	}
 }
 
+func TestUsableTargets(testInstance *testing.T) {
+	ctx := context.Background()
+	fix := newFixture(testInstance)
+	first := fix.create(testInstance, aliceEmail)
+	second := fix.create(testInstance, aliceEmail)
+	unsupported := fix.create(testInstance, aliceEmail)
+	disabled := fix.create(testInstance, aliceEmail)
+	other := fix.create(testInstance, bobEmail)
+	// webpush is not configured on this fixture, so its rows cannot be delivered to.
+	fix.store.rows[unsupported.ID].Type = TypeWebpush
+	if disableErr := fix.service.DisablePersonal(ctx, disabled.ID, "x"); disableErr != nil {
+		testInstance.Fatalf("DisablePersonal: %v", disableErr)
+	}
+
+	ids := []int64{other.ID, disabled.ID, unsupported.ID, second.ID, first.ID, 9999}
+	targets, usableErr := fix.service.UsableTargets(ctx, appA, first.PersonHash, ids)
+	if usableErr != nil {
+		testInstance.Fatalf("UsableTargets: %v", usableErr)
+	}
+	if len(targets) != 2 || targets[0].ID != first.ID || targets[1].ID != second.ID {
+		testInstance.Fatalf("targets = %+v, want only [%d %d]", targets, first.ID, second.ID)
+	}
+	if forOther, otherErr := fix.service.UsableTargets(ctx, appB, first.PersonHash, ids); otherErr != nil || len(forOther) != 0 {
+		testInstance.Fatalf("not opted in targets = %+v, %v, want none", forOther, otherErr)
+	}
+	fix.store.listErr = errors.New("db down")
+	if _, failErr := fix.service.UsableTargets(ctx, appA, first.PersonHash, ids); failErr == nil {
+		testInstance.Fatal("store error err = nil, want it returned")
+	}
+}
+
 func TestDisablePersonalOnlyTransitionsEnabledRows(testInstance *testing.T) {
 	ctx := context.Background()
 	fix := newFixture(testInstance)
